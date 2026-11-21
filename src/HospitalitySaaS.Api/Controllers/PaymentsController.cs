@@ -96,7 +96,7 @@ public class PaymentsController : ControllerBase
     /// don't "fix" this by trying to require a JWT.
     ///
     /// This is the platform-wide-gateway path only (Stripe, or
-    /// FakePaymentGateway in this environment) — the gateway is the
+    /// UnconfiguredPaymentGateway in this environment) — the gateway is the
     /// one registered in DI (Program.cs), same as before pluggable
     /// per-tenant gateways existed. Tenants on a pluggable provider
     /// use the /webhook/{provider}/{tenantId} route below instead.

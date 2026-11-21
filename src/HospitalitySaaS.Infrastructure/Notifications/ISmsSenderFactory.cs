@@ -11,7 +11,7 @@ namespace HospitalitySaaS.Infrastructure.Notifications;
 /// Resolves the correct ISmsSender for the current tenant based on
 /// their active integration config in tenant_integration_configs.
 /// Falls back to the platform-wide default (TwilioSmsSender or
-/// LoggingSmsSender from Program.cs) when the tenant has no active
+/// UnconfiguredSmsSender from Program.cs) when the tenant has no active
 /// SMS integration configured.
 /// </summary>
 public interface ISmsSenderFactory
@@ -54,11 +54,11 @@ public class SmsSenderFactory : ISmsSenderFactory
     {
         // Currently only Twilio is supported as a per-tenant SMS provider.
         // The config_json should contain: accountSid, authToken, fromPhoneNumber.
-        // For unknown providers, fall back to logging sender.
+        // Unknown providers fail closed.
         return config.Provider.ToUpperInvariant() switch
         {
             "TWILIO" => new ConfigurableTwilioSmsSender(config.ConfigJson),
-            _ => new LoggingSmsSender(Microsoft.Extensions.Logging.Abstractions.NullLogger<LoggingSmsSender>.Instance)
+            _ => new UnconfiguredSmsSender()
         };
     }
 }

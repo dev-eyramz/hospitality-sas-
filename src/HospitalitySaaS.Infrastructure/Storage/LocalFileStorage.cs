@@ -7,7 +7,6 @@ namespace HospitalitySaaS.Infrastructure.Storage;
 /// Disk-backed storage under wwwroot, served back out by ASP.NET
 /// Core's static file middleware (see Program.cs's app.UseStaticFiles()
 /// call, added alongside this). This is a REAL, working implementation
-/// — not a logging-only stub like LoggingSmsSender/LoggingEmailSender
 /// — but it only works correctly for a SINGLE API instance with a
 /// persistent local disk. The moment this runs behind a load balancer
 /// with more than one instance, or on infrastructure with an ephemeral

@@ -30,8 +30,8 @@ public record PluggableGatewayConfig(
 /// pluggable provider (Eganow/Hubtel/Paystack) if the platform admin
 /// has configured and activated one via
 /// PlatformAdminPaymentGatewayService, otherwise the platform-wide
-/// gateway registered in Program.cs (Stripe, or FakePaymentGateway in
-/// this environment) — same behavior every tenant got before this
+/// gateway registered in Program.cs (Stripe, or an unavailable-gateway
+/// implementation when no provider is configured) — same behavior every tenant got before this
 /// factory existed, so tenants nobody has configured a pluggable
 /// gateway for are unaffected.
 ///

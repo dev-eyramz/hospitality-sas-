@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 namespace HospitalitySaaS.Infrastructure.Notifications;
 
 /// <summary>
-/// Replaces the old LoggingOutboxEventSender stub with something that
+/// Replaces the old LoggingOutboxEventSender with something that
 /// actually decides what's customer-facing and sends it — not every
 /// outbox event is a notification (Kitchen.TicketFired isn't meant
 /// for a customer), and the ones that are need their payload parsed

@@ -17,6 +17,37 @@
           "HospitalitySaaS.Application.dll": {}
         }
       },
+      "AWSSDK.Core/4.1.1.1": {
+        "dependencies": {
+          "AWSSDK.Extensions.Numerics": "4.1.0",
+          "System.IO.Hashing": "11.0.0"
+        },
+        "runtime": {
+          "lib/net10.0/AWSSDK.Core.dll": {
+            "assemblyVersion": "4.0.0.0",
+            "fileVersion": "4.1.1.1"
+          }
+        }
+      },
+      "AWSSDK.Extensions.Numerics/4.1.0": {
+        "runtime": {
+          "lib/net10.0/AWSSDK.Extensions.Numerics.dll": {
+            "assemblyVersion": "4.0.0.0",
+            "fileVersion": "4.1.0.0"
+          }
+        }
+      },
+      "AWSSDK.S3/4.1.2": {
+        "dependencies": {
+          "AWSSDK.Core": "4.1.1.1"
+        },
+        "runtime": {
+          "lib/net10.0/AWSSDK.S3.dll": {
+            "assemblyVersion": "4.0.0.0",
+            "fileVersion": "4.1.2.0"
+          }
+        }
+      },
       "BCrypt.Net-Next/4.2.0": {
         "runtime": {
           "lib/net10.0/BCrypt-Net-Next.dll": {
@@ -191,6 +222,14 @@
           }
         }
       },
+      "System.IO.Hashing/11.0.0": {
+        "runtime": {
+          "lib/net10.0/System.IO.Hashing.dll": {
+            "assemblyVersion": "11.0.0.0",
+            "fileVersion": "11.0.26.53018"
+          }
+        }
+      },
       "System.Security.Cryptography.ProtectedData/8.0.0": {
         "runtime": {
           "lib/net8.0/System.Security.Cryptography.ProtectedData.dll": {
@@ -222,6 +261,7 @@
       },
       "HospitalitySaaS.Infrastructure/1.0.0": {
         "dependencies": {
+          "AWSSDK.S3": "4.1.2",
           "EFCore.NamingConventions": "9.0.0",
           "HospitalitySaaS.Domain": "1.0.0",
           "Microsoft.EntityFrameworkCore": "9.0.1",
@@ -245,6 +285,27 @@
       "type": "project",
       "serviceable": false,
       "sha512": ""
+    },
+    "AWSSDK.Core/4.1.1.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-paZNy+g/hXMCsEpWvmOFr14x9gVzIY2JRSzSk+nXpKcnaASxEFBMWE4CNBuI/WwGN1ygTwojRTsPRn3yXuhSYQ==",
+      "path": "awssdk.core/4.1.1.1",
+      "hashPath": "awssdk.core.4.1.1.1.nupkg.sha512"
+    },
+    "AWSSDK.Extensions.Numerics/4.1.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-hhoiXT1aUyVgIiQbQoqG3L1EEneqXDh2GKyH5izUlO6Rzi9GAAi8S6mlLiVwow23+EGg77zHjdmUi+ia3RSUTg==",
+      "path": "awssdk.extensions.numerics/4.1.0",
+      "hashPath": "awssdk.extensions.numerics.4.1.0.nupkg.sha512"
+    },
+    "AWSSDK.S3/4.1.2": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-vGRpeXIxK7uRRHzVIrp2dYDri4wwlerUutG8TG7jHMolb3hX6Zu6VVDZpmwB8AlTIZ9BKLIV+V4Oi4xEsamZsQ==",
+      "path": "awssdk.s3/4.1.2",
+      "hashPath": "awssdk.s3.4.1.2.nupkg.sha512"
     },
     "BCrypt.Net-Next/4.2.0": {
       "type": "package",
@@ -364,6 +425,13 @@
       "sha512": "sha512-GVQmbjr2N8awFWPTWyThLxgKnFINObG1P+oX7vFrBY8um3V7V7Dh3wnxaGxNH6v6lSTeVQrY+SaUUBX9H3TPcw==",
       "path": "system.identitymodel.tokens.jwt/8.2.1",
       "hashPath": "system.identitymodel.tokens.jwt.8.2.1.nupkg.sha512"
+    },
+    "System.IO.Hashing/11.0.0": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-U+Bv2qCYt6eONi+arSP0QIp4uTO6os6uceBsqiAwruZ+Wo2HrRhO/0tj38M9URJtS+4DhAtT3ka2TGNFYsnhyQ==",
+      "path": "system.io.hashing/11.0.0",
+      "hashPath": "system.io.hashing.11.0.0.nupkg.sha512"
     },
     "System.Security.Cryptography.ProtectedData/8.0.0": {
       "type": "package",

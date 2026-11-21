@@ -4,7 +4,7 @@ using Stripe;
 namespace HospitalitySaaS.Infrastructure.Payments;
 
 /// <summary>
-/// Real Stripe.net SDK integration — NOT a stub. Uses documented,
+/// Real Stripe.net SDK integration. Uses documented,
 /// long-stable Stripe.net API surface (PaymentIntentService,
 /// RefundService, EventUtility.ConstructEvent for webhook signature
 /// verification).

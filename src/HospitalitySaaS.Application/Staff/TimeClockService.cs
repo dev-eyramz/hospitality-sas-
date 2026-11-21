@@ -26,7 +26,7 @@ public record EditTimeClockEntryRequest(DateTimeOffset? ClockInTime, DateTimeOff
 /// Geofence verification here is a USEFUL SIGNAL, not a fraud-proof
 /// control — see the SCOPE NOTE in 011_time_clock_entries.sql. It
 /// confirms reported coordinates are near the venue; it cannot confirm
-/// those coordinates are real. Anti-spoofing (mock-location detection,
+/// those coordinates are real. Anti-spoofing (location-integrity detection,
 /// device attestation, root/jailbreak detection) requires a native
 /// mobile SDK component this backend does not have — the
 /// device_attestation column exists to receive that signal once a

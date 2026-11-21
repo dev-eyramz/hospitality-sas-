@@ -24,7 +24,7 @@ namespace HospitalitySaaS.Infrastructure.Notifications;
 /// Same three-setting config shape as Twilio's (Smtp:Host / Smtp:Port
 /// / Smtp:Username / Smtp:Password / Smtp:FromAddress in
 /// appsettings.json), same "registered only if configured, otherwise
-/// LoggingEmailSender" wiring in Program.cs.
+/// UnconfiguredEmailSender" wiring in Program.cs.
 /// </summary>
 public class SmtpEmailSender : IEmailSender
 {

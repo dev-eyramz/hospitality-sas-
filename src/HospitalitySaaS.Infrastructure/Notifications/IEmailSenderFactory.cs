@@ -11,7 +11,7 @@ namespace HospitalitySaaS.Infrastructure.Notifications;
 /// Resolves the correct IEmailSender for the current tenant based on
 /// their active integration config in tenant_integration_configs.
 /// Falls back to the platform-wide default (SmtpEmailSender or
-/// LoggingEmailSender from Program.cs) when the tenant has no active
+/// UnconfiguredEmailSender from Program.cs) when the tenant has no active
 /// email integration configured — same conditional registration shape
 /// as the platform-wide sender.
 ///
@@ -69,7 +69,7 @@ public class EmailSenderFactory : IEmailSenderFactory
                 username: root.TryGetProperty("username", out var u) ? u.GetString() ?? "" : "",
                 password: root.TryGetProperty("password", out var pw) ? pw.GetString() ?? "" : "",
                 fromAddress: root.TryGetProperty("fromAddress", out var fa) ? fa.GetString() ?? "" : ""),
-            _ => new LoggingEmailSender(Microsoft.Extensions.Logging.Abstractions.NullLogger<LoggingEmailSender>.Instance)
+            _ => new UnconfiguredEmailSender()
         };
     }
 }

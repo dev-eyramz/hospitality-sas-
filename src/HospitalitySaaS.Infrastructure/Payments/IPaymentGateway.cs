@@ -8,10 +8,8 @@ public record PaymentWebhookEvent(WebhookEventType Type, string ProviderPaymentI
 
 /// <summary>
 /// Provider-agnostic abstraction — StripePaymentGateway is the real
-/// implementation, FakePaymentGateway is a no-external-calls stand-in
-/// used when no provider API key is configured (this environment,
-/// local dev, CI) so the ordering flow stays testable without real
-/// payment credentials.
+/// implementation, UnconfiguredPaymentGateway is fail-closed when no
+/// payment provider is configured.
 ///
 /// metadata on the created intent MUST include tenant_id and order_id
 /// (see StripePaymentGateway) — that's what lets the webhook handler

@@ -42,7 +42,8 @@ public class PaymentService
     /// Which gateway "ask" means is resolved per-tenant by
     /// IPaymentGatewayFactory: the tenant's own pluggable provider
     /// (Eganow/Hubtel/Paystack) if the platform admin configured and
-    /// activated one, otherwise the platform-wide Stripe/Fake gateway
+    /// activated one, otherwise the platform-wide Stripe gateway or an
+    /// unavailable-gateway result
     /// — same as before pluggable gateways existed.
     ///
     /// orderSplitId is optional: when supplied, this charges that

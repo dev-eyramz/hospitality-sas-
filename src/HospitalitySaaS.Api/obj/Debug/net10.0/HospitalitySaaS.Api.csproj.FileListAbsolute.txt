@@ -162,3 +162,7 @@
 /Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Api/obj/Debug/net10.0/HospitalitySaaS.Api.pdb
 /Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Api/obj/Debug/net10.0/HospitalitySaaS.Api.genruntimeconfig.cache
 /Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Api/obj/Debug/net10.0/ref/HospitalitySaaS.Api.dll
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Api/bin/Debug/net10.0/AWSSDK.Core.dll
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Api/bin/Debug/net10.0/AWSSDK.Extensions.Numerics.dll
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Api/bin/Debug/net10.0/AWSSDK.S3.dll
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Api/bin/Debug/net10.0/System.IO.Hashing.dll

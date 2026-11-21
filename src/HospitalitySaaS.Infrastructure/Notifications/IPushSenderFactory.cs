@@ -11,7 +11,7 @@ namespace HospitalitySaaS.Infrastructure.Notifications;
 /// Resolves the right IPushSender per (tenant, platform) from
 /// tenant_integration_configs (integration_type='Push', provider=
 /// 'Fcm'|'Apns'), falling back to the platform-wide default from
-/// appsettings.json's Push:Fcm / Push:Apns, then to LoggingPushSender.
+/// appsettings.json's Push:Fcm / Push:Apns, then to UnconfiguredPushSender.
 /// Same three-tier fallback shape as EmailSenderFactory/
 /// SmsSenderFactory.
 ///
@@ -104,7 +104,7 @@ public class PushSenderFactory : IPushSenderFactory
 /// Holds the platform-wide default push senders (built once from
 /// appsettings.json's Push:Fcm / Push:Apns sections in Program.cs, or
 /// null if that provider isn't configured platform-wide) plus the
-/// always-available LoggingPushSender fallback.
+/// always-available UnconfiguredPushSender fallback.
 /// </summary>
 public class DefaultPushSenderHolder
 {

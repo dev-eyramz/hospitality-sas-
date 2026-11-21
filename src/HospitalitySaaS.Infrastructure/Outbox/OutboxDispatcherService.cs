@@ -141,9 +141,9 @@ public class OutboxDispatcherService : BackgroundService
 /// HospitalitySaaS.Infrastructure.Notifications — see
 /// NotificationOutboxEventSender (real dispatch: decides which event
 /// types are customer-facing and sends via ISmsSender) and its
-/// TwilioSmsSender/LoggingSmsSender implementations. This interface
+/// TwilioSmsSender/UnconfiguredSmsSender implementations. This interface
 /// stays here since OutboxDispatcherService is what calls it; the old
-/// LoggingOutboxEventSender stub that used to implement it directly
+/// previous outbox logging sender that used to implement it directly
 /// (logging every event type indiscriminately, with no notion of
 /// which ones were actually worth sending to a customer) has been
 /// removed now that a real implementation exists.

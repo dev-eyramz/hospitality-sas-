@@ -87,9 +87,8 @@ try
         var workerConnectionString = builder.Configuration.GetConnectionString("OutboxWorkerConnection");
         options.UseNpgsql(workerConnectionString);
     });
-    // Real Twilio SMS when configured; falls back to a logging-only
-    // sender otherwise — same conditional pattern as the Stripe
-    // payment gateway below. See NotificationOutboxEventSender's doc
+    // Real Twilio SMS when configured; fail closed otherwise.
+    // See NotificationOutboxEventSender's doc
     // comment for which outbox event types actually trigger an SMS.
     // The default sender is also captured by DefaultSmsSenderHolder
     // for ISmsSenderFactory's fallback — per-tenant SMS configs in
@@ -100,7 +99,7 @@ try
     }
     else
     {
-        builder.Services.AddSingleton<ISmsSender, LoggingSmsSender>();
+        builder.Services.AddSingleton<ISmsSender, UnconfiguredSmsSender>();
     }
     builder.Services.AddSingleton<DefaultSmsSenderHolder>(sp =>
         new DefaultSmsSenderHolder(sp.GetRequiredService<ISmsSender>()));
@@ -117,7 +116,7 @@ try
     }
     else
     {
-        builder.Services.AddSingleton<IEmailSender, LoggingEmailSender>();
+        builder.Services.AddSingleton<IEmailSender, UnconfiguredEmailSender>();
     }
     builder.Services.AddSingleton<DefaultEmailSenderHolder>(sp =>
         new DefaultEmailSenderHolder(sp.GetRequiredService<IEmailSender>()));
@@ -177,8 +176,8 @@ try
                 loggerFactory.CreateLogger<ApnsPushSender>());
         }
 
-        var logging = new LoggingPushSender(loggerFactory.CreateLogger<LoggingPushSender>());
-        return new DefaultPushSenderHolder(fcm, apns, logging);
+        var unavailable = new UnconfiguredPushSender();
+        return new DefaultPushSenderHolder(fcm, apns, unavailable);
     });
     builder.Services.AddScoped<IPushSenderFactory, PushSenderFactory>();
     builder.Services.AddScoped<IBackgroundEmailSenderResolver, BackgroundEmailSenderResolver>();
@@ -357,10 +356,8 @@ try
     builder.Services.AddScoped<HospitalitySaaS.Application.PlatformAdmin.PlatformSubscriptionService>();
 
     // --- Payments ---
-    // Real Stripe integration when configured; falls back to a no-external-
-    // calls fake gateway otherwise (this environment, local dev, CI) so
-    // the ordering flow stays testable without real payment credentials.
-    // See FakePaymentGateway's and StripePaymentGateway's doc comments.
+    // Real Stripe integration when configured; fail closed otherwise.
+    // See StripePaymentGateway and UnconfiguredPaymentGateway.
     // This remains the PLATFORM-WIDE gateway — used for any tenant that
     // has no active pluggable config — resolved once here and handed to
     // PaymentGatewayFactory as its fallback.
@@ -370,7 +367,7 @@ try
     }
     else
     {
-        builder.Services.AddScoped<IPaymentGateway, FakePaymentGateway>();
+        builder.Services.AddScoped<IPaymentGateway, UnconfiguredPaymentGateway>();
     }
 
     // Pluggable per-tenant gateways (Eganow/Hubtel/Paystack) are never
