@@ -4,8 +4,7 @@
 # Services:
 #   postgres  - PostgreSQL 16 database
 #   db-init   - One-shot: runs all SQL migrations + seed data
-#   backend   - .NET API (port 5001)
-#   frontend  - Nginx serving React SPA + reverse proxy (port 80)
+#   backend   - .NET API serving the React SPA (ports 80 and 5001)
 # =====================================================================
 # Usage:
 #   docker compose up --build        # build and start everything
@@ -75,20 +74,8 @@ services:
       Cors__AllowedOrigins__0: "http://localhost"
       Cors__AllowedOrigins__1: "http://localhost:80"
     ports:
+      - "80:8080"
       - "5001:8080"
-
-  # ------------------------------------------------------------------
-  # Frontend (Nginx + built React SPA)
-  # Serves static files and proxies /api to the backend.
-  # ------------------------------------------------------------------
-  frontend:
-    build:
-      context: .
-      dockerfile: Dockerfile.frontend
-    depends_on:
-      - backend
-    ports:
-      - "80:80"
 
 volumes:
   pgdata:

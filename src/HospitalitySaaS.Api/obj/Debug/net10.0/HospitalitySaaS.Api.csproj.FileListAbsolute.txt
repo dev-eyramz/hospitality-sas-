@@ -166,3 +166,4 @@
 /Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Api/bin/Debug/net10.0/AWSSDK.Extensions.Numerics.dll
 /Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Api/bin/Debug/net10.0/AWSSDK.S3.dll
 /Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Api/bin/Debug/net10.0/System.IO.Hashing.dll
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Api/obj/Debug/net10.0/HospitalitySaaS.Api.sourcelink.json

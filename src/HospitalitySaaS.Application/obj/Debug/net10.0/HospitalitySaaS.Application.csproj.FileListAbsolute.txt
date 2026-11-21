@@ -32,3 +32,4 @@
 /Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Application/obj/Debug/net10.0/refint/HospitalitySaaS.Application.dll
 /Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Application/obj/Debug/net10.0/HospitalitySaaS.Application.pdb
 /Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Application/obj/Debug/net10.0/ref/HospitalitySaaS.Application.dll
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Application/obj/Debug/net10.0/HospitalitySaaS.Application.sourcelink.json

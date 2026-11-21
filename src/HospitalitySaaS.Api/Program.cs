@@ -665,10 +665,39 @@ try
     app.UseMiddleware<GlobalExceptionHandlingMiddleware>();
     app.UseSerilogRequestLogging();
     app.UseCors();
+    app.Use(async (context, next) =>
+    {
+        context.Response.OnStarting(() =>
+        {
+            context.Response.Headers.XFrameOptions = "SAMEORIGIN";
+            context.Response.Headers.XContentTypeOptions = "nosniff";
+            context.Response.Headers.XXSSProtection = "1; mode=block";
+            return Task.CompletedTask;
+        });
+        await next();
+    });
     // Serves LocalFileStorage's saved files back out — see its doc
     // comment. Placed before auth middleware since uploaded photo
     // URLs (staff photos, menu item photos) are meant to be directly
     // loadable by <img> tags without an Authorization header attached.
+    app.UseDefaultFiles();
+    app.Use(async (context, next) =>
+    {
+        var path = context.Request.Path;
+        var isSpaNavigation = (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
+            && context.Request.Headers.Accept.Any(value => value?.Contains("text/html", StringComparison.OrdinalIgnoreCase) == true)
+            && !Path.HasExtension(path.Value)
+            && !path.StartsWithSegments("/api")
+            && !path.StartsWithSegments("/health")
+            && !path.StartsWithSegments("/hubs")
+            && !path.StartsWithSegments("/swagger")
+            && !path.StartsWithSegments("/metrics");
+
+        if (isSpaNavigation)
+            context.Request.Path = "/index.html";
+
+        await next();
+    });
     app.UseStaticFiles();
     app.UseMiddleware<CorrelationMiddleware>();
     app.UseMiddleware<TenantResolutionMiddleware>();
