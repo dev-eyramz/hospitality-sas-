@@ -230,6 +230,19 @@ CREATE TABLE purchase_orders (
 CREATE INDEX idx_purchase_orders_tenant_venue ON purchase_orders (tenant_id, venue_id);
 CREATE INDEX idx_purchase_orders_tenant_supplier ON purchase_orders (tenant_id, supplier_id);
 
+CREATE OR REPLACE FUNCTION assert_supplier_same_tenant()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM suppliers s
+        WHERE s.id = NEW.supplier_id AND s.tenant_id != NEW.tenant_id
+    ) THEN
+        RAISE EXCEPTION 'Supplier belongs to a different tenant';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
 CREATE TRIGGER trg_purchase_orders_venue_tenant_check
     BEFORE INSERT OR UPDATE ON purchase_orders
     FOR EACH ROW EXECUTE FUNCTION assert_venue_same_tenant();

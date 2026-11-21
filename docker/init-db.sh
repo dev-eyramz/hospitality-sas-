@@ -49,7 +49,7 @@ GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO app_migrator;
 DO \$\$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_worker') THEN
-        CREATE ROLE app_worker LOGIN PASSWORD '$APP_WORKER_PASSWORD';
+            CREATE ROLE app_worker LOGIN PASSWORD '$APP_WORKER_PASSWORD' BYPASSRLS;
     END IF;
 END \$\$;
 
@@ -64,7 +64,13 @@ echo "Roles created. Running migrations..."
 # Run all migrations in order (sorted by filename)
 for migration in $(ls /docker-entrypoint-initdb.d/migrations/*.sql | sort); do
   echo "Applying migration: $(basename $migration)"
-  psql -h postgres -U "$PGUSER" -d hospitality_db -f "$migration" || echo "Warning: migration $(basename $migration) had errors (may be idempotent)"
+  psql \
+    -v ON_ERROR_STOP=1 \
+    -h postgres -U "$PGUSER" -d hospitality_db \
+    -c "SELECT set_config('app.app_user_password', '$APP_USER_PASSWORD', false),
+               set_config('app.app_migrator_password', '$APP_MIGRATOR_PASSWORD', false),
+               set_config('app.app_worker_password', '$APP_WORKER_PASSWORD', false);" \
+    -f "$migration"
 done
 
 echo "Migrations complete. Loading seed data..."
@@ -73,7 +79,7 @@ echo "Migrations complete. Loading seed data..."
 for seed in /docker-entrypoint-initdb.d/seed/*.sql; do
   if [ -f "$seed" ]; then
     echo "Loading seed: $(basename $seed)"
-    psql -h postgres -U "$PGUSER" -d hospitality_db -f "$seed" || echo "Warning: seed $(basename $seed) had errors"
+    psql -v ON_ERROR_STOP=1 -h postgres -U "$PGUSER" -d hospitality_db -f "$seed"
   fi
 done
 

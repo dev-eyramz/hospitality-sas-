@@ -85,9 +85,13 @@ BEGIN
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', table_name);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', table_name);
+    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_select ON %I', table_name);
     EXECUTE format('CREATE POLICY tenant_isolation_select ON %I FOR SELECT USING (tenant_id = current_tenant_id())', table_name);
+    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_insert ON %I', table_name);
     EXECUTE format('CREATE POLICY tenant_isolation_insert ON %I FOR INSERT WITH CHECK (tenant_id = current_tenant_id())', table_name);
+    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_update ON %I', table_name);
     EXECUTE format('CREATE POLICY tenant_isolation_update ON %I FOR UPDATE USING (tenant_id = current_tenant_id()) WITH CHECK (tenant_id = current_tenant_id())', table_name);
+    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation_delete ON %I', table_name);
     EXECUTE format('CREATE POLICY tenant_isolation_delete ON %I FOR DELETE USING (tenant_id = current_tenant_id())', table_name);
   END LOOP;
 END $$;

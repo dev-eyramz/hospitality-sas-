@@ -8,7 +8,10 @@
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_worker') THEN
-        CREATE ROLE app_worker LOGIN PASSWORD :'app_worker_password' BYPASSRLS;
+        EXECUTE format(
+            'CREATE ROLE app_worker LOGIN PASSWORD %L BYPASSRLS',
+            current_setting('app.app_worker_password', true)
+        );
     END IF;
 END $$;
 

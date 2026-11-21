@@ -10,7 +10,10 @@
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_user') THEN
-        CREATE ROLE app_user LOGIN PASSWORD :'app_user_password';
+        EXECUTE format(
+            'CREATE ROLE app_user LOGIN PASSWORD %L',
+            current_setting('app.app_user_password', true)
+        );
     END IF;
 END $$;
 
@@ -28,7 +31,10 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_migrator') THEN
-        CREATE ROLE app_migrator LOGIN PASSWORD :'app_migrator_password' BYPASSRLS;
+        EXECUTE format(
+            'CREATE ROLE app_migrator LOGIN PASSWORD %L BYPASSRLS',
+            current_setting('app.app_migrator_password', true)
+        );
     END IF;
 END $$;
 
