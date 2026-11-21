@@ -1,0 +1,921 @@
+import { useState, useEffect } from 'react';
+import { api } from '../../lib/api';
+import type { TenantSummary, TenantDetail, TenantUsage, FeatureFlag, IntegrationConfig } from '../../lib/platformAdminTypes';
+import { Building2, Users, Plus, Eye, X, Check, AlertCircle, TrendingUp, Activity } from 'lucide-react';
+
+export function PlatformAdminDashboardPage() {
+  const [tenants, setTenants] = useState<TenantSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    api.get<TenantSummary[]>('/platform-admin/tenants').then(setTenants).finally(() => setLoading(false));
+  }, []);
+
+  const totalVenues = tenants.reduce((s, t) => s + t.venueCount, 0);
+  const totalStaff = tenants.reduce((s, t) => s + t.staffCount, 0);
+  const activeTenants = tenants.filter(t => t.status === 'active').length;
+
+  if (loading) return <div className="text-center py-12 text-slate-400">Loading...</div>;
+
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <StatCard icon={<Building2 size={18} />} label="Total Tenants" value={tenants.length} gradient="from-indigo-500 to-indigo-600" />
+        <StatCard icon={<Check size={18} />} label="Active" value={activeTenants} gradient="from-emerald-500 to-emerald-600" />
+        <StatCard icon={<Users size={18} />} label="Total Venues" value={totalVenues} gradient="from-violet-500 to-violet-600" />
+        <StatCard icon={<TrendingUp size={18} />} label="Total Staff" value={totalStaff} gradient="from-amber-500 to-amber-600" />
+      </div>
+
+      <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm">
+        <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-semibold text-slate-800">Recent Tenants</h2>
+            <p className="text-xs text-slate-400 mt-0.5">Latest organizations on the platform</p>
+          </div>
+          <a href="/admin/tenants" className="text-xs text-indigo-600 hover:text-indigo-700 font-semibold">View all &rarr;</a>
+        </div>
+        <div className="divide-y divide-slate-50">
+          {tenants.slice(0, 5).map(t => (
+            <div key={t.id} className="px-6 py-3.5 flex items-center justify-between hover:bg-slate-50/50 transition-colors">
+              <div>
+                <p className="text-sm font-medium text-slate-800">{t.name}</p>
+                <p className="text-xs text-slate-400">{t.subdomain} &middot; {t.planTier}</p>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold ${statusColor(t.status)}`}>{t.status}</span>
+                <span className="text-xs text-slate-400">{t.venueCount} venues</span>
+              </div>
+            </div>
+          ))}
+          {tenants.length === 0 && <p className="px-6 py-10 text-center text-slate-400 text-sm">No tenants yet</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StatCard({ icon, label, value, gradient }: { icon: React.ReactNode; label: string; value: number; gradient: string }) {
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-5">
+      <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-white bg-gradient-to-br ${gradient} shadow-sm`}>{icon}</div>
+      <p className="mt-4 text-2xl font-bold text-slate-800">{value}</p>
+      <p className="text-xs text-slate-400 font-medium mt-0.5">{label}</p>
+    </div>
+  );
+}
+
+function statusColor(status: string) {
+  switch (status) {
+    case 'active': return 'bg-emerald-50 text-emerald-700';
+    case 'suspended': return 'bg-red-50 text-red-700';
+    case 'maintenance': return 'bg-amber-50 text-amber-700';
+    case 'offboarded': return 'bg-slate-100 text-slate-500';
+    default: return 'bg-slate-100 text-slate-500';
+  }
+}
+
+// ============ TENANTS PAGE ============
+
+export function PlatformAdminTenantsPage() {
+  const [tenants, setTenants] = useState<TenantSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showOnboard, setShowOnboard] = useState(false);
+  const [selectedTenant, setSelectedTenant] = useState<string | null>(null);
+
+  const load = () => {
+    setLoading(true);
+    api.get<TenantSummary[]>('/platform-admin/tenants').then(setTenants).finally(() => setLoading(false));
+  };
+
+  useEffect(() => { load(); }, []);
+
+  if (loading) return <div className="text-center py-12 text-slate-400">Loading...</div>;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-slate-500">{tenants.length} tenant(s)</p>
+        <button onClick={() => setShowOnboard(true)} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-sm shadow-indigo-200 transition">
+          <Plus size={16} /> Onboard Tenant
+        </button>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm overflow-hidden">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50/80 border-b border-slate-200/60">
+            <tr>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Name</th>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Subdomain</th>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Plan</th>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Status</th>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Venues</th>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Staff</th>
+              <th className="text-right px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {tenants.map(t => (
+              <tr key={t.id} className="hover:bg-slate-50/50 transition-colors">
+                <td className="px-5 py-3.5 font-medium text-slate-800">{t.name}</td>
+                <td className="px-5 py-3.5 text-slate-500 font-mono text-xs">{t.subdomain}</td>
+                <td className="px-5 py-3.5 text-slate-500">{t.planTier}</td>
+                <td className="px-5 py-3.5"><span className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold ${statusColor(t.status)}`}>{t.status}</span></td>
+                <td className="px-5 py-3.5 text-slate-500">{t.venueCount}</td>
+                <td className="px-5 py-3.5 text-slate-500">{t.staffCount}</td>
+                <td className="px-5 py-3.5 text-right">
+                  <button onClick={() => setSelectedTenant(t.id)} className="text-indigo-600 hover:text-indigo-700 text-sm font-semibold inline-flex items-center gap-1">
+                    <Eye size={14} /> View
+                  </button>
+                </td>
+              </tr>
+            ))}
+            {tenants.length === 0 && (
+              <tr><td colSpan={7} className="px-5 py-10 text-center text-slate-400 text-sm">No tenants yet</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {showOnboard && <OnboardTenantModal onClose={() => setShowOnboard(false)} onDone={() => { setShowOnboard(false); load(); }} />}
+      {selectedTenant && <TenantDetailModal tenantId={selectedTenant} onClose={() => setSelectedTenant(null)} onRefresh={load} />}
+    </div>
+  );
+}
+
+function OnboardTenantModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [form, setForm] = useState({
+    tenantName: '', subdomain: '', venueTypeDefault: 'Restaurant', planTier: 'standard',
+    ownerEmail: '', ownerPassword: '', firstVenueName: '', firstVenueType: 'Restaurant',
+  });
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      await api.post('/platform-admin/tenants/onboard', {
+        ...form,
+        firstVenueName: form.firstVenueName || `${form.tenantName} - Main Venue`,
+      });
+      onDone();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const update = (key: string, value: string) => setForm(prev => ({ ...prev, [key]: value }));
+
+  return (
+    <Modal title="Onboard New Tenant" onClose={onClose}>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm"><AlertCircle size={16} />{error}</div>}
+        <div className="grid grid-cols-2 gap-4">
+          <Input label="Tenant Name" value={form.tenantName} onChange={v => update('tenantName', v)} required />
+          <Input label="Subdomain" value={form.subdomain} onChange={v => update('subdomain', v)} required />
+          <Input label="Plan Tier" value={form.planTier} onChange={v => update('planTier', v)} required />
+          <Select label="Venue Type" value={form.venueTypeDefault} onChange={v => update('venueTypeDefault', v)} options={['Restaurant', 'Bar', 'Spot', 'Lounge']} />
+          <Input label="Owner Email" value={form.ownerEmail} onChange={v => update('ownerEmail', v)} type="email" required />
+          <Input label="Owner Password" value={form.ownerPassword} onChange={v => update('ownerPassword', v)} type="password" required />
+          <Input label="First Venue Name" value={form.firstVenueName} onChange={v => update('firstVenueName', v)} placeholder="Leave blank for auto" />
+          <Select label="First Venue Type" value={form.firstVenueType} onChange={v => update('firstVenueType', v)} options={['Restaurant', 'Bar', 'Spot', 'Lounge']} />
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={onClose} className="px-4 py-2.5 text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 text-sm font-medium">Cancel</button>
+          <button type="submit" disabled={loading} className="px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold disabled:opacity-50 shadow-sm">
+            {loading ? 'Creating...' : 'Onboard Tenant'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function TenantDetailModal({ tenantId, onClose, onRefresh }: { tenantId: string; onClose: () => void; onRefresh: () => void }) {
+  const [detail, setDetail] = useState<TenantDetail | null>(null);
+  const [usage, setUsage] = useState<TenantUsage | null>(null);
+  const [flags, setFlags] = useState<FeatureFlag[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    Promise.all([
+      api.get<TenantDetail>(`/platform-admin/tenants/${tenantId}`),
+      api.get<TenantUsage>(`/platform-admin/tenants/${tenantId}/usage`).catch(() => null),
+      api.get<FeatureFlag[]>(`/platform-admin/tenants/${tenantId}/feature-flags`).catch(() => []),
+    ]).then(([d, u, f]) => {
+      setDetail(d);
+      setUsage(u);
+      setFlags(f);
+    }).finally(() => setLoading(false));
+  }, [tenantId]);
+
+  const setStatus = async (status: string) => {
+    await api.put(`/platform-admin/tenants/${tenantId}/status`, { status });
+    onRefresh();
+    setDetail(prev => prev ? { ...prev, status } : null);
+  };
+
+  const toggleFlag = async (key: string, enabled: boolean) => {
+    await api.put(`/platform-admin/tenants/${tenantId}/feature-flags/${key}`, { enabled });
+    setFlags(prev => {
+      const existing = prev.find(f => f.featureKey === key);
+      if (existing) return prev.map(f => f.featureKey === key ? { ...f, enabled } : f);
+      return [...prev, { featureKey: key, enabled, updatedAt: new Date().toISOString() }];
+    });
+  };
+
+  if (loading) return <Modal title="Loading..." onClose={onClose}><p className="text-slate-400">Loading tenant details...</p></Modal>;
+  if (!detail) return <Modal title="Not Found" onClose={onClose}><p className="text-slate-400">Tenant not found.</p></Modal>;
+
+  return (
+    <Modal title={detail.name} onClose={onClose} wide>
+      <div className="space-y-6">
+        <div className="grid grid-cols-2 gap-4 text-sm">
+          <div><span className="text-slate-400">Subdomain:</span> <span className="font-medium text-slate-700">{detail.subdomain}</span></div>
+          <div><span className="text-slate-400">Plan:</span> <span className="font-medium text-slate-700">{detail.planTier}</span></div>
+          <div><span className="text-slate-400">Status:</span> <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold ${statusColor(detail.status)}`}>{detail.status}</span></div>
+          <div><span className="text-slate-400">Billing Email:</span> <span className="font-medium text-slate-700">{detail.billingEmail || '-'}</span></div>
+          <div><span className="text-slate-400">Max Venues:</span> <span className="font-medium text-slate-700">{detail.maxVenues ?? 'Unlimited'}</span></div>
+          <div><span className="text-slate-400">Max Staff:</span> <span className="font-medium text-slate-700">{detail.maxStaff ?? 'Unlimited'}</span></div>
+        </div>
+
+        {usage && (
+          <div className="bg-slate-50 rounded-xl p-4 border border-slate-200/60">
+            <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-3 flex items-center gap-1.5"><Activity size={13} /> Usage (last 30 days)</h3>
+            <div className="grid grid-cols-3 gap-4 text-sm">
+              <div><span className="text-slate-400">Venues:</span> <span className="font-medium text-slate-700">{usage.venueCount}{usage.maxVenues ? ` / ${usage.maxVenues}` : ''}</span></div>
+              <div><span className="text-slate-400">Staff:</span> <span className="font-medium text-slate-700">{usage.staffCount}{usage.maxStaff ? ` / ${usage.maxStaff}` : ''}</span></div>
+              <div><span className="text-slate-400">Orders:</span> <span className="font-medium text-slate-700">{usage.ordersLast30Days}</span></div>
+            </div>
+          </div>
+        )}
+
+        <div>
+          <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-3">Status</h3>
+          <div className="flex gap-2">
+            {['active', 'suspended', 'maintenance', 'offboarded'].map(s => (
+              <button key={s} onClick={() => setStatus(s)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${detail.status === s ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+                {s}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-3">Feature Flags</h3>
+          <div className="space-y-2">
+            {['kitchen_display', 'online_ordering', 'loyalty_program', 'gift_cards', 'deliveries', 'reservations'].map(key => {
+              const flag = flags.find(f => f.featureKey === key);
+              const enabled = flag?.enabled ?? false;
+              return (
+                <div key={key} className="flex items-center justify-between py-1.5">
+                  <span className="text-sm text-slate-600">{key.replace(/_/g, ' ')}</span>
+                  <button onClick={() => toggleFlag(key, !enabled)} className={`w-10 h-5 rounded-full transition-colors ${enabled ? 'bg-indigo-500' : 'bg-slate-300'}`}>
+                    <span className={`block w-4 h-4 rounded-full bg-white shadow-sm transform transition-transform ${enabled ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ============ ADMINS PAGE ============
+
+import type { PlatformAdminSummary } from '../../lib/platformAdminTypes';
+
+export function PlatformAdminAdminsPage() {
+  const [admins, setAdmins] = useState<PlatformAdminSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showCreate, setShowCreate] = useState(false);
+
+  const load = () => {
+    setLoading(true);
+    api.get<PlatformAdminSummary[]>('/platform-admin/admins').then(setAdmins).finally(() => setLoading(false));
+  };
+
+  useEffect(() => { load(); }, []);
+
+  const deactivate = async (id: string) => {
+    if (!confirm('Deactivate this admin?')) return;
+    await api.post(`/platform-admin/admins/${id}/deactivate`);
+    load();
+  };
+
+  if (loading) return <div className="text-center py-12 text-slate-400">Loading...</div>;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-slate-500">{admins.length} admin(s)</p>
+        <button onClick={() => setShowCreate(true)} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-sm shadow-indigo-200 transition">
+          <Plus size={16} /> Create Admin
+        </button>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm overflow-hidden">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50/80 border-b border-slate-200/60">
+            <tr>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Email</th>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Status</th>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Created</th>
+              <th className="text-right px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {admins.map(a => (
+              <tr key={a.id} className="hover:bg-slate-50/50 transition-colors">
+                <td className="px-5 py-3.5 font-medium text-slate-800">{a.email}</td>
+                <td className="px-5 py-3.5">
+                  <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold ${a.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                    {a.isActive ? 'Active' : 'Inactive'}
+                  </span>
+                </td>
+                <td className="px-5 py-3.5 text-slate-500">{new Date(a.createdAt).toLocaleDateString()}</td>
+                <td className="px-5 py-3.5 text-right">
+                  {a.isActive && (
+                    <button onClick={() => deactivate(a.id)} className="text-red-600 hover:text-red-700 text-sm font-semibold">Deactivate</button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {showCreate && <CreateAdminModal onClose={() => setShowCreate(false)} onDone={() => { setShowCreate(false); load(); }} />}
+    </div>
+  );
+}
+
+function CreateAdminModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      await api.post('/platform-admin/admins', { email, password });
+      onDone();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Modal title="Create Platform Admin" onClose={onClose}>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm"><AlertCircle size={16} />{error}</div>}
+        <Input label="Email" value={email} onChange={setEmail} type="email" required />
+        <Input label="Password" value={password} onChange={setPassword} type="password" required />
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={onClose} className="px-4 py-2.5 text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 text-sm font-medium">Cancel</button>
+          <button type="submit" disabled={loading} className="px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold disabled:opacity-50 shadow-sm">
+            {loading ? 'Creating...' : 'Create Admin'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// ============ AUDIT LOG PAGE ============
+
+import type { AuditEntry } from '../../lib/platformAdminTypes';
+
+export function PlatformAdminAuditLogPage() {
+  const [entries, setEntries] = useState<AuditEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    api.get<AuditEntry[]>('/platform-admin/audit-log', { limit: '200' }).then(setEntries).finally(() => setLoading(false));
+  }, []);
+
+  if (loading) return <div className="text-center py-12 text-slate-400">Loading...</div>;
+
+  return (
+    <div className="space-y-5">
+      <p className="text-sm text-slate-500">{entries.length} recent entries</p>
+      <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm overflow-hidden">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50/80 border-b border-slate-200/60">
+            <tr>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Time</th>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Operation</th>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Table</th>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Tenant</th>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Admin</th>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Details</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {entries.map(e => (
+              <tr key={e.id} className="hover:bg-slate-50/50 transition-colors">
+                <td className="px-5 py-3.5 text-slate-500 whitespace-nowrap text-xs">{new Date(e.occurredAt).toLocaleString()}</td>
+                <td className="px-5 py-3.5"><span className="text-[11px] px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold">{e.operation}</span></td>
+                <td className="px-5 py-3.5 text-slate-500 font-mono text-xs">{e.tableName}</td>
+                <td className="px-5 py-3.5 text-slate-400 font-mono text-xs">{e.tenantId ? e.tenantId.slice(0, 8) + '...' : '-'}</td>
+                <td className="px-5 py-3.5 text-slate-400 font-mono text-xs">{e.actorAdminId ? e.actorAdminId.slice(0, 8) + '...' : '-'}</td>
+                <td className="px-5 py-3.5 text-slate-500 max-w-xs truncate text-xs" title={e.newData || ''}>{e.newData ? JSON.stringify(JSON.parse(e.newData)).slice(0, 80) : '-'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// ============ PAYMENT GATEWAYS PAGE ============
+
+import type { PaymentGatewayConfig } from '../../lib/platformAdminTypes';
+
+const PROVIDERS = ['Eganow', 'Hubtel', 'Paystack', 'Stripe'];
+
+interface GatewayForm {
+  provider: string;
+  serviceLabel: string;
+  apiUsername: string;
+  apiPassword: string;
+  xAuth: string;
+  webhookUrl: string;
+}
+
+const emptyForm: GatewayForm = { provider: 'Eganow', serviceLabel: '', apiUsername: '', apiPassword: '', xAuth: '', webhookUrl: '' };
+
+export function PlatformAdminPaymentGatewaysPage() {
+  const [tenants, setTenants] = useState<TenantSummary[]>([]);
+  const [selectedTenantId, setSelectedTenantId] = useState<string>('');
+  const [configs, setConfigs] = useState<PaymentGatewayConfig[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState<GatewayForm>(emptyForm);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    api.get<TenantSummary[]>('/platform-admin/tenants').then(setTenants);
+  }, []);
+
+  const loadConfigs = () => {
+    if (!selectedTenantId) { setConfigs([]); return; }
+    setLoading(true);
+    api.get<PaymentGatewayConfig[]>(`/platform-admin/tenants/${selectedTenantId}/payment-gateways`)
+      .then(setConfigs).finally(() => setLoading(false));
+  };
+
+  useEffect(() => { loadConfigs(); }, [selectedTenantId]);
+
+  const openAdd = () => { setForm(emptyForm); setEditId(null); setFormError(''); setShowForm(true); };
+  const openEdit = (c: PaymentGatewayConfig) => {
+    setForm({ provider: c.provider, serviceLabel: c.serviceLabel || '', apiUsername: c.apiUsername || '', apiPassword: '', xAuth: '', webhookUrl: c.webhookUrl || '' });
+    setEditId(c.id); setFormError(''); setShowForm(true);
+  };
+
+  const handleSave = async () => {
+    if (!form.provider) { setFormError('Provider is required'); return; }
+    setSaving(true); setFormError('');
+    try {
+      await api.put(`/platform-admin/tenants/${selectedTenantId}/payment-gateways`, {
+        provider: form.provider,
+        serviceLabel: form.serviceLabel || null,
+        apiUsername: form.apiUsername || null,
+        apiPassword: form.apiPassword || null,
+        xAuth: form.xAuth || null,
+        webhookUrl: form.webhookUrl || null,
+      });
+      setShowForm(false);
+      loadConfigs();
+    } catch (err: any) {
+      setFormError(err.message || 'Failed to save');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (configId: string) => {
+    if (!confirm('Delete this gateway configuration?')) return;
+    try {
+      await api.delete(`/platform-admin/tenants/${selectedTenantId}/payment-gateways/${configId}`);
+      loadConfigs();
+    } catch (err: any) {
+      alert(err.message || 'Failed to delete');
+    }
+  };
+
+  const handleToggleActive = async (configId: string, currentActive: boolean) => {
+    try {
+      await api.post(`/platform-admin/tenants/${selectedTenantId}/payment-gateways/${configId}/active`, { isActive: !currentActive });
+      loadConfigs();
+    } catch (err: any) {
+      alert(err.message || 'Failed to update');
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Select Tenant</label>
+        <select
+          value={selectedTenantId}
+          onChange={e => setSelectedTenantId(e.target.value)}
+          className="w-full max-w-md px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
+        >
+          <option value="">Choose a tenant...</option>
+          {tenants.map(t => <option key={t.id} value={t.id}>{t.name} ({t.subdomain})</option>)}
+        </select>
+      </div>
+
+      {selectedTenantId && (
+        <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm overflow-hidden">
+          <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-semibold text-slate-800">Payment Gateway Configurations</h2>
+              <p className="text-xs text-slate-400 mt-0.5">Provider settings for this tenant</p>
+            </div>
+            <button onClick={openAdd} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-sm shadow-indigo-200 transition">
+              <Plus size={16} /> Add Gateway
+            </button>
+          </div>
+          {loading ? (
+            <p className="px-6 py-10 text-center text-slate-400 text-sm">Loading...</p>
+          ) : configs.length === 0 ? (
+            <p className="px-6 py-10 text-center text-slate-400 text-sm">No gateway configurations for this tenant. Click "Add Gateway" to create one.</p>
+          ) : (
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50/80 border-b border-slate-200/60">
+                <tr>
+                  <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Provider</th>
+                  <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Label</th>
+                  <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Username</th>
+                  <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Secrets</th>
+                  <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Webhook</th>
+                  <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Status</th>
+                  <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {configs.map(c => (
+                  <tr key={c.id} className="hover:bg-slate-50/50 transition-colors">
+                    <td className="px-5 py-3.5 font-medium text-slate-800">{c.provider}</td>
+                    <td className="px-5 py-3.5 text-slate-500">{c.serviceLabel || '-'}</td>
+                    <td className="px-5 py-3.5 text-slate-500 font-mono text-xs">{c.apiUsername || '-'}</td>
+                    <td className="px-5 py-3.5 text-xs space-x-2">
+                      <span className={c.hasApiPassword ? 'text-emerald-600' : 'text-slate-400'}>Pwd:{c.hasApiPassword ? '✓' : '✗'}</span>
+                      <span className={c.hasXAuth ? 'text-emerald-600' : 'text-slate-400'}>XAuth:{c.hasXAuth ? '✓' : '✗'}</span>
+                    </td>
+                    <td className="px-5 py-3.5 text-slate-500 text-xs font-mono max-w-[150px] truncate" title={c.webhookUrl || ''}>{c.webhookUrl || '-'}</td>
+                    <td className="px-5 py-3.5">
+                      <button onClick={() => handleToggleActive(c.id, c.isActive)} className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold cursor-pointer transition ${c.isActive ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}>
+                        {c.isActive ? 'Active' : 'Disabled'}
+                      </button>
+                    </td>
+                    <td className="px-5 py-3.5 flex gap-2">
+                      <button onClick={() => openEdit(c)} className="text-xs text-indigo-600 hover:text-indigo-800 font-semibold">Edit</button>
+                      <button onClick={() => handleDelete(c.id)} className="text-xs text-red-500 hover:text-red-700 font-semibold">Delete</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
+      {showForm && (
+        <Modal title={editId ? 'Edit Gateway Configuration' : 'Add Gateway Configuration'} onClose={() => setShowForm(false)}>
+          <div className="space-y-4">
+            {formError && <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-lg text-sm">{formError}</div>}
+            <div>
+              <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Provider</label>
+              <select value={form.provider} onChange={e => setForm(f => ({ ...f, provider: e.target.value }))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
+                {PROVIDERS.map(p => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </div>
+            <Input label="Service Label (optional)" value={form.serviceLabel} onChange={v => setForm(f => ({ ...f, serviceLabel: v }))} placeholder="e.g. USD 3DS" />
+            <Input label="API Username" value={form.apiUsername} onChange={v => setForm(f => ({ ...f, apiUsername: v }))} placeholder={editId ? '(leave blank to keep current)' : ''} />
+            <Input label="API Password" value={form.apiPassword} onChange={v => setForm(f => ({ ...f, apiPassword: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : ''} />
+            <Input label="X-Auth" value={form.xAuth} onChange={v => setForm(f => ({ ...f, xAuth: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : form.provider === 'Hubtel' ? 'Merchant account number (POS sales #)' : form.provider === 'Eganow' ? 'x-Auth value' : ''} />
+            <Input label="Webhook URL" value={form.webhookUrl} onChange={v => setForm(f => ({ ...f, webhookUrl: v }))} placeholder="https://..." />
+            <div className="flex gap-3 pt-2">
+              <button onClick={handleSave} disabled={saving} className="flex-1 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold disabled:opacity-50">
+                {saving ? 'Saving...' : editId ? 'Update' : 'Create'}
+              </button>
+              <button onClick={() => setShowForm(false)} className="px-5 py-2.5 border border-slate-300 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-50">Cancel</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// ============ INTEGRATIONS PAGE ============
+
+const INTEGRATION_TYPES = ['Email', 'Sms', 'Map', 'Webhook'];
+const PROVIDERS_BY_TYPE: Record<string, string[]> = {
+  Email: ['SMTP', 'SendGrid'],
+  Sms: ['Twilio'],
+  Map: ['GoogleMaps'],
+  Webhook: ['Custom'],
+};
+
+interface IntegrationForm {
+  integrationType: string;
+  provider: string;
+  configFields: Record<string, string>;
+}
+
+const CONFIG_FIELDS_BY_PROVIDER: Record<string, { key: string; label: string; type?: string }[]> = {
+  SMTP: [
+    { key: 'host', label: 'SMTP Host' },
+    { key: 'port', label: 'Port' },
+    { key: 'username', label: 'Username' },
+    { key: 'password', label: 'Password', type: 'password' },
+    { key: 'fromAddress', label: 'From Address' },
+  ],
+  SendGrid: [
+    { key: 'apiKey', label: 'API Key', type: 'password' },
+    { key: 'fromAddress', label: 'From Address' },
+  ],
+  Twilio: [
+    { key: 'accountSid', label: 'Account SID' },
+    { key: 'authToken', label: 'Auth Token', type: 'password' },
+    { key: 'fromPhoneNumber', label: 'From Phone Number' },
+  ],
+  GoogleMaps: [
+    { key: 'apiKey', label: 'API Key', type: 'password' },
+  ],
+  Custom: [
+    { key: 'url', label: 'Webhook URL' },
+    { key: 'secret', label: 'Secret', type: 'password' },
+  ],
+};
+
+export function PlatformAdminIntegrationsPage() {
+  const [tenants, setTenants] = useState<TenantSummary[]>([]);
+  const [selectedTenantId, setSelectedTenantId] = useState<string>('');
+  const [configs, setConfigs] = useState<IntegrationConfig[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState<IntegrationForm>({ integrationType: 'Email', provider: 'SMTP', configFields: {} });
+  const [editId, setEditId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    api.get<TenantSummary[]>('/platform-admin/tenants').then(setTenants);
+  }, []);
+
+  const loadConfigs = () => {
+    if (!selectedTenantId) { setConfigs([]); return; }
+    setLoading(true);
+    api.get<IntegrationConfig[]>(`/platform-admin/tenants/${selectedTenantId}/integrations`)
+      .then(setConfigs).finally(() => setLoading(false));
+  };
+
+  useEffect(() => { loadConfigs(); }, [selectedTenantId]);
+
+  const openAdd = () => {
+    const type = INTEGRATION_TYPES[0] as string;
+    const provider = PROVIDERS_BY_TYPE[type]?.[0] ?? '';
+    setForm({ integrationType: type, provider, configFields: {} });
+    setEditId(null); setFormError(''); setShowForm(true);
+  };
+
+  const openEdit = (c: IntegrationConfig) => {
+    const fields: Record<string, string> = {};
+    if (c.configJson) {
+      Object.entries(c.configJson).forEach(([k, v]) => { fields[k] = String(v); });
+    }
+    setForm({ integrationType: c.integrationType, provider: c.provider, configFields: fields });
+    setEditId(c.id); setFormError(''); setShowForm(true);
+  };
+
+  const handleTypeChange = (type: string) => {
+    const provider = PROVIDERS_BY_TYPE[type]?.[0] ?? '';
+    setForm({ integrationType: type, provider, configFields: {} });
+  };
+
+  const handleSave = async () => {
+    if (!form.integrationType || !form.provider) { setFormError('Type and provider are required'); return; }
+    setSaving(true); setFormError('');
+    try {
+      await api.put(`/platform-admin/tenants/${selectedTenantId}/integrations`, {
+        integrationType: form.integrationType,
+        provider: form.provider,
+        configJson: form.configFields,
+      });
+      setShowForm(false);
+      loadConfigs();
+    } catch (err: any) {
+      setFormError(err.message || 'Failed to save');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (configId: string) => {
+    if (!confirm('Delete this integration configuration?')) return;
+    try {
+      await api.delete(`/platform-admin/tenants/${selectedTenantId}/integrations/${configId}`);
+      loadConfigs();
+    } catch (err: any) {
+      alert(err.message || 'Failed to delete');
+    }
+  };
+
+  const handleToggleActive = async (configId: string, currentActive: boolean) => {
+    try {
+      await api.post(`/platform-admin/tenants/${selectedTenantId}/integrations/${configId}/active`, { isActive: !currentActive });
+      loadConfigs();
+    } catch (err: any) {
+      alert(err.message || 'Failed to update');
+    }
+  };
+
+  const configFieldDefs = CONFIG_FIELDS_BY_PROVIDER[form.provider] ?? [];
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Select Tenant</label>
+        <select
+          value={selectedTenantId}
+          onChange={e => setSelectedTenantId(e.target.value)}
+          className="w-full max-w-md px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
+        >
+          <option value="">Choose a tenant...</option>
+          {tenants.map(t => <option key={t.id} value={t.id}>{t.name} ({t.subdomain})</option>)}
+        </select>
+      </div>
+
+      {selectedTenantId && (
+        <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm overflow-hidden">
+          <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-semibold text-slate-800">Integration Configurations</h2>
+              <p className="text-xs text-slate-400 mt-0.5">Email, SMS, Maps, Webhooks for this tenant</p>
+            </div>
+            <button onClick={openAdd} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-sm shadow-indigo-200 transition">
+              <Plus size={16} /> Add Integration
+            </button>
+          </div>
+          {loading ? (
+            <p className="px-6 py-10 text-center text-slate-400 text-sm">Loading...</p>
+          ) : configs.length === 0 ? (
+            <p className="px-6 py-10 text-center text-slate-400 text-sm">No integration configurations. Click "Add Integration" to create one.</p>
+          ) : (
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50/80 border-b border-slate-200/60">
+                <tr>
+                  <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Type</th>
+                  <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Provider</th>
+                  <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Config</th>
+                  <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Status</th>
+                  <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {configs.map(c => (
+                  <tr key={c.id} className="hover:bg-slate-50/50 transition-colors">
+                    <td className="px-5 py-3.5 font-medium text-slate-800">{c.integrationType}</td>
+                    <td className="px-5 py-3.5 text-slate-500">{c.provider}</td>
+                    <td className="px-5 py-3.5 text-xs text-slate-500 font-mono max-w-[250px] truncate" title={JSON.stringify(c.configJson)}>
+                      {Object.keys(c.configJson || {}).join(', ') || '-'}
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <button onClick={() => handleToggleActive(c.id, c.isActive)} className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold cursor-pointer transition ${c.isActive ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}>
+                        {c.isActive ? 'Active' : 'Disabled'}
+                      </button>
+                    </td>
+                    <td className="px-5 py-3.5 flex gap-2">
+                      <button onClick={() => openEdit(c)} className="text-xs text-indigo-600 hover:text-indigo-800 font-semibold">Edit</button>
+                      <button onClick={() => handleDelete(c.id)} className="text-xs text-red-500 hover:text-red-700 font-semibold">Delete</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
+      {showForm && (
+        <Modal title={editId ? 'Edit Integration' : 'Add Integration'} onClose={() => setShowForm(false)}>
+          <div className="space-y-4">
+            {formError && <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-lg text-sm">{formError}</div>}
+            <div>
+              <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Integration Type</label>
+              <select value={form.integrationType} onChange={e => handleTypeChange(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white" disabled={!!editId}>
+                {INTEGRATION_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Provider</label>
+              <select value={form.provider} onChange={e => setForm(f => ({ ...f, provider: e.target.value, configFields: {} }))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white" disabled={!!editId}>
+                {(PROVIDERS_BY_TYPE[form.integrationType] ?? []).map(p => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </div>
+            {configFieldDefs.map(field => (
+              <Input
+                key={field.key}
+                label={field.label}
+                value={form.configFields[field.key] ?? ''}
+                onChange={v => setForm(f => ({ ...f, configFields: { ...f.configFields, [field.key]: v } }))}
+                type={field.type ?? 'text'}
+                placeholder={editId ? '(leave blank to keep current)' : ''}
+              />
+            ))}
+            <div className="flex gap-3 pt-2">
+              <button onClick={handleSave} disabled={saving} className="flex-1 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold disabled:opacity-50">
+                {saving ? 'Saving...' : editId ? 'Update' : 'Create'}
+              </button>
+              <button onClick={() => setShowForm(false)} className="px-5 py-2.5 border border-slate-300 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-50">Cancel</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// ============ SETTINGS PAGE ============
+
+export function PlatformAdminSettingsPage() {
+  return (
+    <div className="space-y-5">
+      <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-6">
+        <h2 className="text-base font-semibold text-slate-800 mb-1">Platform Settings</h2>
+        <p className="text-sm text-slate-400 mb-5">Platform admin control center configuration.</p>
+        <div className="space-y-0">
+          <div className="flex items-center justify-between py-3 border-b border-slate-100">
+            <span className="text-sm text-slate-600">API Base URL</span>
+            <span className="text-sm font-mono text-slate-500 bg-slate-50 px-2 py-0.5 rounded">/api/v1/platform-admin</span>
+          </div>
+          <div className="flex items-center justify-between py-3 border-b border-slate-100">
+            <span className="text-sm text-slate-600">Auth Scheme</span>
+            <span className="text-sm text-slate-500">JWT (token_type: platform_admin)</span>
+          </div>
+          <div className="flex items-center justify-between py-3">
+            <span className="text-sm text-slate-600">Environment</span>
+            <span className="text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-indigo-50 text-indigo-700">Production</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============ SHARED COMPONENTS ============
+
+function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={onClose} />
+      <div className={`relative bg-white rounded-2xl shadow-xl ${wide ? 'max-w-2xl' : 'max-w-lg'} w-full max-h-[90vh] overflow-y-auto`}>
+        <div className="sticky top-0 bg-white px-6 py-4 border-b border-slate-100 flex items-center justify-between rounded-t-2xl">
+          <h2 className="text-base font-semibold text-slate-800">{title}</h2>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 transition-colors"><X size={18} /></button>
+        </div>
+        <div className="p-6">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function Input({ label, value, onChange, type = 'text', required, placeholder }: {
+  label: string; value: string; onChange: (v: string) => void; type?: string; required?: boolean; placeholder?: string;
+}) {
+  return (
+    <div>
+      <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">{label}</label>
+      <input type={type} value={value} onChange={e => onChange(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent" required={required} placeholder={placeholder} />
+    </div>
+  );
+}
+
+function Select({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: string[] }) {
+  return (
+    <div>
+      <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">{label}</label>
+      <select value={value} onChange={e => onChange(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
+        {options.map(o => <option key={o} value={o}>{o}</option>)}
+      </select>
+    </div>
+  );
+}

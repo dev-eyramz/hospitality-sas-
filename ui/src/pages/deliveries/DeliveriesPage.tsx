@@ -1,0 +1,172 @@
+import { useState } from 'react';
+import { Truck, MapPin, UserCheck, Clock, CheckCircle, XCircle } from 'lucide-react';
+import { deliveriesApi, type DeliveryDto } from '../../lib/services';
+import { useApi } from '../../hooks/useApi';
+import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
+
+const statusBadge: Record<string, { bg: string; icon: React.ReactNode }> = {
+  Pending: { bg: 'bg-gray-100 text-gray-700', icon: <Clock size={12} /> },
+  Assigned: { bg: 'bg-blue-100 text-blue-800', icon: <UserCheck size={12} /> },
+  InTransit: { bg: 'bg-amber-100 text-amber-800', icon: <Truck size={12} /> },
+  Delivered: { bg: 'bg-green-100 text-green-800', icon: <CheckCircle size={12} /> },
+  Failed: { bg: 'bg-red-100 text-red-700', icon: <XCircle size={12} /> },
+};
+
+const statusTransitions: Record<string, string[]> = {
+  Pending: ['Assigned', 'Failed'],
+  Assigned: ['InTransit', 'Failed'],
+  InTransit: ['Delivered', 'Failed'],
+  Delivered: [],
+  Failed: ['Pending'],
+};
+
+export function DeliveriesPage() {
+  const [venueId, setVenueId] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const { data: deliveries, loading, error, refresh } = useApi(
+    () => venueId ? deliveriesApi.list(venueId, statusFilter ? { status: statusFilter } : undefined) : Promise.resolve([]),
+    [venueId, statusFilter]
+  );
+
+  const [assignModal, setAssignModal] = useState<DeliveryDto | null>(null);
+  const [driverId, setDriverId] = useState('');
+  const [actionLoading, setActionLoading] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const handleAssignDriver = async () => {
+    if (!assignModal || !driverId) return;
+    setActionLoading(true);
+    setFormError(null);
+    try {
+      await deliveriesApi.assignDriver(assignModal.id, driverId);
+      setAssignModal(null);
+      setDriverId('');
+      setMsg('Driver assigned successfully');
+      setTimeout(() => setMsg(null), 3000);
+      refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to assign driver');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleStatusChange = async (delivery: DeliveryDto, newStatus: string) => {
+    setActionLoading(true);
+    setFormError(null);
+    try {
+      await deliveriesApi.updateStatus(delivery.id, newStatus);
+      setMsg(`Delivery status updated to ${newStatus}`);
+      setTimeout(() => setMsg(null), 3000);
+      refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to update status');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  if (loading) return <LoadingSpinner message="Loading deliveries..." />;
+  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
+
+  const allDeliveries = deliveries ?? [];
+  const active = allDeliveries.filter(d => d.status !== 'Delivered' && d.status !== 'Failed');
+  const delivered = allDeliveries.filter(d => d.status === 'Delivered').length;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center gap-4">
+        <label className="text-sm font-medium text-gray-700">Venue:</label>
+        <VenueSelector onChange={setVenueId} />
+      </div>
+
+      {msg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{msg}</div>}
+      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+        <div className="card p-4"><p className="text-sm text-gray-500">Total</p><p className="text-2xl font-bold">{allDeliveries.length}</p></div>
+        <div className="card p-4"><p className="text-sm text-gray-500">Active</p><p className="text-2xl font-bold text-amber-600">{active.length}</p></div>
+        <div className="card p-4"><p className="text-sm text-gray-500">Delivered</p><p className="text-2xl font-bold text-green-600">{delivered}</p></div>
+        <div className="card p-4"><p className="text-sm text-gray-500">Failed</p><p className="text-2xl font-bold text-red-600">{allDeliveries.filter(d => d.status === 'Failed').length}</p></div>
+      </div>
+
+      <div className="flex gap-3 items-center">
+        <label className="text-sm text-gray-500">Filter:</label>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="input w-auto">
+          <option value="">All statuses</option>
+          <option value="Pending">Pending</option>
+          <option value="Assigned">Assigned</option>
+          <option value="InTransit">In Transit</option>
+          <option value="Delivered">Delivered</option>
+          <option value="Failed">Failed</option>
+        </select>
+      </div>
+
+      {allDeliveries.length === 0 ? (
+        <EmptyState title="No deliveries" description="Delivery orders will appear here for tracking." />
+      ) : (
+        <div className="space-y-3">
+          {allDeliveries.map(d => {
+            const badge = statusBadge[d.status] || { bg: 'bg-gray-100', icon: null };
+            const transitions = statusTransitions[d.status] || [];
+
+            return (
+              <div key={d.id} className="card p-4">
+                <div className="flex items-start justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 bg-brand-100 rounded-full flex items-center justify-center">
+                      <Truck size={18} className="text-brand-600" />
+                    </div>
+                    <div>
+                      <p className="font-semibold text-gray-900">Order #{d.orderNumber}</p>
+                      {d.deliveryAddress && <p className="text-xs text-gray-500 flex items-center gap-1"><MapPin size={12} /> {d.deliveryAddress}</p>}
+                      {d.driverName && <p className="text-xs text-gray-500 flex items-center gap-1"><UserCheck size={12} /> {d.driverName}</p>}
+                    </div>
+                  </div>
+                  <span className={`text-xs px-2 py-1 rounded-full flex items-center gap-1 ${badge.bg}`}>
+                    {badge.icon} {d.status}
+                  </span>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {d.status === 'Pending' && (
+                    <button onClick={() => setAssignModal(d)} className="text-xs bg-blue-50 text-blue-700 px-3 py-1.5 rounded hover:bg-blue-100">
+                      Assign Driver
+                    </button>
+                  )}
+                  {transitions.map(s => (
+                    <button key={s} onClick={() => handleStatusChange(d, s)} disabled={actionLoading}
+                      className={`text-xs px-3 py-1.5 rounded hover:opacity-80 ${s === 'Failed' ? 'bg-red-50 text-red-700 hover:bg-red-100' : 'bg-green-50 text-green-700 hover:bg-green-100'}`}>
+                      → {s}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-2 flex gap-4 text-xs text-gray-400">
+                  {d.assignedAt && <span>Assigned: {new Date(d.assignedAt).toLocaleTimeString()}</span>}
+                  {d.departedAt && <span>Departed: {new Date(d.departedAt).toLocaleTimeString()}</span>}
+                  {d.deliveredAt && <span>Delivered: {new Date(d.deliveredAt).toLocaleTimeString()}</span>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Assign Driver Modal */}
+      {assignModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setAssignModal(null)}>
+          <div className="bg-white rounded-xl shadow-xl max-w-sm w-full mx-4 p-6" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-lg font-semibold mb-4">Assign Driver — Order #{assignModal.orderNumber}</h3>
+            <input placeholder="Staff member ID (driver)" value={driverId} onChange={(e) => setDriverId(e.target.value)} className="input mb-3" />
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setAssignModal(null)} className="btn-secondary">Cancel</button>
+              <button onClick={handleAssignDriver} disabled={actionLoading || !driverId} className="btn-primary">
+                {actionLoading ? 'Assigning...' : 'Assign'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

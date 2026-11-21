@@ -1,0 +1,315 @@
+using HospitalitySaaS.Api.Common;
+using HospitalitySaaS.Application.Kitchen;
+using HospitalitySaaS.Application.Ordering;
+using HospitalitySaaS.Domain.Entities;
+using HospitalitySaaS.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace HospitalitySaaS.Api.Controllers;
+
+public record OrderLineDto(Guid MenuItemId, int Quantity, string? Notes);
+public record DeliveryAddressDto(string Street, string? City, string? Region, string? PostalCode, string? Country, string? Notes);
+public record PlaceOrderDto(
+    Guid VenueId,
+    FulfillmentType FulfillmentType,
+    OrderChannel Channel,
+    List<OrderLineDto> Lines,
+    Guid? DiningTableId,
+    string? CustomerName,
+    string? CustomerPhone,
+    DeliveryAddressDto? DeliveryAddress,
+    Guid? ServedByStaffMemberId = null);
+
+public record UpdateOrderStatusDto(OrderStatus NewStatus);
+public record CancelOrderDto(string Reason);
+public record SetTipDto(decimal TipAmount);
+public record UpdateOrderDto(
+    string? CustomerName, string? CustomerPhone, Guid? DiningTableId,
+    DeliveryAddressDto? DeliveryAddress, Guid? ServedByStaffMemberId, string? Notes);
+public record AddOrderLineDto(Guid MenuItemId, int Quantity, string? Notes);
+public record VoidLineDto(string Reason);
+public record ApplyDiscountDto(decimal Amount, string Reason);
+public record CompOrderDto(Guid CompedByStaffId, string Reason);
+
+[ApiController]
+[Route("api/v1/orders")]
+public class OrdersController : ControllerBase
+{
+    private readonly OrderService _orderService;
+    private readonly KitchenTicketService _kitchenTicketService;
+    private readonly AppDbContext _db;
+
+    public OrdersController(OrderService orderService, KitchenTicketService kitchenTicketService, AppDbContext db)
+    {
+        _orderService = orderService;
+        _kitchenTicketService = kitchenTicketService;
+        _db = db;
+    }
+
+    [HttpPost]
+    public async Task<IActionResult> Place([FromBody] PlaceOrderDto dto, CancellationToken ct)
+    {
+        var request = new PlaceOrderRequest(
+            dto.VenueId,
+            dto.FulfillmentType,
+            dto.Channel,
+            dto.Lines.Select(l => new OrderLineRequest(l.MenuItemId, l.Quantity, l.Notes)).ToList(),
+            dto.DiningTableId,
+            dto.CustomerName,
+            dto.CustomerPhone,
+            dto.DeliveryAddress is null ? null : new DeliveryAddressRequest(
+                dto.DeliveryAddress.Street, dto.DeliveryAddress.City, dto.DeliveryAddress.Region,
+                dto.DeliveryAddress.PostalCode, dto.DeliveryAddress.Country, dto.DeliveryAddress.Notes),
+            dto.ServedByStaffMemberId);
+
+        var result = await _orderService.PlaceOrderAsync(request, ct);
+        return result.Success ? Ok(new { id = result.OrderId }) : Conflict(new { error = result.Error });
+    }
+
+    [HttpGet("{id:guid}")]
+    public async Task<IActionResult> Get(Guid id, CancellationToken ct)
+    {
+        var order = await _db.Set<Order>().AsNoTracking()
+            .Include(o => o.LineItems)
+            .FirstOrDefaultAsync(o => o.Id == id, ct);
+
+        if (order is null)
+            return NotFound();
+
+        return Ok(new
+        {
+            order.Id,
+            order.OrderNumber,
+            order.FulfillmentType,
+            order.Channel,
+            order.Status,
+            order.Subtotal,
+            order.Tax,
+            order.TipAmount,
+            order.DiscountAmount,
+            order.DiscountReason,
+            order.Notes,
+            order.Total,
+            order.PaymentStatus,
+            order.PlacedAt,
+            Lines = order.LineItems.Select(l => new
+            {
+                l.Id, l.MenuItemNameSnapshot, l.Quantity, l.UnitPrice, l.LineTotal,
+                l.TaxAmount, l.IsVoided, l.VoidReason, l.Notes
+            })
+        });
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> List([FromQuery] Guid venueId, [FromQuery] OrderStatus? status, [FromQuery] PageRequest page, CancellationToken ct)
+    {
+        var query = _db.Set<Order>().AsNoTracking().Where(o => o.VenueId == venueId);
+        if (status is not null)
+            query = query.Where(o => o.Status == status);
+
+        var result = await query
+            .OrderByDescending(o => o.PlacedAt)
+            .Select(o => new { o.Id, o.OrderNumber, o.FulfillmentType, o.Status, o.Total, o.PlacedAt })
+            .ToPagedResultAsync(page, ct);
+
+        return Ok(result);
+    }
+
+    [HttpPost("{id:guid}/tip")]
+    public async Task<IActionResult> SetTip(Guid id, [FromBody] SetTipDto dto, CancellationToken ct)
+    {
+        var result = await _orderService.SetTipAsync(id, dto.TipAmount, ct);
+        return result.Success ? Ok() : Conflict(new { error = result.Error });
+    }
+
+    /// <summary>
+    /// KNOWN GAP: if GenerateTicketsForOrderAsync fails after
+    /// UpdateStatusAsync already committed the Confirmed status, the
+    /// order is left Confirmed with no kitchen tickets — the two calls
+    /// are NOT wrapped in one transaction. Each service manages its own
+    /// SaveChangesAsync independently (a deliberate tradeoff for
+    /// keeping them decoupled — see KitchenTicketService's doc
+    /// comment). In practice ticket generation only fails if the order
+    /// has zero line items, which PlaceOrderAsync already prevents at
+    /// creation time, so this is a narrow window — but a real fix
+    /// would need either an externally-supplied transaction both
+    /// services participate in, or collapsing them into one service.
+    /// Flagging rather than pretending this is airtight.
+    /// </summary>
+    [HttpPost("{id:guid}/status")]
+    public async Task<IActionResult> UpdateStatus(Guid id, [FromBody] UpdateOrderStatusDto dto, CancellationToken ct)
+    {
+        var result = await _orderService.UpdateStatusAsync(id, dto.NewStatus, ct);
+        if (!result.Success)
+            return Conflict(new { error = result.Error });
+
+        // Orchestration point: OrderService and KitchenTicketService
+        // deliberately don't depend on each other (see
+        // KitchenTicketService's doc comment) — this is the one place
+        // that composes them. Confirming an order is what fires it to
+        // the kitchen.
+        if (dto.NewStatus == OrderStatus.Confirmed)
+        {
+            var ticketResult = await _kitchenTicketService.GenerateTicketsForOrderAsync(id, ct);
+            if (!ticketResult.Success)
+                return Conflict(new { error = $"Order confirmed but kitchen tickets failed to generate: {ticketResult.Error}" });
+        }
+
+        return Ok();
+    }
+
+    [HttpPost("{id:guid}/cancel")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> Cancel(Guid id, [FromBody] CancelOrderDto dto, CancellationToken ct)
+    {
+        var result = await _orderService.CancelAsync(id, dto.Reason, ct);
+        if (!result.Success)
+            return Conflict(new { error = result.Error });
+
+        await _kitchenTicketService.VoidTicketsForOrderAsync(id, ct);
+        return Ok();
+    }
+
+    [HttpPut("{id:guid}")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> Update(Guid id, [FromBody] UpdateOrderDto dto, CancellationToken ct)
+    {
+        var order = await _db.Set<Order>().FirstOrDefaultAsync(o => o.Id == id, ct);
+        if (order is null)
+            return NotFound();
+
+        if (order.Status != OrderStatus.Placed && order.Status != OrderStatus.Confirmed)
+            return Conflict(new { error = $"Cannot update order in '{order.Status}' status." });
+
+        if (dto.CustomerName is not null)
+            order.CustomerName = dto.CustomerName;
+        if (dto.CustomerPhone is not null)
+            order.CustomerPhone = dto.CustomerPhone;
+        if (dto.DiningTableId is not null)
+            order.DiningTableId = dto.DiningTableId;
+        if (dto.ServedByStaffMemberId is not null)
+            order.ServedByStaffMemberId = dto.ServedByStaffMemberId;
+        if (dto.Notes is not null)
+            order.Notes = dto.Notes;
+        if (dto.DeliveryAddress is not null)
+        {
+            order.DeliveryStreet = dto.DeliveryAddress.Street;
+            order.DeliveryCity = dto.DeliveryAddress.City;
+            order.DeliveryRegion = dto.DeliveryAddress.Region;
+            order.DeliveryPostalCode = dto.DeliveryAddress.PostalCode;
+            order.DeliveryCountry = dto.DeliveryAddress.Country;
+            order.DeliveryNotes = dto.DeliveryAddress.Notes;
+        }
+
+        await _db.SaveChangesAsync(ct);
+        return Ok();
+    }
+
+    [HttpPost("{id:guid}/lines")]
+    public async Task<IActionResult> AddLine(Guid id, [FromBody] AddOrderLineDto dto, CancellationToken ct)
+    {
+        var result = await _orderService.AddLineAsync(id, new OrderLineRequest(dto.MenuItemId, dto.Quantity, dto.Notes), ct);
+        if (!result.Success)
+            return Conflict(new { error = result.Error });
+
+        // Orchestration point (same pattern as UpdateStatus->
+        // GenerateTicketsForOrderAsync): find the line we just added
+        // and push it onto the right kitchen ticket. The order write
+        // already committed above, so a failure here means "order has
+        // the item, kitchen wasn't told" rather than losing the order
+        // change — same known-gap shape as the Confirm path, not a new
+        // one.
+        var addedLine = await _db.Set<OrderLineItem>().AsNoTracking()
+            .Where(l => l.OrderId == id).OrderByDescending(l => l.Id).FirstOrDefaultAsync(ct);
+        if (addedLine is not null)
+        {
+            var ticketResult = await _kitchenTicketService.AddLineToTicketAsync(id, addedLine.Id, ct);
+            if (!ticketResult.Success)
+                return Ok(new { warning = $"Order line added but kitchen ticket update failed: {ticketResult.Error}" });
+        }
+
+        return Ok();
+    }
+
+    [HttpPost("{id:guid}/lines/{lineId:guid}/void")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> VoidLine(Guid id, Guid lineId, [FromBody] VoidLineDto dto, CancellationToken ct)
+    {
+        var result = await _orderService.VoidLineAsync(id, lineId, dto.Reason, ct);
+        if (!result.Success)
+            return Conflict(new { error = result.Error });
+
+        await _kitchenTicketService.VoidLineOnTicketAsync(lineId, ct);
+        return Ok();
+    }
+
+    [HttpPost("{id:guid}/discount")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> Discount(Guid id, [FromBody] ApplyDiscountDto dto, CancellationToken ct)
+    {
+        var result = await _orderService.ApplyDiscountAsync(id, dto.Amount, dto.Reason, ct);
+        return result.Success ? Ok() : Conflict(new { error = result.Error });
+    }
+
+    [HttpPost("{id:guid}/comp")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> Comp(Guid id, [FromBody] CompOrderDto dto, CancellationToken ct)
+    {
+        var result = await _orderService.CompAsync(id, dto.CompedByStaffId, dto.Reason, ct);
+        return result.Success ? Ok() : Conflict(new { error = result.Error });
+    }
+
+    /// <summary>
+    /// Structured receipt data, not a rendered/printed document — this
+    /// codebase has no printer integration (audit gap: "Printer
+    /// integration"), so this returns exactly what a print template or
+    /// PDF renderer downstream would need, and nothing this API can't
+    /// actually back.
+    /// </summary>
+    [HttpGet("{id:guid}/receipt")]
+    public async Task<IActionResult> GetReceipt(Guid id, CancellationToken ct)
+    {
+        var order = await _db.Set<Order>().AsNoTracking()
+            .Include(o => o.LineItems)
+            .FirstOrDefaultAsync(o => o.Id == id, ct);
+
+        if (order is null)
+            return NotFound();
+
+        return Ok(new
+        {
+            order.Id,
+            order.OrderNumber,
+            order.OrderDate,
+            order.PlacedAt,
+            order.CustomerName,
+            Lines = order.LineItems.Where(l => !l.IsVoided)
+                .Select(l => new { l.MenuItemNameSnapshot, l.Quantity, l.UnitPrice, l.LineTotal }),
+            order.Subtotal,
+            order.Tax,
+            order.DiscountAmount,
+            order.TipAmount,
+            order.Total,
+            PaymentStatus = order.PaymentStatus.ToString()
+        });
+    }
+
+    [HttpDelete("{id:guid}")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
+    {
+        var order = await _db.Set<Order>().FirstOrDefaultAsync(o => o.Id == id, ct);
+        if (order is null)
+            return NotFound();
+
+        if (order.Status != OrderStatus.Placed && order.Status != OrderStatus.Cancelled)
+            return Conflict(new { error = $"Cannot delete order in '{order.Status}' status." });
+
+        _db.Set<OrderLineItem>().RemoveRange(order.LineItems);
+        _db.Set<Order>().Remove(order);
+        await _db.SaveChangesAsync(ct);
+        return Ok();
+    }
+}

@@ -1,0 +1,216 @@
+using HospitalitySaaS.Domain.Entities;
+using HospitalitySaaS.Infrastructure.Outbox;
+using HospitalitySaaS.Infrastructure.Persistence;
+using HospitalitySaaS.Infrastructure.Tenancy;
+using Microsoft.EntityFrameworkCore;
+
+namespace HospitalitySaaS.Application.Reservations;
+
+public record CreateReservationRequest(Guid VenueId, string CustomerName, string? CustomerPhone, int PartySize, DateTimeOffset ReservationTime, string? Notes);
+public record ReservationOperationResult(bool Success, string? Error, Guid? ReservationId = null);
+
+/// <summary>
+/// A reservation does NOT lock a specific table until SeatAsync — see
+/// 028_reservations_and_waitlist.sql's file header for why (real
+/// dining rooms don't know exactly when a currently-seated party will
+/// leave, so hard-locking a table against a future reservation time
+/// doesn't match how turnover actually works). Table assignment
+/// happens at check-in, reusing the same dining_tables.status
+/// mechanism dine-in orders already use.
+/// </summary>
+public class ReservationService
+{
+    private static readonly Dictionary<ReservationStatus, ReservationStatus[]> ValidTransitions = new()
+    {
+        [ReservationStatus.Requested] = new[] { ReservationStatus.Confirmed, ReservationStatus.Cancelled },
+        [ReservationStatus.Confirmed] = new[] { ReservationStatus.Seated, ReservationStatus.Cancelled, ReservationStatus.NoShow },
+        [ReservationStatus.Seated] = new[] { ReservationStatus.Completed },
+        [ReservationStatus.Completed] = Array.Empty<ReservationStatus>(),
+        [ReservationStatus.Cancelled] = Array.Empty<ReservationStatus>(),
+        [ReservationStatus.NoShow] = Array.Empty<ReservationStatus>(),
+    };
+
+    private readonly AppDbContext _db;
+    private readonly ITenantContext _tenantContext;
+
+    public ReservationService(AppDbContext db, ITenantContext tenantContext)
+    {
+        _db = db;
+        _tenantContext = tenantContext;
+    }
+
+    public async Task<ReservationOperationResult> CreateAsync(CreateReservationRequest request, CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is null)
+            return new ReservationOperationResult(false, "No tenant resolved for this request.");
+
+        var reservation = new Reservation
+        {
+            Id = Guid.NewGuid(),
+            TenantId = _tenantContext.TenantId.Value,
+            VenueId = request.VenueId,
+            CustomerName = request.CustomerName,
+            CustomerPhone = request.CustomerPhone,
+            PartySize = request.PartySize,
+            ReservationTime = request.ReservationTime,
+            Status = ReservationStatus.Requested,
+            Notes = request.Notes,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+
+        _db.Set<Reservation>().Add(reservation);
+        _db.PublishOutboxEvent(_tenantContext.TenantId.Value, "Reservation.Requested", new
+        {
+            ReservationId = reservation.Id,
+            request.VenueId,
+            request.ReservationTime,
+            request.PartySize
+        });
+
+        await _db.SaveChangesAsync(ct);
+        return new ReservationOperationResult(true, null, reservation.Id);
+    }
+
+    public async Task<ReservationOperationResult> ConfirmAsync(Guid reservationId, CancellationToken ct) =>
+        await TransitionAsync(reservationId, ReservationStatus.Confirmed, ct);
+
+    public async Task<ReservationOperationResult> MarkNoShowAsync(Guid reservationId, CancellationToken ct) =>
+        await TransitionAsync(reservationId, ReservationStatus.NoShow, ct);
+
+    public async Task<ReservationOperationResult> CancelAsync(Guid reservationId, CancellationToken ct) =>
+        await TransitionAsync(reservationId, ReservationStatus.Cancelled, ct);
+
+    /// <summary>
+    /// The one transition that also touches dining_tables — assigns
+    /// the table and marks it Occupied, same as OrderService does for
+    /// dine-in orders. Rejects if the table isn't actually Available
+    /// (a walk-in or another reservation may have already claimed it).
+    /// </summary>
+    public async Task<ReservationOperationResult> SeatAsync(Guid reservationId, Guid diningTableId, CancellationToken ct)
+    {
+        var reservation = await _db.Set<Reservation>().FirstOrDefaultAsync(r => r.Id == reservationId, ct);
+        if (reservation is null)
+            return new ReservationOperationResult(false, "Reservation not found.");
+
+        if (!ValidTransitions.TryGetValue(reservation.Status, out var allowed) || !allowed.Contains(ReservationStatus.Seated))
+            return new ReservationOperationResult(false, $"Cannot seat a reservation in status {reservation.Status}.");
+
+        var tableRows = await _db.Set<DiningTable>()
+            .Where(t => t.Id == diningTableId && t.VenueId == reservation.VenueId && t.Status == TableStatus.Available)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TableStatus.Occupied), ct);
+
+        if (tableRows == 0)
+            return new ReservationOperationResult(false, "Table is not available.");
+
+        reservation.Status = ReservationStatus.Seated;
+        reservation.DiningTableId = diningTableId;
+        reservation.SeatedAt = DateTimeOffset.UtcNow;
+
+        await _db.SaveChangesAsync(ct);
+        return new ReservationOperationResult(true, null, reservation.Id);
+    }
+
+    /// <summary>
+    /// Frees the table (back to Available) — the counterpart to
+    /// SeatAsync. Distinct from cancellation: this is "the party
+    /// finished and left," not "the reservation never happened."
+    /// </summary>
+    public async Task<ReservationOperationResult> CompleteAsync(Guid reservationId, CancellationToken ct)
+    {
+        var reservation = await _db.Set<Reservation>().FirstOrDefaultAsync(r => r.Id == reservationId, ct);
+        if (reservation is null)
+            return new ReservationOperationResult(false, "Reservation not found.");
+
+        if (reservation.Status != ReservationStatus.Seated)
+            return new ReservationOperationResult(false, "Only a seated reservation can be completed.");
+
+        reservation.Status = ReservationStatus.Completed;
+        reservation.CompletedAt = DateTimeOffset.UtcNow;
+
+        if (reservation.DiningTableId is not null)
+        {
+            await _db.Set<DiningTable>()
+                .Where(t => t.Id == reservation.DiningTableId)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TableStatus.Available), ct);
+        }
+
+        await _db.SaveChangesAsync(ct);
+        return new ReservationOperationResult(true, null, reservation.Id);
+    }
+
+    private async Task<ReservationOperationResult> TransitionAsync(Guid reservationId, ReservationStatus newStatus, CancellationToken ct)
+    {
+        var reservation = await _db.Set<Reservation>().FirstOrDefaultAsync(r => r.Id == reservationId, ct);
+        if (reservation is null)
+            return new ReservationOperationResult(false, "Reservation not found.");
+
+        if (!ValidTransitions.TryGetValue(reservation.Status, out var allowed) || !allowed.Contains(newStatus))
+            return new ReservationOperationResult(false, $"Cannot transition from {reservation.Status} to {newStatus}.");
+
+        reservation.Status = newStatus;
+        if (newStatus == ReservationStatus.Cancelled)
+            reservation.CancelledAt = DateTimeOffset.UtcNow;
+
+        await _db.SaveChangesAsync(ct);
+        return new ReservationOperationResult(true, null, reservation.Id);
+    }
+
+    /// <summary>
+    /// CAPACITY-BASED, not table-slot-based — matches this class's own
+    /// doc comment above on why reservations don't hard-lock a
+    /// specific table until check-in: checking "is table 4 free at
+    /// 7:15" would be answering a question this system deliberately
+    /// doesn't try to guarantee. Instead: total venue seating capacity
+    /// (sum of active DiningTable.SeatCapacity) minus every
+    /// still-active reservation's PartySize whose assumed occupancy
+    /// window overlaps each candidate slot. durationMinutes is a
+    /// CALLER-SUPPLIED assumption, not read from anywhere — Reservation
+    /// has no stored duration/end time, so there's nothing to read; a
+    /// caller who knows their typical table-turn time should pass it,
+    /// and a slot's true availability is only as accurate as that
+    /// guess.
+    /// </summary>
+    public async Task<List<AvailabilitySlot>> GetAvailabilityAsync(
+        Guid venueId, DateOnly date, int partySize, TimeOnly windowStart, TimeOnly windowEnd, int durationMinutes, CancellationToken ct)
+    {
+        var totalCapacity = await _db.Set<DiningTable>().AsNoTracking()
+            .Where(t => t.VenueId == venueId && t.IsActive)
+            .SumAsync(t => (int?)t.SeatCapacity, ct) ?? 0;
+
+        // Widen the reservation window by durationMinutes on both
+        // sides of the requested day so a reservation that started
+        // late the prior evening (or runs into the following day) is
+        // still counted against slots near midnight — a straight
+        // same-calendar-day filter would miss those.
+        var dayStart = new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).AddMinutes(-durationMinutes);
+        var dayEnd = new DateTimeOffset(date.ToDateTime(TimeOnly.MaxValue), TimeSpan.Zero).AddMinutes(durationMinutes);
+
+        var activeReservations = await _db.Set<Reservation>().AsNoTracking()
+            .Where(r => r.VenueId == venueId)
+            .Where(r => r.Status == ReservationStatus.Requested || r.Status == ReservationStatus.Confirmed || r.Status == ReservationStatus.Seated)
+            .Where(r => r.ReservationTime >= dayStart && r.ReservationTime <= dayEnd)
+            .Select(r => new { r.ReservationTime, r.PartySize })
+            .ToListAsync(ct);
+
+        var slots = new List<AvailabilitySlot>();
+        for (var time = windowStart; time <= windowEnd; time = time.Add(TimeSpan.FromMinutes(30)))
+        {
+            var slotStart = new DateTimeOffset(date.ToDateTime(time), TimeSpan.Zero);
+            var slotEnd = slotStart.AddMinutes(durationMinutes);
+
+            var committed = activeReservations
+                .Where(r => r.ReservationTime < slotEnd && r.ReservationTime.AddMinutes(durationMinutes) > slotStart)
+                .Sum(r => r.PartySize);
+
+            var remaining = totalCapacity - committed;
+            slots.Add(new AvailabilitySlot(slotStart, remaining, remaining >= partySize));
+
+            if (time.Add(TimeSpan.FromMinutes(30)) < time)
+                break; // TimeOnly wraps past midnight — stop rather than looping forever
+        }
+
+        return slots;
+    }
+}
+
+public record AvailabilitySlot(DateTimeOffset SlotTime, int RemainingCapacity, bool FitsRequestedParty);

@@ -1,0 +1,711 @@
+using System.Linq.Expressions;
+using HospitalitySaaS.Domain.Entities;
+using HospitalitySaaS.Infrastructure.Tenancy;
+using Microsoft.EntityFrameworkCore;
+
+namespace HospitalitySaaS.Infrastructure.Persistence;
+
+public class AppDbContext : DbContext
+{
+    private readonly ITenantContext _tenantContext;
+
+    public AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext tenantContext)
+        : base(options)
+    {
+        _tenantContext = tenantContext;
+    }
+
+    public DbSet<Tenant> Tenants => Set<Tenant>();
+    public DbSet<Venue> Venues => Set<Venue>();
+    public DbSet<StaffRole> StaffRoles => Set<StaffRole>();
+    public DbSet<StaffMember> StaffMembers => Set<StaffMember>();
+    public DbSet<OperationalShift> OperationalShifts => Set<OperationalShift>();
+    public DbSet<ShiftAssignment> ShiftAssignments => Set<ShiftAssignment>();
+    public DbSet<ShiftSwapRequest> ShiftSwapRequests => Set<ShiftSwapRequest>();
+    public DbSet<TimeClockEntry> TimeClockEntries => Set<TimeClockEntry>();
+    public DbSet<TimeOffRequest> TimeOffRequests => Set<TimeOffRequest>();
+    public DbSet<UserAccount> UserAccounts => Set<UserAccount>();
+    public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
+    public DbSet<EmailVerificationToken> EmailVerificationTokens => Set<EmailVerificationToken>();
+    public DbSet<FileUpload> FileUploads => Set<FileUpload>();
+    public DbSet<StaffCompensation> StaffCompensations => Set<StaffCompensation>();
+    public DbSet<TenantPayPeriodConfig> TenantPayPeriodConfigs => Set<TenantPayPeriodConfig>();
+    public DbSet<PayrollRun> PayrollRuns => Set<PayrollRun>();
+    public DbSet<PayrollLineItem> PayrollLineItems => Set<PayrollLineItem>();
+    public DbSet<TenantPayrollSettings> PayrollSettings => Set<TenantPayrollSettings>();
+    public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<TaxRate> TaxRates => Set<TaxRate>();
+    public DbSet<Reservation> Reservations => Set<Reservation>();
+    public DbSet<WaitlistEntry> WaitlistEntries => Set<WaitlistEntry>();
+    public DbSet<InventoryItem> InventoryItems => Set<InventoryItem>();
+    public DbSet<InventoryCategory> InventoryCategories => Set<InventoryCategory>();
+    public DbSet<InventoryCount> InventoryCounts => Set<InventoryCount>();
+    public DbSet<InventoryCountLine> InventoryCountLines => Set<InventoryCountLine>();
+    public DbSet<StockMovement> StockMovements => Set<StockMovement>();
+    public DbSet<MenuItem> MenuItems => Set<MenuItem>();
+    public DbSet<MenuCategory> MenuCategories => Set<MenuCategory>();
+    public DbSet<MenuItemIngredient> MenuItemIngredients => Set<MenuItemIngredient>();
+    public DbSet<DiningTable> DiningTables => Set<DiningTable>();
+    public DbSet<DiningSection> DiningSections => Set<DiningSection>();
+    public DbSet<ServerSectionAssignment> ServerSectionAssignments => Set<ServerSectionAssignment>();
+    public DbSet<TableCombination> TableCombinations => Set<TableCombination>();
+    public DbSet<TableCombinationMember> TableCombinationMembers => Set<TableCombinationMember>();
+    public DbSet<Promotion> Promotions => Set<Promotion>();
+    public DbSet<PromotionRedemption> PromotionRedemptions => Set<PromotionRedemption>();
+    public DbSet<Order> Orders => Set<Order>();
+    public DbSet<OrderLineItem> OrderLineItems => Set<OrderLineItem>();
+    public DbSet<OrderSplit> OrderSplits => Set<OrderSplit>();
+    public DbSet<OrderSplitLineAllocation> OrderSplitLineAllocations => Set<OrderSplitLineAllocation>();
+    public DbSet<KitchenStation> KitchenStations => Set<KitchenStation>();
+    public DbSet<KitchenTicket> KitchenTickets => Set<KitchenTicket>();
+    public DbSet<KitchenTicketLineItem> KitchenTicketLineItems => Set<KitchenTicketLineItem>();
+    public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
+    public DbSet<Customer> Customers => Set<Customer>();
+    public DbSet<CustomerFeedback> CustomerFeedbacks => Set<CustomerFeedback>();
+    public DbSet<LoyaltyProgram> LoyaltyPrograms => Set<LoyaltyProgram>();
+    public DbSet<LoyaltyAccount> LoyaltyAccounts => Set<LoyaltyAccount>();
+    public DbSet<LoyaltyTransaction> LoyaltyTransactions => Set<LoyaltyTransaction>();
+    public DbSet<GiftCard> GiftCards => Set<GiftCard>();
+    public DbSet<GiftCardTransaction> GiftCardTransactions => Set<GiftCardTransaction>();
+    public DbSet<Supplier> Suppliers => Set<Supplier>();
+    public DbSet<PurchaseOrder> PurchaseOrders => Set<PurchaseOrder>();
+    public DbSet<PurchaseOrderLine> PurchaseOrderLines => Set<PurchaseOrderLine>();
+    public DbSet<Delivery> Deliveries => Set<Delivery>();
+    public DbSet<SavedReport> SavedReports => Set<SavedReport>();
+    public DbSet<PlatformAdmin> PlatformAdmins => Set<PlatformAdmin>();
+    public DbSet<TenantFeatureFlag> TenantFeatureFlags => Set<TenantFeatureFlag>();
+    public DbSet<TenantPaymentGatewayConfig> TenantPaymentGatewayConfigs => Set<TenantPaymentGatewayConfig>();
+    public DbSet<WebhookSubscription> WebhookSubscriptions => Set<WebhookSubscription>();
+    public DbSet<WebhookDeliveryAttempt> WebhookDeliveryAttempts => Set<WebhookDeliveryAttempt>();
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<TenantIntegrationConfig> TenantIntegrationConfigs => Set<TenantIntegrationConfig>();
+    public DbSet<PlatformSubscriptionPlan> PlatformSubscriptionPlans => Set<PlatformSubscriptionPlan>();
+    public DbSet<TenantSubscription> TenantSubscriptions => Set<TenantSubscription>();
+    public DbSet<PlatformSubscriptionInvoice> PlatformSubscriptionInvoices => Set<PlatformSubscriptionInvoice>();
+    public DbSet<PlatformBillingConfig> PlatformBillingConfigs => Set<PlatformBillingConfig>();
+    public DbSet<TenantPaymentAccount> TenantPaymentAccounts => Set<TenantPaymentAccount>();
+    public DbSet<TenantAccountTransfer> TenantAccountTransfers => Set<TenantAccountTransfer>();
+    // Meal booking entities
+    public DbSet<ContractEntity> ContractEntities => Set<ContractEntity>();
+    public DbSet<EntityMember> EntityMembers => Set<EntityMember>();
+    public DbSet<MemberPreferences> MemberPreferences => Set<MemberPreferences>();
+    public DbSet<MealPlanSchedule> MealPlanSchedules => Set<MealPlanSchedule>();
+    public DbSet<MealOrder> MealOrders => Set<MealOrder>();
+    public DbSet<CreditLedgerEntry> CreditLedger => Set<CreditLedgerEntry>();
+    public DbSet<EntityAccessLink> EntityAccessLinks => Set<EntityAccessLink>();
+    public DbSet<EntityInvoice> EntityInvoices => Set<EntityInvoice>();
+    // Storefront customer accounts (058)
+    public DbSet<CustomerAccount> CustomerAccounts => Set<CustomerAccount>();
+    public DbSet<CustomerAccountDocument> CustomerAccountDocuments => Set<CustomerAccountDocument>();
+    public DbSet<CustomerRefreshToken> CustomerRefreshTokens => Set<CustomerRefreshToken>();
+    // Notification entities
+    public DbSet<PushDeviceToken> PushDeviceTokens => Set<PushDeviceToken>();
+    public DbSet<NotificationTemplate> NotificationTemplates => Set<NotificationTemplate>();
+    public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
+    public DbSet<InAppNotification> InAppNotifications => Set<InAppNotification>();
+    public DbSet<PushDeliveryAttempt> PushDeliveryAttempts => Set<PushDeliveryAttempt>();
+    // MFA / OAuth entities
+    public DbSet<UserMfaCredential> UserMfaCredentials => Set<UserMfaCredential>();
+    public DbSet<UserMfaBackupCode> UserMfaBackupCodes => Set<UserMfaBackupCode>();
+    public DbSet<MfaLoginChallenge> MfaLoginChallenges => Set<MfaLoginChallenge>();
+    public DbSet<OAuthAccount> OAuthAccounts => Set<OAuthAccount>();
+    public DbSet<OAuthLoginState> OAuthLoginStates => Set<OAuthLoginState>();
+    public DbSet<AccountingPeriod> AccountingPeriods => Set<AccountingPeriod>();
+    public DbSet<ChartOfAccount> ChartOfAccounts => Set<ChartOfAccount>();
+    public DbSet<JournalEntry> JournalEntries => Set<JournalEntry>();
+    public DbSet<JournalLine> JournalLines => Set<JournalLine>();
+    public DbSet<ArInvoice> ArInvoices => Set<ArInvoice>();
+    public DbSet<ApInvoice> ApInvoices => Set<ApInvoice>();
+    public DbSet<RoomType> RoomTypes => Set<RoomType>();
+    public DbSet<HotelRoom> HotelRooms => Set<HotelRoom>();
+    public DbSet<HotelGuest> HotelGuests => Set<HotelGuest>();
+    public DbSet<HotelReservation> HotelReservations => Set<HotelReservation>();
+    public DbSet<HousekeepingTask> HousekeepingTasks => Set<HousekeepingTask>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<Tenant>().ToTable("tenants");
+        modelBuilder.Entity<Venue>().ToTable("venues");
+        modelBuilder.Entity<Venue>().Property(v => v.OperatingHours).HasColumnType("jsonb");
+        modelBuilder.Entity<StaffRole>().ToTable("staff_roles");
+        modelBuilder.Entity<StaffMember>().ToTable("staff_members");
+        modelBuilder.Entity<OperationalShift>().ToTable("operational_shifts");
+        modelBuilder.Entity<ShiftAssignment>().ToTable("shift_assignments");
+        modelBuilder.Entity<ShiftSwapRequest>().ToTable("shift_swap_requests");
+        modelBuilder.Entity<TimeClockEntry>().ToTable("time_clock_entries");
+        modelBuilder.Entity<TimeOffRequest>().ToTable("time_off_requests");
+        modelBuilder.Entity<UserAccount>().ToTable("user_accounts");
+        modelBuilder.Entity<ApiKey>().ToTable("api_keys");
+        modelBuilder.Entity<RefreshToken>().ToTable("refresh_tokens");
+        modelBuilder.Entity<PasswordResetToken>().ToTable("password_reset_tokens");
+        modelBuilder.Entity<EmailVerificationToken>().ToTable("email_verification_tokens");
+        modelBuilder.Entity<FileUpload>().ToTable("file_uploads");
+        modelBuilder.Entity<StaffCompensation>().ToTable("staff_compensation");
+        modelBuilder.Entity<TenantPayPeriodConfig>().ToTable("tenant_pay_period_config").HasKey(c => c.TenantId);
+        modelBuilder.Entity<PayrollRun>().ToTable("payroll_runs");
+        modelBuilder.Entity<PayrollLineItem>().ToTable("payroll_line_items");
+        modelBuilder.Entity<TenantPayrollSettings>().ToTable("tenant_payroll_settings").HasKey(s => s.TenantId);
+        modelBuilder.Entity<Payment>().ToTable("payments");
+        modelBuilder.Entity<TaxRate>().ToTable("tax_rates");
+        modelBuilder.Entity<Reservation>().ToTable("reservations");
+        modelBuilder.Entity<WaitlistEntry>().ToTable("waitlist_entries");
+        modelBuilder.Entity<InventoryItem>().ToTable("inventory_items");
+        modelBuilder.Entity<InventoryCategory>().ToTable("inventory_categories");
+        modelBuilder.Entity<InventoryCount>().ToTable("inventory_counts");
+        modelBuilder.Entity<InventoryCountLine>().ToTable("inventory_count_lines");
+        modelBuilder.Entity<StockMovement>().ToTable("stock_movements");
+        modelBuilder.Entity<MenuItem>().ToTable("menu_items");
+        modelBuilder.Entity<MenuCategory>().ToTable("menu_categories");
+        modelBuilder.Entity<MenuItemIngredient>().ToTable("menu_item_ingredients");
+        modelBuilder.Entity<DiningTable>().ToTable("dining_tables");
+        modelBuilder.Entity<DiningSection>().ToTable("dining_sections");
+        modelBuilder.Entity<ServerSectionAssignment>().ToTable("server_section_assignments");
+        modelBuilder.Entity<TableCombination>().ToTable("table_combinations");
+        modelBuilder.Entity<TableCombinationMember>().ToTable("table_combination_members")
+            .HasKey(m => new { m.TableCombinationId, m.DiningTableId });
+        modelBuilder.Entity<Promotion>().ToTable("promotions");
+        modelBuilder.Entity<PromotionRedemption>().ToTable("promotion_redemptions");
+        modelBuilder.Entity<Order>().ToTable("orders");
+        modelBuilder.Entity<OrderLineItem>().ToTable("order_line_items");
+        modelBuilder.Entity<OrderLineItem>().Property(l => l.RecipeSnapshot).HasColumnType("jsonb");
+        modelBuilder.Entity<OrderSplit>().ToTable("order_splits");
+        modelBuilder.Entity<OrderSplitLineAllocation>().ToTable("order_split_line_allocations");
+        modelBuilder.Entity<KitchenStation>().ToTable("kitchen_stations");
+        modelBuilder.Entity<KitchenTicket>().ToTable("kitchen_tickets");
+        modelBuilder.Entity<KitchenTicketLineItem>().ToTable("kitchen_ticket_line_items");
+        modelBuilder.Entity<OutboxEvent>().ToTable("outbox_events");
+        modelBuilder.Entity<Customer>().ToTable("customers");
+        modelBuilder.Entity<CustomerFeedback>().ToTable("customer_feedback");
+        modelBuilder.Entity<LoyaltyProgram>().ToTable("loyalty_programs");
+        modelBuilder.Entity<LoyaltyAccount>().ToTable("loyalty_accounts");
+        modelBuilder.Entity<LoyaltyTransaction>().ToTable("loyalty_transactions");
+        modelBuilder.Entity<GiftCard>().ToTable("gift_cards");
+        modelBuilder.Entity<GiftCardTransaction>().ToTable("gift_card_transactions");
+        modelBuilder.Entity<Supplier>().ToTable("suppliers");
+        modelBuilder.Entity<PurchaseOrder>().ToTable("purchase_orders");
+        modelBuilder.Entity<PurchaseOrderLine>().ToTable("purchase_order_lines");
+        modelBuilder.Entity<Delivery>().ToTable("deliveries");
+        modelBuilder.Entity<SavedReport>().ToTable("saved_reports");
+        // ─── Notification Entities ───────────────────────────────────────────
+        modelBuilder.Entity<PushDeviceToken>().ToTable("push_device_tokens");
+        modelBuilder.Entity<PushDeviceToken>().Property(t => t.Platform).HasConversion<string>();
+        modelBuilder.Entity<PushDeviceToken>().Property(t => t.Provider).HasConversion<string>();
+        modelBuilder.Entity<NotificationPreference>().ToTable("notification_preferences");
+        modelBuilder.Entity<NotificationPreference>().Property(p => p.Channel).HasConversion<string>();
+        modelBuilder.Entity<InAppNotification>().ToTable("in_app_notifications");
+        modelBuilder.Entity<PushDeliveryAttempt>().ToTable("push_delivery_attempts");
+        modelBuilder.Entity<NotificationTemplate>(entity =>
+        {
+            entity.ToTable("notification_templates");
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.TenantId).HasColumnName("tenant_id");
+            entity.Property(e => e.TemplateKey).HasColumnName("template_key");
+            entity.Property(e => e.Channel).HasColumnName("channel").HasConversion<string>();
+            entity.Property(e => e.Locale).HasColumnName("locale");
+            entity.Property(e => e.Version).HasColumnName("version");
+            entity.Property(e => e.IsCurrent).HasColumnName("is_current");
+            entity.Property(e => e.SubjectTemplate).HasColumnName("subject_template");
+            entity.Property(e => e.BodyTemplate).HasColumnName("body_template");
+            entity.Property(e => e.Category).HasColumnName("category");
+            entity.Property(e => e.CreatedByUserAccountId).HasColumnName("created_by_user_account_id");
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+            entity.Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        });
+        // ─── MFA / OAuth Entities ────────────────────────────────────────────
+        modelBuilder.Entity<UserMfaCredential>().ToTable("user_mfa_credentials");
+        modelBuilder.Entity<UserMfaCredential>().Property(e => e.Method).HasConversion<string>();
+        modelBuilder.Entity<UserMfaBackupCode>().ToTable("user_mfa_backup_codes");
+        modelBuilder.Entity<MfaLoginChallenge>().ToTable("mfa_login_challenges");
+        modelBuilder.Entity<OAuthAccount>().ToTable("oauth_accounts");
+        modelBuilder.Entity<OAuthAccount>().Property(e => e.Provider).HasConversion<string>();
+        modelBuilder.Entity<OAuthLoginState>().ToTable("oauth_login_states");
+        modelBuilder.Entity<OAuthLoginState>().Property(e => e.Provider).HasConversion<string>();
+        modelBuilder.Entity<AccountingPeriod>().ToTable("accounting_periods");
+        modelBuilder.Entity<ChartOfAccount>().ToTable("chart_of_accounts");
+        modelBuilder.Entity<JournalEntry>().ToTable("journal_entries");
+        modelBuilder.Entity<JournalLine>().ToTable("journal_lines");
+        modelBuilder.Entity<ArInvoice>().ToTable("ar_invoices");
+        modelBuilder.Entity<ApInvoice>().ToTable("ap_invoices");
+        modelBuilder.Entity<RoomType>().ToTable("room_types");
+        modelBuilder.Entity<HotelRoom>().ToTable("rooms");
+        modelBuilder.Entity<HotelGuest>().ToTable("hotel_guests");
+        modelBuilder.Entity<HotelReservation>().ToTable("hotel_reservations");
+        modelBuilder.Entity<HousekeepingTask>().ToTable("housekeeping_tasks");
+        // Neither of these implements IMustHaveTenant, so the global
+        // query filter loop below skips them — deliberate, see their
+        // doc comments in PlatformAdminEntities.cs. Same for
+        // TenantPaymentGatewayConfig just below: it has a TenantId
+        // column (queried explicitly, e.g. in PaymentGatewayFactory)
+        // but must NOT gain the automatic filter, since it's read from
+        // webhook and platform-admin requests where ITenantContext
+        // isn't the tenant the row belongs to.
+        modelBuilder.Entity<PlatformAdmin>().ToTable("platform_admins");
+        modelBuilder.Entity<PlatformAdmin>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<PlatformAdmin>().Property(e => e.Email).HasColumnName("email");
+        modelBuilder.Entity<PlatformAdmin>().Property(e => e.PasswordHash).HasColumnName("password_hash");
+        modelBuilder.Entity<PlatformAdmin>().Property(e => e.IsActive).HasColumnName("is_active");
+        modelBuilder.Entity<PlatformAdmin>().Property(e => e.LastLoginAt).HasColumnName("last_login_at");
+        modelBuilder.Entity<PlatformAdmin>().Property(e => e.CreatedAt).HasColumnName("created_at");
+
+        modelBuilder.Entity<TenantFeatureFlag>().ToTable("tenant_feature_flags");
+        modelBuilder.Entity<TenantFeatureFlag>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<TenantFeatureFlag>().Property(e => e.FeatureKey).HasColumnName("feature_key");
+        modelBuilder.Entity<TenantFeatureFlag>().Property(e => e.Enabled).HasColumnName("enabled");
+        modelBuilder.Entity<TenantFeatureFlag>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        modelBuilder.Entity<TenantFeatureFlag>()
+            .HasKey(f => new { f.TenantId, f.FeatureKey });
+
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().ToTable("tenant_payment_gateway_configs");
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.Provider).HasColumnName("provider");
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.ServiceLabel).HasColumnName("service_label");
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.ApiUsername).HasColumnName("api_username");
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.ApiPassword).HasColumnName("api_password");
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.XAuth).HasColumnName("x_auth");
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.WebhookUrl).HasColumnName("webhook_url");
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.IsActive).HasColumnName("is_active");
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        modelBuilder.Entity<WebhookSubscription>().ToTable("webhook_subscriptions");
+        modelBuilder.Entity<WebhookDeliveryAttempt>().ToTable("webhook_delivery_attempts");
+        modelBuilder.Entity<AuditLog>().ToTable("audit_logs");
+        modelBuilder.Entity<AuditLog>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<AuditLog>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<AuditLog>().Property(e => e.TableName).HasColumnName("table_name");
+        modelBuilder.Entity<AuditLog>().Property(e => e.RowId).HasColumnName("row_id");
+        modelBuilder.Entity<AuditLog>().Property(e => e.Operation).HasColumnName("operation");
+        modelBuilder.Entity<AuditLog>().Property(e => e.ActorUserId).HasColumnName("actor_user_id");
+        modelBuilder.Entity<AuditLog>().Property(e => e.ActorType).HasColumnName("actor_type");
+        modelBuilder.Entity<AuditLog>().Property(e => e.ActorIp).HasColumnName("actor_ip").HasColumnType("inet");
+        modelBuilder.Entity<AuditLog>().Property(e => e.OldData).HasColumnName("old_data").HasColumnType("jsonb");
+        modelBuilder.Entity<AuditLog>().Property(e => e.NewData).HasColumnName("new_data").HasColumnType("jsonb");
+        modelBuilder.Entity<AuditLog>().Property(e => e.CorrelationId).HasColumnName("correlation_id");
+        modelBuilder.Entity<AuditLog>().Property(e => e.RequestId).HasColumnName("request_id");
+        modelBuilder.Entity<AuditLog>().Property(e => e.DeviceInfo).HasColumnName("device_info");
+        modelBuilder.Entity<AuditLog>().Property(e => e.OccurredAt).HasColumnName("occurred_at");
+
+        modelBuilder.Entity<Venue>().Property(v => v.VenueType).HasConversion<string>();
+        modelBuilder.Entity<StaffRole>().Property(r => r.FunctionalGroup).HasConversion<string>();
+        modelBuilder.Entity<ShiftAssignment>().Property(a => a.Status).HasConversion<string>();
+        modelBuilder.Entity<ShiftSwapRequest>().Property(s => s.Status).HasConversion<string>();
+        modelBuilder.Entity<TimeOffRequest>().Property(t => t.Status).HasConversion<string>();
+        modelBuilder.Entity<UserAccount>().Property(u => u.Role).HasConversion<string>();
+        modelBuilder.Entity<ApiKey>().Property(k => k.Role).HasConversion<string>();
+        modelBuilder.Entity<Promotion>().Property(p => p.DiscountType).HasConversion<string>();
+        modelBuilder.Entity<StaffMember>().Property(s => s.EmploymentStatus).HasConversion<string>();
+        modelBuilder.Entity<StaffMember>().Property(s => s.EmploymentType).HasConversion<string>();
+        modelBuilder.Entity<StaffCompensation>().Property(c => c.PayType).HasConversion<string>();
+        modelBuilder.Entity<TenantPayPeriodConfig>().Property(c => c.PeriodType).HasConversion<string>();
+        modelBuilder.Entity<PayrollRun>().Property(r => r.Status).HasConversion<string>();
+        modelBuilder.Entity<PayrollLineItem>().Property(l => l.PayTypeSnapshot).HasConversion<string>();
+        modelBuilder.Entity<Payment>().Property(p => p.Status).HasConversion<string>();
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(c => c.Provider).HasConversion<string>();
+        modelBuilder.Entity<TenantIntegrationConfig>().ToTable("tenant_integration_configs");
+        modelBuilder.Entity<TenantIntegrationConfig>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<TenantIntegrationConfig>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<TenantIntegrationConfig>().Property(e => e.IntegrationType).HasColumnName("integration_type");
+        modelBuilder.Entity<TenantIntegrationConfig>().Property(e => e.Provider).HasColumnName("provider");
+        modelBuilder.Entity<TenantIntegrationConfig>().Property(e => e.ConfigJson).HasColumnName("config_json").HasColumnType("jsonb");
+        modelBuilder.Entity<TenantIntegrationConfig>().Property(e => e.IsActive).HasColumnName("is_active");
+        modelBuilder.Entity<TenantIntegrationConfig>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<TenantIntegrationConfig>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
+        // Platform billing entities (053)
+        modelBuilder.Entity<PlatformSubscriptionPlan>().ToTable("platform_subscription_plans");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.PlanKey).HasColumnName("plan_key");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.DisplayName).HasColumnName("display_name");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.Description).HasColumnName("description");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.MonthlyPrice).HasColumnName("monthly_price");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.AnnualPrice).HasColumnName("annual_price");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.Currency).HasColumnName("currency");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.MaxVenues).HasColumnName("max_venues");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.MaxStaff).HasColumnName("max_staff");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.IsActive).HasColumnName("is_active");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.SortOrder).HasColumnName("sort_order");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
+        modelBuilder.Entity<TenantSubscription>().ToTable("tenant_subscriptions");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.PlanId).HasColumnName("plan_id");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.Status).HasColumnName("status");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.BillingCycle).HasColumnName("billing_cycle");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.Amount).HasColumnName("amount");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.Currency).HasColumnName("currency");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.CurrentPeriodStart).HasColumnName("current_period_start");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.CurrentPeriodEnd).HasColumnName("current_period_end");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.CancelledAt).HasColumnName("cancelled_at");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.LastPaymentAt).HasColumnName("last_payment_at");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.LastPaymentReference).HasColumnName("last_payment_reference");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.NextPaymentAttempt).HasColumnName("next_payment_attempt");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.TenantPaymentMethod).HasColumnName("tenant_payment_method");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.TenantPaymentPhone).HasColumnName("tenant_payment_phone");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.TenantPaymentNetwork).HasColumnName("tenant_payment_network");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.Metadata).HasColumnName("metadata").HasColumnType("jsonb");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        modelBuilder.Entity<TenantSubscription>().HasOne(e => e.Plan).WithMany().HasForeignKey(e => e.PlanId);
+
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().ToTable("platform_subscription_invoices");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.SubscriptionId).HasColumnName("subscription_id");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.Amount).HasColumnName("amount");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.Currency).HasColumnName("currency");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.Status).HasColumnName("status");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.PaymentReference).HasColumnName("payment_reference");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.PaymentMethod).HasColumnName("payment_method");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.PaymentPhone).HasColumnName("payment_phone");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.FailureReason).HasColumnName("failure_reason");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.DueDate).HasColumnName("due_date");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.PaidAt).HasColumnName("paid_at");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().HasOne(e => e.Subscription).WithMany().HasForeignKey(e => e.SubscriptionId);
+
+        modelBuilder.Entity<PlatformBillingConfig>().ToTable("platform_billing_config");
+        modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.ConfigKey).HasColumnName("config_key");
+        modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.Provider).HasColumnName("provider");
+        modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.ApiUsername).HasColumnName("api_username");
+        modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.ApiPassword).HasColumnName("api_password");
+        modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.MerchantCode).HasColumnName("merchant_code");
+        modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.WebhookUrl).HasColumnName("webhook_url");
+        modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.IsActive).HasColumnName("is_active");
+        modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
+        // Tenant payment accounts (collection + payout)
+        modelBuilder.Entity<TenantPaymentAccount>().ToTable("tenant_payment_accounts");
+        modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.Provider).HasColumnName("provider");
+        modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.CollectionAccountId).HasColumnName("collection_account_id");
+        modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.CollectionBalance).HasColumnName("collection_balance");
+        modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.CollectionCurrency).HasColumnName("collection_currency");
+        modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.PayoutAccountId).HasColumnName("payout_account_id");
+        modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.PayoutBalance).HasColumnName("payout_balance");
+        modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.PayoutCurrency).HasColumnName("payout_currency");
+        modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.PayoutGatewayConfigId).HasColumnName("payout_gateway_config_id");
+        modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.LastSyncedAt).HasColumnName("last_synced_at");
+        modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.Metadata).HasColumnType("jsonb");
+        modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
+        // Tenant account transfers (internal collection → Payout)
+        modelBuilder.Entity<TenantAccountTransfer>().ToTable("tenant_account_transfers");
+        modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.Amount).HasColumnName("amount");
+        modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.Currency).HasColumnName("currency");
+        modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.FromAccountType).HasColumnName("from_account_type");
+        modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.ToAccountType).HasColumnName("to_account_type");
+        modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.ProviderReference).HasColumnName("provider_reference");
+        modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.Status).HasColumnName("status");
+        modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.FailureReason).HasColumnName("failure_reason");
+        modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.InitiatedBy).HasColumnName("initiated_by");
+        modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.CompletedAt).HasColumnName("completed_at");
+        modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
+        // Payout config fields on TenantPaymentGatewayConfig
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.PayoutApiUsername).HasColumnName("payout_api_username");
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.PayoutApiPassword).HasColumnName("payout_api_password");
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.PayoutXAuth).HasColumnName("payout_x_auth");
+
+        // ─── Meal Booking Entities ───────────────────────────────────────────
+        // ContractEntity
+        modelBuilder.Entity<ContractEntity>().ToTable("contract_entities");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.Name).HasColumnName("name");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.EntityType).HasConversion<string>().HasColumnName("entity_type");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.BillingMode).HasConversion<string>().HasColumnName("billing_mode");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.CreditLimit).HasColumnName("credit_limit");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.CreditBalance).HasColumnName("credit_balance");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.Currency).HasColumnName("currency");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.AllowanceAmount).HasColumnName("allowance_amount");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.AllowancePeriod).HasConversion<string>().HasColumnName("allowance_period");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.AllowExcessCopay).HasColumnName("allow_excess_copay");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.CutoffHoursBefore).HasColumnName("cutoff_hours_before");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.MealTimesPerWeek).HasColumnName("meal_times_per_week");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.MealTimesPerMonth).HasColumnName("meal_times_per_month");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.ActiveDays).HasColumnName("active_days");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.AdminName).HasColumnName("admin_name");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.AdminEmail).HasColumnName("admin_email");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.AdminPhone).HasColumnName("admin_phone");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.Status).HasColumnName("status");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.Metadata).HasColumnType("jsonb");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
+        // EntityMember
+        modelBuilder.Entity<EntityMember>().ToTable("entity_members");
+        modelBuilder.Entity<EntityMember>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<EntityMember>().Property(e => e.ContractEntityId).HasColumnName("contract_entity_id");
+        modelBuilder.Entity<EntityMember>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<EntityMember>().Property(e => e.ExternalId).HasColumnName("external_id");
+        modelBuilder.Entity<EntityMember>().Property(e => e.FirstName).HasColumnName("first_name");
+        modelBuilder.Entity<EntityMember>().Property(e => e.LastName).HasColumnName("last_name");
+        modelBuilder.Entity<EntityMember>().Property(e => e.Email).HasColumnName("email");
+        modelBuilder.Entity<EntityMember>().Property(e => e.Phone).HasColumnName("phone");
+        modelBuilder.Entity<EntityMember>().Property(e => e.Department).HasColumnName("department");
+        modelBuilder.Entity<EntityMember>().Property(e => e.ShiftPattern).HasColumnName("shift_pattern");
+        modelBuilder.Entity<EntityMember>().Property(e => e.Relationship).HasColumnName("relationship");
+        modelBuilder.Entity<EntityMember>().Property(e => e.AgeCategory).HasColumnName("age_category");
+        modelBuilder.Entity<EntityMember>().Property(e => e.IsActive).HasColumnName("is_active");
+        modelBuilder.Entity<EntityMember>().Property(e => e.PersonalAllowanceAmount).HasColumnName("personal_allowance_amount");
+        modelBuilder.Entity<EntityMember>().Property(e => e.PersonalAllowancePeriod).HasConversion<string>().HasColumnName("personal_allowance_period");
+        modelBuilder.Entity<EntityMember>().Property(e => e.OrderingToken).HasColumnName("ordering_token");
+        modelBuilder.Entity<EntityMember>().Property(e => e.TokenExpiresAt).HasColumnName("token_expires_at");
+        modelBuilder.Entity<EntityMember>().Property(e => e.Metadata).HasColumnType("jsonb");
+        modelBuilder.Entity<EntityMember>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<EntityMember>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        modelBuilder.Entity<EntityMember>().HasOne(e => e.ContractEntity).WithMany(c => c.Members).HasForeignKey(e => e.ContractEntityId);
+
+        // MemberPreferences
+        modelBuilder.Entity<MemberPreferences>().ToTable("member_preferences");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.MemberId).HasColumnName("member_id");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.IsVegetarian).HasColumnName("is_vegetarian");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.IsVegan).HasColumnName("is_vegan");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.IsHalal).HasColumnName("is_halal");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.SaltLevel).HasColumnName("salt_level");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.PepperLevel).HasColumnName("pepper_level");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.NoOnions).HasColumnName("no_onions");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.NoGarlic).HasColumnName("no_garlic");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.NoDairy).HasColumnName("no_dairy");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.NoGluten).HasColumnName("no_gluten");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.NoNuts).HasColumnName("no_nuts");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.ExtraPortion).HasColumnName("extra_portion");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.Allergies).HasColumnName("allergies");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.Notes).HasColumnName("notes");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<MemberPreferences>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        modelBuilder.Entity<MemberPreferences>().HasOne(e => e.Member).WithOne(m => m.Preferences).HasForeignKey<MemberPreferences>(e => e.MemberId);
+
+        // MealPlanSchedule
+        modelBuilder.Entity<MealPlanSchedule>().ToTable("meal_plan_schedules");
+        modelBuilder.Entity<MealPlanSchedule>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<MealPlanSchedule>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<MealPlanSchedule>().Property(e => e.Name).HasColumnName("name");
+        modelBuilder.Entity<MealPlanSchedule>().Property(e => e.ValidFrom).HasColumnName("valid_from");
+        modelBuilder.Entity<MealPlanSchedule>().Property(e => e.ValidTo).HasColumnName("valid_to");
+        modelBuilder.Entity<MealPlanSchedule>().Property(e => e.ActiveDays).HasColumnName("active_days");
+        modelBuilder.Entity<MealPlanSchedule>().Property(e => e.MealType).HasColumnName("meal_type");
+        modelBuilder.Entity<MealPlanSchedule>().Property(e => e.ShiftPattern).HasColumnName("shift_pattern");
+        modelBuilder.Entity<MealPlanSchedule>().Property(e => e.MenuItems).HasColumnType("jsonb");
+        modelBuilder.Entity<MealPlanSchedule>().Property(e => e.Status).HasColumnName("status");
+        modelBuilder.Entity<MealPlanSchedule>().Property(e => e.Metadata).HasColumnType("jsonb");
+        modelBuilder.Entity<MealPlanSchedule>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<MealPlanSchedule>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
+        // MealOrder
+        modelBuilder.Entity<MealOrder>().ToTable("meal_orders");
+        modelBuilder.Entity<MealOrder>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<MealOrder>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<MealOrder>().Property(e => e.ContractEntityId).HasColumnName("contract_entity_id");
+        modelBuilder.Entity<MealOrder>().Property(e => e.MemberId).HasColumnName("member_id");
+        modelBuilder.Entity<MealOrder>().Property(e => e.MealDate).HasColumnName("meal_date");
+        modelBuilder.Entity<MealOrder>().Property(e => e.MealType).HasColumnName("meal_type");
+        modelBuilder.Entity<MealOrder>().Property(e => e.MenuItemId).HasColumnName("menu_item_id");
+        modelBuilder.Entity<MealOrder>().Property(e => e.MenuItemName).HasColumnName("menu_item_name");
+        modelBuilder.Entity<MealOrder>().Property(e => e.Quantity).HasColumnName("quantity");
+        modelBuilder.Entity<MealOrder>().Property(e => e.UnitPrice).HasColumnName("unit_price");
+        modelBuilder.Entity<MealOrder>().Property(e => e.TotalPrice).HasColumnName("total_price");
+        modelBuilder.Entity<MealOrder>().Property(e => e.Preferences).HasColumnType("jsonb");
+        modelBuilder.Entity<MealOrder>().Property(e => e.Status).HasColumnName("status");
+        modelBuilder.Entity<MealOrder>().Property(e => e.CutoffTime).HasColumnName("cutoff_time");
+        modelBuilder.Entity<MealOrder>().Property(e => e.ServedAt).HasColumnName("served_at");
+        modelBuilder.Entity<MealOrder>().Property(e => e.ServedBy).HasColumnName("served_by");
+        modelBuilder.Entity<MealOrder>().Property(e => e.EntityCoveredAmount).HasColumnName("entity_covered_amount");
+        modelBuilder.Entity<MealOrder>().Property(e => e.MemberCopayAmount).HasColumnName("member_copay_amount");
+        modelBuilder.Entity<MealOrder>().Property(e => e.CancelledAt).HasColumnName("cancelled_at");
+        modelBuilder.Entity<MealOrder>().Property(e => e.CancellationReason).HasColumnName("cancellation_reason");
+        modelBuilder.Entity<MealOrder>().Property(e => e.Metadata).HasColumnType("jsonb");
+        modelBuilder.Entity<MealOrder>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<MealOrder>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        modelBuilder.Entity<MealOrder>().HasOne(e => e.ContractEntity).WithMany().HasForeignKey(e => e.ContractEntityId);
+        modelBuilder.Entity<MealOrder>().HasOne(e => e.Member).WithMany(m => m.Orders).HasForeignKey(e => e.MemberId);
+
+        // CreditLedgerEntry
+        modelBuilder.Entity<CreditLedgerEntry>().ToTable("credit_ledger");
+        modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.ContractEntityId).HasColumnName("contract_entity_id");
+        modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.TransactionType).HasColumnName("transaction_type");
+        modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.Amount).HasColumnName("amount");
+        modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.Currency).HasColumnName("currency");
+        modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.RunningBalance).HasColumnName("running_balance");
+        modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.ReferenceType).HasColumnName("reference_type");
+        modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.ReferenceId).HasColumnName("reference_id");
+        modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.Description).HasColumnName("description");
+        modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.InitiatedBy).HasColumnName("initiated_by");
+        modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<CreditLedgerEntry>().HasOne(e => e.ContractEntity).WithMany(c => c.LedgerEntries).HasForeignKey(e => e.ContractEntityId);
+
+        // EntityAccessLink
+        modelBuilder.Entity<EntityAccessLink>().ToTable("entity_access_links");
+        modelBuilder.Entity<EntityAccessLink>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<EntityAccessLink>().Property(e => e.ContractEntityId).HasColumnName("contract_entity_id");
+        modelBuilder.Entity<EntityAccessLink>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<EntityAccessLink>().Property(e => e.Token).HasColumnName("token");
+        modelBuilder.Entity<EntityAccessLink>().Property(e => e.Name).HasColumnName("name");
+        modelBuilder.Entity<EntityAccessLink>().Property(e => e.ValidFrom).HasColumnName("valid_from");
+        modelBuilder.Entity<EntityAccessLink>().Property(e => e.ValidTo).HasColumnName("valid_to");
+        modelBuilder.Entity<EntityAccessLink>().Property(e => e.MaxUses).HasColumnName("max_uses");
+        modelBuilder.Entity<EntityAccessLink>().Property(e => e.CurrentUses).HasColumnName("current_uses");
+        modelBuilder.Entity<EntityAccessLink>().Property(e => e.TargetShift).HasColumnName("target_shift");
+        modelBuilder.Entity<EntityAccessLink>().Property(e => e.AllowedMealTypes).HasColumnName("allowed_meal_types");
+        modelBuilder.Entity<EntityAccessLink>().Property(e => e.IsActive).HasColumnName("is_active");
+        modelBuilder.Entity<EntityAccessLink>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<EntityAccessLink>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        modelBuilder.Entity<EntityAccessLink>().HasOne(e => e.ContractEntity).WithMany().HasForeignKey(e => e.ContractEntityId);
+
+        // EntityInvoice
+        modelBuilder.Entity<EntityInvoice>().ToTable("entity_invoices");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.ContractEntityId).HasColumnName("contract_entity_id");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.InvoiceNumber).HasColumnName("invoice_number");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.Amount).HasColumnName("amount");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.Currency).HasColumnName("currency");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.PeriodFrom).HasColumnName("period_from");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.PeriodTo).HasColumnName("period_to");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.LineItems).HasColumnType("jsonb");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.Status).HasColumnName("status");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.DueDate).HasColumnName("due_date");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.PaidAt).HasColumnName("paid_at");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.PaymentReference).HasColumnName("payment_reference");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.Metadata).HasColumnType("jsonb");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        modelBuilder.Entity<EntityInvoice>().HasOne(e => e.ContractEntity).WithMany(c => c.Invoices).HasForeignKey(e => e.ContractEntityId);
+
+        // CustomerAccount (058) — storefront self-service login identity
+        modelBuilder.Entity<CustomerAccount>().ToTable("customer_accounts");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.CustomerId).HasColumnName("customer_id");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.ContractEntityId).HasColumnName("contract_entity_id");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.EntityMemberId).HasColumnName("entity_member_id");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.EntityType).HasConversion<string>().HasColumnName("entity_type");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.TeamKind).HasConversion<string>().HasColumnName("team_kind");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.Email).HasColumnName("email");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.Phone).HasColumnName("phone");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.PasswordHash).HasColumnName("password_hash");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.MustChangePassword).HasColumnName("must_change_password");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.FirstName).HasColumnName("first_name");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.LastName).HasColumnName("last_name");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.TeamName).HasColumnName("team_name");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.AdminName).HasColumnName("admin_name");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.KycKybData).HasColumnName("kyc_kyb_data").HasColumnType("jsonb");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.Status).HasConversion<string>().HasColumnName("status");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.RejectedReason).HasColumnName("rejected_reason");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.ApprovedBy).HasColumnName("approved_by");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.ApprovedAt).HasColumnName("approved_at");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.CredentialsSentAt).HasColumnName("credentials_sent_at");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.TermsAcceptedAt).HasColumnName("terms_accepted_at");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.PrivacyAcceptedAt).HasColumnName("privacy_accepted_at");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.IsActive).HasColumnName("is_active");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.LastLoginAt).HasColumnName("last_login_at");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.Metadata).HasColumnName("metadata").HasColumnType("jsonb");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        modelBuilder.Entity<CustomerAccount>().HasOne(e => e.ContractEntity).WithMany().HasForeignKey(e => e.ContractEntityId);
+        modelBuilder.Entity<CustomerAccount>().HasOne(e => e.EntityMember).WithMany().HasForeignKey(e => e.EntityMemberId);
+        modelBuilder.Entity<CustomerAccount>().HasIndex(e => new { e.TenantId, e.Email }).IsUnique();
+
+        // CustomerAccountDocument
+        modelBuilder.Entity<CustomerAccountDocument>().ToTable("customer_account_documents");
+        modelBuilder.Entity<CustomerAccountDocument>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<CustomerAccountDocument>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<CustomerAccountDocument>().Property(e => e.CustomerAccountId).HasColumnName("customer_account_id");
+        modelBuilder.Entity<CustomerAccountDocument>().Property(e => e.FileUploadId).HasColumnName("file_upload_id");
+        modelBuilder.Entity<CustomerAccountDocument>().Property(e => e.DocumentType).HasColumnName("document_type");
+        modelBuilder.Entity<CustomerAccountDocument>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<CustomerAccountDocument>().HasOne(e => e.CustomerAccount).WithMany(a => a.Documents).HasForeignKey(e => e.CustomerAccountId);
+        modelBuilder.Entity<CustomerAccountDocument>().HasOne(e => e.FileUpload).WithMany().HasForeignKey(e => e.FileUploadId);
+
+        // CustomerRefreshToken
+        modelBuilder.Entity<CustomerRefreshToken>().ToTable("customer_refresh_tokens");
+        modelBuilder.Entity<CustomerRefreshToken>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<CustomerRefreshToken>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<CustomerRefreshToken>().Property(e => e.CustomerAccountId).HasColumnName("customer_account_id");
+        modelBuilder.Entity<CustomerRefreshToken>().Property(e => e.TokenHash).HasColumnName("token_hash");
+        modelBuilder.Entity<CustomerRefreshToken>().Property(e => e.DeviceInfo).HasColumnName("device_info");
+        modelBuilder.Entity<CustomerRefreshToken>().Property(e => e.CreatedIp).HasColumnName("created_ip");
+        modelBuilder.Entity<CustomerRefreshToken>().Property(e => e.ExpiresAt).HasColumnName("expires_at");
+        modelBuilder.Entity<CustomerRefreshToken>().Property(e => e.RevokedAt).HasColumnName("revoked_at");
+        modelBuilder.Entity<CustomerRefreshToken>().Property(e => e.ReplacedByTokenId).HasColumnName("replaced_by_token_id");
+        modelBuilder.Entity<CustomerRefreshToken>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<CustomerRefreshToken>().HasIndex(e => e.TokenHash).IsUnique();
+
+        modelBuilder.Entity<Reservation>().Property(r => r.Status).HasConversion<string>();
+        modelBuilder.Entity<WaitlistEntry>().Property(w => w.Status).HasConversion<string>();
+        modelBuilder.Entity<InventoryItem>().Property(i => i.Unit).HasConversion<string>();
+        modelBuilder.Entity<StockMovement>().Property(m => m.MovementType).HasConversion<string>();
+        modelBuilder.Entity<DiningTable>().Property(t => t.Status).HasConversion<string>();
+        modelBuilder.Entity<Order>().Property(o => o.Channel).HasConversion<string>();
+        modelBuilder.Entity<Order>().Property(o => o.FulfillmentType).HasConversion<string>();
+        modelBuilder.Entity<Order>().Property(o => o.Status).HasConversion<string>();
+        modelBuilder.Entity<Order>().Property(o => o.PaymentStatus).HasConversion<string>();
+        // phase4's original AppDbContext omitted this HasConversion<string>() for
+        // OrderSplit.PaymentStatus even though 041_order_splits.sql defines the
+        // column as TEXT with a CHECK constraint (same pattern as every other
+        // enum in this codebase) — left unconfigured, EF would have written it
+        // as an int and every insert would have failed the CHECK constraint.
+        // Fixed here as part of reconciling the two branches.
+        modelBuilder.Entity<OrderSplit>().Property(s => s.PaymentStatus).HasConversion<string>();
+        modelBuilder.Entity<KitchenTicket>().Property(t => t.Status).HasConversion<string>();
+        modelBuilder.Entity<LoyaltyTransaction>().Property(t => t.Type).HasConversion<string>();
+        modelBuilder.Entity<GiftCard>().Property(g => g.Status).HasConversion<string>();
+        modelBuilder.Entity<GiftCardTransaction>().Property(t => t.Type).HasConversion<string>();
+        modelBuilder.Entity<PurchaseOrder>().Property(p => p.Status).HasConversion<string>();
+        modelBuilder.Entity<Delivery>().Property(d => d.Status).HasConversion<string>();
+        modelBuilder.Entity<SavedReport>().Property(r => r.ReportType).HasConversion<string>();
+
+        // --- Layer 1 of defense-in-depth: EF Core global query filters.
+        // These make it hard to *accidentally* forget a WHERE tenant_id
+        // clause in LINQ. They are NOT the security boundary — RLS
+        // (Layer 2, enforced in Postgres regardless of what the app
+        // does) is. If TenantId is null (no tenant resolved), every
+        // filtered query returns zero rows rather than throwing, so a
+        // misrouted request fails safe.
+        foreach (var entityType in modelBuilder.Model.GetEntityTypes())
+        {
+            if (!typeof(IMustHaveTenant).IsAssignableFrom(entityType.ClrType))
+                continue;
+
+            var parameter = Expression.Parameter(entityType.ClrType, "e");
+            var property = Expression.Property(parameter, nameof(IMustHaveTenant.TenantId));
+            var tenantIdAccessor = Expression.Property(
+                Expression.Constant(_tenantContext),
+                nameof(ITenantContext.TenantId));
+
+            // e => e.TenantId == (_tenantContext.TenantId ?? Guid.Empty)
+            // Guid.Empty as the fallback ensures "no tenant resolved"
+            // never accidentally matches a real row with a default Guid.
+            var tenantIdValue = Expression.Coalesce(
+                tenantIdAccessor,
+                Expression.Constant(Guid.Empty));
+
+            var equality = Expression.Equal(property, tenantIdValue);
+            var lambda = Expression.Lambda(equality, parameter);
+            modelBuilder.Entity(entityType.ClrType).HasQueryFilter(lambda);
+        }
+    }
+
+    // Session-scoping of app.current_tenant_id is now handled per-command
+    // by TenantSessionCommandInterceptor (registered in Program.cs), not
+    // here. See that class's doc comment for why: it replaces an earlier
+    // request-long-transaction approach that was correct but held a
+    // transaction open for the whole HTTP request under load.
+}
