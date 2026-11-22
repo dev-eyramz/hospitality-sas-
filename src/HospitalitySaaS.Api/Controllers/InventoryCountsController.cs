@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace HospitalitySaaS.Api.Controllers;
 
 public record InventoryCountDto(Guid Id, Guid VenueId, string Status, string? Notes, DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt);
-public record InventoryCountLineDto(Guid InventoryItemId, string Name, decimal SystemQuantity, decimal CountedQuantity);
+public record InventoryCountLineDto(Guid InventoryItemId, string Name, decimal SystemQuantity, decimal CountedQuantity, bool IsCounted);
 public record StartInventoryCountDto(Guid VenueId, string? Notes);
 public record RecordCountLineDto(decimal CountedQuantity);
 
@@ -49,7 +49,7 @@ public class InventoryCountsController : ControllerBase
         var lines = await _db.Set<InventoryCountLine>().AsNoTracking()
             .Where(l => l.InventoryCountId == id)
             .Join(_db.Set<InventoryItem>(), l => l.InventoryItemId, i => i.Id, (l, i) => new InventoryCountLineDto(
-                i.Id, i.Name, l.SystemQuantity, l.CountedQuantity))
+                i.Id, i.Name, l.SystemQuantity, l.CountedQuantity, l.IsCounted))
             .ToListAsync(ct);
 
         return Ok(new { count.Id, count.VenueId, count.Status, count.Notes, count.CreatedAt, count.CompletedAt, Lines = lines });
@@ -59,14 +59,21 @@ public class InventoryCountsController : ControllerBase
     public async Task<IActionResult> Start([FromBody] StartInventoryCountDto dto, CancellationToken ct)
     {
         var id = await _service.StartCountAsync(dto.VenueId, dto.Notes, ct);
-        return Ok(new { id });
+        return id is null ? NotFound(new { error = "Venue not found." }) : Ok(new { id });
     }
 
     [HttpPut("{id:guid}/lines/{inventoryItemId:guid}")]
     public async Task<IActionResult> RecordLine(Guid id, Guid inventoryItemId, [FromBody] RecordCountLineDto dto, CancellationToken ct)
     {
-        var updated = await _service.RecordCountLineAsync(id, inventoryItemId, dto.CountedQuantity, ct);
-        return updated ? Ok() : NotFound();
+        if (dto.CountedQuantity < 0)
+            return BadRequest(new { error = "Counted quantity cannot be negative." });
+
+        var result = await _service.RecordCountLineAsync(id, inventoryItemId, dto.CountedQuantity, ct);
+        if (result.Success)
+            return Ok();
+        if (result.NotFound)
+            return NotFound(new { error = result.Error });
+        return Conflict(new { error = result.Error });
     }
 
     [HttpPost("{id:guid}/complete")]

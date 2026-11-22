@@ -205,6 +205,17 @@ export interface InventoryItemDto {
 export interface CreateInventoryItemRequest {
   venueId: string; name: string; unit: string; reorderThreshold: number;
 }
+export interface InventoryCountDto {
+  id: string; venueId: string; status: string; notes: string | null;
+  createdAt: string; completedAt: string | null;
+}
+export interface InventoryCountLineDto {
+  inventoryItemId: string; name: string; systemQuantity: number;
+  countedQuantity: number; isCounted: boolean;
+}
+export interface InventoryCountDetailDto extends InventoryCountDto {
+  lines: InventoryCountLineDto[];
+}
 
 export const inventoryApi = {
   list: (params?: { venueId?: string; lowStockOnly?: boolean }) =>
@@ -227,6 +238,21 @@ export const inventoryApi = {
 
   adjustStock: (id: string, movementType: string, quantityDelta: number, notes?: string) =>
     api.post<void>(`/inventory-items/${id}/adjust`, { movementType, quantityDelta, notes }),
+
+  listCounts: (venueId: string) =>
+    api.get<InventoryCountDto[]>('/inventory-counts', { venueId }),
+
+  getCount: (id: string) =>
+    api.get<InventoryCountDetailDto>(`/inventory-counts/${id}`),
+
+  startCount: (data: { venueId: string; notes?: string }) =>
+    api.post<{ id: string }>('/inventory-counts', data),
+
+  recordCountLine: (countId: string, inventoryItemId: string, countedQuantity: number) =>
+    api.put<void>(`/inventory-counts/${countId}/lines/${inventoryItemId}`, { countedQuantity }),
+
+  completeCount: (id: string) =>
+    api.post<{ adjustedLineCount: number }>(`/inventory-counts/${id}/complete`),
 };
 
 // ─── Menu Items ────────────────────────────────────────────────────
@@ -687,6 +713,9 @@ export const suppliersApi = {
 
   createPurchaseOrder: (data: { venueId: string; supplierId: string; expectedDeliveryDate: string; notes?: string; lines: { inventoryItemId: string; quantityOrdered: number; unitCost: number }[] }) =>
     api.post<{ id: string }>('/suppliers/purchase-orders', data),
+
+  submitPurchaseOrder: (id: string) =>
+    api.post<void>(`/suppliers/purchase-orders/${id}/submit`),
 
   receivePurchaseOrder: (id: string) =>
     api.post<void>(`/suppliers/purchase-orders/${id}/receive`),

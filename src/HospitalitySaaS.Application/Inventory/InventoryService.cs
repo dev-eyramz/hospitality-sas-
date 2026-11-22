@@ -274,7 +274,7 @@ public class InventoryService
     /// count (via RecordCountLineAsync), rather than starting from an
     /// empty list they'd have to add every item to by hand.
     /// </summary>
-    public async Task<Guid> StartCountAsync(Guid venueId, string? notes, CancellationToken ct)
+    public async Task<Guid?> StartCountAsync(Guid venueId, string? notes, CancellationToken ct)
     {
         // Force-unwrap deliberate, not lazy: every caller reaches this
         // through [Authorize]-gated controller actions, so a null
@@ -284,6 +284,9 @@ public class InventoryService
         // with a clear message beats a bare NullReferenceException.
         if (_tenantContext.TenantId is null)
             throw new InvalidOperationException("No tenant resolved for this request.");
+
+        if (!await _db.Venues.AnyAsync(v => v.Id == venueId, ct))
+            return null;
 
         var tenantId = _tenantContext.TenantId.Value;
 
@@ -313,6 +316,7 @@ public class InventoryService
                 InventoryItemId = item.Id,
                 SystemQuantity = item.CurrentQuantity,
                 CountedQuantity = item.CurrentQuantity, // starting value = system quantity, overwritten as each line is actually counted
+                IsCounted = false,
                 CreatedAt = DateTimeOffset.UtcNow
             });
         }
@@ -321,16 +325,28 @@ public class InventoryService
         return count.Id;
     }
 
-    public async Task<bool> RecordCountLineAsync(Guid countId, Guid inventoryItemId, decimal countedQuantity, CancellationToken ct)
+    public async Task<RecordCountLineResult> RecordCountLineAsync(Guid countId, Guid inventoryItemId, decimal countedQuantity, CancellationToken ct)
     {
+        if (countedQuantity < 0)
+            return new RecordCountLineResult(false, "Counted quantity cannot be negative.");
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var count = await GetCountForUpdateAsync(countId, ct);
+        if (count is null)
+            return new RecordCountLineResult(false, "Inventory count not found.", NotFound: true);
+        if (count.Status != "Draft")
+            return new RecordCountLineResult(false, $"Count is already '{count.Status}'.");
+
         var line = await _db.Set<InventoryCountLine>()
             .FirstOrDefaultAsync(l => l.InventoryCountId == countId && l.InventoryItemId == inventoryItemId, ct);
         if (line is null)
-            return false;
+            return new RecordCountLineResult(false, "Inventory count line not found.", NotFound: true);
 
         line.CountedQuantity = countedQuantity;
+        line.IsCounted = true;
         await _db.SaveChangesAsync(ct);
-        return true;
+        await transaction.CommitAsync(ct);
+        return new RecordCountLineResult(true, null);
     }
 
     /// <summary>
@@ -343,33 +359,86 @@ public class InventoryService
     /// </summary>
     public async Task<CompleteCountResult> CompleteCountAsync(Guid countId, CancellationToken ct)
     {
-        var count = await _db.Set<InventoryCount>().FirstOrDefaultAsync(c => c.Id == countId, ct);
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var count = await GetCountForUpdateAsync(countId, ct);
         if (count is null)
+        {
+            await transaction.RollbackAsync(ct);
             return new CompleteCountResult(false, "Inventory count not found.", 0);
+        }
         if (count.Status != "Draft")
+        {
+            await transaction.RollbackAsync(ct);
             return new CompleteCountResult(false, $"Count is already '{count.Status}'.", 0);
+        }
 
         var lines = await _db.Set<InventoryCountLine>().AsNoTracking()
             .Where(l => l.InventoryCountId == countId)
+            .OrderBy(l => l.InventoryItemId)
             .ToListAsync(ct);
 
-        var adjustedCount = 0;
-        foreach (var line in lines.Where(l => l.CountedQuantity != l.SystemQuantity))
+        if (lines.Any(line => !line.IsCounted))
         {
-            var delta = line.CountedQuantity - line.SystemQuantity;
-            await AdjustAsync(line.InventoryItemId, StockMovementType.Adjusted, delta, $"Inventory count reconciliation ({countId})", ct);
+            await transaction.RollbackAsync(ct);
+            return new CompleteCountResult(false, "Every inventory count line must be recorded before completion.", 0);
+        }
+
+        if (lines.Any(line => line.CountedQuantity < 0))
+        {
+            await transaction.RollbackAsync(ct);
+            return new CompleteCountResult(false, "Counted quantities cannot be negative.", 0);
+        }
+
+        var adjustedCount = 0;
+        foreach (var line in lines)
+        {
+            var item = await GetInventoryItemForUpdateAsync(line.InventoryItemId, ct);
+            if (item is null)
+            {
+                await transaction.RollbackAsync(ct);
+                return new CompleteCountResult(false, "An inventory item in this count no longer exists.", 0);
+            }
+
+            var delta = line.CountedQuantity - item.CurrentQuantity;
+            if (delta == 0)
+                continue;
+
+            var adjustment = await AdjustAsync(
+                line.InventoryItemId,
+                StockMovementType.Adjusted,
+                delta,
+                $"Inventory count reconciliation ({countId})",
+                ct);
+            if (!adjustment.Success)
+            {
+                await transaction.RollbackAsync(ct);
+                return new CompleteCountResult(false, adjustment.Error, 0);
+            }
             adjustedCount++;
         }
 
         count.Status = "Completed";
         count.CompletedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
 
         return new CompleteCountResult(true, null, adjustedCount);
     }
+
+    private Task<InventoryCount?> GetCountForUpdateAsync(Guid countId, CancellationToken ct) =>
+        _db.InventoryCounts
+            .FromSqlInterpolated($"SELECT * FROM inventory_counts WHERE id = {countId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
+
+    private Task<InventoryItem?> GetInventoryItemForUpdateAsync(Guid inventoryItemId, CancellationToken ct) =>
+        _db.InventoryItems
+            .FromSqlInterpolated($"SELECT * FROM inventory_items WHERE id = {inventoryItemId} FOR UPDATE")
+            .AsNoTracking()
+            .FirstOrDefaultAsync(ct);
 }
 
 public record AutoReorderSkippedItem(Guid InventoryItemId, string Name, string Reason);
+public record RecordCountLineResult(bool Success, string? Error, bool NotFound = false);
 
 /// <summary>
 /// CreatedPurchaseOrderIds are all DRAFT — this never auto-submits a

@@ -1,16 +1,32 @@
-import { useState } from 'react';
-import { Plus, Search, AlertTriangle, Package, Edit2, Trash2, History } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Plus, Search, AlertTriangle, Package, Edit2, Trash2, History, ClipboardList, CheckCircle } from 'lucide-react';
 import { Modal } from '../venues/VenuesPage';
 import { inventoryApi, type InventoryItemDto } from '../../lib/services';
 import { VenueSelector, LoadingSpinner, ErrorBanner, EmptyState } from '../../components/shared';
 import { useApi } from '../../hooks/useApi';
+import { useAuth } from '../../hooks/useAuth';
 
 export function InventoryPage() {
   const [venueId, setVenueId] = useState('');
+  const { user } = useAuth();
+  const canManageCounts = user?.role === 'Owner' || user?.role === 'Manager';
   const { data: items, loading, error, refresh } = useApi(
     () => inventoryApi.list({ venueId: venueId || undefined }),
     [venueId]
   );
+  const { data: counts, loading: countsLoading, error: countsError, refresh: refreshCounts } = useApi(
+    () => venueId && canManageCounts ? inventoryApi.listCounts(venueId) : Promise.resolve([]),
+    [venueId, canManageCounts]
+  );
+  const [selectedCountId, setSelectedCountId] = useState<string | null>(null);
+  const { data: selectedCount, loading: countLoading, error: countError, refresh: refreshCount } = useApi(
+    () => selectedCountId ? inventoryApi.getCount(selectedCountId) : Promise.resolve(null),
+    [selectedCountId]
+  );
+  const [showStartCount, setShowStartCount] = useState(false);
+  const [countNotes, setCountNotes] = useState('');
+  const [countedValues, setCountedValues] = useState<Record<string, string>>({});
+  const [savingCountLine, setSavingCountLine] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [showModal, setShowModal] = useState(false);
@@ -36,6 +52,85 @@ export function InventoryPage() {
   });
 
   const lowStockCount = (items ?? []).filter(i => i.currentQuantity <= i.reorderThreshold).length;
+
+  useEffect(() => {
+    if (!selectedCount) return;
+    setCountedValues(Object.fromEntries(
+      selectedCount.lines.map(line => [
+        line.inventoryItemId,
+        line.isCounted ? String(line.countedQuantity) : '',
+      ])
+    ));
+  }, [selectedCount]);
+
+  useEffect(() => {
+    setSelectedCountId(null);
+  }, [venueId]);
+
+  const handleStartCount = async () => {
+    if (!venueId) return;
+    setCreating(true);
+    setFormError(null);
+    try {
+      const { id } = await inventoryApi.startCount({ venueId, notes: countNotes.trim() || undefined });
+      setShowStartCount(false);
+      setCountNotes('');
+      setSelectedCountId(id);
+      setSuccessMsg('Inventory count started');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refreshCounts();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to start inventory count');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleRecordCountLine = async (inventoryItemId: string) => {
+    if (!selectedCount) return;
+    const rawCount = countedValues[inventoryItemId]?.trim();
+    if (!rawCount) {
+      setFormError('Enter a nonnegative counted quantity.');
+      return;
+    }
+    const countedQuantity = Number(rawCount);
+    if (!Number.isFinite(countedQuantity) || countedQuantity < 0) {
+      setFormError('Enter a nonnegative counted quantity.');
+      return;
+    }
+
+    setSavingCountLine(inventoryItemId);
+    setFormError(null);
+    try {
+      await inventoryApi.recordCountLine(selectedCount.id, inventoryItemId, countedQuantity);
+      await refreshCount();
+      refreshCounts();
+      setSuccessMsg('Count line recorded');
+      setTimeout(() => setSuccessMsg(null), 3000);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to record count line');
+    } finally {
+      setSavingCountLine(null);
+    }
+  };
+
+  const handleCompleteCount = async () => {
+    if (!selectedCount) return;
+    setCreating(true);
+    setFormError(null);
+    try {
+      const result = await inventoryApi.completeCount(selectedCount.id);
+      await refreshCount();
+      refreshCounts();
+      refresh();
+      setSuccessMsg(`Inventory count completed (${result.adjustedLineCount} stock adjustments)`);
+      setTimeout(() => setSuccessMsg(null), 4000);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to complete inventory count');
+    } finally {
+      setCreating(false);
+    }
+  };
 
   const handleCreate = async () => {
     if (!newItem.name.trim() || !venueId) return;
@@ -181,6 +276,116 @@ export function InventoryPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {canManageCounts && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold flex items-center gap-2"><ClipboardList size={18} /> Inventory Counts</h2>
+            {venueId && <button onClick={() => { setFormError(null); setShowStartCount(true); }} className="btn-primary"><Plus size={16} className="mr-2" /> Start Count</button>}
+          </div>
+          {!venueId ? (
+            <p className="text-sm text-gray-500">Select a venue to view and start inventory counts.</p>
+          ) : countsLoading ? <LoadingSpinner message="Loading inventory counts..." /> : countsError ? (
+            <ErrorBanner error={countsError} onRetry={refreshCounts} />
+          ) : (counts ?? []).length === 0 ? (
+            <EmptyState title="No inventory counts" description="Start a count to record physical stock and reconcile differences." />
+          ) : (
+            <div className="card divide-y divide-gray-100">
+              {(counts ?? []).map(count => (
+                <button key={count.id} onClick={() => { setFormError(null); setSelectedCountId(count.id); }} className="w-full flex items-center justify-between p-4 text-left hover:bg-gray-50">
+                  <div>
+                    <p className="font-medium text-gray-900">{count.notes || 'Inventory count'}</p>
+                    <p className="text-xs text-gray-500">{new Date(count.createdAt).toLocaleString()}</p>
+                  </div>
+                  <span className={`badge ${count.status === 'Completed' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}`}>{count.status}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {showStartCount && (
+        <Modal onClose={() => setShowStartCount(false)} title="Start Inventory Count">
+          <div className="space-y-4">
+            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            <p className="text-sm text-gray-600">Active inventory items at this venue will be included. Every item must be physically counted before the count can be completed.</p>
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Notes</label><input value={countNotes} onChange={e => setCountNotes(e.target.value)} className="input-field" placeholder="Optional notes for this count" /></div>
+            <div className="flex justify-end gap-3 pt-2">
+              <button onClick={() => setShowStartCount(false)} className="btn-secondary">Cancel</button>
+              <button onClick={handleStartCount} disabled={creating} className="btn-primary">{creating ? 'Starting...' : 'Start Count'}</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {selectedCountId && (
+        <Modal onClose={() => setSelectedCountId(null)} title="Inventory Count">
+          {countLoading ? <LoadingSpinner message="Loading count..." /> : countError ? (
+            <ErrorBanner error={countError} onRetry={refreshCount} />
+          ) : selectedCount ? (
+            <div className="space-y-4">
+              {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="text-sm text-gray-600">{selectedCount.notes || 'No notes'}</p>
+                  <p className="text-xs text-gray-500">Started {new Date(selectedCount.createdAt).toLocaleString()}</p>
+                  {selectedCount.completedAt && <p className="text-xs text-gray-500">Completed {new Date(selectedCount.completedAt).toLocaleString()}</p>}
+                </div>
+                <span className={`badge ${selectedCount.status === 'Completed' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}`}>{selectedCount.status}</span>
+              </div>
+              <p className="text-sm text-gray-600">{selectedCount.lines.filter(line => line.isCounted).length} of {selectedCount.lines.length} items counted</p>
+              <div className="max-h-96 overflow-auto">
+                <table className="w-full text-sm">
+                  <thead><tr className="border-b text-left text-gray-500">
+                    <th className="py-2">Item</th><th className="py-2">System</th><th className="py-2">Physical count</th><th className="py-2"></th>
+                  </tr></thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {selectedCount.lines.map(line => (
+                      <tr key={line.inventoryItemId}>
+                        <td className="py-2 pr-2">{line.name}</td>
+                        <td className="py-2 pr-2">{line.systemQuantity}</td>
+                        <td className="py-2 pr-2">
+                          <input
+                            aria-label={`Counted quantity for ${line.name}`}
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={countedValues[line.inventoryItemId] ?? ''}
+                            onChange={e => setCountedValues(values => ({ ...values, [line.inventoryItemId]: e.target.value }))}
+                            disabled={selectedCount.status !== 'Draft' || savingCountLine === line.inventoryItemId}
+                            className="input-field w-28"
+                          />
+                        </td>
+                        <td className="py-2 text-right">
+                          {selectedCount.status === 'Draft' && (
+                            <button onClick={() => handleRecordCountLine(line.inventoryItemId)} disabled={savingCountLine === line.inventoryItemId} className="btn-secondary text-xs">
+                              {savingCountLine === line.inventoryItemId ? 'Saving...' : line.isCounted ? 'Update' : 'Record'}
+                            </button>
+                          )}
+                          {selectedCount.status === 'Completed' && line.isCounted && <CheckCircle size={16} className="text-green-600 ml-auto" />}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex justify-end gap-3 pt-2">
+                <button onClick={() => setSelectedCountId(null)} className="btn-secondary">Close</button>
+                {selectedCount.status === 'Draft' && (
+                  <button
+                    onClick={handleCompleteCount}
+                    disabled={creating || !selectedCount.lines.every(line => line.isCounted)}
+                    className="btn-primary"
+                  >
+                    {creating ? 'Completing...' : 'Complete Count'}
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </Modal>
       )}
 
       {adjustItem && (

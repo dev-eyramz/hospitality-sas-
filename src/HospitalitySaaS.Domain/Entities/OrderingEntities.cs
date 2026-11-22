@@ -46,6 +46,7 @@ public class InventoryCountLine : IMustHaveTenant
     public Guid InventoryItemId { get; set; }
     public decimal SystemQuantity { get; set; }
     public decimal CountedQuantity { get; set; }
+    public bool IsCounted { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 }
 

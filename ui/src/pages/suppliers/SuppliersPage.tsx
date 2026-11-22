@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Truck, Plus, CheckCircle, XCircle, FileText } from 'lucide-react';
+import { Truck, Plus, CheckCircle, XCircle, FileText, Send } from 'lucide-react';
 import { suppliersApi, inventoryApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, EmptyState, VenueSelector } from '../../components/shared';
@@ -107,6 +107,17 @@ export function SuppliersPage() {
     }
   };
 
+  const handleSubmit = async (id: string) => {
+    try {
+      await suppliersApi.submitPurchaseOrder(id);
+      setSuccessMsg('Purchase order submitted');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refreshOrders();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to submit order');
+    }
+  };
+
   const handleCancel = async (id: string) => {
     try {
       await suppliersApi.cancelPurchaseOrder(id);
@@ -205,15 +216,20 @@ export function SuppliersPage() {
                       <td className="py-3">{new Date(po.expectedDeliveryDate).toLocaleDateString()}</td>
                       <td className="py-3">{po.receivedAt ? new Date(po.receivedAt).toLocaleDateString() : '—'}</td>
                       <td className="py-3 flex gap-2">
+                        {po.status === 'Draft' && (
+                          <button onClick={() => handleSubmit(po.id)} className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded hover:bg-blue-100">
+                            <Send size={12} className="inline mr-1" /> Submit
+                          </button>
+                        )}
+                        {po.status === 'Submitted' && (
+                          <button onClick={() => handleReceive(po.id)} className="text-xs bg-green-50 text-green-700 px-2 py-1 rounded hover:bg-green-100">
+                            <CheckCircle size={12} className="inline mr-1" /> Receive
+                          </button>
+                        )}
                         {(po.status === 'Draft' || po.status === 'Submitted') && (
-                          <>
-                            <button onClick={() => handleReceive(po.id)} className="text-xs bg-green-50 text-green-700 px-2 py-1 rounded hover:bg-green-100">
-                              <CheckCircle size={12} className="inline mr-1" /> Receive
-                            </button>
-                            <button onClick={() => handleCancel(po.id)} className="text-xs bg-red-50 text-red-700 px-2 py-1 rounded hover:bg-red-100">
-                              <XCircle size={12} className="inline mr-1" /> Cancel
-                            </button>
-                          </>
+                          <button onClick={() => handleCancel(po.id)} className="text-xs bg-red-50 text-red-700 px-2 py-1 rounded hover:bg-red-100">
+                            <XCircle size={12} className="inline mr-1" /> Cancel
+                          </button>
                         )}
                       </td>
                     </tr>
