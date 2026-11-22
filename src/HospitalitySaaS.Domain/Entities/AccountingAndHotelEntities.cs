@@ -1,5 +1,43 @@
 namespace HospitalitySaaS.Domain.Entities;
 
+public class IsoCurrency
+{
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string MinorUnits { get; set; } = string.Empty;
+}
+
+public class TenantFinanceSettings : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public string BaseCurrencyCode { get; set; } = string.Empty;
+    public string AccountingBasis { get; set; } = "Accrual";
+    public short FiscalYearStartMonth { get; set; } = 1;
+    public short FiscalYearStartDay { get; set; } = 1;
+    public Guid? RealizedFxGainAccountId { get; set; }
+    public Guid? RealizedFxLossAccountId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public class TenantExchangeRate : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public string SourceCurrencyCode { get; set; } = string.Empty;
+    public string TargetCurrencyCode { get; set; } = string.Empty;
+    public decimal Rate { get; set; }
+    public DateOnly EffectiveFrom { get; set; }
+    public string Status { get; set; } = "Draft";
+    public string RateSource { get; set; } = "Manual";
+    public Guid CreatedByUserId { get; set; }
+    public Guid? ReviewedByUserId { get; set; }
+    public DateTimeOffset? ReviewedAt { get; set; }
+    public string? ReviewNote { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
 public class AccountingPeriod : IMustHaveTenant
 {
     public Guid Id { get; set; }
@@ -9,6 +47,10 @@ public class AccountingPeriod : IMustHaveTenant
     public DateOnly PeriodEnd { get; set; }
     public string Status { get; set; } = "Open";
     public DateTimeOffset? ClosedAt { get; set; }
+    public Guid? ClosedByUserId { get; set; }
+    public DateTimeOffset? ReopenedAt { get; set; }
+    public Guid? ReopenedByUserId { get; set; }
+    public string? LastReopenReason { get; set; }
 }
 
 public class ChartOfAccount : IMustHaveTenant
@@ -33,9 +75,13 @@ public class JournalEntry : IMustHaveTenant
     public string SourceType { get; set; } = string.Empty;
     public Guid? SourceId { get; set; }
     public string? Description { get; set; }
-    public string Status { get; set; } = "Posted";
+    public string Status { get; set; } = "Draft";
     public DateTimeOffset? PostedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+    public Guid? IdempotencyKey { get; set; }
+    public string? RequestHash { get; set; }
+    public string? CurrencyCode { get; set; }
+    public Guid? ReversalOfId { get; set; }
 }
 
 public class JournalLine : IMustHaveTenant

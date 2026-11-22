@@ -1,0 +1,303 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useCustomerAuth } from '../hooks/useCustomerAuth';
+import { api } from '../lib/api';
+
+interface TenantInfo {
+  id: string;
+  name: string;
+  subdomain: string;
+  venueTypeDefault: string | null;
+}
+interface Venue {
+  id: string;
+  name: string;
+  venueType: string;
+  operatingHours: string | null;
+}
+interface MenuItem {
+  id: string;
+  name: string;
+  description: string | null;
+  category: string | null;
+  price: number;
+  photoUrl: string | null;
+  venueId: string;
+}
+
+/**
+ * Public landing/menu-browse page — no login required, per spec.
+ * Pulls from GET /storefront/tenant, /storefront/venues,
+ * /storefront/menu — all [AllowAnonymous] and tenant-scoped by the
+ * subdomain server-side (see StorefrontBrowseController).
+ *
+ * Also the storefront's cart/checkout — closes the "placing an order
+ * as a CustomerAccount" open item. The cart itself is anonymous
+ * (browsing never required login); only tapping Checkout requires
+ * being logged in as an Individual CustomerAccount, since that's what
+ * POST /storefront/orders (StorefrontOrdersController) requires. A
+ * logged-out shopper is sent to /login with their cart intact rather
+ * than losing it.
+ */
+export function BrowsePage() {
+  const { session, logout } = useCustomerAuth();
+  const navigate = useNavigate();
+  const [tenant, setTenant] = useState<TenantInfo | null>(null);
+  const [venues, setVenues] = useState<Venue[]>([]);
+  const [selectedVenueId, setSelectedVenueId] = useState<string | null>(null);
+  const [menu, setMenu] = useState<MenuItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // menuItemId -> quantity. Kept in component state, not browser
+  // storage — the cart is meant to survive a page's own session only;
+  // losing it on a hard refresh is an acceptable trade-off for not
+  // building a persistence layer for what's still a v1 checkout flow.
+  const [cart, setCart] = useState<Record<string, number>>({});
+  const [placingOrder, setPlacingOrder] = useState(false);
+  const [saveAsRecurring, setSaveAsRecurring] = useState(false);
+  const [orderError, setOrderError] = useState<string | null>(null);
+  const [orderConfirmation, setOrderConfirmation] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadShell() {
+      try {
+        const [tenantResult, venueResult] = await Promise.all([
+          api.get<TenantInfo>('/tenant'),
+          api.get<Venue[]>('/venues'),
+        ]);
+        if (cancelled) return;
+        setTenant(tenantResult);
+        setVenues(venueResult);
+        setSelectedVenueId(venueResult[0]?.id ?? null);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load this storefront.');
+      }
+    }
+    loadShell();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadMenu() {
+      setLoading(true);
+      try {
+        const path = selectedVenueId ? `/menu?venueId=${selectedVenueId}` : '/menu';
+        const items = await api.get<MenuItem[]>(path);
+        if (!cancelled) setMenu(items);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load the menu.');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    loadMenu();
+    // Switching venues invalidates the cart — items in it belong to
+    // the previous venue, and PlaceOrderAsync requires every line
+    // item to match a single VenueId.
+    setCart({});
+    setOrderConfirmation(null);
+    return () => { cancelled = true; };
+  }, [selectedVenueId]);
+
+  const grouped = menu.reduce<Record<string, MenuItem[]>>((acc, item) => {
+    const key = item.category ?? 'Other';
+    (acc[key] ??= []).push(item);
+    return acc;
+  }, {});
+
+  const menuById = useMemo(() => Object.fromEntries(menu.map((m) => [m.id, m])), [menu]);
+
+  const cartLines = Object.entries(cart).filter(([, qty]) => qty > 0);
+  const cartTotal = cartLines.reduce((sum, [id, qty]) => sum + (menuById[id]?.price ?? 0) * qty, 0);
+  const cartCount = cartLines.reduce((sum, [, qty]) => sum + qty, 0);
+
+  function adjustQuantity(menuItemId: string, delta: number) {
+    setCart((prev) => {
+      const next = Math.max(0, (prev[menuItemId] ?? 0) + delta);
+      return { ...prev, [menuItemId]: next };
+    });
+    setOrderConfirmation(null);
+  }
+
+  async function handleCheckout() {
+    if (!session) {
+      navigate('/login');
+      return;
+    }
+    if (!selectedVenueId || cartLines.length === 0) return;
+
+    setPlacingOrder(true);
+    setOrderError(null);
+    try {
+      const lines = cartLines.map(([menuItemId, quantity]) => ({ menuItemId, quantity, notes: null }));
+
+      const order = await api.post<{ orderId: string }>('/orders', {
+        venueId: selectedVenueId,
+        fulfillmentType: 'Pickup',
+        lines,
+        deliveryAddress: null,
+      });
+
+      if (saveAsRecurring) {
+        // Best-effort: a failed template save shouldn't make a
+        // successfully placed order look like it failed.
+        try {
+          await api.post('/orders/templates', {
+            venueId: selectedVenueId,
+            name: `My usual — ${new Date().toLocaleDateString()}`,
+            fulfillmentType: 'Pickup',
+            lines,
+            activeDays: 'MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY',
+            deliveryAddress: null,
+          });
+        } catch {
+          // Swallowed intentionally — see comment above.
+        }
+      }
+
+      setCart({});
+      setSaveAsRecurring(false);
+      setOrderConfirmation(`Order placed (#${order.orderId.slice(0, 8)}). The kitchen has it now.`);
+    } catch (err) {
+      setOrderError(err instanceof Error ? err.message : 'Could not place the order.');
+    } finally {
+      setPlacingOrder(false);
+    }
+  }
+
+  if (error) {
+    return (
+      <div className="max-w-md mx-auto mt-16 p-6 text-center text-gray-600">
+        <p>{error}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="pb-24">
+      <header className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b">
+        <span className="font-semibold text-lg">{tenant?.name ?? 'Storefront'}</span>
+        {session ? (
+          <div className="flex items-center gap-4 text-sm">
+            {session.entityType === 'Team'
+              ? <Link to="/team" className="text-brand-600">My team</Link>
+              : <Link to="/orders" className="text-brand-600">My orders</Link>}
+            <button onClick={logout} className="text-gray-600">Log out ({session.email})</button>
+          </div>
+        ) : (
+          <div className="flex gap-4 text-sm">
+            <Link to="/login" className="text-brand-600">Log in</Link>
+            <Link to="/register" className="text-brand-600 font-medium">Register</Link>
+          </div>
+        )}
+      </header>
+
+      {venues.length > 1 && (
+        <div className="flex gap-2 overflow-x-auto px-4 sm:px-6 py-3 border-b">
+          {venues.map((v) => (
+            <button
+              key={v.id}
+              onClick={() => setSelectedVenueId(v.id)}
+              className={`shrink-0 px-3 py-1.5 rounded-full text-sm border ${
+                selectedVenueId === v.id
+                  ? 'border-brand-600 bg-brand-50 text-brand-700'
+                  : 'border-gray-200 text-gray-600'
+              }`}
+            >
+              {v.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {orderConfirmation && (
+        <div className="mx-4 sm:mx-6 mt-4 rounded-lg bg-green-50 text-green-700 text-sm px-4 py-3">
+          {orderConfirmation}
+        </div>
+      )}
+
+      <main className="px-4 sm:px-6 py-6">
+        {loading ? (
+          <p className="text-gray-500">Loading menu…</p>
+        ) : menu.length === 0 ? (
+          <p className="text-gray-500">Nothing on the menu yet — check back soon.</p>
+        ) : (
+          Object.entries(grouped).map(([category, items]) => (
+            <section key={category} className="mb-8">
+              <h2 className="text-base font-semibold text-gray-800 mb-3">{category}</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {items.map((item) => {
+                  const qty = cart[item.id] ?? 0;
+                  return (
+                    <div key={item.id} className="border rounded-xl p-4 flex flex-col gap-2">
+                      {item.photoUrl && (
+                        <img src={item.photoUrl} alt={item.name} className="w-full h-32 object-cover rounded-lg" />
+                      )}
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-medium">{item.name}</span>
+                        <span className="text-sm text-gray-700 whitespace-nowrap">
+                          {item.price.toFixed(2)}
+                        </span>
+                      </div>
+                      {item.description && (
+                        <p className="text-sm text-gray-500">{item.description}</p>
+                      )}
+                      <div className="flex items-center justify-end gap-3 mt-1">
+                        {qty > 0 && (
+                          <>
+                            <button
+                              onClick={() => adjustQuantity(item.id, -1)}
+                              className="w-7 h-7 rounded-full border text-gray-600"
+                              aria-label={`Remove one ${item.name}`}
+                            >
+                              −
+                            </button>
+                            <span className="text-sm w-4 text-center">{qty}</span>
+                          </>
+                        )}
+                        <button
+                          onClick={() => adjustQuantity(item.id, 1)}
+                          className="w-7 h-7 rounded-full bg-brand-600 text-white"
+                          aria-label={`Add one ${item.name}`}
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))
+        )}
+      </main>
+
+      {cartCount > 0 && (
+        <div className="fixed bottom-0 left-0 right-0 border-t bg-white px-4 sm:px-6 py-3 shadow-[0_-2px_8px_rgba(0,0,0,0.06)]">
+          <div className="max-w-3xl mx-auto flex flex-col gap-2">
+            {session && (
+              <label className="flex items-center gap-2 text-xs text-gray-500">
+                <input type="checkbox" checked={saveAsRecurring} onChange={(e) => setSaveAsRecurring(e.target.checked)} />
+                Save this as a recurring order I can reorder later
+              </label>
+            )}
+            {orderError && <p className="text-sm text-red-600">{orderError}</p>}
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm text-gray-600">{cartCount} item{cartCount !== 1 ? 's' : ''} · {cartTotal.toFixed(2)}</span>
+              <button
+                onClick={handleCheckout}
+                disabled={placingOrder}
+                className="bg-brand-600 text-white rounded-lg px-5 py-2 font-medium disabled:opacity-50"
+              >
+                {placingOrder ? 'Placing order…' : session ? 'Checkout' : 'Log in to checkout'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

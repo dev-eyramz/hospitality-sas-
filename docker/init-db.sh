@@ -60,18 +60,12 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO app_worker;
 EOF
 
 echo "Roles created. Running migrations..."
-
-# Run all migrations in order (sorted by filename)
-for migration in $(ls /docker-entrypoint-initdb.d/migrations/*.sql | sort); do
-  echo "Applying migration: $(basename $migration)"
-  psql \
-    -v ON_ERROR_STOP=1 \
-    -h postgres -U "$PGUSER" -d hospitality_db \
-    -c "SELECT set_config('app.app_user_password', '$APP_USER_PASSWORD', false),
-               set_config('app.app_migrator_password', '$APP_MIGRATOR_PASSWORD', false),
-               set_config('app.app_worker_password', '$APP_WORKER_PASSWORD', false);" \
-    -f "$migration"
-done
+MIGRATIONS_DIR=/docker-entrypoint-initdb.d/migrations \
+PGHOST=postgres \
+PGPORT=5432 \
+PGDATABASE=hospitality_db \
+PGUSER="$PGUSER" \
+  /docker-entrypoint-initdb.d/migrate.sh up
 
 echo "Migrations complete. Loading seed data..."
 

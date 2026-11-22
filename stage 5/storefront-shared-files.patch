@@ -1,0 +1,176 @@
+--- a/src/HospitalitySaaS.Api/Program.cs
++++ b/src/HospitalitySaaS.Api/Program.cs
+@@ -322,6 +322,9 @@
+ 
+     // --- Application services ---
+     builder.Services.AddScoped<AuthService>();
++    builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.CustomerAccountService>();
++    builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.CustomerOrderService>();
++    builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.TeamInviteService>();
+     builder.Services.AddScoped<ShiftSchedulingRules>();
+     builder.Services.AddScoped<ShiftAssignmentService>();
+     builder.Services.AddScoped<ShiftSwapPolicy>();
+@@ -522,17 +525,49 @@
+     // the frontend is served from a different origin, allow the
+     // configured origins. Falls back to allowing all origins in
+     // development for convenience.
++    //
++    // The storefront app is a second, DYNAMIC-origin case a fixed
++    // WithOrigins() list can't express: every tenant gets its own
++    // subdomain (mama-cordelia.hospitality-sas.com, ...), so there's
++    // no way to enumerate them ahead of time the way the single
++    // staff-facing ui/ origin can be. Cors:StorefrontApexDomains
++    // (e.g. ["hospitality-sas.com"]) lists the apex domain(s) whose
++    // *.{apex} subdomains — and the bare apex/www itself, for any
++    // future marketplace surface — are allowed, checked via
++    // SetIsOriginAllowed rather than a static list. Custom domains
++    // (a tenant's own domain, per the storefront's "or a custom
++    // domain later" design note) are NOT covered by this — they'd
++    // need to be added to Cors:AllowedOrigins explicitly per tenant,
++    // same as any other origin, since there's no shared suffix to
++    // pattern-match against.
+     var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+         ?? (builder.Environment.IsDevelopment()
+-            ? ["http://localhost:5173", "http://localhost:3000"]
++            ? ["http://localhost:5173", "http://localhost:3000", "http://localhost:5174"]
+             : []);
++    var storefrontApexDomains = builder.Configuration.GetSection("Cors:StorefrontApexDomains").Get<string[]>()
++        ?? (builder.Environment.IsDevelopment() ? ["hospitality-sas.local"] : ["hospitality-sas.com"]);
++
++    bool IsAllowedStorefrontOrigin(string origin)
++    {
++        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
++        var host = uri.Host;
++        foreach (var apex in storefrontApexDomains)
++        {
++            if (string.Equals(host, apex, StringComparison.OrdinalIgnoreCase)) return true;
++            if (host.EndsWith("." + apex, StringComparison.OrdinalIgnoreCase)) return true;
++        }
++        return false;
++    }
++
+     builder.Services.AddCors(options =>
+     {
+         options.AddDefaultPolicy(policy =>
+         {
+-            if (allowedOrigins.Length > 0)
++            if (allowedOrigins.Length > 0 || storefrontApexDomains.Length > 0)
+             {
+-                policy.WithOrigins(allowedOrigins)
++                policy.SetIsOriginAllowed(origin =>
++                        allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase) ||
++                        IsAllowedStorefrontOrigin(origin))
+                       .AllowAnyHeader()
+                       .AllowAnyMethod()
+                       .AllowCredentials();
+--- a/src/HospitalitySaaS.Api/appsettings.json
++++ b/src/HospitalitySaaS.Api/appsettings.json
+@@ -16,6 +16,10 @@
+     "EmailVerificationExpiryHours": "24",
+     "EmailVerificationUrlBase": "https://app.example.com/verify-email"
+   },
++  "Cors": {
++    "AllowedOrigins": [],
++    "StorefrontApexDomains": ["hospitality-sas.com"]
++  },
+   "Smtp": {
+     "Host": "",
+     "Port": "587",
+--- a/src/HospitalitySaaS.Application/Ordering/OrderService.cs
++++ b/src/HospitalitySaaS.Application/Ordering/OrderService.cs
+@@ -22,7 +22,11 @@
+     string? CustomerName = null,
+     string? CustomerPhone = null,
+     DeliveryAddressRequest? DeliveryAddress = null,
+-    Guid? ServedByStaffMemberId = null);
++    Guid? ServedByStaffMemberId = null,
++    // Set when an Individual storefront CustomerAccount is placing
++    // this order themselves (059) — see Order.CustomerAccountId.
++    // Left out of staff/POS call sites, which have no such principal.
++    Guid? CustomerAccountId = null);
+ 
+ public record OrderOperationResult(bool Success, string? Error, Guid? OrderId = null);
+ 
+@@ -187,6 +191,7 @@
+             CustomerName = request.CustomerName,
+             CustomerPhone = request.CustomerPhone,
+             ServedByStaffMemberId = request.ServedByStaffMemberId,
++            CustomerAccountId = request.CustomerAccountId,
+             DeliveryStreet = request.DeliveryAddress?.Street,
+             DeliveryCity = request.DeliveryAddress?.City,
+             DeliveryRegion = request.DeliveryAddress?.Region,
+--- a/src/HospitalitySaaS.Domain/Entities/OrderingEntities.cs
++++ b/src/HospitalitySaaS.Domain/Entities/OrderingEntities.cs
+@@ -243,6 +243,12 @@
+     public string? CustomerName { get; set; }
+     public string? CustomerPhone { get; set; }
+ 
++    // Set when an Individual storefront CustomerAccount placed this
++    // order themselves (059_storefront_orders_and_recurring.sql).
++    // NULL for staff-rung-in POS/dine-in orders and for Team-entity
++    // orders, which stay on the separate MealOrder/ContractEntity path.
++    public Guid? CustomerAccountId { get; set; }
++
+     // Structured delivery address — see 019_orders.sql for why not one
+     // free-text field. Latitude/longitude are nullable and populated
+     // by a future geocoding integration, not by this backend.
+--- a/src/HospitalitySaaS.Infrastructure/Persistence/AppDbContext.cs
++++ b/src/HospitalitySaaS.Infrastructure/Persistence/AppDbContext.cs
+@@ -96,6 +96,14 @@
+     public DbSet<CreditLedgerEntry> CreditLedger => Set<CreditLedgerEntry>();
+     public DbSet<EntityAccessLink> EntityAccessLinks => Set<EntityAccessLink>();
+     public DbSet<EntityInvoice> EntityInvoices => Set<EntityInvoice>();
++    // Storefront customer accounts (058)
++    public DbSet<CustomerAccount> CustomerAccounts => Set<CustomerAccount>();
++    public DbSet<CustomerAccountDocument> CustomerAccountDocuments => Set<CustomerAccountDocument>();
++    public DbSet<CustomerRefreshToken> CustomerRefreshTokens => Set<CustomerRefreshToken>();
++    // Storefront order placement + recurring templates (059)
++    public DbSet<CustomerRecurringOrderTemplate> CustomerRecurringOrderTemplates => Set<CustomerRecurringOrderTemplate>();
++    // Team member invites (060)
++    public DbSet<TeamMemberInvite> TeamMemberInvites => Set<TeamMemberInvite>();
+     // Notification entities
+     public DbSet<PushDeviceToken> PushDeviceTokens => Set<PushDeviceToken>();
+     public DbSet<NotificationTemplate> NotificationTemplates => Set<NotificationTemplate>();
+@@ -562,6 +570,9 @@
+         modelBuilder.Entity<EntityInvoice>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+         modelBuilder.Entity<EntityInvoice>().HasOne(e => e.ContractEntity).WithMany(c => c.Invoices).HasForeignKey(e => e.ContractEntityId);
+ 
++        // Storefront module mapping (058+) lives in StorefrontModelConfiguration.cs
++        modelBuilder.ApplyStorefrontModel();
++
+         modelBuilder.Entity<Reservation>().Property(r => r.Status).HasConversion<string>();
+         modelBuilder.Entity<WaitlistEntry>().Property(w => w.Status).HasConversion<string>();
+         modelBuilder.Entity<InventoryItem>().Property(i => i.Unit).HasConversion<string>();
+--- a/src/HospitalitySaaS.Infrastructure/Tenancy/TenantResolutionMiddleware.cs
++++ b/src/HospitalitySaaS.Infrastructure/Tenancy/TenantResolutionMiddleware.cs
+@@ -101,14 +101,23 @@
+ 
+     private static string? ResolveLookupKey(HttpContext context)
+     {
+-        // Priority: explicit header (service-to-service) > custom domain > subdomain.
+-        // JWT-claim tenant scoping is intentionally not resolved here —
+-        // once auth middleware runs, the tenant asserted by a validated
+-        // token should be cross-checked against this resolved value,
+-        // not substituted for it, so a forged header/host can't imply
+-        // a tenant a token wasn't actually issued for.
+-        if (context.Request.Headers.TryGetValue("X-Tenant-ID", out var headerVal) && !string.IsNullOrWhiteSpace(headerVal))
++        // Priority: explicit header (service-to-service) > custom domain > subdomain —
++        // EXCEPT for /api/v1/storefront/*, where the header is never
++        // honored at all. That path's entire security model is "you
++        // can only register/log in as a tenant's customer if you're
++        // actually on that tenant's URL" (per product spec); an
++        // externally-settable header would let anyone bypass that by
++        // calling the API directly instead of through a tenant's
++        // subdomain. X-Tenant-ID stays available for other
++        // service-to-service paths, which don't carry that guarantee.
++        var isStorefrontPath = context.Request.Path.StartsWithSegments("/api/v1/storefront");
++
++        if (!isStorefrontPath &&
++            context.Request.Headers.TryGetValue("X-Tenant-ID", out var headerVal) &&
++            !string.IsNullOrWhiteSpace(headerVal))
++        {
+             return headerVal.ToString();
++        }
+ 
+         var host = context.Request.Host.Host;
+         var parts = host.Split('.');

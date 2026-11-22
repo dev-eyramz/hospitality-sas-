@@ -47,12 +47,14 @@ services:
       - ./db/migrations:/docker-entrypoint-initdb.d/migrations:ro
       - ./db/seed:/docker-entrypoint-initdb.d/seed:ro
       - ./docker/init-db.sh:/docker-entrypoint-initdb.d/00-init.sh:ro
+      - ./db/migrate.sh:/docker-entrypoint-initdb.d/migrate.sh:ro
     environment:
       PGPASSWORD: ${POSTGRES_BOOTSTRAP_PASSWORD:?Set POSTGRES_BOOTSTRAP_PASSWORD in .env}
       PGUSER: ${POSTGRES_BOOTSTRAP_USER:?Set POSTGRES_BOOTSTRAP_USER in .env}
       APP_USER_PASSWORD: ${APP_USER_PASSWORD:?Set APP_USER_PASSWORD in .env}
       APP_WORKER_PASSWORD: ${APP_WORKER_PASSWORD:?Set APP_WORKER_PASSWORD in .env}
       APP_MIGRATOR_PASSWORD: ${APP_MIGRATOR_PASSWORD:?Set APP_MIGRATOR_PASSWORD in .env}
+      MIGRATION_BASELINE_VERSION: ${MIGRATION_BASELINE_VERSION:-}
 
   # ------------------------------------------------------------------
   # .NET Backend API

@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="EFCore.NamingConventions" Version="9.0.0" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="9.0.4" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="9.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="9.0.1" />
+    <!-- Version picked from memory, not verified against NuGet.org (no
+         network access in this environment) — confirm the current
+         version before restoring packages for real. -->
+    <PackageReference Include="Stripe.net" Version="47.4.0" />
+    <!-- Same version-uncertainty caveat as Stripe.net above. -->
+    <PackageReference Include="Twilio" Version="7.7.0" />
+    <!-- Core Serilog package (not Serilog.AspNetCore — that stays in
+         the Api project's csproj alongside the actual logger
+         bootstrapping) purely for Serilog.Context.LogContext, used by
+         the middleware in Tenancy/ to push correlation/tenant/actor
+         properties onto every subsequent structured log line for a
+         request. -->
+    <PackageReference Include="Serilog" Version="4.1.0" />
+    <!-- Needed here (not just in the Application project, which
+         already references it for AuthService's JWT issuance) because
+         OAuth/SSO id_token verification (OidcIdTokenValidator,
+         AppleOAuthProvider's client-secret JWT signing) lives in this
+         project, not Application — Infrastructure has no
+         ProjectReference back to Application to borrow it from. -->
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.2.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\HospitalitySaaS.Domain\HospitalitySaaS.Domain.csproj" />
+  </ItemGroup>
+</Project>

@@ -800,3 +800,156 @@ export const notificationTemplatesApi = {
   preview: (id: string, sampleData: Record<string, string>) =>
     api.post<{ subject: string | null; body: string }>(`/notification-templates/${id}/preview`, { sampleData }),
 };
+
+// ─── Finance ──────────────────────────────────────────────────────
+export interface FinanceAccountDto {
+  id: string;
+  venueId: string | null;
+  code: string;
+  name: string;
+  accountType: string;
+  normalBalance: string;
+  parentId: string | null;
+  isActive: boolean;
+}
+
+export interface FinancePeriodDto {
+  id: string;
+  venueId: string | null;
+  periodStart: string;
+  periodEnd: string;
+  status: string;
+  closedAt: string | null;
+  closedByUserId: string | null;
+  reopenedAt: string | null;
+  reopenedByUserId: string | null;
+  lastReopenReason: string | null;
+}
+
+export interface FinanceJournalDto {
+  id: string;
+  journalDate: string;
+  venueId: string | null;
+  sourceType: string;
+  sourceId: string | null;
+  description: string | null;
+  status: string;
+  currencyCode: string | null;
+  postedAt: string | null;
+  createdAt: string;
+  reversalOfId: string | null;
+}
+
+export interface FinanceJournalPage {
+  items: FinanceJournalDto[];
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  totalPages: number;
+}
+
+export interface FinanceJournalDetail extends FinanceJournalDto {
+  idempotencyKey: string | null;
+  lines: {
+    id: string;
+    accountId: string;
+    accountCode: string;
+    accountName: string;
+    debit: number;
+    credit: number;
+    memo: string | null;
+  }[];
+}
+
+export interface TrialBalanceDto {
+  from: string;
+  to: string;
+  lines: {
+    accountId: string;
+    code: string;
+    name: string;
+    accountType: string;
+    debit: number;
+    credit: number;
+  }[];
+  totalDebit: number;
+  totalCredit: number;
+}
+
+export interface FinanceSettingsDto {
+  baseCurrencyCode: string;
+  accountingBasis: string;
+  fiscalYearStartMonth: number;
+  fiscalYearStartDay: number;
+  realizedFxGainAccountId: string | null;
+  realizedFxLossAccountId: string | null;
+}
+
+export interface FinanceExchangeRateDto {
+  id: string;
+  sourceCurrencyCode: string;
+  targetCurrencyCode: string;
+  rate: number;
+  effectiveFrom: string;
+  status: string;
+  rateSource: string;
+  createdByUserId: string;
+  reviewedByUserId: string | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+  createdAt: string;
+}
+
+export const financeApi = {
+  settings: () => api.get<FinanceSettingsDto>('/finance/settings'),
+  updateSettings: (data: FinanceSettingsDto) => api.put<{ id: string; alreadyApplied: boolean }>('/finance/settings', data),
+  currencies: () => api.get<{ code: string; name: string; minorUnits: string }[]>('/finance/currencies'),
+  exchangeRates: (status?: string) =>
+    api.get<FinanceExchangeRateDto[]>('/finance/exchange-rates', stripUndefined({ status })),
+  createExchangeRate: (data: {
+    sourceCurrencyCode: string;
+    targetCurrencyCode: string;
+    rate: number;
+    effectiveFrom: string;
+    rateSource: string;
+  }) => api.post<{ id: string; status: string }>('/finance/exchange-rates', data),
+  approveExchangeRate: (id: string, note?: string) =>
+    api.post<{ id: string; alreadyApplied: boolean }>(`/finance/exchange-rates/${id}/approve`, { note }),
+  rejectExchangeRate: (id: string, note?: string) =>
+    api.post<{ id: string; alreadyApplied: boolean }>(`/finance/exchange-rates/${id}/reject`, { note }),
+  accounts: (venueId?: string) =>
+    api.get<FinanceAccountDto[]>('/finance/accounts', stripUndefined({ venueId })),
+  createAccount: (data: {
+    venueId: string | null;
+    code: string;
+    name: string;
+    accountType: string;
+    normalBalance: string;
+    parentId: string | null;
+  }) => api.post<{ id: string }>('/finance/accounts', data),
+  setAccountActive: (id: string, isActive: boolean) =>
+    api.patch<void>(`/finance/accounts/${id}/active`, { isActive }),
+  periods: () => api.get<FinancePeriodDto[]>('/finance/periods'),
+  createPeriod: (periodStart: string, periodEnd: string, venueId: string | null) =>
+    api.post<{ id: string }>('/finance/periods', { periodStart, periodEnd, venueId }),
+  closePeriod: (id: string) => api.post<{ id: string }>('/finance/periods/' + id + '/close'),
+  lockPeriod: (id: string) => api.post<{ id: string }>('/finance/periods/' + id + '/lock'),
+  reopenPeriod: (id: string, reason: string) =>
+    api.post<{ id: string }>('/finance/periods/' + id + '/reopen', { reason }),
+  journals: (params?: { from?: string; to?: string; venueId?: string; status?: string; page?: number; pageSize?: number }) =>
+    api.get<FinanceJournalPage>('/finance/journals', stripUndefined(params)),
+  journal: (id: string) => api.get<FinanceJournalDetail>(`/finance/journals/${id}`),
+  createJournalDraft: (data: {
+    idempotencyKey: string;
+    journalDate: string;
+    venueId: string | null;
+    description: string | null;
+    lines: { accountId: string; debit: number; credit: number; memo: string | null }[];
+  }) => api.post<{ id: string; status?: string; alreadyApplied?: boolean }>('/finance/journals', data),
+  postJournal: (id: string) => api.post<{ id: string; alreadyApplied: boolean }>(`/finance/journals/${id}/post`),
+  deleteJournalDraft: (id: string) => api.delete<void>(`/finance/journals/${id}`),
+  reverseJournal: (id: string, data: { idempotencyKey: string; reversalDate: string; reason: string }) =>
+    api.post<{ id: string; alreadyApplied: boolean }>(`/finance/journals/${id}/reverse`, data),
+  trialBalance: (from: string, to: string, venueId?: string) =>
+    api.get<TrialBalanceDto>('/finance/reports/trial-balance', stripUndefined({ from, to, venueId })),
+};

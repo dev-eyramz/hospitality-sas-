@@ -1,0 +1,387 @@
+import { useState } from 'react';
+import { Clock, Plus, ArrowLeftRight, X, CheckCircle, XCircle } from 'lucide-react';
+import { Modal } from '../venues/VenuesPage';
+import { shiftAssignmentsApi, shiftSwapsApi, staffApi } from '../../lib/services';
+import { useApi } from '../../hooks/useApi';
+import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
+
+const assignmentStatusBadge: Record<string, string> = {
+  Scheduled: 'bg-blue-100 text-blue-800', Completed: 'bg-green-100 text-green-800',
+  Cancelled: 'bg-red-100 text-red-700', NoShow: 'bg-amber-100 text-amber-800',
+};
+const swapStatusBadge: Record<string, string> = {
+  PendingPeer: 'bg-amber-100 text-amber-800', PendingManager: 'bg-blue-100 text-blue-800',
+  Approved: 'bg-green-100 text-green-800', Rejected: 'bg-red-100 text-red-700',
+  Cancelled: 'bg-gray-100 text-gray-700', Completed: 'bg-gray-100 text-gray-600',
+};
+
+export function ShiftsPage() {
+  const [venueId, setVenueId] = useState('');
+  const { data: staff, loading, error, refresh } = useApi(
+    () => staffApi.list({ venueId }),
+    [venueId]
+  );
+  const { data: assignments, refresh: refreshAssignments } = useApi(
+    () => shiftAssignmentsApi.list({ venueId: venueId || undefined }),
+    [venueId]
+  );
+
+  const [showModal, setShowModal] = useState(false);
+  const [form, setForm] = useState({ staffMemberId: '', shiftId: '' });
+  const [assigning, setAssigning] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const handleAssign = async () => {
+    if (!form.staffMemberId || !form.shiftId) return;
+    setAssigning(true);
+    setFormError(null);
+    try {
+      const result = await shiftAssignmentsApi.create({ shiftId: form.shiftId, staffMemberId: form.staffMemberId });
+      setShowModal(false);
+      setForm({ staffMemberId: '', shiftId: '' });
+      setSuccessMsg(result?.overtimeWarning ? 'Shift assigned (warning: overtime detected)' : 'Shift assigned successfully');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refresh();
+      refreshAssignments();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to assign shift');
+    } finally {
+      setAssigning(false);
+    }
+  };
+
+  const handleCancel = async (id: string) => {
+    if (!confirm('Cancel this shift assignment?')) return;
+    try {
+      await shiftAssignmentsApi.cancel(id);
+      setSuccessMsg('Assignment cancelled');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refreshAssignments();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to cancel assignment');
+    }
+  };
+
+  if (loading) return <LoadingSpinner message="Loading staff..." />;
+  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
+
+  const activeStaff = (staff ?? []).filter(s => s.employmentStatus === 'Active');
+  const allAssignments = assignments ?? [];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center gap-4">
+        <label className="text-sm font-medium text-gray-700">Venue:</label>
+        <VenueSelector onChange={setVenueId} />
+      </div>
+
+      {successMsg && <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800">{successMsg}</div>}
+      {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+
+      <div className="flex justify-between items-center">
+        <div>
+          <h3 className="text-lg font-semibold">Shift Assignments</h3>
+          <p className="text-sm text-gray-500 mt-1">Assign staff members to operational shifts</p>
+        </div>
+        <button onClick={() => setShowModal(true)} className="btn-primary"><Plus size={18} className="mr-2" /> Assign Shift</button>
+      </div>
+
+      {/* Assignment list */}
+      {allAssignments.length > 0 && (
+        <div className="card overflow-hidden">
+          <div className="p-6 border-b border-gray-100">
+            <h4 className="font-semibold">Current Assignments ({allAssignments.length})</h4>
+          </div>
+          <table className="w-full">
+            <thead><tr className="border-b border-gray-200 bg-gray-50">
+              <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Shift</th>
+              <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Staff</th>
+              <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Date/Time</th>
+              <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Status</th>
+              <th className="px-6 py-3"></th>
+            </tr></thead>
+            <tbody className="divide-y divide-gray-100">
+              {allAssignments.map(a => {
+                const staffMember = activeStaff.find(s => s.id === a.staffMemberId);
+                return (
+                  <tr key={a.id} className="hover:bg-gray-50">
+                    <td className="px-6 py-4 text-sm font-medium">{a.label || a.shiftId.slice(0, 8)}</td>
+                    <td className="px-6 py-4 text-sm">{staffMember ? `${staffMember.firstName} ${staffMember.lastName}` : a.staffMemberId.slice(0, 8)}</td>
+                    <td className="px-6 py-4 text-sm text-gray-600">{new Date(a.startsAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
+                    <td className="px-6 py-4"><span className={`badge ${assignmentStatusBadge[a.status] ?? 'bg-gray-100 text-gray-700'}`}>{a.status}</span></td>
+                    <td className="px-6 py-4 text-right">
+                      {a.status === 'Scheduled' && (
+                        <button onClick={() => handleCancel(a.id)} className="btn-ghost text-xs py-1.5 text-red-600 flex items-center gap-1 ml-auto"><X size={12} /> Cancel</button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Staff roster */}
+      <div className="card">
+        <div className="p-6 border-b border-gray-100">
+          <h3 className="text-lg font-semibold">Active Staff ({activeStaff.length})</h3>
+        </div>
+        {activeStaff.length === 0 ? (
+          <EmptyState title="No active staff" description="Add staff members first to assign shifts" />
+        ) : (
+          <div className="divide-y divide-gray-100">
+            {activeStaff.map(s => (
+              <div key={s.id} className="p-4 flex items-center justify-between hover:bg-gray-50">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 bg-brand-100 rounded-full flex items-center justify-center text-sm font-medium text-brand-700">
+                    {s.firstName[0]}{s.lastName[0]}
+                  </div>
+                  <div>
+                    <p className="font-medium text-gray-900">{s.firstName} {s.lastName}</p>
+                    <p className="text-sm text-gray-500">{s.employmentType}</p>
+                  </div>
+                </div>
+                <button onClick={() => { setForm({ ...form, staffMemberId: s.id }); setShowModal(true); }} className="btn-secondary text-xs py-1.5">
+                  <Clock size={12} className="mr-1" /> Assign
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {showModal && (
+        <Modal onClose={() => setShowModal(false)} title="Assign Shift">
+          <div className="space-y-4">
+            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Staff Member</label>
+              <select value={form.staffMemberId} onChange={e => setForm({ ...form, staffMemberId: e.target.value })} className="input-field">
+                <option value="">Select staff member...</option>
+                {activeStaff.map(s => (<option key={s.id} value={s.id}>{s.firstName} {s.lastName}</option>))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Shift ID</label>
+              <input value={form.shiftId} onChange={e => setForm({ ...form, shiftId: e.target.value })} className="input-field" placeholder="Operational shift ID" />
+            </div>
+            <div className="flex justify-end gap-3 pt-2">
+              <button onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button>
+              <button onClick={handleAssign} disabled={assigning || !form.staffMemberId || !form.shiftId} className="btn-primary">{assigning ? 'Assigning...' : 'Assign Shift'}</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+export function ShiftSwapsPage() {
+  const [venueId, setVenueId] = useState('');
+  const { data: staff, loading, error, refresh } = useApi(
+    () => staffApi.list({ venueId }),
+    [venueId]
+  );
+  const { data: swaps, refresh: refreshSwaps } = useApi(
+    () => shiftSwapsApi.list(),
+    []
+  );
+
+  const [showModal, setShowModal] = useState(false);
+  const [form, setForm] = useState({ shiftAssignmentId: '', requestingStaffId: '', targetStaffId: '' });
+  const [requesting, setRequesting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [rejectSwap, setRejectSwap] = useState<{ id: string } | null>(null);
+  const [rejectNotes, setRejectNotes] = useState('');
+
+  const handleRequest = async () => {
+    if (!form.shiftAssignmentId || !form.requestingStaffId) return;
+    setRequesting(true);
+    setFormError(null);
+    try {
+      await shiftSwapsApi.initiate(form.shiftAssignmentId, form.requestingStaffId, form.targetStaffId || undefined);
+      setShowModal(false);
+      setForm({ shiftAssignmentId: '', requestingStaffId: '', targetStaffId: '' });
+      setSuccessMsg('Swap request submitted successfully');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refreshSwaps();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to request swap');
+    } finally {
+      setRequesting(false);
+    }
+  };
+
+  const handleCancel = async (swapId: string) => {
+    if (!confirm('Cancel this swap request?')) return;
+    try {
+      await shiftSwapsApi.cancel(swapId);
+      setSuccessMsg('Swap cancelled');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refreshSwaps();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to cancel swap');
+    }
+  };
+
+  const handleApprove = async (swapId: string) => {
+    try {
+      await shiftSwapsApi.approve(swapId, '00000000-0000-0000-0000-000000000000');
+      setSuccessMsg('Swap approved');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refreshSwaps();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to approve swap');
+    }
+  };
+
+  const handleReject = async () => {
+    if (!rejectSwap) return;
+    try {
+      await shiftSwapsApi.reject(rejectSwap.id, '00000000-0000-0000-0000-000000000000', rejectNotes || undefined);
+      setRejectSwap(null);
+      setRejectNotes('');
+      setSuccessMsg('Swap rejected');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refreshSwaps();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to reject swap');
+    }
+  };
+
+  if (loading) return <LoadingSpinner message="Loading..." />;
+  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
+
+  const activeStaff = (staff ?? []).filter(s => s.employmentStatus === 'Active');
+  const allSwaps = swaps ?? [];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center gap-4">
+        <label className="text-sm font-medium text-gray-700">Venue:</label>
+        <VenueSelector onChange={setVenueId} />
+      </div>
+
+      {successMsg && <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800">{successMsg}</div>}
+      {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+
+      <div className="flex justify-between items-center">
+        <div>
+          <h3 className="text-lg font-semibold">Shift Swap Requests</h3>
+          <p className="text-sm text-gray-500 mt-1">Request or approve shift swaps between staff members</p>
+        </div>
+        <button onClick={() => setShowModal(true)} className="btn-primary"><ArrowLeftRight size={18} className="mr-2" /> Request Swap</button>
+      </div>
+
+      {/* Swap list */}
+      {allSwaps.length > 0 && (
+        <div className="card overflow-hidden">
+          <div className="p-6 border-b border-gray-100">
+            <h4 className="font-semibold">All Swap Requests ({allSwaps.length})</h4>
+          </div>
+          <table className="w-full">
+            <thead><tr className="border-b border-gray-200 bg-gray-50">
+              <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Requester</th>
+              <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Target</th>
+              <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Status</th>
+              <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Created</th>
+              <th className="px-6 py-3"></th>
+            </tr></thead>
+            <tbody className="divide-y divide-gray-100">
+              {allSwaps.map(swap => {
+                const requester = activeStaff.find(s => s.id === swap.requestingStaffId);
+                const target = activeStaff.find(s => s.id === swap.targetStaffId);
+                return (
+                  <tr key={swap.id} className="hover:bg-gray-50">
+                    <td className="px-6 py-4 text-sm font-medium">{requester ? `${requester.firstName} ${requester.lastName}` : swap.requestingStaffId.slice(0, 8)}</td>
+                    <td className="px-6 py-4 text-sm">{target ? `${target.firstName} ${target.lastName}` : 'Any staff'}</td>
+                    <td className="px-6 py-4"><span className={`badge ${swapStatusBadge[swap.status] ?? 'bg-gray-100 text-gray-700'}`}>{swap.status}</span></td>
+                    <td className="px-6 py-4 text-sm text-gray-500">{new Date(swap.createdAt).toLocaleDateString()}</td>
+                    <td className="px-6 py-4 flex gap-1 justify-end">
+                      {swap.status === 'PendingPeer' && (
+                        <button onClick={() => handleCancel(swap.id)} className="btn-ghost text-xs py-1.5 text-red-600 flex items-center gap-1"><X size={12} /> Cancel</button>
+                      )}
+                      {swap.status === 'PendingManager' && (
+                        <>
+                          <button onClick={() => handleApprove(swap.id)} className="btn-ghost text-xs py-1.5 text-green-600 flex items-center gap-1"><CheckCircle size={12} /> Approve</button>
+                          <button onClick={() => { setRejectSwap({ id: swap.id }); setRejectNotes(''); setFormError(null); }} className="btn-ghost text-xs py-1.5 text-red-600 flex items-center gap-1"><XCircle size={12} /> Reject</button>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Swap workflow info */}
+      <div className="card p-6">
+        <h4 className="text-sm font-semibold text-gray-700 mb-3">Swap Workflow</h4>
+        <div className="flex items-center gap-4 text-sm text-gray-500">
+          <div className="flex items-center gap-2">
+            <div className="w-6 h-6 bg-amber-100 rounded-full flex items-center justify-center text-xs font-bold text-amber-700">1</div>
+            <span>Request Swap</span>
+          </div>
+          <div className="text-gray-300">&rarr;</div>
+          <div className="flex items-center gap-2">
+            <div className="w-6 h-6 bg-blue-100 rounded-full flex items-center justify-center text-xs font-bold text-blue-700">2</div>
+            <span>Peer Accepts</span>
+          </div>
+          <div className="text-gray-300">&rarr;</div>
+          <div className="flex items-center gap-2">
+            <div className="w-6 h-6 bg-green-100 rounded-full flex items-center justify-center text-xs font-bold text-green-700">3</div>
+            <span>Manager Approves</span>
+          </div>
+        </div>
+      </div>
+
+      {showModal && (
+        <Modal onClose={() => setShowModal(false)} title="Request Shift Swap">
+          <div className="space-y-4">
+            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Shift Assignment ID</label>
+              <input value={form.shiftAssignmentId} onChange={e => setForm({ ...form, shiftAssignmentId: e.target.value })} className="input-field" placeholder="The shift assignment to swap" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Requesting Staff</label>
+              <select value={form.requestingStaffId} onChange={e => setForm({ ...form, requestingStaffId: e.target.value })} className="input-field">
+                <option value="">Select staff member...</option>
+                {activeStaff.map(s => (<option key={s.id} value={s.id}>{s.firstName} {s.lastName}</option>))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Target Staff (optional)</label>
+              <select value={form.targetStaffId} onChange={e => setForm({ ...form, targetStaffId: e.target.value })} className="input-field">
+                <option value="">Any available staff</option>
+                {activeStaff.filter(s => s.id !== form.requestingStaffId).map(s => (<option key={s.id} value={s.id}>{s.firstName} {s.lastName}</option>))}
+              </select>
+            </div>
+            <div className="flex justify-end gap-3 pt-2">
+              <button onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button>
+              <button onClick={handleRequest} disabled={requesting || !form.shiftAssignmentId || !form.requestingStaffId} className="btn-primary">{requesting ? 'Submitting...' : 'Submit Request'}</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {rejectSwap && (
+        <Modal onClose={() => setRejectSwap(null)} title="Reject Swap">
+          <div className="space-y-4">
+            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Manager Notes (optional)</label><textarea value={rejectNotes} onChange={e => setRejectNotes(e.target.value)} className="input-field" rows={3} placeholder="Reason for rejection..." /></div>
+            <div className="flex justify-end gap-3 pt-2">
+              <button onClick={() => setRejectSwap(null)} className="btn-secondary">Cancel</button>
+              <button onClick={handleReject} className="btn-primary bg-red-600 hover:bg-red-700">Confirm Reject</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

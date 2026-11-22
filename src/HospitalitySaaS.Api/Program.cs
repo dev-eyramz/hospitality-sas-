@@ -18,6 +18,7 @@ using HospitalitySaaS.Application.Reservations;
 using HospitalitySaaS.Application.Shifts;
 using HospitalitySaaS.Application.Staff;
 using HospitalitySaaS.Application.Suppliers;
+using HospitalitySaaS.Application.Finance;
 using HospitalitySaaS.Infrastructure.Notifications;
 using HospitalitySaaS.Infrastructure.Observability;
 using HospitalitySaaS.Infrastructure.Outbox;
@@ -346,6 +347,7 @@ try
     builder.Services.AddScoped<LoyaltyService>();
     builder.Services.AddScoped<GiftCardService>();
     builder.Services.AddScoped<SupplierService>();
+    builder.Services.AddScoped<FinanceService>();
     builder.Services.AddScoped<DeliveryService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.PlatformAdmin.PlatformAdminAuditLogger>();
     builder.Services.AddScoped<HospitalitySaaS.Application.PlatformAdmin.PlatformAdminAuthService>();

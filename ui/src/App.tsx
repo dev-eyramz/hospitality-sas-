@@ -25,6 +25,7 @@ import { LoyaltyPage } from './pages/loyalty/LoyaltyPage';
 import { GiftCardsPage } from './pages/gift-cards/GiftCardsPage';
 import { DeliveriesPage } from './pages/deliveries/DeliveriesPage';
 import { SuppliersPage } from './pages/suppliers/SuppliersPage';
+import { FinancePage } from './pages/finance/FinancePage';
 import { TaxRatesPage } from './pages/tax-rates/TaxRatesPage';
 import MealBookingPage from './pages/meal-booking/MealBookingPage';
 import MealPortalPage from './pages/meal-booking/MealPortalPage';
@@ -121,6 +122,7 @@ export default function App() {
           <Route path="gift-cards" element={<GiftCardsPage />} />
           <Route path="deliveries" element={<DeliveriesPage />} />
           <Route path="suppliers" element={<SuppliersPage />} />
+          <Route path="finance" element={<FinancePage />} />
           <Route path="tax-rates" element={<TaxRatesPage />} />
           <Route path="meal-booking/*" element={<MealBookingPage />} />
           <Route path="reports" element={<ReportsPage />} />

@@ -116,6 +116,9 @@ public class AppDbContext : DbContext
     public DbSet<ChartOfAccount> ChartOfAccounts => Set<ChartOfAccount>();
     public DbSet<JournalEntry> JournalEntries => Set<JournalEntry>();
     public DbSet<JournalLine> JournalLines => Set<JournalLine>();
+    public DbSet<IsoCurrency> IsoCurrencies => Set<IsoCurrency>();
+    public DbSet<TenantFinanceSettings> TenantFinanceSettings => Set<TenantFinanceSettings>();
+    public DbSet<TenantExchangeRate> TenantExchangeRates => Set<TenantExchangeRate>();
     public DbSet<ArInvoice> ArInvoices => Set<ArInvoice>();
     public DbSet<ApInvoice> ApInvoices => Set<ApInvoice>();
     public DbSet<RoomType> RoomTypes => Set<RoomType>();
@@ -228,6 +231,12 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<ChartOfAccount>().ToTable("chart_of_accounts");
         modelBuilder.Entity<JournalEntry>().ToTable("journal_entries");
         modelBuilder.Entity<JournalLine>().ToTable("journal_lines");
+        modelBuilder.Entity<IsoCurrency>().ToTable("iso_currencies").HasKey(currency => currency.Code);
+        modelBuilder.Entity<IsoCurrency>().Property(currency => currency.Code).HasColumnName("code");
+        modelBuilder.Entity<IsoCurrency>().Property(currency => currency.Name).HasColumnName("name");
+        modelBuilder.Entity<IsoCurrency>().Property(currency => currency.MinorUnits).HasColumnName("minor_units");
+        modelBuilder.Entity<TenantFinanceSettings>().ToTable("tenant_finance_settings");
+        modelBuilder.Entity<TenantExchangeRate>().ToTable("tenant_exchange_rates");
         modelBuilder.Entity<ArInvoice>().ToTable("ar_invoices");
         modelBuilder.Entity<ApInvoice>().ToTable("ap_invoices");
         modelBuilder.Entity<RoomType>().ToTable("room_types");

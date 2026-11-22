@@ -1,0 +1,94 @@
+# =====================================================================
+# Docker Compose for Hospitality SaaS
+# =====================================================================
+# Services:
+#   postgres  - PostgreSQL 16 database
+#   db-init   - One-shot: runs all SQL migrations + seed data
+#   backend   - .NET API (port 5001)
+#   frontend  - Nginx serving React SPA + reverse proxy (port 80)
+# =====================================================================
+# Usage:
+#   docker compose up --build        # build and start everything
+#   docker compose up db-init        # run migrations only
+#   docker compose down -v           # tear down (removes volumes)
+#   docker compose logs -f backend   # follow backend logs
+# =====================================================================
+
+services:
+  # ------------------------------------------------------------------
+  # PostgreSQL 16
+  # ------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: hospitality_db
+      POSTGRES_USER: PotBelly
+      POSTGRES_PASSWORD: Pp0$$tGr3s
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U PotBelly -d hospitality_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ------------------------------------------------------------------
+  # Database initialization (migrations + roles + seed)
+  # Runs once on startup, exits when done.
+  # ------------------------------------------------------------------
+  db-init:
+    image: postgres:16-alpine
+    entrypoint: ["/bin/bash", "/docker-entrypoint-initdb.d/00-init.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./db/migrations:/docker-entrypoint-initdb.d/migrations:ro
+      - ./db/seed:/docker-entrypoint-initdb.d/seed:ro
+      - ./docker/init-db.sh:/docker-entrypoint-initdb.d/00-init.sh:ro
+    environment:
+      PGPASSWORD: Pp0$$tGr3s
+      PGUSER: PotBelly
+      APP_USER_PASSWORD: cR@ckMe30R
+      APP_WORKER_PASSWORD: cR@ckweeD30Y
+      APP_MIGRATOR_PASSWORD: cR@ckMe@T30E
+
+  # ------------------------------------------------------------------
+  # .NET Backend API
+  # ------------------------------------------------------------------
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=hospitality_db;Username=app_user;Password=cR@ckMe30R"
+      ConnectionStrings__OutboxWorkerConnection: "Host=postgres;Port=5432;Database=hospitality_db;Username=app_worker;Password=cR@ckweeD30Y"
+      Jwt__SigningKey: "DockerDevKey_AtLeast32BytesLong_ChangeInProduction!"
+      Jwt__Issuer: "hospitality-saas"
+      Jwt__Audience: "hospitality-saas"
+      Cors__AllowedOrigins__0: "http://localhost"
+      Cors__AllowedOrigins__1: "http://localhost:80"
+    ports:
+      - "5001:8080"
+
+  # ------------------------------------------------------------------
+  # Frontend (Nginx + built React SPA)
+  # Serves static files and proxies /api to the backend.
+  # ------------------------------------------------------------------
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+
+volumes:
+  pgdata:

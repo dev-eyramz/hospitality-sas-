@@ -1,0 +1,170 @@
+import { useState } from 'react';
+import { Plus, Search, UtensilsCrossed, Edit2, Trash2 } from 'lucide-react';
+import { Modal } from '../venues/VenuesPage';
+import { menuItemsApi, type MenuItemDto } from '../../lib/services';
+import { useApi } from '../../hooks/useApi';
+import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
+
+export function MenuItemsPage() {
+  const [venueId, setVenueId] = useState('');
+  const { data: items, loading, error, refresh } = useApi(
+    () => menuItemsApi.list({ venueId: venueId || undefined }),
+    [venueId]
+  );
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [showModal, setShowModal] = useState(false);
+  const [newItem, setNewItem] = useState({ name: '', category: '', price: '', description: '' });
+  const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [editItem, setEditItem] = useState<MenuItemDto | null>(null);
+  const [editForm, setEditForm] = useState({ name: '', category: '', price: '', description: '' });
+
+  const categories = ['all', ...new Set((items ?? []).map(i => i.category).filter(Boolean) as string[])];
+  const filtered = (items ?? []).filter(i => {
+    const matchesSearch = i.name.toLowerCase().includes(search.toLowerCase());
+    const matchesCategory = categoryFilter === 'all' || i.category === categoryFilter;
+    return matchesSearch && matchesCategory;
+  });
+
+  const handleToggleAvailability = async (item: MenuItemDto) => {
+    try {
+      await menuItemsApi.setAvailability(item.id, !item.isAvailable);
+      refresh();
+    } catch { /* refresh will show error */ }
+  };
+
+  const handleCreate = async () => {
+    if (!newItem.name.trim() || !venueId) return;
+    setCreating(true);
+    setFormError(null);
+    try {
+      await menuItemsApi.create({ venueId, name: newItem.name, category: newItem.category || undefined, price: parseFloat(newItem.price) || 0, description: newItem.description || undefined });
+      setShowModal(false);
+      setNewItem({ name: '', category: '', price: '', description: '' });
+      setSuccessMsg('Menu item created');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to create item');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleEdit = async () => {
+    if (!editItem || !editForm.name.trim()) return;
+    setCreating(true);
+    setFormError(null);
+    try {
+      await menuItemsApi.update(editItem.id, { name: editForm.name, category: editForm.category || undefined, price: parseFloat(editForm.price) || 0, description: editForm.description || undefined });
+      setEditItem(null);
+      setSuccessMsg('Menu item updated');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to update item');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleDeactivate = async (item: MenuItemDto) => {
+    if (!confirm(`Remove "${item.name}" from the menu? It will be deactivated.`)) return;
+    try {
+      await menuItemsApi.deactivate(item.id);
+      setSuccessMsg('Menu item deactivated');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to deactivate item');
+    }
+  };
+
+  if (loading) return <LoadingSpinner message="Loading menu..." />;
+  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center gap-4">
+        <label className="text-sm font-medium text-gray-700">Venue:</label>
+        <VenueSelector onChange={setVenueId} />
+      </div>
+
+      {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
+      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div className="flex items-center gap-3 flex-1">
+          <div className="relative flex-1 max-w-sm">
+            <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search menu..." className="input-field pl-10" />
+          </div>
+          <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className="input-field w-auto">
+            {categories.map(c => <option key={c} value={c}>{c === 'all' ? 'All Categories' : c}</option>)}
+          </select>
+        </div>
+        <button onClick={() => setShowModal(true)} className="btn-primary"><Plus size={18} className="mr-2" /> Add Item</button>
+      </div>
+
+      {filtered.length === 0 ? (
+        <EmptyState title="No menu items found" description="Create your first menu item to get started" />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          {filtered.map(item => (
+            <div key={item.id} className={`card p-5 transition-all hover:shadow-md ${!item.isAvailable ? 'opacity-60' : ''}`}>
+              <div className="flex items-start justify-between mb-3">
+                <div className="w-10 h-10 bg-orange-50 rounded-lg flex items-center justify-center">
+                  <UtensilsCrossed size={20} className="text-orange-600" />
+                </div>
+                <button onClick={() => handleToggleAvailability(item)} className={`text-xs font-medium px-2 py-0.5 rounded-full cursor-pointer transition-colors ${item.isAvailable ? 'bg-green-100 text-green-800 hover:bg-green-200' : 'bg-red-100 text-red-700 hover:bg-red-200'}`}>
+                  {item.isAvailable ? 'Available' : "86'd"}
+                </button>
+              </div>
+              <h3 className="font-semibold text-gray-900">{item.name}</h3>
+              {item.category && <p className="text-xs text-gray-500 mt-0.5">{item.category}</p>}
+              <div className="flex items-center justify-between mt-3 pt-3 border-t border-gray-100">
+                <span className="text-lg font-bold text-brand-600">${item.price.toFixed(2)}</span>
+                <div className="flex gap-1">
+                  <button onClick={() => { setEditItem(item); setEditForm({ name: item.name, category: item.category ?? '', price: String(item.price), description: '' }); setFormError(null); }} className="btn-ghost text-xs py-1 flex items-center gap-0.5"><Edit2 size={10} /> Edit</button>
+                  <button onClick={() => handleDeactivate(item)} className="btn-ghost text-xs py-1 text-red-600 flex items-center gap-0.5"><Trash2 size={10} /></button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {showModal && (
+        <Modal onClose={() => setShowModal(false)} title="Add Menu Item">
+          <div className="space-y-4">
+            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Name</label><input value={newItem.name} onChange={e => setNewItem({ ...newItem, name: e.target.value })} className="input-field" /></div>
+            <div className="grid grid-cols-2 gap-4">
+              <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Category</label><input value={newItem.category} onChange={e => setNewItem({ ...newItem, category: e.target.value })} className="input-field" placeholder="e.g. Pizza, Pasta" /></div>
+              <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Price</label><input type="number" step="0.01" value={newItem.price} onChange={e => setNewItem({ ...newItem, price: e.target.value })} className="input-field" /></div>
+            </div>
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Description</label><textarea value={newItem.description} onChange={e => setNewItem({ ...newItem, description: e.target.value })} className="input-field" rows={2} /></div>
+            <div className="flex justify-end gap-3 pt-2"><button onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button><button onClick={handleCreate} disabled={creating} className="btn-primary">{creating ? 'Creating...' : 'Create Item'}</button></div>
+          </div>
+        </Modal>
+      )}
+
+      {editItem && (
+        <Modal onClose={() => setEditItem(null)} title="Edit Menu Item">
+          <div className="space-y-4">
+            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Name</label><input value={editForm.name} onChange={e => setEditForm({ ...editForm, name: e.target.value })} className="input-field" /></div>
+            <div className="grid grid-cols-2 gap-4">
+              <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Category</label><input value={editForm.category} onChange={e => setEditForm({ ...editForm, category: e.target.value })} className="input-field" /></div>
+              <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Price</label><input type="number" step="0.01" value={editForm.price} onChange={e => setEditForm({ ...editForm, price: e.target.value })} className="input-field" /></div>
+            </div>
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Description</label><textarea value={editForm.description} onChange={e => setEditForm({ ...editForm, description: e.target.value })} className="input-field" rows={2} /></div>
+            <div className="flex justify-end gap-3 pt-2"><button onClick={() => setEditItem(null)} className="btn-secondary">Cancel</button><button onClick={handleEdit} disabled={creating} className="btn-primary">{creating ? 'Saving...' : 'Save Changes'}</button></div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
