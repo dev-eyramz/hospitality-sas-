@@ -124,38 +124,37 @@ public class OrdersController : ControllerBase
         return result.Success ? Ok() : Conflict(new { error = result.Error });
     }
 
-    /// <summary>
-    /// KNOWN GAP: if GenerateTicketsForOrderAsync fails after
-    /// UpdateStatusAsync already committed the Confirmed status, the
-    /// order is left Confirmed with no kitchen tickets — the two calls
-    /// are NOT wrapped in one transaction. Each service manages its own
-    /// SaveChangesAsync independently (a deliberate tradeoff for
-    /// keeping them decoupled — see KitchenTicketService's doc
-    /// comment). In practice ticket generation only fails if the order
-    /// has zero line items, which PlaceOrderAsync already prevents at
-    /// creation time, so this is a narrow window — but a real fix
-    /// would need either an externally-supplied transaction both
-    /// services participate in, or collapsing them into one service.
-    /// Flagging rather than pretending this is airtight.
-    /// </summary>
     [HttpPost("{id:guid}/status")]
     public async Task<IActionResult> UpdateStatus(Guid id, [FromBody] UpdateOrderStatusDto dto, CancellationToken ct)
     {
+        if (dto.NewStatus == OrderStatus.Cancelled)
+            return await CancelAndVoidTicketsAsync(id, "Cancelled via status update", ct);
+
+        if (dto.NewStatus == OrderStatus.Confirmed)
+        {
+            await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+
+            var confirmation = await _orderService.UpdateStatusAsync(id, dto.NewStatus, ct);
+            if (!confirmation.Success)
+            {
+                await transaction.RollbackAsync(ct);
+                return Conflict(new { error = confirmation.Error });
+            }
+
+            var ticketResult = await _kitchenTicketService.GenerateTicketsForOrderAsync(id, ct);
+            if (!ticketResult.Success)
+            {
+                await transaction.RollbackAsync(ct);
+                return Conflict(new { error = $"Order confirmation failed; no kitchen tickets were created: {ticketResult.Error}" });
+            }
+
+            await transaction.CommitAsync(ct);
+            return Ok();
+        }
+
         var result = await _orderService.UpdateStatusAsync(id, dto.NewStatus, ct);
         if (!result.Success)
             return Conflict(new { error = result.Error });
-
-        // Orchestration point: OrderService and KitchenTicketService
-        // deliberately don't depend on each other (see
-        // KitchenTicketService's doc comment) — this is the one place
-        // that composes them. Confirming an order is what fires it to
-        // the kitchen.
-        if (dto.NewStatus == OrderStatus.Confirmed)
-        {
-            var ticketResult = await _kitchenTicketService.GenerateTicketsForOrderAsync(id, ct);
-            if (!ticketResult.Success)
-                return Conflict(new { error = $"Order confirmed but kitchen tickets failed to generate: {ticketResult.Error}" });
-        }
 
         return Ok();
     }
@@ -164,12 +163,7 @@ public class OrdersController : ControllerBase
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> Cancel(Guid id, [FromBody] CancelOrderDto dto, CancellationToken ct)
     {
-        var result = await _orderService.CancelAsync(id, dto.Reason, ct);
-        if (!result.Success)
-            return Conflict(new { error = result.Error });
-
-        await _kitchenTicketService.VoidTicketsForOrderAsync(id, ct);
-        return Ok();
+        return await CancelAndVoidTicketsAsync(id, dto.Reason, ct);
     }
 
     [HttpPut("{id:guid}")]
@@ -310,6 +304,22 @@ public class OrdersController : ControllerBase
         _db.Set<OrderLineItem>().RemoveRange(order.LineItems);
         _db.Set<Order>().Remove(order);
         await _db.SaveChangesAsync(ct);
+        return Ok();
+    }
+
+    private async Task<IActionResult> CancelAndVoidTicketsAsync(Guid orderId, string reason, CancellationToken ct)
+    {
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+
+        var result = await _orderService.CancelAsync(orderId, reason, ct);
+        if (!result.Success)
+        {
+            await transaction.RollbackAsync(ct);
+            return Conflict(new { error = result.Error });
+        }
+
+        await _kitchenTicketService.VoidTicketsForOrderAsync(orderId, ct);
+        await transaction.CommitAsync(ct);
         return Ok();
     }
 }

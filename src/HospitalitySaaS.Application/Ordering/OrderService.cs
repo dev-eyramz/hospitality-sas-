@@ -40,13 +40,11 @@ public class OrderService
 {
     private sealed record RecipeIngredientSnapshot(Guid InventoryItemId, decimal QuantityRequired);
 
-    // Valid forward transitions. Cancellation is allowed from any
-    // non-terminal state up through Preparing, but NOT once a
-    // kitchen has marked an order Ready — at that point the food
-    // exists; the business action is a refund/waste writeoff, not a
-    // silent status flip. Modeled here rather than in the DB because
-    // it's a workflow rule likely to need tenant-level tuning later
-    // (some venues may want to allow late cancellation with a fee).
+    // Valid forward transitions. Cancellation is allowed through
+    // Preparing only while no kitchen ticket is already Ready or
+    // Bumped; prepared items cannot be safely restocked with the rest
+    // of the order. Modeled here rather than in the DB because this
+    // workflow rule may eventually need tenant-level tuning.
     private static readonly Dictionary<OrderStatus, OrderStatus[]> ValidTransitions = new()
     {
         [OrderStatus.Placed] = new[] { OrderStatus.Confirmed, OrderStatus.Cancelled },
@@ -299,15 +297,43 @@ public class OrderService
 
     public async Task<OrderOperationResult> UpdateStatusAsync(Guid orderId, OrderStatus newStatus, CancellationToken ct)
     {
-        var order = await _db.Set<Order>().FirstOrDefaultAsync(o => o.Id == orderId, ct);
+        await using var transaction = _db.Database.CurrentTransaction is null
+            ? await _db.Database.BeginTransactionAsync(ct)
+            : null;
+
+        var order = await _db.Set<Order>()
+            .FromSqlInterpolated($"SELECT * FROM orders WHERE id = {orderId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
         if (order is null)
+        {
+            if (transaction is not null)
+                await transaction.RollbackAsync(ct);
             return new OrderOperationResult(false, "Order not found.");
+        }
 
         if (!ValidTransitions.TryGetValue(order.Status, out var allowed) || !allowed.Contains(newStatus))
+        {
+            if (transaction is not null)
+                await transaction.RollbackAsync(ct);
             return new OrderOperationResult(false, $"Cannot transition from {order.Status} to {newStatus}.");
+        }
 
         if (newStatus == OrderStatus.Cancelled)
-            return await CancelInternalAsync(order, "Cancelled via status update", ct);
+        {
+            if (await HasPreparedKitchenTicketsAsync(orderId, ct))
+            {
+                if (transaction is not null)
+                    await transaction.RollbackAsync(ct);
+                return new OrderOperationResult(false, "Cannot cancel an order after any kitchen ticket is ready or served.");
+            }
+
+            var cancellation = await CancelInternalAsync(order, "Cancelled via status update", ct);
+            if (transaction is not null && cancellation.Success)
+                await transaction.CommitAsync(ct);
+            else if (transaction is not null)
+                await transaction.RollbackAsync(ct);
+            return cancellation;
+        }
 
         order.Status = newStatus;
         switch (newStatus)
@@ -335,21 +361,54 @@ public class OrderService
             order.CustomerPhone
         });
         await _db.SaveChangesAsync(ct);
+        if (transaction is not null)
+            await transaction.CommitAsync(ct);
 
         return new OrderOperationResult(true, null, order.Id);
     }
 
     public async Task<OrderOperationResult> CancelAsync(Guid orderId, string reason, CancellationToken ct)
     {
-        var order = await _db.Set<Order>().FirstOrDefaultAsync(o => o.Id == orderId, ct);
+        await using var transaction = _db.Database.CurrentTransaction is null
+            ? await _db.Database.BeginTransactionAsync(ct)
+            : null;
+
+        var order = await _db.Set<Order>()
+            .FromSqlInterpolated($"SELECT * FROM orders WHERE id = {orderId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
         if (order is null)
+        {
+            if (transaction is not null)
+                await transaction.RollbackAsync(ct);
             return new OrderOperationResult(false, "Order not found.");
+        }
 
         if (!ValidTransitions.TryGetValue(order.Status, out var allowed) || !allowed.Contains(OrderStatus.Cancelled))
+        {
+            if (transaction is not null)
+                await transaction.RollbackAsync(ct);
             return new OrderOperationResult(false, $"Order in status {order.Status} can no longer be cancelled.");
+        }
 
-        return await CancelInternalAsync(order, reason, ct);
+        if (await HasPreparedKitchenTicketsAsync(orderId, ct))
+        {
+            if (transaction is not null)
+                await transaction.RollbackAsync(ct);
+            return new OrderOperationResult(false, "Cannot cancel an order after any kitchen ticket is ready or served.");
+        }
+
+        var result = await CancelInternalAsync(order, reason, ct);
+        if (transaction is not null && result.Success)
+            await transaction.CommitAsync(ct);
+        else if (transaction is not null)
+            await transaction.RollbackAsync(ct);
+        return result;
     }
+
+    private Task<bool> HasPreparedKitchenTicketsAsync(Guid orderId, CancellationToken ct) =>
+        _db.Set<KitchenTicket>().AsNoTracking()
+            .AnyAsync(ticket => ticket.OrderId == orderId
+                && (ticket.Status == KitchenTicketStatus.Ready || ticket.Status == KitchenTicketStatus.Bumped), ct);
 
     // Statuses in which the order's line items are still safe to
     // mutate. Preparing is included — see KitchenTicketService's
@@ -577,7 +636,9 @@ public class OrderService
 
     private async Task<OrderOperationResult> CancelInternalAsync(Order order, string reason, CancellationToken ct)
     {
-        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        await using var transaction = _db.Database.CurrentTransaction is null
+            ? await _db.Database.BeginTransactionAsync(ct)
+            : null;
 
         // Restock everything this order consumed. Aggregated the same
         // way PlaceOrderAsync computed the draw, recomputed from the
@@ -635,7 +696,8 @@ public class OrderService
         _db.PublishOutboxEvent(order.TenantId, "Order.Cancelled", new { OrderId = order.Id, Reason = reason });
 
         await _db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
+        if (transaction is not null)
+            await transaction.CommitAsync(ct);
 
         return new OrderOperationResult(true, null, order.Id);
     }

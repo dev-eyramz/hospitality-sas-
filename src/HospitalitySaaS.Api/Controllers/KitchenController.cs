@@ -251,21 +251,41 @@ public class KitchenController : ControllerBase
     [HttpPost("tickets/{id:guid}/status")]
     public async Task<IActionResult> UpdateTicketStatus(Guid id, [FromBody] UpdateTicketStatusDto dto, CancellationToken ct)
     {
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var orderId = await _db.Set<KitchenTicket>()
+            .Where(ticket => ticket.Id == id)
+            .Select(ticket => (Guid?)ticket.OrderId)
+            .FirstOrDefaultAsync(ct);
+        if (orderId is null)
+        {
+            await transaction.RollbackAsync(ct);
+            return Conflict(new { error = "Ticket not found." });
+        }
+
+        var order = await _db.Set<Order>()
+            .FromSqlInterpolated($"SELECT * FROM orders WHERE id = {orderId.Value} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
+        if (order is null)
+        {
+            await transaction.RollbackAsync(ct);
+            return Conflict(new { error = "Order not found for this ticket." });
+        }
+
         var result = await _ticketService.UpdateTicketStatusAsync(id, dto.NewStatus, ct);
         if (!result.Success)
+        {
+            await transaction.RollbackAsync(ct);
             return Conflict(new { error = result.Error });
+        }
 
-        // Both calls are best-effort: OrderService.UpdateStatusAsync
-        // rejects a no-longer-valid transition (e.g. order already
-        // manually advanced past Preparing), and that's fine to ignore
-        // here — this endpoint's job is the ticket status change,
-        // which already succeeded.
+        // The ticket change remains valid if the order has already advanced independently.
         if (result.ShouldAdvanceToPreparing && result.OrderId is not null)
             await _orderService.UpdateStatusAsync(result.OrderId.Value, OrderStatus.Preparing, ct);
 
         if (result.AllTicketsReadyForOrder && result.OrderId is not null)
             await _orderService.UpdateStatusAsync(result.OrderId.Value, OrderStatus.Ready, ct);
 
+        await transaction.CommitAsync(ct);
         return Ok();
     }
 }
