@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using HospitalitySaaS.Application.Shifts;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Outbox;
@@ -13,22 +16,8 @@ public record PayrollOperationResult(bool Success, string? Error, Guid? PayrollR
 public record TimesheetLine(decimal RegularHours, decimal OvertimeHours, int OpenEntryCount, int UnapprovedEntryCount);
 
 /// <summary>
-/// GROSS pay computation only. No tax withholding, no net pay — see
-/// 024_payroll.sql's file header for why that's a deliberate boundary,
-/// not a missing feature to apologize for. What this DOES compute
-/// correctly: actual hours worked (from clock-in/clock-out pairs, not
-/// scheduled hours — someone who stayed late or left early gets paid
-/// for what they actually worked), weekly overtime at 1.5x (the FLSA
-/// federal US default; other jurisdictions have different rules —
-/// California daily overtime and double-time, for instance, aren't
-/// modeled), and salary proration by pay period type.
-///
-/// KNOWN SIMPLIFICATION: if an hourly employee's rate changes mid-
-/// period (a raise effective partway through the pay period), this
-/// uses the rate in effect at period end for the WHOLE period rather
-/// than splitting the line item across both rates. A fully correct
-/// implementation would produce two line items in that case. Stated
-/// limitation, not a silent one — see RunPayrollAsync.
+/// Calculates gross payroll from timezone-aware clock-time overlaps and effective-dated compensation.
+/// Jurisdiction-specific withholding remains separate until an approved ruleset is configured.
 /// </summary>
 public class PayrollService
 {
@@ -74,37 +63,25 @@ public class PayrollService
     /// </summary>
     public async Task<TimesheetLine> ComputeTimesheetAsync(Guid staffMemberId, DateOnly periodStart, DateOnly periodEnd, decimal overtimeThresholdHours, CancellationToken ct)
     {
-        var periodStartUtc = new DateTimeOffset(periodStart.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
-        var periodEndUtc = new DateTimeOffset(periodEnd.ToDateTime(TimeOnly.MaxValue), TimeSpan.Zero);
+        var timeZone = await GetTenantTimeZoneAsync(ct);
+        if (timeZone is null)
+            throw new InvalidOperationException("No tenant resolved for this request.");
+        var settings = await GetPayrollSettingsAsync(ct);
+        var (periodStartUtc, periodEndUtc) = PayrollTimeCalculator.GetOvertimeInputWindow(
+            periodStart, periodEnd, timeZone, (DayOfWeek)settings.WeekStartDay);
 
-        var entries = await _db.Set<TimeClockEntry>().AsNoTracking()
+        var entries = await _db.TimeClockEntries.AsNoTracking()
             .Where(e => e.StaffMemberId == staffMemberId)
-            .Where(e => e.ClockInTime >= periodStartUtc && e.ClockInTime <= periodEndUtc)
+            .Where(e => e.ClockInTime < periodEndUtc && (e.ClockOutTime == null || e.ClockOutTime > periodStartUtc))
             .ToListAsync(ct);
 
-        var openCount = entries.Count(e => e.ClockOutTime is null);
-        var completed = entries.Where(e => e.ClockOutTime is not null).ToList();
-        var unapprovedCount = completed.Count(e => e.ApprovedAt is null);
-
-        var byWeek = completed
-            .GroupBy(e => e.ClockInTime.Date.AddDays(-(int)e.ClockInTime.DayOfWeek))
-            .Select(g => g.Sum(e => (decimal)(e.ClockOutTime!.Value - e.ClockInTime).TotalHours));
-
-        decimal regular = 0, overtime = 0;
-        foreach (var weekHours in byWeek)
-        {
-            if (weekHours <= overtimeThresholdHours)
-            {
-                regular += weekHours;
-            }
-            else
-            {
-                regular += overtimeThresholdHours;
-                overtime += weekHours - overtimeThresholdHours;
-            }
-        }
-
-        return new TimesheetLine(Math.Round(regular, 2), Math.Round(overtime, 2), openCount, unapprovedCount);
+        var calculation = PayrollTimeCalculator.Calculate(
+            entries, periodStart, periodEnd, timeZone, (DayOfWeek)settings.WeekStartDay, overtimeThresholdHours);
+        return new TimesheetLine(
+            calculation.RegularHours,
+            calculation.OvertimeHours,
+            calculation.OpenEntryCount,
+            calculation.UnapprovedEntryCount);
     }
 
     /// <summary>
@@ -127,10 +104,17 @@ public class PayrollService
         return settings ?? new TenantPayrollSettings { TenantId = _tenantContext.TenantId.Value };
     }
 
-    public async Task UpdatePayrollSettingsAsync(decimal overtimeThresholdHours, decimal overtimeMultiplier, bool includeTipsInPayroll, CancellationToken ct)
+    public async Task UpdatePayrollSettingsAsync(
+        decimal overtimeThresholdHours,
+        decimal overtimeMultiplier,
+        bool includeTipsInPayroll,
+        int weekStartDay,
+        CancellationToken ct)
     {
         if (_tenantContext.TenantId is null)
-            return;
+            throw new InvalidOperationException("No tenant resolved for this request.");
+        if (weekStartDay is < 0 or > 6)
+            throw new ArgumentOutOfRangeException(nameof(weekStartDay));
 
         var tenantId = _tenantContext.TenantId.Value;
         var settings = await _db.PayrollSettings.FirstOrDefaultAsync(s => s.TenantId == tenantId, ct);
@@ -144,6 +128,7 @@ public class PayrollService
         settings.OvertimeThresholdHours = overtimeThresholdHours;
         settings.OvertimeMultiplier = overtimeMultiplier;
         settings.IncludeTipsInPayroll = includeTipsInPayroll;
+        settings.WeekStartDay = weekStartDay;
         settings.UpdatedAt = DateTimeOffset.UtcNow;
 
         await _db.SaveChangesAsync(ct);
@@ -161,12 +146,14 @@ public class PayrollService
     /// </summary>
     public async Task<decimal> ComputeTipsAllocatedAsync(Guid staffMemberId, DateOnly periodStart, DateOnly periodEnd, CancellationToken ct)
     {
-        var periodStartUtc = new DateTimeOffset(periodStart.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
-        var periodEndUtc = new DateTimeOffset(periodEnd.ToDateTime(TimeOnly.MaxValue), TimeSpan.Zero);
+        var timeZone = await GetTenantTimeZoneAsync(ct);
+        if (timeZone is null)
+            throw new InvalidOperationException("No tenant resolved for this request.");
+        var (periodStartUtc, periodEndUtc) = PayrollTimeCalculator.GetPeriodWindow(periodStart, periodEnd, timeZone);
 
         return await _db.Set<Order>().AsNoTracking()
             .Where(o => o.ServedByStaffMemberId == staffMemberId && o.Status == OrderStatus.Completed)
-            .Where(o => o.PlacedAt >= periodStartUtc && o.PlacedAt <= periodEndUtc)
+            .Where(o => o.PlacedAt >= periodStartUtc && o.PlacedAt < periodEndUtc)
             .SumAsync(o => o.TipAmount, ct);
     }
 
@@ -200,79 +187,108 @@ public class PayrollService
         if (existing)
             return new PayrollOperationResult(false, "A payroll run already exists for this exact period.");
 
-        var periodStartUtc = new DateTimeOffset(request.PeriodStart.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
-        var periodEndUtc = new DateTimeOffset(request.PeriodEnd.ToDateTime(TimeOnly.MaxValue), TimeSpan.Zero);
+        var timeZone = await GetTenantTimeZoneAsync(ct);
+        if (timeZone is null)
+            return new PayrollOperationResult(false, "Tenant payroll timezone is not configured.");
+        var settings = await GetPayrollSettingsAsync(ct);
+        var (periodStartUtc, periodEndUtc) = PayrollTimeCalculator.GetOvertimeInputWindow(
+            request.PeriodStart, request.PeriodEnd, timeZone, (DayOfWeek)settings.WeekStartDay);
 
-        var staffWithClockedHours = await _db.Set<TimeClockEntry>().AsNoTracking()
-            .Where(e => e.ClockInTime >= periodStartUtc && e.ClockInTime <= periodEndUtc)
-            .Select(e => e.StaffMemberId)
-            .Distinct()
+        var periodEntries = await _db.TimeClockEntries.AsNoTracking()
+            .Where(e => e.ClockInTime < periodEndUtc && (e.ClockOutTime == null || e.ClockOutTime > periodStartUtc))
             .ToListAsync(ct);
+        var (payPeriodStartUtc, payPeriodEndUtc) =
+            PayrollTimeCalculator.GetPeriodWindow(request.PeriodStart, request.PeriodEnd, timeZone);
 
-        var staffWithSalary = await _db.Set<StaffCompensation>().AsNoTracking()
-            .Where(c => c.PayType == PayType.Salary)
+        var compensations = await _db.StaffCompensations.AsNoTracking()
             .Where(c => c.EffectiveFrom <= request.PeriodEnd && (c.EffectiveTo == null || c.EffectiveTo >= request.PeriodStart))
-            .Select(c => c.StaffMemberId)
-            .Distinct()
+            .OrderBy(c => c.StaffMemberId)
+            .ThenBy(c => c.EffectiveFrom)
             .ToListAsync(ct);
 
-        var staffMemberIds = staffWithClockedHours.Union(staffWithSalary).ToList();
+        var staffMemberIds = periodEntries
+            .Where(entry => entry.ClockInTime < payPeriodEndUtc &&
+                            (entry.ClockOutTime is null || entry.ClockOutTime > payPeriodStartUtc))
+            .Select(e => e.StaffMemberId)
+            .Union(compensations.Where(c => c.PayType == PayType.Salary).Select(c => c.StaffMemberId))
+            .Distinct()
+            .ToList();
         if (staffMemberIds.Count == 0)
             return new PayrollOperationResult(false, "No staff had clocked hours or active salary compensation in this period.");
 
-        var run = new PayrollRun
+        var payPeriodConfig = await _db.Set<TenantPayPeriodConfig>().AsNoTracking()
+            .FirstOrDefaultAsync(c => c.TenantId == tenantId, ct);
+        var salaryDivisor = payPeriodConfig?.PeriodType switch
         {
-            Id = Guid.NewGuid(),
-            TenantId = tenantId,
-            PeriodStart = request.PeriodStart,
-            PeriodEnd = request.PeriodEnd,
-            Status = PayrollRunStatus.Draft,
-            CreatedAt = DateTimeOffset.UtcNow
+            PayPeriodType.Weekly => 52m,
+            PayPeriodType.Biweekly => 26m,
+            PayPeriodType.SemiMonthly => 24m,
+            PayPeriodType.Monthly => 12m,
+            _ => 12m
         };
-        _db.Set<PayrollRun>().Add(run);
-
-        var settings = await GetPayrollSettingsAsync(ct);
+        var runId = Guid.NewGuid();
+        var lineItems = new List<PayrollLineItem>();
 
         foreach (var staffMemberId in staffMemberIds)
         {
-            var compensation = await GetCompensationEffectiveOnAsync(staffMemberId, request.PeriodEnd, ct);
-            if (compensation is null)
-                continue; // worked/paid in this window but has no compensation record at all — a data-entry gap for a manager to fix, not this run's job to guess at
+            var staffCompensations = compensations.Where(c => c.StaffMemberId == staffMemberId).ToList();
+            if (staffCompensations.Count == 0)
+                return new PayrollOperationResult(false, $"No compensation record covers the pay period for staff member {staffMemberId}.");
 
+            var staffEntries = periodEntries.Where(e => e.StaffMemberId == staffMemberId).ToList();
+            var time = PayrollTimeCalculator.Calculate(
+                staffEntries, request.PeriodStart, request.PeriodEnd, timeZone,
+                (DayOfWeek)settings.WeekStartDay, settings.OvertimeThresholdHours);
+            var gross = PayrollTimeCalculator.CalculateGrossPay(
+                time.Segments,
+                staffCompensations,
+                request.PeriodStart,
+                request.PeriodEnd,
+                salaryDivisor,
+                settings.OvertimeMultiplier,
+                staffMemberId);
+            if (!gross.Success)
+                return new PayrollOperationResult(false, gross.Error);
+
+            var periodEndCompensation = PayrollTimeCalculator.FindEffectiveCompensation(staffCompensations, request.PeriodEnd);
+            var snapshotCompensation = periodEndCompensation ?? staffCompensations[^1];
             var lineItem = new PayrollLineItem
             {
                 Id = Guid.NewGuid(),
                 TenantId = tenantId,
-                PayrollRunId = run.Id,
+                PayrollRunId = runId,
                 StaffMemberId = staffMemberId,
-                PayTypeSnapshot = compensation.PayType,
-                HourlyRateSnapshot = compensation.HourlyRate,
-                SalarySnapshot = compensation.AnnualSalary,
+                PayTypeSnapshot = snapshotCompensation.PayType,
+                HourlyRateSnapshot = snapshotCompensation.HourlyRate,
+                SalarySnapshot = snapshotCompensation.AnnualSalary,
+                RegularHours = gross.RegularHours,
+                OvertimeHours = gross.OvertimeHours,
+                OpenEntryCount = time.OpenEntryCount,
+                UnapprovedEntryCount = time.UnapprovedEntryCount,
+                GrossPay = gross.GrossPay,
+                TipsAllocated = await ComputeTipsAllocatedAsync(staffMemberId, request.PeriodStart, request.PeriodEnd, ct),
                 CreatedAt = DateTimeOffset.UtcNow
             };
 
-            if (compensation.PayType == PayType.Hourly)
-            {
-                var timesheet = await ComputeTimesheetAsync(staffMemberId, request.PeriodStart, request.PeriodEnd, settings.OvertimeThresholdHours, ct);
-                lineItem.RegularHours = timesheet.RegularHours;
-                lineItem.OvertimeHours = timesheet.OvertimeHours;
-                lineItem.OpenEntryCount = timesheet.OpenEntryCount;
-                lineItem.UnapprovedEntryCount = timesheet.UnapprovedEntryCount;
-                lineItem.GrossPay = Math.Round(
-                    timesheet.RegularHours * compensation.HourlyRate!.Value +
-                    timesheet.OvertimeHours * compensation.HourlyRate.Value * settings.OvertimeMultiplier, 2);
-            }
-            else
-            {
-                lineItem.GrossPay = await ProrateSalaryAsync(compensation.AnnualSalary!.Value, request.PeriodStart, request.PeriodEnd, ct);
-            }
-
-            lineItem.TipsAllocated = await ComputeTipsAllocatedAsync(staffMemberId, request.PeriodStart, request.PeriodEnd, ct);
             if (settings.IncludeTipsInPayroll)
                 lineItem.GrossPay += lineItem.TipsAllocated;
 
-            _db.Set<PayrollLineItem>().Add(lineItem);
+            lineItems.Add(lineItem);
         }
+
+        var run = new PayrollRun
+        {
+            Id = runId,
+            TenantId = tenantId,
+            PeriodStart = request.PeriodStart,
+            PeriodEnd = request.PeriodEnd,
+            Status = PayrollRunStatus.Draft,
+            InputSnapshotHash = await ComputeInputSnapshotHashAsync(
+                request.PeriodStart, request.PeriodEnd, timeZone, settings, ct),
+            CreatedAt = DateTimeOffset.UtcNow,
+            LineItems = lineItems
+        };
+        _db.PayrollRuns.Add(run);
 
         _db.PublishOutboxEvent(tenantId, "Payroll.RunCreated", new
         {
@@ -293,6 +309,15 @@ public class PayrollService
             return new PayrollOperationResult(false, "Payroll run not found.");
         if (run.Status != PayrollRunStatus.Draft)
             return new PayrollOperationResult(false, $"Cannot finalize a run in status {run.Status}.");
+
+        var timeZone = await GetTenantTimeZoneAsync(ct);
+        if (timeZone is null)
+            return new PayrollOperationResult(false, "Tenant payroll timezone is not configured.");
+        var settings = await GetPayrollSettingsAsync(ct);
+        var currentSnapshotHash = await ComputeInputSnapshotHashAsync(
+            run.PeriodStart, run.PeriodEnd, timeZone, settings, ct);
+        if (!string.Equals(run.InputSnapshotHash, currentSnapshotHash, StringComparison.Ordinal))
+            return new PayrollOperationResult(false, "Payroll inputs changed after this draft was calculated. Delete the draft and create a new run before finalizing.");
 
         var unresolvedLine = await _db.Set<PayrollLineItem>().AsNoTracking()
             .Where(l => l.PayrollRunId == payrollRunId)
@@ -338,35 +363,98 @@ public class PayrollService
         return new PayrollOperationResult(true, null, run.Id);
     }
 
-    /// <summary>
-    /// Prorates by the tenant's configured pay period convention when
-    /// one exists (annual/26 for biweekly, annual/24 for semi-monthly,
-    /// etc. — NOT by counting actual calendar days, since a biweekly
-    /// salaried employee's paycheck is the same amount regardless of
-    /// whether that particular period happens to span a leap day).
-    /// Falls back to a day-count approximation (annual/365 × days) if
-    /// the tenant hasn't configured a pay period type — stated as an
-    /// approximation, not hidden as if it were exact.
-    /// </summary>
-    private async Task<decimal> ProrateSalaryAsync(decimal annualSalary, DateOnly periodStart, DateOnly periodEnd, CancellationToken ct)
+    private async Task<TimeZoneInfo?> GetTenantTimeZoneAsync(CancellationToken ct)
     {
-        var config = await _db.Set<TenantPayPeriodConfig>().AsNoTracking()
-            .FirstOrDefaultAsync(c => c.TenantId == _tenantContext.TenantId, ct);
+        if (_tenantContext.TenantId is null)
+            return null;
 
-        if (config is not null)
+        var timeZoneId = await _db.Tenants.AsNoTracking()
+            .Where(tenant => tenant.Id == _tenantContext.TenantId.Value)
+            .Select(tenant => tenant.TimeZone)
+            .FirstOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(timeZoneId))
+            return null;
+
+        try
         {
-            var divisor = config.PeriodType switch
-            {
-                PayPeriodType.Weekly => 52m,
-                PayPeriodType.Biweekly => 26m,
-                PayPeriodType.SemiMonthly => 24m,
-                PayPeriodType.Monthly => 12m,
-                _ => 12m
-            };
-            return Math.Round(annualSalary / divisor, 2);
+            return TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
         }
+        catch (TimeZoneNotFoundException)
+        {
+            return null;
+        }
+        catch (InvalidTimeZoneException)
+        {
+            return null;
+        }
+    }
 
-        var days = periodEnd.DayNumber - periodStart.DayNumber + 1;
-        return Math.Round(annualSalary / 365m * days, 2);
+    private async Task<string> ComputeInputSnapshotHashAsync(
+        DateOnly periodStart,
+        DateOnly periodEnd,
+        TimeZoneInfo timeZone,
+        TenantPayrollSettings settings,
+        CancellationToken ct)
+    {
+        var (startUtc, endUtc) = PayrollTimeCalculator.GetOvertimeInputWindow(
+            periodStart, periodEnd, timeZone, (DayOfWeek)settings.WeekStartDay);
+        var entries = await _db.TimeClockEntries.AsNoTracking()
+            .Where(entry => entry.ClockInTime < endUtc &&
+                            (entry.ClockOutTime == null || entry.ClockOutTime > startUtc))
+            .OrderBy(entry => entry.Id)
+            .Select(entry => new
+            {
+                entry.Id,
+                entry.StaffMemberId,
+                entry.ClockInTime,
+                entry.ClockOutTime,
+                entry.ApprovedAt,
+                entry.BreakStartTime,
+                entry.BreakEndTime,
+                entry.CorrectedAt,
+                entry.CorrectionReason
+            })
+            .ToListAsync(ct);
+        var compensation = await _db.StaffCompensations.AsNoTracking()
+            .Where(item => item.EffectiveFrom <= periodEnd &&
+                           (item.EffectiveTo == null || item.EffectiveTo >= periodStart))
+            .OrderBy(item => item.StaffMemberId)
+            .ThenBy(item => item.EffectiveFrom)
+            .Select(item => new
+            {
+                item.Id,
+                item.StaffMemberId,
+                item.PayType,
+                item.HourlyRate,
+                item.AnnualSalary,
+                item.EffectiveFrom,
+                item.EffectiveTo
+            })
+            .ToListAsync(ct);
+        var tips = await _db.Orders.AsNoTracking()
+            .Where(order => order.Status == OrderStatus.Completed &&
+                            order.PlacedAt >= startUtc && order.PlacedAt < endUtc)
+            .OrderBy(order => order.Id)
+            .Select(order => new { order.Id, order.ServedByStaffMemberId, order.TipAmount, order.PlacedAt })
+            .ToListAsync(ct);
+        var payPeriod = await _db.Set<TenantPayPeriodConfig>().AsNoTracking()
+            .FirstOrDefaultAsync(config => config.TenantId == _tenantContext.TenantId, ct);
+
+        var snapshot = JsonSerializer.Serialize(new
+        {
+            periodStart,
+            periodEnd,
+            timeZone = timeZone.Id,
+            settings.OvertimeThresholdHours,
+            settings.OvertimeMultiplier,
+            settings.IncludeTipsInPayroll,
+            settings.WeekStartDay,
+            PayPeriodType = payPeriod?.PeriodType,
+            AnchorStartDate = payPeriod?.AnchorStartDate,
+            Entries = entries,
+            Compensation = compensation,
+            Tips = tips
+        });
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot)));
     }
 }

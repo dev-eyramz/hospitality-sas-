@@ -9,7 +9,11 @@ namespace HospitalitySaaS.Api.Controllers;
 
 public record RunPayrollDto(DateOnly PeriodStart, DateOnly PeriodEnd);
 public record UpdatePayrollRunDto(DateOnly? PeriodStart, DateOnly? PeriodEnd);
-public record UpdatePayrollSettingsDto(decimal OvertimeThresholdHours, decimal OvertimeMultiplier, bool IncludeTipsInPayroll);
+public record UpdatePayrollSettingsDto(
+    decimal OvertimeThresholdHours,
+    decimal OvertimeMultiplier,
+    bool IncludeTipsInPayroll,
+    int WeekStartDay = 0);
 
 /// <summary>
 /// Every action here is Owner-only. Payroll involves real money and
@@ -163,7 +167,8 @@ public class PayrollController : ControllerBase
         {
             settings.OvertimeThresholdHours,
             settings.OvertimeMultiplier,
-            settings.IncludeTipsInPayroll
+            settings.IncludeTipsInPayroll,
+            settings.WeekStartDay
         });
     }
 
@@ -175,8 +180,11 @@ public class PayrollController : ControllerBase
             return BadRequest(new { error = "OvertimeThresholdHours must be greater than zero." });
         if (dto.OvertimeMultiplier < 1)
             return BadRequest(new { error = "OvertimeMultiplier must be at least 1." });
+        if (dto.WeekStartDay is < 0 or > 6)
+            return BadRequest(new { error = "WeekStartDay must be between 0 (Sunday) and 6 (Saturday)." });
 
-        await _payrollService.UpdatePayrollSettingsAsync(dto.OvertimeThresholdHours, dto.OvertimeMultiplier, dto.IncludeTipsInPayroll, ct);
+        await _payrollService.UpdatePayrollSettingsAsync(
+            dto.OvertimeThresholdHours, dto.OvertimeMultiplier, dto.IncludeTipsInPayroll, dto.WeekStartDay, ct);
         return Ok();
     }
 }

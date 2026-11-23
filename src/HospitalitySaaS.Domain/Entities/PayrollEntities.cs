@@ -46,6 +46,7 @@ public class PayrollRun : IMustHaveTenant
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? FinalizedAt { get; set; }
     public DateTimeOffset? PaidAt { get; set; }
+    public string? InputSnapshotHash { get; set; }
 
     public ICollection<PayrollLineItem> LineItems { get; set; } = new List<PayrollLineItem>();
 }
@@ -84,6 +85,7 @@ public class TenantPayrollSettings
     public Guid TenantId { get; set; }
     public decimal OvertimeThresholdHours { get; set; } = 40m;
     public decimal OvertimeMultiplier { get; set; } = 1.5m;
+    public int WeekStartDay { get; set; }
     public bool IncludeTipsInPayroll { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }

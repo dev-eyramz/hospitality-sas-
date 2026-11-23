@@ -408,8 +408,20 @@ export interface PayrollRunDetail {
     salarySnapshot: number; grossPay: number;
   }[];
 }
+export interface PayrollRules {
+  overtimeThresholdHours: number;
+  overtimeMultiplier: number;
+  includeTipsInPayroll: boolean;
+  weekStartDay: number;
+}
 
 export const payrollApi = {
+  getRules: () =>
+    api.get<PayrollRules>('/payroll/overtime-rules'),
+
+  updateRules: (rules: PayrollRules) =>
+    api.put<void>('/payroll/overtime-rules', rules),
+
   listRuns: () =>
     api.get<PayrollRunSummary[]>('/payroll/runs'),
 

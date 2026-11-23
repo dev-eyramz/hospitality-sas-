@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DollarSign, FileText, Eye, Ban } from 'lucide-react';
 import { payrollApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
@@ -9,10 +9,20 @@ const statusBadge: Record<string, string> = {
   Draft: 'bg-gray-100 text-gray-800', Finalized: 'bg-blue-100 text-blue-800',
   Paid: 'bg-green-100 text-green-800', Voided: 'bg-red-100 text-red-700',
 };
+const weekDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export function PayrollPage() {
   const { data: runs, loading, error, refresh } = useApi(() => payrollApi.listRuns());
+  const { data: rules, loading: rulesLoading, error: rulesError, refresh: refreshRules } = useApi(() => payrollApi.getRules());
   const [processing, setProcessing] = useState<string | null>(null);
+  const [savingRules, setSavingRules] = useState(false);
+  const [rulesErrorMessage, setRulesErrorMessage] = useState<string | null>(null);
+  const [rulesForm, setRulesForm] = useState({
+    overtimeThresholdHours: 40,
+    overtimeMultiplier: 1.5,
+    includeTipsInPayroll: false,
+    weekStartDay: 0,
+  });
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({ periodStart: '', periodEnd: '' });
   const [formError, setFormError] = useState<string | null>(null);
@@ -22,6 +32,23 @@ export function PayrollPage() {
     () => detailRunId ? payrollApi.getRun(detailRunId) : Promise.resolve(null),
     [detailRunId]
   );
+
+  useEffect(() => {
+    if (rules) setRulesForm(rules);
+  }, [rules]);
+
+  const handleSaveRules = async () => {
+    setSavingRules(true);
+    setRulesErrorMessage(null);
+    try {
+      await payrollApi.updateRules(rulesForm);
+      refreshRules();
+    } catch (err) {
+      setRulesErrorMessage(err instanceof Error ? err.message : 'Failed to save payroll rules');
+    } finally {
+      setSavingRules(false);
+    }
+  };
 
   const handleCreateRun = async () => {
     if (!form.periodStart || !form.periodEnd) return;
@@ -76,6 +103,52 @@ export function PayrollPage() {
     <div className="space-y-6">
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
       {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {rulesErrorMessage && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{rulesErrorMessage}</div>}
+
+      <section className="card p-6 space-y-4">
+        <div>
+          <h3 className="text-lg font-semibold">Payroll calculation rules</h3>
+          <p className="text-sm text-gray-500">The tenant timezone controls pay-period boundaries. Configure the week start used for weekly overtime.</p>
+        </div>
+        {rulesLoading ? <LoadingSpinner message="Loading payroll rules..." /> : rulesError ? (
+          <ErrorBanner error={rulesError} onRetry={refreshRules} />
+        ) : (
+          <>
+            <div className="grid gap-4 md:grid-cols-4">
+              <label className="text-sm text-gray-700">
+                Overtime threshold (hours)
+                <input type="number" min="0.01" step="0.25" value={rulesForm.overtimeThresholdHours}
+                  onChange={event => setRulesForm({ ...rulesForm, overtimeThresholdHours: Number(event.target.value) })}
+                  className="input-field mt-1" />
+              </label>
+              <label className="text-sm text-gray-700">
+                Overtime multiplier
+                <input type="number" min="1" step="0.05" value={rulesForm.overtimeMultiplier}
+                  onChange={event => setRulesForm({ ...rulesForm, overtimeMultiplier: Number(event.target.value) })}
+                  className="input-field mt-1" />
+              </label>
+              <label className="text-sm text-gray-700">
+                Week starts
+                <select value={rulesForm.weekStartDay}
+                  onChange={event => setRulesForm({ ...rulesForm, weekStartDay: Number(event.target.value) })}
+                  className="input-field mt-1">
+                  {weekDays.map((day, index) => <option key={day} value={index}>{day}</option>)}
+                </select>
+              </label>
+              <label className="flex items-center gap-2 pt-6 text-sm text-gray-700">
+                <input type="checkbox" checked={rulesForm.includeTipsInPayroll}
+                  onChange={event => setRulesForm({ ...rulesForm, includeTipsInPayroll: event.target.checked })} />
+                Include allocated tips
+              </label>
+            </div>
+            <div className="flex justify-end">
+              <button onClick={handleSaveRules} disabled={savingRules} className="btn-primary">
+                {savingRules ? 'Saving...' : 'Save calculation rules'}
+              </button>
+            </div>
+          </>
+        )}
+      </section>
 
       <div className="flex justify-between items-center">
         <h3 className="text-lg font-semibold">Payroll Runs</h3>
