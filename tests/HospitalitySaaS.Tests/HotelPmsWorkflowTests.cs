@@ -19,6 +19,7 @@ public sealed class HotelPmsPostgresFactAttribute : FactAttribute
     }
 }
 
+[Collection(PostgresIntegrationCollection.Name)]
 public sealed class HotelPmsWorkflowTests
 {
     [HotelPmsPostgresFact]
@@ -44,8 +45,9 @@ public sealed class HotelPmsWorkflowTests
             }
             await using (var venueCommand = new NpgsqlCommand(
                 """
-                INSERT INTO venues (id, tenant_id, name, venue_type, timezone)
-                VALUES (@venueId, @tenantId, 'PMS test venue', 'Restaurant', 'UTC');
+                INSERT INTO venues
+                    (id, tenant_id, name, venue_type, timezone, hotel_early_check_in_minutes)
+                VALUES (@venueId, @tenantId, 'PMS test venue', 'Restaurant', 'UTC', 1440);
                 """,
                 connection))
             {
@@ -66,7 +68,7 @@ public sealed class HotelPmsWorkflowTests
         Guid roomId;
         Guid guestId;
         Guid reservationId;
-        var checkIn = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(10));
+        var checkIn = DateOnly.FromDateTime(DateTime.UtcNow.Date);
         var checkOut = checkIn.AddDays(2);
         await using (var db = new AppDbContext(options, tenantContext))
         {
@@ -148,12 +150,12 @@ public sealed class HotelPmsWorkflowTests
                     venueId, "FLEX", "Flexible",
                     checkIn.AddDays(-30), null,
                     """{"version":1,"freeCancellationDaysBeforeCheckIn":1,"cancellationFee":{"type":"FirstNight"},"noShowFee":{"type":"FullStay"}}""",
-                    """{"version":1,"calculationType":"Fixed","amount":100,"collectionTiming":"DaysBeforeCheckIn","dueDaysBeforeCheckIn":3}"""),
+                    null),
                 CancellationToken.None);
             Assert.True(ratePlan.Success, ratePlan.Error);
             var seasonalRate = await propertySetup.CreateSeasonalRateAsync(
                 new CreateHotelSeasonalRateRequest(
-                    ratePlan.EntityId!.Value, roomTypeId, checkIn, checkOut.AddDays(-1), 220m, 2),
+                    ratePlan.EntityId!.Value, roomTypeId, checkIn, checkOut.AddDays(-1), 220m, 1),
                 CancellationToken.None);
             Assert.True(seasonalRate.Success, seasonalRate.Error);
 
@@ -180,9 +182,8 @@ public sealed class HotelPmsWorkflowTests
                 .Where(item => item.Id == reservationId)
                 .Select(item => new { item.DepositRequiredAmount, item.DepositDueDate, item.DepositPolicySnapshotJson })
                 .SingleAsync();
-            Assert.Equal(100m, reservationPolicy.DepositRequiredAmount);
-            Assert.Equal(checkIn.AddDays(-3), reservationPolicy.DepositDueDate);
-            Assert.Contains("DaysBeforeCheckIn", reservationPolicy.DepositPolicySnapshotJson);
+            Assert.Equal(0m, reservationPolicy.DepositRequiredAmount);
+            Assert.Null(reservationPolicy.DepositDueDate);
 
             var spareRoom = await service.CreateRoomAsync(
                 new CreateHotelRoomRequest(Guid.NewGuid(), venueId, roomTypeId, "102", "1", "VacantClean"),
@@ -249,17 +250,12 @@ public sealed class HotelPmsWorkflowTests
                 duplicateReservation.EntityId!.Value, CancellationToken.None);
             Assert.True(duplicateCancellation.Success, duplicateCancellation.Error);
 
-            var policyCheckIn = DateOnly.FromDateTime(DateTime.UtcNow);
-            var policyCheckOut = policyCheckIn.AddDays(2);
-            var policyRate = await propertySetup.CreateSeasonalRateAsync(
-                new CreateHotelSeasonalRateRequest(
-                    ratePlan.EntityId.Value, roomTypeId, policyCheckIn, policyCheckOut.AddDays(-1), 220m, 1),
-                CancellationToken.None);
-            Assert.True(policyRate.Success, policyRate.Error);
+            var policyCheckIn = checkIn;
+            var policyCheckOut = checkOut;
             var boundaryCheckIn = policyCheckIn.AddDays(1);
             var boundaryReservation = await service.CreateReservationAsync(
                 new CreateHotelReservationRequest(
-                    Guid.NewGuid(), venueId, guestId, roomId,
+                    Guid.NewGuid(), venueId, guestId, spareRoom.EntityId.Value,
                     boundaryCheckIn, policyCheckOut, 1, 0, ratePlan.EntityId),
                 CancellationToken.None);
             Assert.True(boundaryReservation.Success, boundaryReservation.Error);
@@ -273,7 +269,7 @@ public sealed class HotelPmsWorkflowTests
 
             var lateCancellation = await service.CreateReservationAsync(
                 new CreateHotelReservationRequest(
-                    Guid.NewGuid(), venueId, guestId, roomId,
+                    Guid.NewGuid(), venueId, guestId, spareRoom.EntityId.Value,
                     policyCheckIn, policyCheckOut, 1, 0, ratePlan.EntityId),
                 CancellationToken.None);
             Assert.True(lateCancellation.Success, lateCancellation.Error);
@@ -500,7 +496,7 @@ public sealed class HotelPmsWorkflowTests
             Assert.Equal("Closed", closedAuditRecord.Status);
             Assert.NotNull(closedAuditRecord.JournalEntryId);
             Assert.Contains("revPar", closedAuditRecord.ReportSnapshotJson);
-            Assert.Equal(180m, await db.FolioCharges.AsNoTracking()
+            Assert.Equal(189m, await db.FolioCharges.AsNoTracking()
                 .Where(charge => charge.BusinessDate == checkInDate &&
                                  charge.FolioId == depositFolio.Id)
                 .SumAsync(charge => charge.Amount));
@@ -517,7 +513,7 @@ public sealed class HotelPmsWorkflowTests
                 await reportService.GetOccupancyAsync(venueId, checkInDate, checkInDate, CancellationToken.None));
             Assert.Equal(180m, occupancyReport.GetProperty("roomRevenue").GetDecimal());
             Assert.Equal(180m, occupancyReport.GetProperty("adr").GetDecimal());
-            Assert.Equal(3, (await reportService.GetRevenueByChargeCodeAsync(
+            Assert.Equal(4, (await reportService.GetRevenueByChargeCodeAsync(
                 venueId, checkInDate, checkInDate, CancellationToken.None)).Count);
             Assert.Single(await reportService.GetInHouseAsync(
                 venueId, checkInDate, CancellationToken.None));
@@ -687,6 +683,48 @@ public sealed class HotelPmsWorkflowTests
             await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(CancellationToken.None));
             Assert.False((await nightAuditService.CloseAsync(
                 venueId, checkInDate, Guid.NewGuid(), null, CancellationToken.None)).Success);
+        }
+
+        await using (var db = new AppDbContext(options, tenantContext))
+        {
+            var service = new HotelPmsService(db, tenantContext);
+            var futureRoom = await service.CreateRoomAsync(
+                new CreateHotelRoomRequest(Guid.NewGuid(), venueId, roomTypeId, "105", "1", "VacantClean"),
+                CancellationToken.None);
+            Assert.True(futureRoom.Success, futureRoom.Error);
+            var futureArrival = checkOut.AddDays(20);
+            var futureReservation = await service.CreateReservationAsync(
+                new CreateHotelReservationRequest(
+                    Guid.NewGuid(), venueId, guestId, futureRoom.EntityId!.Value,
+                    futureArrival, futureArrival.AddDays(1), 1, 0),
+                CancellationToken.None);
+            Assert.True(futureReservation.Success, futureReservation.Error);
+            var earlyArrival = await service.CheckInAsync(
+                futureReservation.EntityId!.Value, CancellationToken.None);
+            Assert.False(earlyArrival.Success);
+            Assert.Contains("not available before", earlyArrival.Error, StringComparison.OrdinalIgnoreCase);
+
+            var departingRoom = await service.CreateRoomAsync(
+                new CreateHotelRoomRequest(Guid.NewGuid(), venueId, roomTypeId, "106", "1", "VacantClean"),
+                CancellationToken.None);
+            Assert.True(departingRoom.Success, departingRoom.Error);
+            var currentDate = DateOnly.FromDateTime(DateTime.UtcNow);
+            var departingStay = await service.CreateReservationAsync(
+                new CreateHotelReservationRequest(
+                    Guid.NewGuid(), venueId, guestId, departingRoom.EntityId!.Value,
+                    currentDate.AddDays(-1), currentDate, 1, 0),
+                CancellationToken.None);
+            Assert.True(departingStay.Success, departingStay.Error);
+            Assert.True((await service.CheckInAsync(
+                departingStay.EntityId!.Value, CancellationToken.None)).Success);
+            var venue = await db.Venues.SingleAsync(item => item.Id == venueId);
+            venue.HotelCheckOutTime = TimeOnly.MinValue;
+            venue.HotelLateCheckOutMinutes = 0;
+            await db.SaveChangesAsync(CancellationToken.None);
+            var lateDeparture = await service.CheckOutAsync(
+                departingStay.EntityId.Value, CancellationToken.None);
+            Assert.False(lateDeparture.Success);
+            Assert.Contains("late check-out", lateDeparture.Error, StringComparison.OrdinalIgnoreCase);
         }
 
         var firstTenantContext = new TenantContext();

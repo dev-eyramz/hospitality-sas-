@@ -15,6 +15,8 @@ public class AppDbContext : DbContext
         _tenantContext = tenantContext;
     }
 
+    public Guid CurrentTenantId => _tenantContext.TenantId ?? Guid.Empty;
+
     public DbSet<Tenant> Tenants => Set<Tenant>();
     public DbSet<Venue> Venues => Set<Venue>();
     public DbSet<StaffRole> StaffRoles => Set<StaffRole>();
@@ -169,6 +171,10 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<Venue>().ToTable("venues");
         modelBuilder.Entity<Venue>().Property(v => v.OperatingHours).HasColumnType("jsonb");
         modelBuilder.Entity<Venue>().Property(v => v.TimeZone).HasColumnName("timezone");
+        modelBuilder.Entity<Venue>().Property(v => v.HotelCheckInTime).HasColumnName("hotel_check_in_time");
+        modelBuilder.Entity<Venue>().Property(v => v.HotelCheckOutTime).HasColumnName("hotel_check_out_time");
+        modelBuilder.Entity<Venue>().Property(v => v.HotelEarlyCheckInMinutes).HasColumnName("hotel_early_check_in_minutes");
+        modelBuilder.Entity<Venue>().Property(v => v.HotelLateCheckOutMinutes).HasColumnName("hotel_late_check_out_minutes");
         modelBuilder.Entity<StaffRole>().ToTable("staff_roles");
         modelBuilder.Entity<StaffMember>().ToTable("staff_members");
         modelBuilder.Entity<OperationalShift>().ToTable("operational_shifts");
@@ -915,17 +921,14 @@ public class AppDbContext : DbContext
             var parameter = Expression.Parameter(entityType.ClrType, "e");
             var property = Expression.Property(parameter, nameof(IMustHaveTenant.TenantId));
             var tenantIdAccessor = Expression.Property(
-                Expression.Constant(_tenantContext),
-                nameof(ITenantContext.TenantId));
+                Expression.Constant(this),
+                nameof(CurrentTenantId));
 
-            // e => e.TenantId == (_tenantContext.TenantId ?? Guid.Empty)
+            // e => e.TenantId == CurrentTenantId. Keeping the accessor on
+            // the DbContext lets EF parameterize it for each scoped context.
             // Guid.Empty as the fallback ensures "no tenant resolved"
             // never accidentally matches a real row with a default Guid.
-            var tenantIdValue = Expression.Coalesce(
-                tenantIdAccessor,
-                Expression.Constant(Guid.Empty));
-
-            var equality = Expression.Equal(property, tenantIdValue);
+            var equality = Expression.Equal(property, tenantIdAccessor);
             var lambda = Expression.Lambda(equality, parameter);
             modelBuilder.Entity(entityType.ClrType).HasQueryFilter(lambda);
         }

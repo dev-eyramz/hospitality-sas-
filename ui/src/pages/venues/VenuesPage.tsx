@@ -19,7 +19,14 @@ export function VenuesPage() {
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [editVenue, setEditVenue] = useState<VenueDto | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', venueType: '' });
+  const [editForm, setEditForm] = useState({
+    name: '',
+    venueType: '',
+    hotelCheckInTime: '15:00',
+    hotelCheckOutTime: '11:00',
+    hotelEarlyCheckInMinutes: 0,
+    hotelLateCheckOutMinutes: 0,
+  });
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -48,7 +55,7 @@ export function VenuesPage() {
     setSaving(true);
     setFormError(null);
     try {
-      await venuesApi.update(editVenue.id, { name: editForm.name, venueType: editForm.venueType });
+      await venuesApi.update(editVenue.id, editForm);
       setEditVenue(null);
       setSuccessMsg('Venue updated');
       setTimeout(() => setSuccessMsg(null), 3000);
@@ -106,7 +113,14 @@ export function VenuesPage() {
                 <span>Created {new Date(venue.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
               </div>
               <div className="flex gap-2 mt-4 pt-3 border-t border-gray-100">
-                <button onClick={() => { setEditVenue(venue); setEditForm({ name: venue.name, venueType: venue.venueType }); setFormError(null); }} className="btn-ghost text-xs py-1.5 flex items-center gap-1"><Edit2 size={12} /> Edit</button>
+                <button onClick={() => { setEditVenue(venue); setEditForm({
+                  name: venue.name,
+                  venueType: venue.venueType,
+                  hotelCheckInTime: venue.hotelCheckInTime?.slice(0, 5) ?? '15:00',
+                  hotelCheckOutTime: venue.hotelCheckOutTime?.slice(0, 5) ?? '11:00',
+                  hotelEarlyCheckInMinutes: venue.hotelEarlyCheckInMinutes ?? 0,
+                  hotelLateCheckOutMinutes: venue.hotelLateCheckOutMinutes ?? 0,
+                }); setFormError(null); }} className="btn-ghost text-xs py-1.5 flex items-center gap-1"><Edit2 size={12} /> Edit</button>
                 <button onClick={() => handleDelete(venue)} className="btn-ghost text-xs py-1.5 text-red-600 flex items-center gap-1"><Trash2 size={12} /> Delete</button>
               </div>
             </div>
@@ -149,6 +163,24 @@ export function VenuesPage() {
               <select value={editForm.venueType} onChange={e => setEditForm({ ...editForm, venueType: e.target.value })} className="input-field">
                 <option>Restaurant</option><option>Bar</option><option>Lounge</option><option>Spot</option>
               </select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">Hotel check-in time</label>
+                <input type="time" value={editForm.hotelCheckInTime} onChange={e => setEditForm({ ...editForm, hotelCheckInTime: e.target.value })} className="input-field" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">Hotel check-out time</label>
+                <input type="time" value={editForm.hotelCheckOutTime} onChange={e => setEditForm({ ...editForm, hotelCheckOutTime: e.target.value })} className="input-field" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">Early check-in allowance (minutes)</label>
+                <input type="number" min={0} max={1440} value={editForm.hotelEarlyCheckInMinutes} onChange={e => setEditForm({ ...editForm, hotelEarlyCheckInMinutes: Number(e.target.value) })} className="input-field" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">Late check-out allowance (minutes)</label>
+                <input type="number" min={0} max={1440} value={editForm.hotelLateCheckOutMinutes} onChange={e => setEditForm({ ...editForm, hotelLateCheckOutMinutes: Number(e.target.value) })} className="input-field" />
+              </div>
             </div>
             <div className="flex justify-end gap-3 pt-2">
               <button onClick={() => setEditVenue(null)} className="btn-secondary">Cancel</button>

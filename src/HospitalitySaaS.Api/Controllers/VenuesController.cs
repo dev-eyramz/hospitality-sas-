@@ -8,9 +8,25 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record VenueDto(Guid Id, string Name, string VenueType, DateTimeOffset CreatedAt);
+public record VenueDto(
+    Guid Id,
+    string Name,
+    string VenueType,
+    DateTimeOffset CreatedAt,
+    TimeOnly? HotelCheckInTime,
+    TimeOnly? HotelCheckOutTime,
+    int? HotelEarlyCheckInMinutes,
+    int? HotelLateCheckOutMinutes);
 public record CreateVenueDto(string Name, string VenueType);
-public record UpdateVenueDto(string? Name, string? VenueType, decimal? Latitude, decimal? Longitude);
+public record UpdateVenueDto(
+    string? Name,
+    string? VenueType,
+    decimal? Latitude,
+    decimal? Longitude,
+    TimeOnly? HotelCheckInTime = null,
+    TimeOnly? HotelCheckOutTime = null,
+    int? HotelEarlyCheckInMinutes = null,
+    int? HotelLateCheckOutMinutes = null);
 public record VenueHoursDto(string? OperatingHours);
 
 [ApiController]
@@ -44,7 +60,10 @@ public class VenuesController : ControllerBase
 
         var result = await query
             .OrderByDescending(v => v.CreatedAt)
-            .Select(v => new VenueDto(v.Id, v.Name, v.VenueType.ToString(), v.CreatedAt))
+            .Select(v => new VenueDto(
+                v.Id, v.Name, v.VenueType.ToString(), v.CreatedAt,
+                v.HotelCheckInTime, v.HotelCheckOutTime,
+                v.HotelEarlyCheckInMinutes, v.HotelLateCheckOutMinutes))
             .ToPagedResultAsync(page, ct);
 
         return Ok(result);
@@ -60,7 +79,10 @@ public class VenuesController : ControllerBase
         return Ok(new
         {
             venue.Id, venue.Name, VenueType = venue.VenueType.ToString(),
-            venue.Latitude, venue.Longitude, venue.IsActive, venue.OperatingHours, venue.CreatedAt
+            venue.Latitude, venue.Longitude, venue.IsActive, venue.OperatingHours,
+            venue.HotelCheckInTime, venue.HotelCheckOutTime,
+            venue.HotelEarlyCheckInMinutes, venue.HotelLateCheckOutMinutes,
+            venue.CreatedAt
         });
     }
 
@@ -86,7 +108,10 @@ public class VenuesController : ControllerBase
         _db.Venues.Add(venue);
         await _db.SaveChangesAsync(ct);
 
-        return CreatedAtAction(nameof(List), new VenueDto(venue.Id, venue.Name, venue.VenueType.ToString(), venue.CreatedAt));
+        return CreatedAtAction(nameof(List), new VenueDto(
+            venue.Id, venue.Name, venue.VenueType.ToString(), venue.CreatedAt,
+            venue.HotelCheckInTime, venue.HotelCheckOutTime,
+            venue.HotelEarlyCheckInMinutes, venue.HotelLateCheckOutMinutes));
     }
 
     [HttpPut("{id:guid}")]
@@ -110,6 +135,22 @@ public class VenuesController : ControllerBase
             venue.Latitude = dto.Latitude;
         if (dto.Longitude is not null)
             venue.Longitude = dto.Longitude;
+        if (dto.HotelCheckInTime is not null)
+            venue.HotelCheckInTime = dto.HotelCheckInTime.Value;
+        if (dto.HotelCheckOutTime is not null)
+            venue.HotelCheckOutTime = dto.HotelCheckOutTime.Value;
+        if (dto.HotelEarlyCheckInMinutes is not null)
+        {
+            if (dto.HotelEarlyCheckInMinutes is < 0 or > 1440)
+                return BadRequest("Hotel early check-in allowance must be between 0 and 1440 minutes.");
+            venue.HotelEarlyCheckInMinutes = dto.HotelEarlyCheckInMinutes.Value;
+        }
+        if (dto.HotelLateCheckOutMinutes is not null)
+        {
+            if (dto.HotelLateCheckOutMinutes is < 0 or > 1440)
+                return BadRequest("Hotel late check-out allowance must be between 0 and 1440 minutes.");
+            venue.HotelLateCheckOutMinutes = dto.HotelLateCheckOutMinutes.Value;
+        }
 
         await _db.SaveChangesAsync(ct);
         return Ok();

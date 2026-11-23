@@ -34,6 +34,10 @@ records, and corporate-account links to Finance customers.
 
 - Owner/Manager APIs and staff UI for room types, rooms, guest profiles,
   room availability, reservations, and housekeeping tasks.
+- Venue configuration includes hotel check-in/check-out times and bounded
+  early-arrival/late-departure allowances. Check-in is venue-timezone-aware and
+  rejects arrivals before the configured window or before the stay date;
+  check-out enforces the configured checkout deadline and allowance.
 - Reservation requests snapshot the room type's nightly rate and tenant base
   currency. Availability uses half-open stay dates (`check-in <= date <
   check-out`) and only Reserved/CheckedIn reservations consume a room.
@@ -94,5 +98,5 @@ records, and corporate-account links to Finance customers.
 
 ## Remaining work
 
-Property-local check-in times and front-desk/housekeeping-specific roles remain.
+Front-desk/housekeeping-specific roles and late-checkout fee schedules remain.
 Global payroll expansion and other non-PMS ERP gaps are tracked separately.

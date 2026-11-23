@@ -39,6 +39,10 @@ public class Venue : IMustHaveTenant
     public string? CountryCode { get; set; }
     public string? CurrencyCode { get; set; }
     public string? TimeZone { get; set; }
+    public TimeOnly HotelCheckInTime { get; set; } = new(15, 0);
+    public TimeOnly HotelCheckOutTime { get; set; } = new(11, 0);
+    public int HotelEarlyCheckInMinutes { get; set; }
+    public int HotelLateCheckOutMinutes { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
     public ICollection<StaffMember> StaffMembers { get; set; } = new List<StaffMember>();

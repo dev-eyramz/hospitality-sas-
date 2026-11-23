@@ -21,6 +21,7 @@ public sealed class PayrollPostgresFactAttribute : FactAttribute
     }
 }
 
+[Collection(PostgresIntegrationCollection.Name)]
 public sealed class PayrollServicePostgresTests
 {
     [PayrollPostgresFact]
@@ -166,6 +167,9 @@ public sealed class PayrollServicePostgresTests
         await db.SaveChangesAsync(CancellationToken.None);
         await service.UpdatePayrollSettingsAsync(40m, 1.5m, false, (int)DayOfWeek.Monday, CancellationToken.None);
         Assert.Equal(DayOfWeek.Monday, (DayOfWeek)(await service.GetPayrollSettingsAsync(CancellationToken.None)).WeekStartDay);
+        var seededCompensation = await db.StaffCompensations.AsNoTracking()
+            .SingleAsync(item => item.Id == compensationId);
+        Assert.Equal(PayType.Salary, seededCompensation.PayType);
 
         var created = await service.RunPayrollAsync(
             new RunPayrollRequest(new DateOnly(2026, 10, 1), new DateOnly(2026, 10, 31)),

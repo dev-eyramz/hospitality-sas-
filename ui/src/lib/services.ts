@@ -72,7 +72,16 @@ export const auditLogsApi = {
 };
 
 // ─── Venues ────────────────────────────────────────────────────────
-export interface VenueDto { id: string; name: string; venueType: string; createdAt: string; }
+export interface VenueDto {
+  id: string;
+  name: string;
+  venueType: string;
+  createdAt: string;
+  hotelCheckInTime?: string | null;
+  hotelCheckOutTime?: string | null;
+  hotelEarlyCheckInMinutes?: number | null;
+  hotelLateCheckOutMinutes?: number | null;
+}
 export interface CreateVenueRequest { name: string; venueType: string; }
 
 export const venuesApi = {
@@ -85,7 +94,14 @@ export const venuesApi = {
   create: (data: CreateVenueRequest) =>
     api.post<VenueDto>('/venues', data),
 
-  update: (id: string, data: { name?: string; venueType?: string }) =>
+  update: (id: string, data: {
+    name?: string;
+    venueType?: string;
+    hotelCheckInTime?: string | null;
+    hotelCheckOutTime?: string | null;
+    hotelEarlyCheckInMinutes?: number | null;
+    hotelLateCheckOutMinutes?: number | null;
+  }) =>
     api.put<VenueDto>(`/venues/${id}`, data),
 
   delete: (id: string) =>

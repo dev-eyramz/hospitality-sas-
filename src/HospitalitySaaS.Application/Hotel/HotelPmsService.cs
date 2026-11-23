@@ -820,6 +820,9 @@ public sealed class HotelPmsService
                 return Conflict(
                     $"A deposit of {reservation.CurrencyCode} {reservation.DepositRequiredAmount - reservation.DepositCollectedAmount:0.00} is due before check-in.");
         }
+        var frontDeskError = await ValidateFrontDeskCheckInAsync(reservation, ct);
+        if (frontDeskError is not null)
+            return Conflict(frontDeskError);
 
         var now = DateTimeOffset.UtcNow;
         reservation.Status = "CheckedIn";
@@ -843,6 +846,9 @@ public sealed class HotelPmsService
             return Success(reservation.Id, alreadyApplied: true);
         if (reservation.Status != "CheckedIn" || reservation.RoomId is not Guid roomId)
             return Conflict("Only a checked-in reservation can be checked out.");
+        var lateCheckOutError = await ValidateFrontDeskCheckOutAsync(reservation, ct);
+        if (lateCheckOutError is not null)
+            return Conflict(lateCheckOutError);
 
         var folio = await _db.GuestFolios
             .FromSqlInterpolated($"SELECT * FROM guest_folios WHERE reservation_id = {reservation.Id} FOR UPDATE")
@@ -1321,6 +1327,70 @@ public sealed class HotelPmsService
                 return (0m, null, "The rate plan's deposit collection timing is invalid.");
         }
         return (amount, dueDate, null);
+    }
+
+    private async Task<string?> ValidateFrontDeskCheckInAsync(HotelReservation reservation, CancellationToken ct)
+    {
+        var venue = await _db.Venues.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == reservation.VenueId, ct);
+        if (venue is null)
+            return "Venue not found.";
+        if (string.IsNullOrWhiteSpace(venue.TimeZone))
+            return "Configure the venue time zone before check-in.";
+
+        try
+        {
+            var zone = TimeZoneInfo.FindSystemTimeZoneById(venue.TimeZone);
+            var localNow = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone);
+            var standard = venue.HotelCheckInTime;
+            var earlyMinutes = venue.HotelEarlyCheckInMinutes;
+            var earliestCheckIn = reservation.CheckIn.ToDateTime(standard).AddMinutes(-earlyMinutes);
+            if (localNow.DateTime < earliestCheckIn)
+                return $"Check-in is not available before {earliestCheckIn:yyyy-MM-dd HH:mm} property time.";
+            return null;
+        }
+        catch (TimeZoneNotFoundException)
+        {
+            return $"Venue time zone '{venue.TimeZone}' is not recognized.";
+        }
+        catch (InvalidTimeZoneException)
+        {
+            return $"Venue time zone '{venue.TimeZone}' is invalid.";
+        }
+    }
+
+    private async Task<string?> ValidateFrontDeskCheckOutAsync(HotelReservation reservation, CancellationToken ct)
+    {
+        var venue = await _db.Venues.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == reservation.VenueId, ct);
+        if (venue is null)
+            return "Venue not found.";
+        if (string.IsNullOrWhiteSpace(venue.TimeZone))
+            return "Configure the venue time zone before check-out.";
+
+        try
+        {
+            var zone = TimeZoneInfo.FindSystemTimeZoneById(venue.TimeZone);
+            var localNow = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone);
+            var localDate = DateOnly.FromDateTime(localNow.DateTime);
+            if (localDate < reservation.CheckOut)
+                return null;
+
+            var standard = venue.HotelCheckOutTime;
+            var lateMinutes = venue.HotelLateCheckOutMinutes;
+            var permittedUntil = reservation.CheckOut.ToDateTime(standard).AddMinutes(lateMinutes);
+            if (localDate > reservation.CheckOut || localNow.DateTime > permittedUntil)
+                return $"Late check-out allowance expired at {permittedUntil:yyyy-MM-dd HH:mm}.";
+            return null;
+        }
+        catch (TimeZoneNotFoundException)
+        {
+            return $"Venue time zone '{venue.TimeZone}' is not recognized.";
+        }
+        catch (InvalidTimeZoneException)
+        {
+            return $"Venue time zone '{venue.TimeZone}' is invalid.";
+        }
     }
 
     private async Task<(DateOnly? LocalDate, string? Error)> GetVenueLocalDateAsync(
