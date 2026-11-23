@@ -252,6 +252,8 @@ public class RoomType : IMustHaveTenant
     public string CurrencyCode { get; set; } = "USD";
     public int Capacity { get; set; }
     public bool IsActive { get; set; } = true;
+    public Guid? IdempotencyKey { get; set; }
+    public string? RequestHash { get; set; }
 }
 
 public class HotelRoom : IMustHaveTenant
@@ -263,6 +265,8 @@ public class HotelRoom : IMustHaveTenant
     public string RoomNumber { get; set; } = string.Empty;
     public string? Floor { get; set; }
     public string Status { get; set; } = "OutOfService";
+    public Guid? IdempotencyKey { get; set; }
+    public string? RequestHash { get; set; }
 }
 
 public class HotelGuest : IMustHaveTenant
@@ -277,6 +281,9 @@ public class HotelGuest : IMustHaveTenant
     public string? IdentityDocumentLast4 { get; set; }
     public string? Nationality { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public Guid? IdempotencyKey { get; set; }
+    public string? RequestHash { get; set; }
 }
 
 public class HotelReservation : IMustHaveTenant
@@ -294,7 +301,35 @@ public class HotelReservation : IMustHaveTenant
     public string CurrencyCode { get; set; } = "USD";
     public decimal RoomRate { get; set; }
     public decimal Balance { get; set; }
+    public DateTimeOffset? CheckedInAt { get; set; }
+    public DateTimeOffset? CheckedOutAt { get; set; }
+    public DateTimeOffset? CancelledAt { get; set; }
+    public DateTimeOffset? NoShowAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public Guid? IdempotencyKey { get; set; }
+    public string? RequestHash { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class GuestFolio : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid ReservationId { get; set; }
+    public string CurrencyCode { get; set; } = string.Empty;
+    public decimal Balance { get; set; }
+    public string Status { get; set; } = "Open";
+}
+
+public class FolioCharge : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid FolioId { get; set; }
+    public string Description { get; set; } = string.Empty;
+    public string ChargeType { get; set; } = string.Empty;
+    public decimal Amount { get; set; }
+    public DateTimeOffset PostedAt { get; set; }
 }
 
 public class HousekeepingTask : IMustHaveTenant
@@ -307,5 +342,9 @@ public class HousekeepingTask : IMustHaveTenant
     public Guid? AssignedTo { get; set; }
     public string Priority { get; set; } = "Normal";
     public DateTimeOffset? DueAt { get; set; }
+    public Guid? SourceReservationId { get; set; }
+    public DateTimeOffset? StartedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
+    public Guid? IdempotencyKey { get; set; }
+    public string? RequestHash { get; set; }
 }

@@ -4,7 +4,7 @@ import {
   Clock, CalendarOff, Package, UtensilsCrossed, ChefHat, ShoppingCart,
   CreditCard, Wallet, CalendarCheck, UsersRound, Armchair, BarChart3,
   Settings, ClipboardList, LogOut, ChevronDown, X, Menu, Timer, ShieldCheck,
-  UserCircle, Award, Gift, Truck, Percent, Soup, Bell, BookOpen, UserCheck, Store
+  UserCircle, Award, Gift, Truck, Percent, Soup, Bell, BookOpen, UserCheck, Store, BedDouble
 } from 'lucide-react';
 import { useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
@@ -45,6 +45,7 @@ const navItems: NavItem[] = [
   { to: '/gift-cards', label: 'Gift Cards', icon: <Gift size={20} /> },
   { to: '/deliveries', label: 'Deliveries', icon: <Truck size={20} /> },
   { to: '/suppliers', label: 'Suppliers', icon: <Package size={20} /> },
+  { to: '/hotel', label: 'Hotel PMS', icon: <BedDouble size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/finance', label: 'Finance', icon: <BookOpen size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/tax-rates', label: 'Tax Rates', icon: <Percent size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/meal-booking', label: 'Meal Booking', icon: <Soup size={20} /> },

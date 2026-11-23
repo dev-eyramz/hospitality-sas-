@@ -1076,3 +1076,87 @@ export const financeApi = {
   completeBankReconciliation: (id: string) =>
     api.post<{ id: string; alreadyApplied: boolean }>(`/finance/bank-reconciliations/${id}/complete`),
 };
+
+// ─── Hotel PMS ─────────────────────────────────────────────────────
+export interface HotelRoomTypeDto {
+  id: string; venueId: string; name: string; baseRate: number;
+  currencyCode: string; capacity: number; isActive: boolean;
+}
+export interface HotelRoomDto {
+  id: string; venueId: string; roomTypeId: string; roomTypeName: string;
+  roomNumber: string; floor: string | null; status: string;
+}
+export interface HotelGuestDto {
+  id: string; firstName: string; lastName: string; email: string | null;
+  phone: string | null; identityDocumentType: string | null;
+  identityDocumentLast4: string | null; nationality: string | null;
+  createdAt: string;
+}
+export interface HotelRoomAvailabilityDto {
+  roomId: string; roomNumber: string; roomTypeName: string;
+  nightlyRate: number; currencyCode: string; capacity: number;
+}
+export interface HotelReservationDto {
+  id: string; venueId: string; guestId: string; guestFirstName?: string | null;
+  guestLastName?: string | null; roomId: string | null; roomNumber?: string | null;
+  status: string; checkIn: string; checkOut: string; adults: number; children: number;
+  currencyCode: string; roomRate: number; balance: number; createdAt: string;
+  checkedInAt?: string | null; checkedOutAt?: string | null;
+  cancelledAt?: string | null; noShowAt?: string | null;
+  guest?: Pick<HotelGuestDto, 'firstName' | 'lastName' | 'email' | 'phone'>;
+  folio?: { id: string; currencyCode: string; balance: number; status: string } | null;
+}
+export interface HousekeepingTaskDto {
+  id: string; roomId: string; roomNumber: string; status: string; priority: string;
+  dueAt: string | null; startedAt: string | null; completedAt: string | null;
+  sourceReservationId: string | null; assignedTo: string | null;
+}
+interface PagedResponse<T> { items: T[]; page: number; pageSize: number; totalCount: number; totalPages: number; }
+
+export const hotelPmsApi = {
+  roomTypes: (venueId: string) =>
+    api.get<HotelRoomTypeDto[]>('/hotel/room-types', { venueId }),
+  createRoomType: (data: {
+    idempotencyKey: string; venueId: string; name: string; baseRate: number; capacity: number;
+  }) => api.post<{ id: string }>('/hotel/room-types', data),
+  rooms: (venueId: string) =>
+    api.get<HotelRoomDto[]>('/hotel/rooms', { venueId }),
+  createRoom: (data: {
+    idempotencyKey: string; venueId: string; roomTypeId: string;
+    roomNumber: string; floor?: string; initialStatus: string;
+  }) => api.post<{ id: string }>('/hotel/rooms', data),
+  changeRoomStatus: (id: string, status: string) =>
+    api.put<void>(`/hotel/rooms/${id}/status`, { status }),
+  availability: (params: {
+    venueId: string; roomTypeId?: string; checkIn: string; checkOut: string;
+    adults: number; children: number;
+  }) => api.get<HotelRoomAvailabilityDto[]>('/hotel/availability', stripUndefined(params)),
+  guests: (search?: string) =>
+    api.get<PagedResponse<HotelGuestDto>>('/hotel/guests', stripUndefined({ search, page: 1, pageSize: 100 })),
+  createGuest: (data: {
+    idempotencyKey: string; firstName: string; lastName: string;
+    email?: string; phone?: string; identityDocumentType?: string;
+    identityDocumentLast4?: string; nationality?: string;
+  }) => api.post<{ id: string }>('/hotel/guests', data),
+  reservations: (venueId: string, params?: { from?: string; to?: string; status?: string }) =>
+    api.get<PagedResponse<HotelReservationDto>>(
+      '/hotel/reservations', stripUndefined({ venueId, page: 1, pageSize: 100, ...params }),
+    ),
+  createReservation: (data: {
+    idempotencyKey: string; venueId: string; guestId: string; roomId: string;
+    checkIn: string; checkOut: string; adults: number; children: number;
+  }) => api.post<{ id: string; alreadyApplied: boolean }>('/hotel/reservations', data),
+  checkIn: (id: string) => api.post<void>(`/hotel/reservations/${id}/check-in`),
+  checkOut: (id: string) => api.post<void>(`/hotel/reservations/${id}/check-out`),
+  cancelReservation: (id: string) => api.post<void>(`/hotel/reservations/${id}/cancel`),
+  markNoShow: (id: string) => api.post<void>(`/hotel/reservations/${id}/no-show`),
+  housekeeping: (venueId: string) =>
+    api.get<PagedResponse<HousekeepingTaskDto>>(
+      '/hotel/housekeeping', stripUndefined({ venueId, page: 1, pageSize: 100 }),
+    ),
+  createHousekeepingTask: (data: {
+    idempotencyKey: string; roomId: string; priority: string; dueAt?: string;
+  }) => api.post<{ id: string }>('/hotel/housekeeping', data),
+  changeHousekeepingStatus: (id: string, status: string) =>
+    api.post<void>(`/hotel/housekeeping/${id}/status`, { status }),
+};

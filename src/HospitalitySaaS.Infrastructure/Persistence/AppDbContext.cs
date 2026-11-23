@@ -135,6 +135,8 @@ public class AppDbContext : DbContext
     public DbSet<HotelRoom> HotelRooms => Set<HotelRoom>();
     public DbSet<HotelGuest> HotelGuests => Set<HotelGuest>();
     public DbSet<HotelReservation> HotelReservations => Set<HotelReservation>();
+    public DbSet<GuestFolio> GuestFolios => Set<GuestFolio>();
+    public DbSet<FolioCharge> FolioCharges => Set<FolioCharge>();
     public DbSet<HousekeepingTask> HousekeepingTasks => Set<HousekeepingTask>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -294,8 +296,27 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<RoomType>().ToTable("room_types");
         modelBuilder.Entity<HotelRoom>().ToTable("rooms");
         modelBuilder.Entity<HotelGuest>().ToTable("hotel_guests");
-        modelBuilder.Entity<HotelReservation>().ToTable("hotel_reservations");
-        modelBuilder.Entity<HousekeepingTask>().ToTable("housekeeping_tasks");
+        modelBuilder.Entity<HotelReservation>().ToTable("hotel_reservations")
+            .HasOne<HotelGuest>().WithMany().HasForeignKey(reservation => reservation.GuestId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelReservation>()
+            .HasOne<HotelRoom>().WithMany().HasForeignKey(reservation => reservation.RoomId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelRoom>()
+            .HasOne<RoomType>().WithMany().HasForeignKey(room => room.RoomTypeId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<GuestFolio>().ToTable("guest_folios")
+            .HasOne<HotelReservation>().WithMany().HasForeignKey(folio => folio.ReservationId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<FolioCharge>().ToTable("folio_charges")
+            .HasOne<GuestFolio>().WithMany().HasForeignKey(charge => charge.FolioId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<HousekeepingTask>().ToTable("housekeeping_tasks")
+            .HasOne<HotelRoom>().WithMany().HasForeignKey(task => task.RoomId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<HousekeepingTask>()
+            .HasOne<HotelReservation>().WithMany().HasForeignKey(task => task.SourceReservationId)
+            .OnDelete(DeleteBehavior.SetNull);
         // Neither of these implements IMustHaveTenant, so the global
         // query filter loop below skips them — deliberate, see their
         // doc comments in PlatformAdminEntities.cs. Same for
