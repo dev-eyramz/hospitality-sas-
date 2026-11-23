@@ -24,7 +24,8 @@ public sealed record CreateRoomTypeRequest(
     Guid VenueId,
     string Name,
     decimal BaseRate,
-    int Capacity);
+    int Capacity,
+    IReadOnlyList<string>? Amenities = null);
 
 public sealed record CreateHotelRoomRequest(
     Guid IdempotencyKey,
@@ -32,7 +33,8 @@ public sealed record CreateHotelRoomRequest(
     Guid RoomTypeId,
     string RoomNumber,
     string? Floor,
-    string InitialStatus);
+    string InitialStatus,
+    IReadOnlyList<string>? Features = null);
 
 public sealed record CreateHotelReservationRequest(
     Guid IdempotencyKey,
@@ -42,7 +44,16 @@ public sealed record CreateHotelReservationRequest(
     DateOnly CheckIn,
     DateOnly CheckOut,
     int Adults,
-    int Children);
+    int Children,
+    Guid? RatePlanId = null,
+    Guid? ReservationGroupId = null);
+
+public sealed record ModifyHotelReservationRequest(
+    DateOnly CheckIn,
+    DateOnly CheckOut,
+    int Adults,
+    int Children,
+    Guid? RatePlanId);
 
 public sealed record CreateHousekeepingTaskRequest(
     Guid IdempotencyKey,
@@ -64,7 +75,16 @@ public sealed record HotelRoomAvailability(
     string RoomTypeName,
     decimal NightlyRate,
     string CurrencyCode,
-    int Capacity);
+    int Capacity,
+    Guid? RatePlanId = null,
+    decimal? StayTotal = null);
+
+public sealed record HotelNightlyRateSnapshot(DateOnly BusinessDate, decimal Amount);
+public sealed record HotelReservationRateSnapshot(
+    Guid? RatePlanId,
+    string CurrencyCode,
+    decimal StayTotal,
+    List<HotelNightlyRateSnapshot> NightlyRates);
 
 public sealed class HotelPmsService
 {
@@ -165,7 +185,8 @@ public sealed class HotelPmsService
             request.Capacity is < 1 or > 100 ||
             request.BaseRate < 0 ||
             request.BaseRate > 9_999_999_999.99m ||
-            decimal.Round(request.BaseRate, 2) != request.BaseRate)
+            decimal.Round(request.BaseRate, 2) != request.BaseRate ||
+            !TryNormalizeList(request.Amenities, out var amenities))
             return Invalid("Room type name, capacity, rate, or idempotency key is invalid.");
         if (!await VenueExistsAsync(request.VenueId, ct))
             return Failure("Venue not found in this tenant.", notFound: true);
@@ -180,6 +201,7 @@ public sealed class HotelPmsService
             Name = name,
             request.BaseRate,
             request.Capacity,
+            Amenities = amenities,
             CurrencyCode = settings.BaseCurrencyCode
         }));
         var existing = await _db.RoomTypes.AsNoTracking()
@@ -201,6 +223,7 @@ public sealed class HotelPmsService
             BaseRate = request.BaseRate,
             CurrencyCode = settings.BaseCurrencyCode,
             Capacity = request.Capacity,
+            AmenitiesJson = JsonSerializer.Serialize(amenities),
             IsActive = true,
             IdempotencyKey = request.IdempotencyKey,
             RequestHash = hash
@@ -228,6 +251,7 @@ public sealed class HotelPmsService
             string.IsNullOrWhiteSpace(request.RoomNumber) ||
             request.RoomNumber.Trim().Length > 40 ||
             request.Floor?.Length > 40 ||
+            !TryNormalizeList(request.Features, out var features) ||
             !NewRoomStatuses.Contains(request.InitialStatus, StringComparer.Ordinal))
             return Invalid("Room details, initial status, or idempotency key are invalid.");
         if (!await VenueExistsAsync(request.VenueId, ct))
@@ -248,6 +272,7 @@ public sealed class HotelPmsService
             request.RoomTypeId,
             RoomNumber = roomNumber,
             Floor = NormalizeOptional(request.Floor),
+            Features = features,
             request.InitialStatus
         }));
         var existing = await _db.HotelRooms.AsNoTracking()
@@ -270,6 +295,7 @@ public sealed class HotelPmsService
             RoomNumber = roomNumber,
             Floor = NormalizeOptional(request.Floor),
             Status = request.InitialStatus,
+            FeaturesJson = JsonSerializer.Serialize(features),
             IdempotencyKey = request.IdempotencyKey,
             RequestHash = hash
         };
@@ -293,12 +319,23 @@ public sealed class HotelPmsService
         DateOnly checkOut,
         int adults,
         int children,
-        CancellationToken ct)
+        CancellationToken ct,
+        Guid? ratePlanId = null)
     {
         if (checkOut <= checkIn || adults < 1 || children < 0)
             throw new ArgumentException("Stay dates and guest counts are invalid.");
         if (!await VenueExistsAsync(venueId, ct))
             throw new KeyNotFoundException("Venue not found in this tenant.");
+        HotelRatePlan? ratePlan = null;
+        if (ratePlanId is not null)
+        {
+            ratePlan = await _db.HotelRatePlans.AsNoTracking()
+                .FirstOrDefaultAsync(plan => plan.Id == ratePlanId && plan.VenueId == venueId &&
+                                             plan.IsActive && plan.EffectiveFrom <= checkIn &&
+                                             (plan.EffectiveTo == null || plan.EffectiveTo >= checkOut.AddDays(-1)), ct);
+            if (ratePlan is null)
+                throw new KeyNotFoundException("Active rate plan not found for the venue and requested stay dates.");
+        }
 
         var rooms = await (
                 from room in _db.HotelRooms.AsNoTracking()
@@ -314,6 +351,7 @@ public sealed class HotelPmsService
                 {
                     room.Id,
                     room.RoomNumber,
+                    RoomTypeId = type.Id,
                     type.Name,
                     type.BaseRate,
                     type.CurrencyCode,
@@ -335,10 +373,39 @@ public sealed class HotelPmsService
             .Distinct()
             .ToListAsync(ct);
         var booked = bookedRoomIds.ToHashSet();
-        return rooms
-            .Where(room => !booked.Contains(room.Id))
-            .Select(room => new HotelRoomAvailability(
+        var availableRooms = rooms.Where(room => !booked.Contains(room.Id)).ToList();
+        if (ratePlan is null)
+            return availableRooms.Select(room => new HotelRoomAvailability(
                 room.Id, room.RoomNumber, room.Name, room.BaseRate, room.CurrencyCode, room.Capacity))
+                .ToList();
+
+        var roomTypeIds = availableRooms.Select(room => room.RoomTypeId).Distinct().ToList();
+        var rates = await _db.HotelSeasonalRates.AsNoTracking()
+            .Where(rate => rate.RatePlanId == ratePlan.Id && roomTypeIds.Contains(rate.RoomTypeId) &&
+                           rate.EffectiveFrom < checkOut && rate.EffectiveTo >= checkIn)
+            .OrderBy(rate => rate.EffectiveFrom)
+            .ToListAsync(ct);
+        var nights = checkOut.DayNumber - checkIn.DayNumber;
+        var currencyDecimals = await GetCurrencyDecimalPlacesAsync(ratePlan.CurrencyCode, ct);
+        return availableRooms
+            .Select(room =>
+            {
+                var matchingRates = rates.Where(rate => rate.RoomTypeId == room.RoomTypeId);
+                var nightlyRates = GetNightlyRates(checkIn, nights, matchingRates);
+                return nightlyRates is null
+                    ? null
+                    : new HotelRoomAvailability(
+                        room.Id,
+                        room.RoomNumber,
+                        room.Name,
+                        Math.Round(nightlyRates.Sum(rate => rate.Amount) / nights, currencyDecimals, MidpointRounding.AwayFromZero),
+                        room.CurrencyCode,
+                        room.Capacity,
+                        ratePlan.Id,
+                        Math.Round(nightlyRates.Sum(rate => rate.Amount), currencyDecimals, MidpointRounding.AwayFromZero));
+            })
+            .Where(availability => availability is not null)
+            .Select(availability => availability!)
             .ToList();
     }
 
@@ -365,7 +432,9 @@ public sealed class HotelPmsService
             request.CheckIn,
             request.CheckOut,
             request.Adults,
-            request.Children
+            request.Children,
+            request.RatePlanId,
+            request.ReservationGroupId
         }));
         var existing = await _db.HotelReservations.AsNoTracking()
             .FirstOrDefaultAsync(reservation => reservation.IdempotencyKey == request.IdempotencyKey, ct);
@@ -394,8 +463,13 @@ public sealed class HotelPmsService
             return Conflict("Room type is not active.");
         if (request.Adults + request.Children > roomType.Capacity)
             return Invalid("Guest count exceeds this room type's capacity.");
-        if (!await _db.HotelGuests.AnyAsync(guest => guest.Id == request.GuestId, ct))
+        if (!await _db.HotelGuests.AnyAsync(guest =>
+                guest.Id == request.GuestId && guest.MergedIntoGuestId == null, ct))
             return Failure("Guest not found in this tenant.", notFound: true);
+        if (request.ReservationGroupId is Guid groupId &&
+            !await _db.HotelReservationGroups.AnyAsync(group =>
+                group.Id == groupId && group.VenueId == request.VenueId, ct))
+            return Failure("Reservation group not found for this venue.", notFound: true);
         var financeSettings = await _db.TenantFinanceSettings.AsNoTracking().FirstOrDefaultAsync(ct);
         if (financeSettings is null)
             return Failure("Finance settings were not initialized for this tenant.");
@@ -409,6 +483,46 @@ public sealed class HotelPmsService
         if (overlapping)
             return Conflict("Room is already reserved for part of these stay dates.");
 
+        var nights = request.CheckOut.DayNumber - request.CheckIn.DayNumber;
+        List<HotelNightlyRateSnapshot>? nightlyRates;
+        HotelRatePlan? selectedRatePlan = null;
+        if (request.RatePlanId is Guid ratePlanId)
+        {
+            selectedRatePlan = await _db.HotelRatePlans.AsNoTracking()
+                .FirstOrDefaultAsync(plan => plan.Id == ratePlanId &&
+                                             plan.VenueId == request.VenueId &&
+                                             plan.IsActive &&
+                                             plan.EffectiveFrom <= request.CheckIn &&
+                                             (plan.EffectiveTo == null ||
+                                              plan.EffectiveTo >= request.CheckOut.AddDays(-1)), ct);
+            if (selectedRatePlan is null)
+                return Conflict("Selected rate plan is inactive or does not cover the full stay.");
+            if (selectedRatePlan.CurrencyCode != roomType.CurrencyCode)
+                return Conflict("Selected rate plan currency does not match the room type currency.");
+
+            var seasonalRates = await _db.HotelSeasonalRates.AsNoTracking()
+                .Where(rate => rate.RatePlanId == ratePlanId && rate.RoomTypeId == roomType.Id &&
+                               rate.EffectiveFrom < request.CheckOut && rate.EffectiveTo >= request.CheckIn)
+                .ToListAsync(ct);
+            nightlyRates = GetNightlyRates(request.CheckIn, nights, seasonalRates);
+            if (nightlyRates is null)
+                return Conflict("Selected rate plan has no complete rate quote for these stay dates or its minimum-stay restriction is not met.");
+        }
+        else
+        {
+            nightlyRates = Enumerable.Range(0, nights)
+                .Select(index => new HotelNightlyRateSnapshot(request.CheckIn.AddDays(index), roomType.BaseRate))
+                .ToList();
+        }
+
+        var currencyDecimals = await GetCurrencyDecimalPlacesAsync(roomType.CurrencyCode, ct);
+        var stayTotal = Math.Round(nightlyRates.Sum(rate => rate.Amount), currencyDecimals, MidpointRounding.AwayFromZero);
+        var (depositAmount, depositDueDate, depositError) = await CalculateDepositRequirementAsync(
+            selectedRatePlan?.DepositPolicyJson, stayTotal, roomType.CurrencyCode,
+            request.VenueId, request.CheckIn, ct);
+        if (depositError is not null)
+            return Conflict(depositError);
+        var averageNightlyRate = Math.Round(stayTotal / nights, currencyDecimals, MidpointRounding.AwayFromZero);
         var now = DateTimeOffset.UtcNow;
         var reservation = new HotelReservation
         {
@@ -416,6 +530,7 @@ public sealed class HotelPmsService
             TenantId = tenantId,
             VenueId = request.VenueId,
             GuestId = request.GuestId,
+            ReservationGroupId = request.ReservationGroupId,
             RoomId = room.Id,
             Status = "Reserved",
             CheckIn = request.CheckIn,
@@ -423,7 +538,19 @@ public sealed class HotelPmsService
             Adults = request.Adults,
             Children = request.Children,
             CurrencyCode = roomType.CurrencyCode,
-            RoomRate = roomType.BaseRate,
+            RoomRate = averageNightlyRate,
+            RatePlanId = request.RatePlanId,
+            DepositRequiredAmount = depositAmount,
+            DepositDueDate = depositDueDate,
+            DepositPolicySnapshotJson = selectedRatePlan?.DepositPolicyJson,
+            CancellationPolicySnapshotJson = selectedRatePlan?.CancellationPolicyJson,
+            RateSnapshotJson = JsonSerializer.Serialize(new
+            {
+                ratePlanId = request.RatePlanId,
+                currencyCode = roomType.CurrencyCode,
+                stayTotal,
+                nightlyRates
+            }),
             Balance = 0,
             IdempotencyKey = request.IdempotencyKey,
             RequestHash = hash,
@@ -455,6 +582,182 @@ public sealed class HotelPmsService
             var duplicate = await ResolveReservationDuplicateAsync(request.IdempotencyKey, hash, ct);
             return duplicate ?? Conflict("Room availability changed while creating the reservation. Refresh availability and retry.");
         }
+    }
+
+    public async Task<HotelPmsOperationResult> ModifyReservationAsync(
+        Guid reservationId,
+        ModifyHotelReservationRequest request,
+        CancellationToken ct)
+    {
+        if (request.CheckOut <= request.CheckIn || request.Adults < 1 || request.Children < 0)
+            return Invalid("Reservation dates and guest counts are invalid.");
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var reservation = await _db.HotelReservations
+            .FromSqlInterpolated($"SELECT * FROM hotel_reservations WHERE id = {reservationId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
+        if (reservation is null)
+            return Failure("Reservation not found.", notFound: true);
+        if (reservation.Status != "Reserved" || reservation.RoomId is not Guid roomId)
+            return Conflict("Only a pre-arrival reservation with an assigned room can be modified.");
+
+        var room = await _db.HotelRooms
+            .FromSqlInterpolated($"SELECT * FROM rooms WHERE id = {roomId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
+        var roomType = room is null
+            ? null
+            : await _db.RoomTypes.AsNoTracking()
+                .FirstOrDefaultAsync(type => type.Id == room.RoomTypeId && type.IsActive, ct);
+        if (room is null || roomType is null)
+            return Conflict("Reservation room or room type is no longer available.");
+        if (reservation.DepositCollectedAmount > 0)
+            return Conflict("Reconcile or refund the existing deposit before modifying this reservation.");
+        if (request.Adults + request.Children > roomType.Capacity)
+            return Invalid("Guest count exceeds this room type's capacity.");
+        if (await _db.HotelReservations.AnyAsync(item =>
+                item.Id != reservation.Id &&
+                item.RoomId == room.Id &&
+                (item.Status == "Reserved" || item.Status == "CheckedIn") &&
+                item.CheckIn < request.CheckOut &&
+                item.CheckOut > request.CheckIn, ct))
+            return Conflict("Room is already reserved for part of these stay dates.");
+
+        var nights = request.CheckOut.DayNumber - request.CheckIn.DayNumber;
+        List<HotelNightlyRateSnapshot>? nightlyRates;
+        HotelRatePlan? selectedRatePlan = null;
+        if (request.RatePlanId is Guid ratePlanId)
+        {
+            selectedRatePlan = await _db.HotelRatePlans.AsNoTracking()
+                .FirstOrDefaultAsync(plan => plan.Id == ratePlanId &&
+                                             plan.VenueId == reservation.VenueId &&
+                                             plan.IsActive &&
+                                             plan.EffectiveFrom <= request.CheckIn &&
+                                             (plan.EffectiveTo == null ||
+                                              plan.EffectiveTo >= request.CheckOut.AddDays(-1)), ct);
+            if (selectedRatePlan is null || selectedRatePlan.CurrencyCode != roomType.CurrencyCode)
+                return Conflict("Selected rate plan is inactive or does not cover the full stay and room currency.");
+            var seasonalRates = await _db.HotelSeasonalRates.AsNoTracking()
+                .Where(rate => rate.RatePlanId == ratePlanId &&
+                               rate.RoomTypeId == roomType.Id &&
+                               rate.EffectiveFrom < request.CheckOut &&
+                               rate.EffectiveTo >= request.CheckIn)
+                .ToListAsync(ct);
+            nightlyRates = GetNightlyRates(request.CheckIn, nights, seasonalRates);
+            if (nightlyRates is null)
+                return Conflict("Selected rate plan has no complete rate quote for these stay dates or its minimum-stay restriction is not met.");
+        }
+        else
+        {
+            nightlyRates = Enumerable.Range(0, nights)
+                .Select(index => new HotelNightlyRateSnapshot(request.CheckIn.AddDays(index), roomType.BaseRate))
+                .ToList();
+        }
+
+        var decimals = await GetCurrencyDecimalPlacesAsync(roomType.CurrencyCode, ct);
+        var stayTotal = Math.Round(nightlyRates.Sum(rate => rate.Amount), decimals, MidpointRounding.AwayFromZero);
+        var (depositAmount, depositDueDate, depositError) = await CalculateDepositRequirementAsync(
+            selectedRatePlan?.DepositPolicyJson, stayTotal, roomType.CurrencyCode,
+            reservation.VenueId, request.CheckIn, ct);
+        if (depositError is not null)
+            return Conflict(depositError);
+        reservation.CheckIn = request.CheckIn;
+        reservation.CheckOut = request.CheckOut;
+        reservation.Adults = request.Adults;
+        reservation.Children = request.Children;
+        reservation.RatePlanId = request.RatePlanId;
+        reservation.DepositRequiredAmount = depositAmount;
+        reservation.DepositDueDate = depositDueDate;
+        reservation.DepositPolicySnapshotJson = selectedRatePlan?.DepositPolicyJson;
+        reservation.CancellationPolicySnapshotJson = selectedRatePlan?.CancellationPolicyJson;
+        reservation.RoomRate = Math.Round(stayTotal / nights, decimals, MidpointRounding.AwayFromZero);
+        reservation.RateSnapshotJson = JsonSerializer.Serialize(new
+        {
+            ratePlanId = request.RatePlanId,
+            currencyCode = roomType.CurrencyCode,
+            stayTotal,
+            nightlyRates
+        });
+        reservation.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return Success(reservation.Id);
+    }
+
+    public async Task<HotelPmsOperationResult> MoveReservationRoomAsync(
+        Guid reservationId,
+        Guid targetRoomId,
+        CancellationToken ct)
+    {
+        if (targetRoomId == Guid.Empty)
+            return Invalid("A destination room is required.");
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var reservation = await _db.HotelReservations
+            .FromSqlInterpolated($"SELECT * FROM hotel_reservations WHERE id = {reservationId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
+        if (reservation is null)
+            return Failure("Reservation not found.", notFound: true);
+        if (reservation.Status is not ("Reserved" or "CheckedIn") ||
+            reservation.RoomId is not Guid sourceRoomId)
+            return Conflict("Only an active assigned reservation can be moved.");
+        if (sourceRoomId == targetRoomId)
+            return Success(reservation.Id, alreadyApplied: true);
+
+        var rooms = new Dictionary<Guid, HotelRoom>();
+        foreach (var roomId in new[] { sourceRoomId, targetRoomId }.Order())
+        {
+            var room = await _db.HotelRooms
+                .FromSqlInterpolated($"SELECT * FROM rooms WHERE id = {roomId} FOR UPDATE")
+                .FirstOrDefaultAsync(ct);
+            if (room is not null)
+                rooms.Add(roomId, room);
+        }
+        if (!rooms.TryGetValue(sourceRoomId, out var sourceRoom) ||
+            !rooms.TryGetValue(targetRoomId, out var targetRoom) ||
+            sourceRoom.VenueId != reservation.VenueId ||
+            targetRoom.VenueId != reservation.VenueId)
+            return Conflict("Source and destination rooms must belong to this reservation's venue.");
+        if (sourceRoom.RoomTypeId != targetRoom.RoomTypeId)
+            return Conflict("Room moves must stay within the same room type; modify the reservation rate before changing room type.");
+        if (targetRoom.Status == "OutOfService")
+            return Conflict("Destination room is out of service.");
+        if (await _db.HotelReservations.AnyAsync(item =>
+                item.Id != reservation.Id &&
+                item.RoomId == targetRoom.Id &&
+                (item.Status == "Reserved" || item.Status == "CheckedIn") &&
+                item.CheckIn < reservation.CheckOut &&
+                item.CheckOut > reservation.CheckIn, ct))
+            return Conflict("Destination room is already reserved for part of this stay.");
+
+        if (reservation.Status == "CheckedIn")
+        {
+            if (sourceRoom.Status != "Occupied" || targetRoom.Status != "VacantClean")
+                return Conflict("An in-house room move requires an occupied source and a vacant-clean destination.");
+            if (await _db.HousekeepingTasks.AnyAsync(task =>
+                    (task.RoomId == sourceRoom.Id || task.RoomId == targetRoom.Id) &&
+                    (task.Status == "Pending" || task.Status == "InProgress"), ct))
+                return Conflict("Resolve active housekeeping tasks before moving the guest.");
+
+            var now = DateTimeOffset.UtcNow;
+            sourceRoom.Status = "VacantDirty";
+            targetRoom.Status = "Occupied";
+            _db.HousekeepingTasks.Add(new HousekeepingTask
+            {
+                Id = Guid.NewGuid(),
+                TenantId = reservation.TenantId,
+                VenueId = reservation.VenueId,
+                RoomId = sourceRoom.Id,
+                Status = "Pending",
+                Priority = "Normal",
+                DueAt = now
+            });
+        }
+
+        reservation.RoomId = targetRoom.Id;
+        reservation.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return Success(reservation.Id);
     }
 
     public async Task<HotelPmsOperationResult> CheckInAsync(Guid reservationId, CancellationToken ct)
@@ -727,6 +1030,28 @@ public sealed class HotelPmsService
             return Success(reservation.Id, alreadyApplied: true);
         if (reservation.Status != "Reserved")
             return Conflict($"Cannot mark a reservation in status {reservation.Status} as {targetStatus}.");
+        var (cancellationFee, feeError) = await CalculateCancellationFeeAsync(reservation, targetStatus, ct);
+        if (feeError is not null)
+            return Conflict(feeError);
+        if (cancellationFee > 0)
+        {
+            var folio = await _db.GuestFolios
+                .FirstOrDefaultAsync(item => item.ReservationId == reservation.Id && item.Status == "Open", ct);
+            if (folio is null)
+                return Conflict("An open folio is required to record the configured cancellation or no-show fee.");
+            folio.Balance += cancellationFee;
+            _db.FolioCharges.Add(new FolioCharge
+            {
+                Id = Guid.NewGuid(),
+                TenantId = reservation.TenantId,
+                FolioId = folio.Id,
+                Description = targetStatus == "NoShow" ? "Configured no-show fee" : "Configured cancellation fee",
+                ChargeType = targetStatus == "NoShow" ? "NoShowFee" : "CancellationFee",
+                Amount = cancellationFee,
+                PostedAt = DateTimeOffset.UtcNow
+            });
+            reservation.CancellationFeeAmount = cancellationFee;
+        }
         var now = DateTimeOffset.UtcNow;
         reservation.Status = targetStatus;
         reservation.UpdatedAt = now;
@@ -812,8 +1137,183 @@ public sealed class HotelPmsService
 
     private static bool IsValidIdempotencyKey(Guid idempotencyKey) => idempotencyKey != Guid.Empty;
 
+    private static List<HotelNightlyRateSnapshot>? GetNightlyRates(
+        DateOnly checkIn,
+        int nightCount,
+        IEnumerable<HotelSeasonalRate> sourceRates)
+    {
+        var rates = sourceRates.ToList();
+        var result = new List<HotelNightlyRateSnapshot>(nightCount);
+        for (var index = 0; index < nightCount; index++)
+        {
+            var businessDate = checkIn.AddDays(index);
+            var effective = rates.Where(rate =>
+                    rate.EffectiveFrom <= businessDate &&
+                    rate.EffectiveTo >= businessDate)
+                .ToList();
+            if (effective.Count != 1 || effective[0].MinimumNights > nightCount)
+                return null;
+            result.Add(new HotelNightlyRateSnapshot(businessDate, effective[0].NightlyRate));
+        }
+
+        return result;
+    }
+
+    private async Task<(decimal Amount, DateOnly? DueDate, string? Error)> CalculateDepositRequirementAsync(
+        string? policyJson,
+        decimal stayTotal,
+        string currencyCode,
+        Guid venueId,
+        DateOnly checkIn,
+        CancellationToken ct)
+    {
+        var policy = HotelPropertySetupService.DeserializeDepositPolicy(policyJson);
+        if (policy is null)
+            return (0m, null, null);
+        if (!HotelPropertySetupService.TryValidateDepositPolicy(policyJson))
+            return (0m, null, "The rate plan's deposit policy is invalid; update it before booking.");
+
+        var amount = policy.CalculationType == "Fixed"
+            ? policy.Amount
+            : stayTotal * policy.Amount / 100m;
+        var decimals = await GetCurrencyDecimalPlacesAsync(currencyCode, ct);
+        amount = Math.Round(amount, decimals, MidpointRounding.AwayFromZero);
+        if (amount <= 0 || amount > stayTotal)
+            return (0m, null, "The configured deposit must be greater than zero and no more than the quoted stay total.");
+
+        DateOnly dueDate;
+        switch (policy.CollectionTiming)
+        {
+            case "AtBooking":
+                var (localDate, error) = await GetVenueLocalDateAsync(venueId, ct);
+                if (error is not null || localDate is null)
+                    return (0m, null, error ?? "Venue-local booking date could not be determined.");
+                dueDate = localDate.Value;
+                break;
+            case "DaysBeforeCheckIn":
+                dueDate = checkIn.AddDays(-policy.DueDaysBeforeCheckIn!.Value);
+                break;
+            case "AtCheckIn":
+                dueDate = checkIn;
+                break;
+            default:
+                return (0m, null, "The rate plan's deposit collection timing is invalid.");
+        }
+        return (amount, dueDate, null);
+    }
+
+    private async Task<(DateOnly? LocalDate, string? Error)> GetVenueLocalDateAsync(
+        Guid venueId,
+        CancellationToken ct)
+    {
+        var timeZoneId = await _db.Venues.AsNoTracking()
+            .Where(venue => venue.Id == venueId)
+            .Select(venue => venue.TimeZone)
+            .FirstOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(timeZoneId))
+            return (null, "Configure the venue time zone before evaluating date-based hotel policies.");
+        try
+        {
+            var zone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+            return (DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime), null);
+        }
+        catch (TimeZoneNotFoundException)
+        {
+            return (null, $"Venue time zone '{timeZoneId}' is not recognized.");
+        }
+        catch (InvalidTimeZoneException)
+        {
+            return (null, $"Venue time zone '{timeZoneId}' is invalid.");
+        }
+    }
+
+    private async Task<(decimal Amount, string? Error)> CalculateCancellationFeeAsync(
+        HotelReservation reservation,
+        string targetStatus,
+        CancellationToken ct)
+    {
+        if (targetStatus == "NoShow")
+        {
+            var (noShowDate, noShowDateError) = await GetVenueLocalDateAsync(reservation.VenueId, ct);
+            if (noShowDateError is not null || noShowDate is null)
+                return (0m, noShowDateError ?? "Venue-local date could not be determined.");
+            if (noShowDate.Value < reservation.CheckIn)
+                return (0m, "A reservation cannot be marked no-show before its venue-local check-in date.");
+        }
+        if (string.IsNullOrWhiteSpace(reservation.CancellationPolicySnapshotJson))
+            return (0m, null);
+        var policy = HotelPropertySetupService.DeserializeCancellationPolicy(
+            reservation.CancellationPolicySnapshotJson);
+        if (policy is null || !HotelPropertySetupService.TryValidateCancellationPolicy(
+                reservation.CancellationPolicySnapshotJson))
+            return (0m, "The reservation's cancellation policy snapshot is invalid; resolve it before cancelling.");
+
+        var (localDate, localDateError) = await GetVenueLocalDateAsync(reservation.VenueId, ct);
+        if (localDateError is not null || localDate is null)
+            return (0m, localDateError ?? "Venue-local date could not be determined.");
+        if (targetStatus == "Cancelled" &&
+            localDate.Value <= reservation.CheckIn.AddDays(-policy.FreeCancellationDaysBeforeCheckIn))
+            return (0m, null);
+
+        var feeRule = targetStatus == "NoShow" ? policy.NoShowFee : policy.CancellationFee;
+        if (feeRule is null)
+            return (0m, null);
+        HotelReservationRateSnapshot? snapshot;
+        try
+        {
+            snapshot = JsonSerializer.Deserialize<HotelReservationRateSnapshot>(
+                reservation.RateSnapshotJson ?? string.Empty,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        }
+        catch (JsonException)
+        {
+            return (0m, "The reservation's price snapshot is invalid; resolve it before applying a cancellation fee.");
+        }
+        if (snapshot is null || snapshot.NightlyRates.Count == 0)
+            return (0m, "The reservation has no complete rate snapshot for cancellation-fee calculation.");
+
+        var rawAmount = feeRule.Type switch
+        {
+            "Fixed" => feeRule.Amount!.Value,
+            "FirstNight" => snapshot.NightlyRates.OrderBy(rate => rate.BusinessDate).First().Amount,
+            "FullStay" => snapshot.StayTotal,
+            "PercentageOfStay" => snapshot.StayTotal * feeRule.Amount!.Value / 100m,
+            _ => throw new InvalidOperationException("Validated cancellation fee type was not recognized.")
+        };
+        var decimals = await GetCurrencyDecimalPlacesAsync(reservation.CurrencyCode, ct);
+        return (Math.Round(rawAmount, decimals, MidpointRounding.AwayFromZero), null);
+    }
+
+    private async Task<int> GetCurrencyDecimalPlacesAsync(string currencyCode, CancellationToken ct)
+    {
+        var minorUnits = await _db.IsoCurrencies.AsNoTracking()
+            .Where(currency => currency.Code == currencyCode)
+            .Select(currency => currency.MinorUnits)
+            .FirstOrDefaultAsync(ct);
+        if (!int.TryParse(minorUnits, out var decimalPlaces) || decimalPlaces is < 0 or > 4)
+            throw new InvalidOperationException($"Currency precision is not configured for {currencyCode}.");
+        return decimalPlaces;
+    }
+
     private static string? NormalizeOptional(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static bool TryNormalizeList(
+        IReadOnlyList<string>? source,
+        out IReadOnlyList<string> normalized)
+    {
+        var values = (source ?? []).Select(value => value?.Trim()).ToArray();
+        if (values.Length > 50 ||
+            values.Any(value => string.IsNullOrWhiteSpace(value) || value.Length > 80) ||
+            values.Distinct(StringComparer.OrdinalIgnoreCase).Count() != values.Length)
+        {
+            normalized = [];
+            return false;
+        }
+
+        normalized = values!;
+        return true;
+    }
 
     private static string HashText(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

@@ -356,6 +356,9 @@ try
     builder.Services.AddScoped<SupplierService>();
     builder.Services.AddScoped<FinanceService>();
     builder.Services.AddScoped<HotelPmsService>();
+    builder.Services.AddScoped<HotelPropertySetupService>();
+    builder.Services.AddScoped<HotelGuestProfileService>();
+    builder.Services.AddScoped<HotelReservationGroupService>();
     builder.Services.AddScoped<DeliveryService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.PlatformAdmin.PlatformAdminAuditLogger>();
     builder.Services.AddScoped<HospitalitySaaS.Application.PlatformAdmin.PlatformAdminAuthService>();

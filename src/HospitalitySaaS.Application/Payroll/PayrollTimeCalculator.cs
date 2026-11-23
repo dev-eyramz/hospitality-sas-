@@ -16,7 +16,9 @@ public sealed record PayrollGrossCalculation(
     string? Error,
     decimal GrossPay,
     decimal RegularHours,
-    decimal OvertimeHours);
+    decimal OvertimeHours,
+    decimal BasicPay,
+    decimal OvertimePay);
 
 public static class PayrollTimeCalculator
 {
@@ -30,6 +32,8 @@ public static class PayrollTimeCalculator
         Guid staffMemberId)
     {
         decimal hourlyGross = 0;
+        decimal hourlyRegularGross = 0;
+        decimal hourlyOvertimeGross = 0;
         decimal regularHours = 0;
         decimal overtimeHours = 0;
 
@@ -43,10 +47,13 @@ public static class PayrollTimeCalculator
                 return new PayrollGrossCalculation(
                     false,
                     $"No hourly compensation is effective for staff member {staffMemberId} on {segment.WorkDate:yyyy-MM-dd}.",
-                    0, 0, 0);
+                    0, 0, 0, 0, 0);
 
-            hourlyGross += segment.RegularHours * rate.HourlyRate.Value +
-                           segment.OvertimeHours * rate.HourlyRate.Value * overtimeMultiplier;
+            var regularGross = segment.RegularHours * rate.HourlyRate.Value;
+            var overtimeGross = segment.OvertimeHours * rate.HourlyRate.Value * overtimeMultiplier;
+            hourlyRegularGross += regularGross;
+            hourlyOvertimeGross += overtimeGross;
+            hourlyGross += regularGross + overtimeGross;
             regularHours += segment.RegularHours;
             overtimeHours += segment.OvertimeHours;
         }
@@ -65,7 +72,9 @@ public static class PayrollTimeCalculator
             null,
             Math.Round(hourlyGross + salaryGross, 2),
             regularHours,
-            overtimeHours);
+            overtimeHours,
+            Math.Round(hourlyRegularGross + salaryGross, 2),
+            Math.Round(hourlyOvertimeGross, 2));
     }
 
     public static StaffCompensation? FindEffectiveCompensation(
@@ -176,6 +185,12 @@ public static class PayrollTimeCalculator
         var local = DateTime.SpecifyKind(date.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
         while (timeZone.IsInvalidTime(local))
             local = local.AddMinutes(1);
+
+        if (timeZone.IsAmbiguousTime(local))
+        {
+            var earliestOffset = timeZone.GetAmbiguousTimeOffsets(local).Max();
+            return new DateTimeOffset(local, earliestOffset).ToUniversalTime();
+        }
 
         return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, timeZone), TimeSpan.Zero);
     }

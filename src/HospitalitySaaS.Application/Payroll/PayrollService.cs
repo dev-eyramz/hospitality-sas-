@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using HospitalitySaaS.Application.Shifts;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Outbox;
 using HospitalitySaaS.Infrastructure.Persistence;
@@ -14,10 +13,17 @@ public record RunPayrollRequest(DateOnly PeriodStart, DateOnly PeriodEnd);
 public record PayrollOperationResult(bool Success, string? Error, Guid? PayrollRunId = null);
 
 public record TimesheetLine(decimal RegularHours, decimal OvertimeHours, int OpenEntryCount, int UnapprovedEntryCount);
+public record PayrollDeductionSnapshot(
+    string Code,
+    string Name,
+    decimal Amount,
+    bool IsEmployeeDeduction,
+    bool IsEmployerContribution,
+    bool IsPreTax);
 
 /// <summary>
-/// Calculates gross payroll from timezone-aware clock-time overlaps and effective-dated compensation.
-/// Jurisdiction-specific withholding remains separate until an approved ruleset is configured.
+/// Calculates gross and net payroll from timezone-aware clock-time overlaps, effective-dated compensation,
+/// approved jurisdiction rules, and effective-dated deductions.
 /// </summary>
 public class PayrollService
 {
@@ -31,22 +37,8 @@ public class PayrollService
     }
 
     /// <summary>
-    /// Sums completed (clocked-out) time entries within [periodStart,
-    /// periodEnd], splitting into regular/overtime using the SAME
-    /// Sunday-starting week boundary ShiftSchedulingRules uses for its
-    /// scheduling-time overtime warning — so a shift that triggered an
-    /// overtime warning when it was scheduled lands in the same week
-    /// bucket when it's actually paid. Entries still open (no
-    /// clock-out) or not yet manager-approved (see
-    /// 044_time_clock_approval.sql) within the period are surfaced as
-    /// counts, not silently included, excluded, or blocked — hours are
-    /// computed from EVERY completed entry regardless of approval
-    /// status (an unapproved entry's hours still count toward the
-    /// total), and UnapprovedEntryCount exists so whoever finalizes
-    /// the run can see "12 of these entries haven't been approved yet"
-    /// and decide whether that's fine or worth chasing down first —
-    /// same "flag for a human, don't guess or silently gate" posture
-    /// OpenEntryCount already established for missing clock-outs.
+    /// Computes actual worked hours clipped to the local pay period. Prior hours in the same configured workweek
+    /// count toward overtime, while open and unapproved entries are reported only when they overlap the pay period.
     /// </summary>
     public async Task<TimesheetLine> ComputeTimesheetAsync(Guid staffMemberId, DateOnly periodStart, DateOnly periodEnd, CancellationToken ct)
     {
@@ -85,13 +77,7 @@ public class PayrollService
     }
 
     /// <summary>
-    /// Closes "Overtime rules configuration" — reads
-    /// tenant_payroll_settings (050_payroll_overtime_rules_and_tip_allocation.sql),
-    /// falling back to this class's original built-in defaults
-    /// (40hrs/1.5x, tips excluded) when a tenant has never configured
-    /// their own. Public so PayrollSettingsController can show/edit the
-    /// resolved values (including the fallback case) without
-    /// duplicating this logic.
+    /// Reads the tenant's overtime, week-start, and tip settings, falling back to defaults for an unconfigured tenant.
     /// </summary>
     public async Task<TenantPayrollSettings> GetPayrollSettingsAsync(CancellationToken ct)
     {
@@ -181,6 +167,12 @@ public class PayrollService
             return new PayrollOperationResult(false, "Period end must be on or after period start.");
 
         var tenantId = _tenantContext.TenantId.Value;
+        var currencyCode = await _db.Tenants.AsNoTracking()
+            .Where(tenant => tenant.Id == tenantId)
+            .Select(tenant => tenant.CurrencyCode)
+            .FirstOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(currencyCode))
+            return new PayrollOperationResult(false, "Tenant base currency is not configured.");
 
         var existing = await _db.Set<PayrollRun>().AsNoTracking()
             .AnyAsync(r => r.PeriodStart == request.PeriodStart && r.PeriodEnd == request.PeriodEnd, ct);
@@ -226,6 +218,50 @@ public class PayrollService
             PayPeriodType.Monthly => 12m,
             _ => 12m
         };
+        var periodType = payPeriodConfig?.PeriodType ?? PayPeriodType.Monthly;
+        var profiles = await _db.StaffPayrollProfiles.AsNoTracking()
+            .Where(profile => staffMemberIds.Contains(profile.StaffMemberId) &&
+                              profile.EffectiveFrom <= request.PeriodStart &&
+                              (profile.EffectiveTo == null || profile.EffectiveTo >= request.PeriodEnd))
+            .ToListAsync(ct);
+        if (profiles.Select(profile => profile.StaffMemberId).Distinct().Count() != staffMemberIds.Count)
+            return new PayrollOperationResult(false, "Every staff member in the payroll period needs a tax profile covering the entire period.");
+
+        var profileByStaff = profiles.ToDictionary(profile => profile.StaffMemberId);
+        var jurisdictions = await _db.PayrollJurisdictions.AsNoTracking()
+            .Where(jurisdiction => profiles.Select(profile => profile.PayrollJurisdictionId).Contains(jurisdiction.Id))
+            .ToDictionaryAsync(jurisdiction => jurisdiction.Id, ct);
+        foreach (var profile in profiles)
+        {
+            if (!jurisdictions.TryGetValue(profile.PayrollJurisdictionId, out var jurisdiction) ||
+                jurisdiction.Status != PayrollJurisdictionStatus.Approved ||
+                !jurisdiction.IsActive ||
+                jurisdiction.TaxYear != request.PeriodEnd.Year ||
+                jurisdiction.CurrencyCode != currencyCode ||
+                jurisdiction.EffectiveFrom > request.PeriodStart ||
+                (jurisdiction.EffectiveTo is not null && jurisdiction.EffectiveTo < request.PeriodEnd))
+                return new PayrollOperationResult(false,
+                    $"Staff member {profile.StaffMemberId} does not have an active, approved tax jurisdiction covering the period and payroll currency.");
+
+            var rules = PayrollTaxCalculator.Deserialize(jurisdiction.TaxRulesJson);
+            if (rules is null || PayrollTaxCalculator.Validate(rules) is not null)
+                return new PayrollOperationResult(false, $"Tax rules for jurisdiction {jurisdiction.Id} are invalid.");
+        }
+
+        var assignments = await _db.StaffDeductionAssignments.AsNoTracking()
+            .Where(assignment => staffMemberIds.Contains(assignment.StaffMemberId) &&
+                                 assignment.IsActive &&
+                                 assignment.EffectiveFrom <= request.PeriodEnd &&
+                                 (assignment.EffectiveTo == null || assignment.EffectiveTo >= request.PeriodStart))
+            .ToListAsync(ct);
+        if (assignments.Any(assignment => assignment.EffectiveFrom > request.PeriodStart ||
+                                          assignment.EffectiveTo < request.PeriodEnd))
+            return new PayrollOperationResult(false,
+                "A deduction assignment changes during the payroll period. Split the period at the effective date before calculating.");
+        var deductionTypes = await _db.PayrollDeductionTypes.AsNoTracking()
+            .Where(type => assignments.Select(assignment => assignment.DeductionTypeId).Contains(type.Id))
+            .ToDictionaryAsync(type => type.Id, ct);
+
         var runId = Guid.NewGuid();
         var lineItems = new List<PayrollLineItem>();
 
@@ -263,9 +299,12 @@ public class PayrollService
                 SalarySnapshot = snapshotCompensation.AnnualSalary,
                 RegularHours = gross.RegularHours,
                 OvertimeHours = gross.OvertimeHours,
+                BasicPay = gross.BasicPay,
+                OvertimePay = gross.OvertimePay,
                 OpenEntryCount = time.OpenEntryCount,
                 UnapprovedEntryCount = time.UnapprovedEntryCount,
                 GrossPay = gross.GrossPay,
+                CurrencyCode = currencyCode,
                 TipsAllocated = await ComputeTipsAllocatedAsync(staffMemberId, request.PeriodStart, request.PeriodEnd, ct),
                 CreatedAt = DateTimeOffset.UtcNow
             };
@@ -273,6 +312,68 @@ public class PayrollService
             if (settings.IncludeTipsInPayroll)
                 lineItem.GrossPay += lineItem.TipsAllocated;
 
+            var profile = profileByStaff[staffMemberId];
+            var jurisdiction = jurisdictions[profile.PayrollJurisdictionId];
+            var taxRules = PayrollTaxCalculator.Deserialize(jurisdiction.TaxRulesJson)!;
+            var staffAssignments = assignments.Where(assignment => assignment.StaffMemberId == staffMemberId);
+            var deductions = new List<PayrollDeductionSnapshot>();
+            foreach (var assignment in staffAssignments)
+            {
+                if (!deductionTypes.TryGetValue(assignment.DeductionTypeId, out var type) || !type.IsActive)
+                    return new PayrollOperationResult(false, $"Deduction type {assignment.DeductionTypeId} is missing or inactive.");
+                if (type.JurisdictionId is not null && type.JurisdictionId != jurisdiction.Id)
+                    continue;
+
+                var basis = type.CalculationBasis == PayrollDeductionBasis.BasicPay
+                    ? lineItem.BasicPay
+                    : lineItem.GrossPay;
+                var amount = type.CalculationType switch
+                {
+                    PayrollDeductionCalculationType.Fixed => assignment.FixedAmount!.Value,
+                    PayrollDeductionCalculationType.Percentage => basis * assignment.Percentage!.Value / 100m,
+                    _ => throw new ArgumentOutOfRangeException(nameof(type.CalculationType))
+                };
+                amount = Math.Round(amount, taxRules.CurrencyDecimalPlaces, MidpointRounding.AwayFromZero);
+                deductions.Add(new PayrollDeductionSnapshot(
+                    type.Code, type.Name, amount, type.IsEmployeeDeduction,
+                    type.IsEmployerContribution, type.IsPreTax));
+            }
+
+            var preTaxDeductions = deductions
+                .Where(deduction => deduction.IsEmployeeDeduction && deduction.IsPreTax)
+                .Sum(deduction => deduction.Amount);
+            var tax = PayrollTaxCalculator.Calculate(
+                taxRules,
+                profile.TaxResidency,
+                profile.TaxCategory,
+                profile.IsJuniorStaff,
+                request.PeriodStart,
+                request.PeriodEnd,
+                periodType,
+                lineItem.GrossPay,
+                lineItem.BasicPay,
+                lineItem.OvertimePay,
+                preTaxDeductions);
+            if (!tax.Success)
+                return new PayrollOperationResult(false, tax.Error);
+
+            lineItem.TaxableGross = tax.TaxableGross;
+            lineItem.EmployeeTaxes = tax.EmployeeTax;
+            lineItem.EmployeeDeductions = deductions
+                .Where(deduction => deduction.IsEmployeeDeduction)
+                .Sum(deduction => deduction.Amount);
+            lineItem.EmployerContributions = deductions
+                .Where(deduction => deduction.IsEmployerContribution)
+                .Sum(deduction => deduction.Amount);
+            lineItem.NetPay = lineItem.GrossPay - lineItem.EmployeeTaxes - lineItem.EmployeeDeductions;
+            if (lineItem.NetPay < 0)
+                return new PayrollOperationResult(false,
+                    $"Deductions and withholding exceed gross pay for staff member {staffMemberId}.");
+            lineItem.TaxJurisdictionId = jurisdiction.Id;
+            lineItem.TaxRulesSnapshotJson = jurisdiction.TaxRulesJson;
+            lineItem.DeductionsSnapshotJson = JsonSerializer.Serialize(deductions);
+            lineItem.TaxResidencySnapshot = profile.TaxResidency.ToString();
+            lineItem.TaxCategorySnapshot = profile.TaxCategory.ToString();
             lineItems.Add(lineItem);
         }
 
@@ -327,9 +428,59 @@ public class PayrollService
         if (unresolvedLine != Guid.Empty)
             return new PayrollOperationResult(false, "Cannot finalize payroll while open or unapproved time entries remain.");
 
+        var lines = await _db.PayrollLineItems.AsNoTracking()
+            .Include(line => line.StaffMember)
+            .Where(line => line.PayrollRunId == payrollRunId)
+            .ToListAsync(ct);
+        if (lines.Any(line => line.NetPay is null || line.TaxableGross is null || line.TaxJurisdictionId is null))
+            return new PayrollOperationResult(false, "Cannot finalize payroll without approved tax rules and calculated net pay for every employee.");
+
+        var issuedAt = DateTimeOffset.UtcNow;
+        _db.PayrollPayslips.AddRange(lines.Select(line => new PayrollPayslip
+        {
+            Id = Guid.NewGuid(),
+            TenantId = line.TenantId,
+            PayrollRunId = run.Id,
+            PayrollLineItemId = line.Id,
+            StaffMemberId = line.StaffMemberId,
+            GrossPay = line.GrossPay,
+            EmployeeTaxes = line.EmployeeTaxes,
+            EmployeeDeductions = line.EmployeeDeductions,
+            EmployerContributions = line.EmployerContributions,
+            NetPay = line.NetPay!.Value,
+            CurrencyCode = line.CurrencyCode ?? string.Empty,
+            IssuedAt = issuedAt,
+            PayeeSnapshotJson = JsonSerializer.Serialize(new
+            {
+                line.StaffMemberId,
+                Name = line.StaffMember is null ? null : $"{line.StaffMember.FirstName} {line.StaffMember.LastName}",
+                run.PeriodStart,
+                run.PeriodEnd,
+                CurrencyCode = line.CurrencyCode
+            }),
+            CalculationSnapshotJson = JsonSerializer.Serialize(new
+            {
+                line.BasicPay,
+                line.OvertimePay,
+                line.TaxableGross,
+                line.TaxJurisdictionId,
+                line.TaxResidencySnapshot,
+                line.TaxCategorySnapshot,
+                line.TaxRulesSnapshotJson,
+                line.DeductionsSnapshotJson
+            })
+        }));
         run.Status = PayrollRunStatus.Finalized;
         run.FinalizedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        run.Version++;
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return new PayrollOperationResult(false, "The payroll run changed concurrently. Reload it before finalizing.");
+        }
 
         return new PayrollOperationResult(true, null, run.Id);
     }
@@ -344,7 +495,15 @@ public class PayrollService
 
         run.Status = PayrollRunStatus.Paid;
         run.PaidAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        run.Version++;
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return new PayrollOperationResult(false, "The payroll run changed concurrently. Reload it before marking it paid.");
+        }
 
         return new PayrollOperationResult(true, null, run.Id);
     }
@@ -354,11 +513,19 @@ public class PayrollService
         var run = await _db.Set<PayrollRun>().FirstOrDefaultAsync(r => r.Id == payrollRunId, ct);
         if (run is null)
             return new PayrollOperationResult(false, "Payroll run not found.");
-        if (run.Status == PayrollRunStatus.Paid)
-            return new PayrollOperationResult(false, "Cannot void a run that has already been marked as paid.");
+        if (run.Status != PayrollRunStatus.Draft)
+            return new PayrollOperationResult(false, "Only draft payroll runs can be voided. Finalized runs have issued immutable payslips.");
 
         run.Status = PayrollRunStatus.Voided;
-        await _db.SaveChangesAsync(ct);
+        run.Version++;
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return new PayrollOperationResult(false, "The payroll run changed concurrently. Reload it before voiding.");
+        }
 
         return new PayrollOperationResult(true, null, run.Id);
     }
@@ -439,12 +606,77 @@ public class PayrollService
             .ToListAsync(ct);
         var payPeriod = await _db.Set<TenantPayPeriodConfig>().AsNoTracking()
             .FirstOrDefaultAsync(config => config.TenantId == _tenantContext.TenantId, ct);
+        var currencyCode = await _db.Tenants.AsNoTracking()
+            .Where(tenant => tenant.Id == _tenantContext.TenantId)
+            .Select(tenant => tenant.CurrencyCode)
+            .FirstOrDefaultAsync(ct);
+        var profiles = await _db.StaffPayrollProfiles.AsNoTracking()
+            .Where(profile => profile.EffectiveFrom <= periodEnd &&
+                              (profile.EffectiveTo == null || profile.EffectiveTo >= periodStart))
+            .OrderBy(profile => profile.StaffMemberId)
+            .ThenBy(profile => profile.EffectiveFrom)
+            .ToListAsync(ct);
+        var jurisdictionIds = profiles.Select(profile => profile.PayrollJurisdictionId).Distinct().ToList();
+        var jurisdictions = await _db.PayrollJurisdictions.AsNoTracking()
+            .Where(jurisdiction => jurisdictionIds.Contains(jurisdiction.Id))
+            .OrderBy(jurisdiction => jurisdiction.Id)
+            .Select(jurisdiction => new
+            {
+                jurisdiction.Id,
+                jurisdiction.CountryCode,
+                jurisdiction.RegionCode,
+                jurisdiction.CurrencyCode,
+                jurisdiction.TaxYear,
+                jurisdiction.TaxRulesJson,
+                jurisdiction.IsActive,
+                jurisdiction.EffectiveFrom,
+                jurisdiction.EffectiveTo,
+                jurisdiction.RulesVersion,
+                jurisdiction.Status
+            })
+            .ToListAsync(ct);
+        var assignments = await _db.StaffDeductionAssignments.AsNoTracking()
+            .Where(assignment => assignment.IsActive &&
+                                 assignment.EffectiveFrom <= periodEnd &&
+                                 (assignment.EffectiveTo == null || assignment.EffectiveTo >= periodStart))
+            .OrderBy(assignment => assignment.StaffMemberId)
+            .ThenBy(assignment => assignment.DeductionTypeId)
+            .Select(assignment => new
+            {
+                assignment.Id,
+                assignment.StaffMemberId,
+                assignment.DeductionTypeId,
+                assignment.FixedAmount,
+                assignment.Percentage,
+                assignment.EffectiveFrom,
+                assignment.EffectiveTo
+            })
+            .ToListAsync(ct);
+        var deductionTypeIds = assignments.Select(assignment => assignment.DeductionTypeId).Distinct().ToList();
+        var deductionTypes = await _db.PayrollDeductionTypes.AsNoTracking()
+            .Where(type => deductionTypeIds.Contains(type.Id))
+            .OrderBy(type => type.Id)
+            .Select(type => new
+            {
+                type.Id,
+                type.Code,
+                type.Name,
+                type.CalculationType,
+                type.CalculationBasis,
+                type.JurisdictionId,
+                type.IsEmployeeDeduction,
+                type.IsEmployerContribution,
+                type.IsPreTax,
+                type.IsActive
+            })
+            .ToListAsync(ct);
 
         var snapshot = JsonSerializer.Serialize(new
         {
             periodStart,
             periodEnd,
             timeZone = timeZone.Id,
+            currencyCode,
             settings.OvertimeThresholdHours,
             settings.OvertimeMultiplier,
             settings.IncludeTipsInPayroll,
@@ -453,7 +685,11 @@ public class PayrollService
             AnchorStartDate = payPeriod?.AnchorStartDate,
             Entries = entries,
             Compensation = compensation,
-            Tips = tips
+            Tips = tips,
+            StaffPayrollProfiles = profiles,
+            PayrollJurisdictions = jurisdictions,
+            DeductionAssignments = assignments,
+            DeductionTypes = deductionTypes
         });
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot)));
     }

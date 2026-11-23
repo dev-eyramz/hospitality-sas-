@@ -1,0 +1,376 @@
+import { useState } from 'react';
+import { payrollApi, staffApi } from '../../lib/services';
+import { useApi } from '../../hooks/useApi';
+
+const today = new Date().toISOString().slice(0, 10);
+
+export function PayrollCompliance() {
+  const { data: jurisdictions, refresh: refreshJurisdictions } = useApi(() => payrollApi.listJurisdictions());
+  const { data: profiles, refresh: refreshProfiles } = useApi(() => payrollApi.listStaffProfiles());
+  const { data: deductionTypes, refresh: refreshDeductionTypes } = useApi(() => payrollApi.listDeductionTypes());
+  const { data: staff } = useApi(() => staffApi.list());
+  const { data: filings, refresh: refreshFilings } = useApi(() => payrollApi.listFilingBatches());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [jurisdictionForm, setJurisdictionForm] = useState({
+    countryCode: 'GHA', currencyCode: 'GHS', taxYear: 2026,
+    regionCode: '', effectiveFrom: '2026-09-01', effectiveTo: '',
+    rulesVersion: '2026-GHA-1', sourceUrl: '', taxRulesJson: '',
+  });
+  const [profileForm, setProfileForm] = useState({
+    staffMemberId: '', payrollJurisdictionId: '', taxResidency: 'Resident' as 'Resident' | 'NonResident',
+    taxCategory: 'Employee' as 'Employee' | 'Casual', isJuniorStaff: false, effectiveFrom: today,
+  });
+  const [profileEndDate, setProfileEndDate] = useState(today);
+  const [deductionForm, setDeductionForm] = useState({
+    code: 'SSNIT_EMPLOYEE', name: 'Employee SSNIT contribution',
+    calculationType: 'Percentage' as 'Fixed' | 'Percentage',
+    calculationBasis: 'BasicPay' as 'BasicPay' | 'GrossPay',
+    jurisdictionId: '', isEmployeeDeduction: true, isEmployerContribution: false, isPreTax: true,
+  });
+  const [assignmentForm, setAssignmentForm] = useState({
+    staffMemberId: '', deductionTypeId: '', value: 5.5, effectiveFrom: today,
+  });
+  const [filingForm, setFilingForm] = useState({
+    jurisdictionId: '', periodStart: '', periodEnd: '',
+  });
+  const [submissionReference, setSubmissionReference] = useState('');
+
+  const runAction = async (action: () => Promise<void>, success: string) => {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await action();
+      setMessage(success);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Payroll configuration update failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const refreshConfiguration = () => {
+    refreshJurisdictions();
+    refreshProfiles();
+    refreshDeductionTypes();
+    refreshFilings();
+  };
+
+  const createJurisdiction = () => runAction(async () => {
+    await payrollApi.createJurisdiction({
+      ...jurisdictionForm,
+      regionCode: jurisdictionForm.regionCode.trim() || null,
+      effectiveTo: jurisdictionForm.effectiveTo || null,
+      sourceUrl: jurisdictionForm.sourceUrl.trim() || null,
+      taxRulesJson: jurisdictionForm.taxRulesJson.trim() || null,
+    });
+    refreshJurisdictions();
+  }, 'Tax jurisdiction saved as a draft. Review and approve it before payroll runs.');
+
+  const approveJurisdiction = (id: string) => runAction(async () => {
+    await payrollApi.approveJurisdiction(id);
+    refreshConfiguration();
+  }, 'Tax jurisdiction approved.');
+
+  const createProfile = () => runAction(async () => {
+    await payrollApi.createStaffProfile(profileForm.staffMemberId, {
+      payrollJurisdictionId: profileForm.payrollJurisdictionId,
+      taxResidency: profileForm.taxResidency,
+      taxCategory: profileForm.taxCategory,
+      isJuniorStaff: profileForm.isJuniorStaff,
+      effectiveFrom: profileForm.effectiveFrom,
+      effectiveTo: null,
+    });
+    refreshProfiles();
+  }, 'Staff tax profile saved.');
+
+  const closeProfile = (id: string) => runAction(async () => {
+    await payrollApi.closeStaffProfile(id, profileEndDate);
+    refreshProfiles();
+  }, 'Staff tax profile end date saved.');
+
+  const createDeductionType = () => runAction(async () => {
+    await payrollApi.createDeductionType({
+      ...deductionForm,
+      jurisdictionId: deductionForm.jurisdictionId || null,
+    });
+    refreshDeductionTypes();
+  }, 'Deduction type saved.');
+
+  const assignDeduction = () => runAction(async () => {
+    const type = deductionTypes?.find(item => item.id === assignmentForm.deductionTypeId);
+    if (!type) throw new Error('Select a deduction type.');
+    await payrollApi.createStaffDeduction(assignmentForm.staffMemberId, {
+      deductionTypeId: type.id,
+      fixedAmount: type.calculationType === 'Fixed' ? assignmentForm.value : null,
+      percentage: type.calculationType === 'Percentage' ? assignmentForm.value : null,
+      effectiveFrom: assignmentForm.effectiveFrom,
+      effectiveTo: null,
+    });
+    refreshProfiles();
+  }, 'Deduction assigned to staff member.');
+
+  const createFiling = () => runAction(async () => {
+    await payrollApi.createFilingBatch({ ...filingForm, filingType: 'PAYE' });
+    refreshFilings();
+  }, 'PAYE filing batch prepared. Submit it through the authority portal, then record its reference here.');
+
+  const submitFiling = (id: string) => runAction(async () => {
+    if (!submissionReference.trim()) throw new Error('Enter the external submission reference first.');
+    await payrollApi.submitFilingBatch(id, submissionReference.trim());
+    setSubmissionReference('');
+    refreshFilings();
+  }, 'External filing reference recorded.');
+
+  const activeJurisdictions = (jurisdictions ?? []).filter(item => item.isActive);
+  const approvedJurisdictions = activeJurisdictions.filter(item => item.status === 'Approved');
+
+  return (
+    <section className="card p-6 space-y-5">
+      <div>
+        <h3 className="text-lg font-semibold">Payroll tax, deductions &amp; filings</h3>
+        <p className="text-sm text-gray-500">
+          Configure approved jurisdiction rules and effective-dated staff profiles before calculating net pay.
+          Tax presets are not a substitute for checking current local filing requirements.
+        </p>
+      </div>
+      {error && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</div>}
+      {message && <div role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-700">{message}</div>}
+
+      <details>
+        <summary className="cursor-pointer font-medium">Tax jurisdictions</summary>
+        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <form className="space-y-3" onSubmit={event => { event.preventDefault(); void createJurisdiction(); }}>
+            <p className="text-sm text-gray-600">Create a jurisdiction ruleset. Ghana 2026 uses the GRA schedule effective 1 September 2026. Other countries require verified rules JSON and a source.</p>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-sm">Country code (ISO alpha-3)
+                <input className="input-field mt-1" value={jurisdictionForm.countryCode}
+                  onChange={event => setJurisdictionForm({ ...jurisdictionForm, countryCode: event.target.value })} />
+              </label>
+              <label className="text-sm">Currency
+                <input className="input-field mt-1" value={jurisdictionForm.currencyCode}
+                  onChange={event => setJurisdictionForm({ ...jurisdictionForm, currencyCode: event.target.value })} />
+              </label>
+              <label className="text-sm">Tax year
+                <input className="input-field mt-1" type="number" value={jurisdictionForm.taxYear}
+                  onChange={event => setJurisdictionForm({ ...jurisdictionForm, taxYear: Number(event.target.value) })} />
+              </label>
+              <label className="text-sm">Effective from
+                <input className="input-field mt-1" type="date" value={jurisdictionForm.effectiveFrom}
+                  onChange={event => setJurisdictionForm({ ...jurisdictionForm, effectiveFrom: event.target.value })} />
+              </label>
+              <label className="text-sm">Region code (if applicable)
+                <input className="input-field mt-1" value={jurisdictionForm.regionCode}
+                  onChange={event => setJurisdictionForm({ ...jurisdictionForm, regionCode: event.target.value })} />
+              </label>
+              <label className="text-sm">Effective to (optional)
+                <input className="input-field mt-1" type="date" value={jurisdictionForm.effectiveTo}
+                  onChange={event => setJurisdictionForm({ ...jurisdictionForm, effectiveTo: event.target.value })} />
+              </label>
+            </div>
+            <label className="block text-sm">Rules version
+              <input className="input-field mt-1" value={jurisdictionForm.rulesVersion}
+                onChange={event => setJurisdictionForm({ ...jurisdictionForm, rulesVersion: event.target.value })} />
+            </label>
+            <label className="block text-sm">Official rules source URL
+              <input className="input-field mt-1" type="url" value={jurisdictionForm.sourceUrl}
+                onChange={event => setJurisdictionForm({ ...jurisdictionForm, sourceUrl: event.target.value })} />
+            </label>
+            <label className="block text-sm">Tax rules JSON
+              <textarea className="input-field mt-1 min-h-40 font-mono text-xs" value={jurisdictionForm.taxRulesJson}
+                onChange={event => setJurisdictionForm({ ...jurisdictionForm, taxRulesJson: event.target.value })}
+                placeholder="Required outside the Ghana 2026 preset. Paste verified PayrollTaxRules JSON with matching effective dates." />
+            </label>
+            <button disabled={busy} className="btn-primary">{busy ? 'Saving...' : 'Create draft rules'}</button>
+          </form>
+
+          <div className="space-y-2">
+            {(jurisdictions ?? []).map(item => (
+              <div key={item.id} className="flex items-center justify-between rounded-lg border p-3 text-sm">
+                <div>
+                  <p className="font-medium">{item.countryCode} · {item.taxYear} · {item.currencyCode}</p>
+                  <p className="text-gray-500">{item.effectiveFrom} · {item.rulesVersion} · {item.status}</p>
+                  {item.sourceUrl && <a className="text-brand-600 underline" href={item.sourceUrl} target="_blank" rel="noreferrer">Source</a>}
+                </div>
+                {item.status === 'Draft' && (
+                  <button disabled={busy} onClick={() => void approveJurisdiction(item.id)} className="btn-secondary text-sm">Approve</button>
+                )}
+              </div>
+            ))}
+            {!(jurisdictions ?? []).length && <p className="text-sm text-gray-500">No tax jurisdictions configured.</p>}
+          </div>
+        </div>
+        <p className="mt-3 text-xs text-amber-700">
+          Ghana PAYE guidance identifies SSNIT at 5.5% of basic salary as a pre-tax deduction.
+          Configure and assign any applicable deduction only after verifying current SSNIT limits and worker eligibility.
+          The system does not auto-assign it.
+        </p>
+      </details>
+
+      <details>
+        <summary className="cursor-pointer font-medium">Staff tax profiles</summary>
+        <form className="mt-4 grid gap-3 md:grid-cols-3" onSubmit={event => { event.preventDefault(); void createProfile(); }}>
+          <label className="text-sm">Staff member
+            <select className="input-field mt-1" required value={profileForm.staffMemberId}
+              onChange={event => setProfileForm({ ...profileForm, staffMemberId: event.target.value })}>
+              <option value="">Select staff</option>
+              {(staff ?? []).map(member => <option key={member.id} value={member.id}>{member.firstName} {member.lastName}</option>)}
+            </select>
+          </label>
+          <label className="text-sm">Tax jurisdiction
+            <select className="input-field mt-1" required value={profileForm.payrollJurisdictionId}
+              onChange={event => setProfileForm({ ...profileForm, payrollJurisdictionId: event.target.value })}>
+              <option value="">Select approved jurisdiction</option>
+              {approvedJurisdictions.map(item => <option key={item.id} value={item.id}>{item.countryCode} {item.taxYear}</option>)}
+            </select>
+          </label>
+          <label className="text-sm">Residency
+            <select className="input-field mt-1" value={profileForm.taxResidency}
+              onChange={event => setProfileForm({ ...profileForm, taxResidency: event.target.value as 'Resident' | 'NonResident' })}>
+              <option value="Resident">Resident</option><option value="NonResident">Non-resident</option>
+            </select>
+          </label>
+          <label className="text-sm">Worker category
+            <select className="input-field mt-1" value={profileForm.taxCategory}
+              onChange={event => setProfileForm({ ...profileForm, taxCategory: event.target.value as 'Employee' | 'Casual' })}>
+              <option value="Employee">Employee</option><option value="Casual">Casual worker</option>
+            </select>
+          </label>
+          <label className="text-sm">Effective from
+            <input className="input-field mt-1" type="date" required value={profileForm.effectiveFrom}
+              onChange={event => setProfileForm({ ...profileForm, effectiveFrom: event.target.value })} />
+          </label>
+          <label className="flex items-center gap-2 pt-6 text-sm">
+            <input type="checkbox" checked={profileForm.isJuniorStaff}
+              onChange={event => setProfileForm({ ...profileForm, isJuniorStaff: event.target.checked })} />
+            Junior staff (for jurisdiction-specific overtime rules)
+          </label>
+          <div className="md:col-span-3"><button disabled={busy || !approvedJurisdictions.length} className="btn-primary">Save staff tax profile</button></div>
+        </form>
+        <ul className="mt-4 divide-y text-sm">
+          {(profiles ?? []).map(profile => (
+            <li key={profile.id} className="flex items-center justify-between gap-3 py-2">
+              <span>{profile.staffName} · {profile.taxResidency} · {profile.taxCategory} · {profile.effectiveFrom} to {profile.effectiveTo ?? 'open'}</span>
+              {profile.effectiveTo == null && (
+                <button disabled={busy} onClick={() => void closeProfile(profile.id)} className="btn-secondary text-xs">Close on {profileEndDate}</button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {(profiles ?? []).some(profile => profile.effectiveTo == null) && (
+          <label className="mt-3 block max-w-xs text-sm">Profile end date
+            <input className="input-field mt-1" type="date" value={profileEndDate}
+              onChange={event => setProfileEndDate(event.target.value)} />
+          </label>
+        )}
+      </details>
+
+      <details>
+        <summary className="cursor-pointer font-medium">Deductions &amp; contributions</summary>
+        <div className="mt-4 grid gap-5 lg:grid-cols-2">
+          <form className="space-y-3" onSubmit={event => { event.preventDefault(); void createDeductionType(); }}>
+            <h4 className="text-sm font-semibold">Create deduction type</h4>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-sm">Code
+                <input className="input-field mt-1" required value={deductionForm.code}
+                  onChange={event => setDeductionForm({ ...deductionForm, code: event.target.value })} />
+              </label>
+              <label className="text-sm">Name
+                <input className="input-field mt-1" required value={deductionForm.name}
+                  onChange={event => setDeductionForm({ ...deductionForm, name: event.target.value })} />
+              </label>
+              <label className="text-sm">Calculation
+                <select className="input-field mt-1" value={deductionForm.calculationType}
+                  onChange={event => setDeductionForm({ ...deductionForm, calculationType: event.target.value as 'Fixed' | 'Percentage' })}>
+                  <option value="Percentage">Percentage</option><option value="Fixed">Fixed amount</option>
+                </select>
+              </label>
+              <label className="text-sm">Basis
+                <select className="input-field mt-1" value={deductionForm.calculationBasis}
+                  onChange={event => setDeductionForm({ ...deductionForm, calculationBasis: event.target.value as 'BasicPay' | 'GrossPay' })}>
+                  <option value="BasicPay">Basic pay</option><option value="GrossPay">Gross pay</option>
+                </select>
+              </label>
+              <label className="text-sm col-span-2">Jurisdiction
+                <select className="input-field mt-1" value={deductionForm.jurisdictionId}
+                  onChange={event => setDeductionForm({ ...deductionForm, jurisdictionId: event.target.value })}>
+                  <option value="">All jurisdictions</option>
+                  {activeJurisdictions.map(item => <option key={item.id} value={item.id}>{item.countryCode} {item.taxYear}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-4 text-sm">
+              <label className="flex gap-2"><input type="checkbox" checked={deductionForm.isEmployeeDeduction} onChange={event => setDeductionForm({ ...deductionForm, isEmployeeDeduction: event.target.checked })} />Employee deduction</label>
+              <label className="flex gap-2"><input type="checkbox" checked={deductionForm.isEmployerContribution} onChange={event => setDeductionForm({ ...deductionForm, isEmployerContribution: event.target.checked })} />Employer contribution</label>
+              <label className="flex gap-2"><input type="checkbox" checked={deductionForm.isPreTax} onChange={event => setDeductionForm({ ...deductionForm, isPreTax: event.target.checked })} />Pre-tax</label>
+            </div>
+            <button disabled={busy} className="btn-primary">Create deduction type</button>
+          </form>
+
+          <form className="space-y-3" onSubmit={event => { event.preventDefault(); void assignDeduction(); }}>
+            <h4 className="text-sm font-semibold">Assign to staff</h4>
+            <label className="block text-sm">Staff member
+              <select className="input-field mt-1" required value={assignmentForm.staffMemberId}
+                onChange={event => setAssignmentForm({ ...assignmentForm, staffMemberId: event.target.value })}>
+                <option value="">Select staff</option>
+                {(staff ?? []).map(member => <option key={member.id} value={member.id}>{member.firstName} {member.lastName}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm">Deduction
+              <select className="input-field mt-1" required value={assignmentForm.deductionTypeId}
+                onChange={event => setAssignmentForm({ ...assignmentForm, deductionTypeId: event.target.value })}>
+                <option value="">Select deduction</option>
+                {(deductionTypes ?? []).filter(type => type.isActive).map(type => <option key={type.id} value={type.id}>{type.code} · {type.name}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm">Percentage or amount
+              <input className="input-field mt-1" type="number" min="0" step="0.01" required value={assignmentForm.value}
+                onChange={event => setAssignmentForm({ ...assignmentForm, value: Number(event.target.value) })} />
+            </label>
+            <label className="block text-sm">Effective from
+              <input className="input-field mt-1" type="date" required value={assignmentForm.effectiveFrom}
+                onChange={event => setAssignmentForm({ ...assignmentForm, effectiveFrom: event.target.value })} />
+            </label>
+            <button disabled={busy || !(deductionTypes ?? []).length} className="btn-primary">Assign deduction</button>
+          </form>
+        </div>
+        <ul className="mt-4 divide-y text-sm">
+          {(deductionTypes ?? []).map(type => (
+            <li key={type.id} className="py-2">{type.code} · {type.name} · {type.calculationType} of {type.calculationBasis} {type.isPreTax ? '· pre-tax' : ''}</li>
+          ))}
+        </ul>
+      </details>
+
+      <details>
+        <summary className="cursor-pointer font-medium">PAYE filing batches</summary>
+        <p className="mt-2 text-xs text-gray-500">This prepares a report only. Submit through the revenue authority portal, then record its external reference.</p>
+        <form className="mt-3 grid gap-3 md:grid-cols-4" onSubmit={event => { event.preventDefault(); void createFiling(); }}>
+          <select className="input-field" required value={filingForm.jurisdictionId}
+            onChange={event => setFilingForm({ ...filingForm, jurisdictionId: event.target.value })}>
+            <option value="">Jurisdiction</option>
+            {approvedJurisdictions.map(item => <option key={item.id} value={item.id}>{item.countryCode} {item.taxYear}</option>)}
+          </select>
+          <input className="input-field" type="date" required value={filingForm.periodStart}
+            onChange={event => setFilingForm({ ...filingForm, periodStart: event.target.value })} />
+          <input className="input-field" type="date" required value={filingForm.periodEnd}
+            onChange={event => setFilingForm({ ...filingForm, periodEnd: event.target.value })} />
+          <button disabled={busy} className="btn-primary">Prepare PAYE report</button>
+        </form>
+        <div className="mt-3 flex gap-2">
+          <input className="input-field" placeholder="External submission reference" value={submissionReference}
+            onChange={event => setSubmissionReference(event.target.value)} />
+        </div>
+        <ul className="mt-2 divide-y text-sm">
+          {(filings ?? []).map(batch => (
+            <li key={batch.id} className="flex items-center justify-between py-2">
+              <span>{batch.filingType} · {batch.periodStart}–{batch.periodEnd} · {batch.status} {batch.submissionReference && `· ${batch.submissionReference}`}</span>
+              {batch.status === 'Ready' && <button disabled={busy} onClick={() => void submitFiling(batch.id)} className="btn-secondary text-xs">Record submission</button>}
+            </li>
+          ))}
+        </ul>
+      </details>
+    </section>
+  );
+}

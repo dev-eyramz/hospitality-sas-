@@ -47,13 +47,13 @@ public class PayrollRun : IMustHaveTenant
     public DateTimeOffset? FinalizedAt { get; set; }
     public DateTimeOffset? PaidAt { get; set; }
     public string? InputSnapshotHash { get; set; }
+    public long Version { get; set; } = 1;
 
     public ICollection<PayrollLineItem> LineItems { get; set; } = new List<PayrollLineItem>();
 }
 
 /// <summary>
-/// GROSS pay only — deliberately no tax/net-pay fields. See
-/// 024_payroll.sql's file header for why.
+/// Stores the gross calculation and immutable tax/deduction inputs for a payroll run.
 /// </summary>
 public class PayrollLineItem : IMustHaveTenant
 {
@@ -70,6 +70,19 @@ public class PayrollLineItem : IMustHaveTenant
     public decimal? HourlyRateSnapshot { get; set; }
     public decimal? SalarySnapshot { get; set; }
     public decimal GrossPay { get; set; }
+    public decimal BasicPay { get; set; }
+    public decimal OvertimePay { get; set; }
+    public decimal? TaxableGross { get; set; }
+    public decimal EmployeeTaxes { get; set; }
+    public decimal EmployeeDeductions { get; set; }
+    public decimal EmployerContributions { get; set; }
+    public decimal? NetPay { get; set; }
+    public string? CurrencyCode { get; set; }
+    public Guid? TaxJurisdictionId { get; set; }
+    public string? TaxRulesSnapshotJson { get; set; }
+    public string? DeductionsSnapshotJson { get; set; }
+    public string? TaxResidencySnapshot { get; set; }
+    public string? TaxCategorySnapshot { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
     public StaffMember? StaffMember { get; set; }
@@ -88,4 +101,105 @@ public class TenantPayrollSettings
     public int WeekStartDay { get; set; }
     public bool IncludeTipsInPayroll { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public enum PayrollTaxResidency { Resident, NonResident }
+public enum PayrollTaxCategory { Employee, Casual }
+public enum PayrollJurisdictionStatus { Draft, Approved }
+public enum PayrollDeductionCalculationType { Fixed, Percentage }
+public enum PayrollDeductionBasis { BasicPay, GrossPay }
+public enum PayrollFilingBatchStatus { Draft, Ready, Submitted, Rejected, Accepted }
+
+public class PayrollJurisdiction : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public string CountryCode { get; set; } = string.Empty;
+    public string? RegionCode { get; set; }
+    public string CurrencyCode { get; set; } = string.Empty;
+    public int TaxYear { get; set; }
+    public string TaxRulesJson { get; set; } = "{}";
+    public bool IsActive { get; set; } = true;
+    public DateOnly EffectiveFrom { get; set; }
+    public DateOnly? EffectiveTo { get; set; }
+    public string RulesVersion { get; set; } = "1";
+    public string? SourceUrl { get; set; }
+    public PayrollJurisdictionStatus Status { get; set; } = PayrollJurisdictionStatus.Draft;
+    public DateTimeOffset? ApprovedAt { get; set; }
+    public Guid? ApprovedByUserId { get; set; }
+}
+
+public class StaffPayrollProfile : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid StaffMemberId { get; set; }
+    public Guid PayrollJurisdictionId { get; set; }
+    public PayrollTaxResidency TaxResidency { get; set; }
+    public PayrollTaxCategory TaxCategory { get; set; } = PayrollTaxCategory.Employee;
+    public bool IsJuniorStaff { get; set; }
+    public DateOnly EffectiveFrom { get; set; }
+    public DateOnly? EffectiveTo { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public class PayrollDeductionType : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public PayrollDeductionCalculationType CalculationType { get; set; }
+    public PayrollDeductionBasis CalculationBasis { get; set; }
+    public Guid? JurisdictionId { get; set; }
+    public bool IsEmployeeDeduction { get; set; } = true;
+    public bool IsEmployerContribution { get; set; }
+    public bool IsPreTax { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+public class StaffDeductionAssignment : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid StaffMemberId { get; set; }
+    public Guid DeductionTypeId { get; set; }
+    public decimal? FixedAmount { get; set; }
+    public decimal? Percentage { get; set; }
+    public DateOnly EffectiveFrom { get; set; }
+    public DateOnly? EffectiveTo { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+public class PayrollPayslip : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid PayrollRunId { get; set; }
+    public Guid PayrollLineItemId { get; set; }
+    public Guid StaffMemberId { get; set; }
+    public decimal GrossPay { get; set; }
+    public decimal EmployeeTaxes { get; set; }
+    public decimal EmployeeDeductions { get; set; }
+    public decimal EmployerContributions { get; set; }
+    public decimal NetPay { get; set; }
+    public string CurrencyCode { get; set; } = string.Empty;
+    public DateTimeOffset? IssuedAt { get; set; }
+    public string? PayeeSnapshotJson { get; set; }
+    public string? CalculationSnapshotJson { get; set; }
+}
+
+public class PayrollFilingBatch : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid JurisdictionId { get; set; }
+    public string FilingType { get; set; } = string.Empty;
+    public DateOnly PeriodStart { get; set; }
+    public DateOnly PeriodEnd { get; set; }
+    public PayrollFilingBatchStatus Status { get; set; } = PayrollFilingBatchStatus.Draft;
+    public string? SubmissionReference { get; set; }
+    public DateTimeOffset? SubmittedAt { get; set; }
+    public string PayloadJson { get; set; } = "{}";
+    public DateTimeOffset CreatedAt { get; set; }
 }

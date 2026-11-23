@@ -4,12 +4,15 @@ import { payrollApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
+import { PayrollCompliance } from './PayrollCompliance';
 
 const statusBadge: Record<string, string> = {
   Draft: 'bg-gray-100 text-gray-800', Finalized: 'bg-blue-100 text-blue-800',
   Paid: 'bg-green-100 text-green-800', Voided: 'bg-red-100 text-red-700',
 };
 const weekDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const formatMoney = (amount: number, currencyCode: string | null) =>
+  new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode || 'USD' }).format(amount);
 
 export function PayrollPage() {
   const { data: runs, loading, error, refresh } = useApi(() => payrollApi.listRuns());
@@ -150,6 +153,8 @@ export function PayrollPage() {
         )}
       </section>
 
+      <PayrollCompliance />
+
       <div className="flex justify-between items-center">
         <h3 className="text-lg font-semibold">Payroll Runs</h3>
         <button onClick={() => setShowCreate(true)} className="btn-primary"><DollarSign size={16} className="mr-2" /> New Payroll Run</button>
@@ -170,7 +175,9 @@ export function PayrollPage() {
                     <p className="font-semibold text-gray-900">{run.periodStart} — {run.periodEnd}</p>
                     <div className="flex items-center gap-3 mt-1">
                       <span className={`badge ${statusBadge[run.status] ?? 'bg-gray-100 text-gray-700'}`}>{run.status}</span>
-                      <span className="text-sm text-gray-500">Total: ${run.totalGross.toFixed(2)}</span>
+                      <span className="text-sm text-gray-500">Gross: {formatMoney(run.totalGross, run.currencyCode)}</span>
+                      <span className="text-sm text-gray-500">Tax: {formatMoney(run.totalTax, run.currencyCode)}</span>
+                      <span className="text-sm text-gray-500">Net: {formatMoney(run.totalNet, run.currencyCode)}</span>
                     </div>
                   </div>
                 </div>
@@ -215,7 +222,9 @@ export function PayrollPage() {
               <div className="grid grid-cols-2 gap-4">
                 <div><p className="text-xs text-gray-500 mb-1">Period</p><p className="text-sm font-medium">{detail.periodStart} — {detail.periodEnd}</p></div>
                 <div><p className="text-xs text-gray-500 mb-1">Status</p><span className={`badge ${statusBadge[detail.status] ?? 'bg-gray-100 text-gray-700'}`}>{detail.status}</span></div>
-                <div><p className="text-xs text-gray-500 mb-1">Total Gross</p><p className="text-lg font-bold">${detail.totalGross.toFixed(2)}</p></div>
+                <div><p className="text-xs text-gray-500 mb-1">Total Gross</p><p className="text-lg font-bold">{formatMoney(detail.totalGross, detail.currencyCode)}</p></div>
+                <div><p className="text-xs text-gray-500 mb-1">Employee Tax</p><p className="text-lg font-bold">{formatMoney(detail.totalTax, detail.currencyCode)}</p></div>
+                <div><p className="text-xs text-gray-500 mb-1">Net Pay</p><p className="text-lg font-bold">{formatMoney(detail.totalNet, detail.currencyCode)}</p></div>
                 <div><p className="text-xs text-gray-500 mb-1">Created</p><p className="text-sm">{new Date(detail.createdAt).toLocaleString()}</p></div>
               </div>
               {(detail.lines ?? []).length > 0 && (
@@ -229,6 +238,8 @@ export function PayrollPage() {
                         <th className="text-right text-xs font-medium text-gray-500 uppercase px-4 py-2">Hours</th>
                         <th className="text-right text-xs font-medium text-gray-500 uppercase px-4 py-2">OT</th>
                         <th className="text-right text-xs font-medium text-gray-500 uppercase px-4 py-2">Gross</th>
+                        <th className="text-right text-xs font-medium text-gray-500 uppercase px-4 py-2">Tax</th>
+                        <th className="text-right text-xs font-medium text-gray-500 uppercase px-4 py-2">Net</th>
                       </tr></thead>
                       <tbody className="divide-y divide-gray-100">
                         {detail.lines.map((line, i) => (
@@ -237,7 +248,9 @@ export function PayrollPage() {
                             <td className="px-4 py-2 text-sm text-gray-600">{line.payType}</td>
                             <td className="px-4 py-2 text-sm text-right">{line.regularHours}h</td>
                             <td className="px-4 py-2 text-sm text-right">{line.overtimeHours > 0 ? <span className="text-amber-600">{line.overtimeHours}h</span> : '0h'}</td>
-                            <td className="px-4 py-2 text-sm text-right font-medium">${line.grossPay.toFixed(2)}</td>
+                            <td className="px-4 py-2 text-sm text-right font-medium">{formatMoney(line.grossPay, line.currencyCode)}</td>
+                            <td className="px-4 py-2 text-sm text-right">{formatMoney(line.employeeTaxes, line.currencyCode)}</td>
+                            <td className="px-4 py-2 text-sm text-right font-medium">{line.netPay == null ? '—' : formatMoney(line.netPay, line.currencyCode)}</td>
                           </tr>
                         ))}
                       </tbody>

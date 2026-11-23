@@ -1,5 +1,6 @@
 using HospitalitySaaS.Api.Common;
 using HospitalitySaaS.Application.Hotel;
+using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -17,12 +18,17 @@ public sealed record CreateHotelGuestDto(
     string? IdentityDocumentLast4,
     string? Nationality);
 
+public sealed record CreateHotelCorporateAccountDto(string Code, string Name, string? BillingEmail);
+public sealed record UpdateHotelGuestProfileDto(string PreferencesJson, Guid? CorporateAccountId);
+public sealed record MergeHotelGuestsDto(Guid TargetGuestId);
+
 public sealed record CreateRoomTypeDto(
     Guid IdempotencyKey,
     Guid VenueId,
     string Name,
     decimal BaseRate,
-    int Capacity);
+    int Capacity,
+    IReadOnlyList<string>? Amenities = null);
 
 public sealed record CreateHotelRoomDto(
     Guid IdempotencyKey,
@@ -30,7 +36,8 @@ public sealed record CreateHotelRoomDto(
     Guid RoomTypeId,
     string RoomNumber,
     string? Floor,
-    string InitialStatus);
+    string InitialStatus,
+    IReadOnlyList<string>? Features = null);
 
 public sealed record CreateHotelReservationDto(
     Guid IdempotencyKey,
@@ -40,7 +47,24 @@ public sealed record CreateHotelReservationDto(
     DateOnly CheckIn,
     DateOnly CheckOut,
     int Adults,
-    int Children);
+    int Children,
+    Guid? RatePlanId = null,
+    Guid? ReservationGroupId = null);
+
+public sealed record CreateHotelReservationGroupDto(
+    Guid IdempotencyKey,
+    Guid VenueId,
+    Guid? OrganizerGuestId,
+    string Code,
+    string Name);
+public sealed record ModifyHotelReservationDto(
+    DateOnly CheckIn,
+    DateOnly CheckOut,
+    int Adults,
+    int Children,
+    Guid? RatePlanId);
+
+public sealed record MoveHotelReservationRoomDto(Guid RoomId);
 
 public sealed record CreateHousekeepingTaskDto(
     Guid IdempotencyKey,
@@ -49,6 +73,40 @@ public sealed record CreateHousekeepingTaskDto(
     DateTimeOffset? DueAt);
 
 public sealed record ChangeHotelStatusDto(string Status);
+public sealed record CreateHotelRatePlanDto(
+    Guid VenueId,
+    string Code,
+    string Name,
+    DateOnly EffectiveFrom,
+    DateOnly? EffectiveTo,
+    string? CancellationPolicyJson,
+    string? DepositPolicyJson = null);
+public sealed record CreateHotelSeasonalRateDto(
+    Guid RatePlanId,
+    Guid RoomTypeId,
+    DateOnly EffectiveFrom,
+    DateOnly EffectiveTo,
+    decimal NightlyRate,
+    int MinimumNights);
+public sealed record CreateHotelChargeCodeDto(
+    Guid VenueId,
+    Guid GlAccountId,
+    string Code,
+    string Name,
+    HotelChargeCategory Category,
+    bool IsTaxable,
+    bool RequiresApprovalForAdjustment);
+public sealed record CreateHotelChargeRuleDto(
+    Guid VenueId,
+    Guid ChargeCodeId,
+    HotelChargeRuleType RuleType,
+    HotelChargeCalculationType CalculationType,
+    HotelChargeCalculationBasis CalculationBasis,
+    decimal Rate,
+    DateOnly EffectiveFrom,
+    DateOnly? EffectiveTo,
+    bool IsInclusive,
+    int Sequence);
 
 [ApiController]
 [Authorize(Roles = "Owner,Manager")]
@@ -57,11 +115,22 @@ public sealed class HotelPmsController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly HotelPmsService _service;
+    private readonly HotelPropertySetupService _propertySetupService;
+    private readonly HotelGuestProfileService _guestProfileService;
+    private readonly HotelReservationGroupService _reservationGroupService;
 
-    public HotelPmsController(AppDbContext db, HotelPmsService service)
+    public HotelPmsController(
+        AppDbContext db,
+        HotelPmsService service,
+        HotelPropertySetupService propertySetupService,
+        HotelGuestProfileService guestProfileService,
+        HotelReservationGroupService reservationGroupService)
     {
         _db = db;
         _service = service;
+        _propertySetupService = propertySetupService;
+        _guestProfileService = guestProfileService;
+        _reservationGroupService = reservationGroupService;
     }
 
     [HttpGet("room-types")]
@@ -78,6 +147,7 @@ public sealed class HotelPmsController : ControllerBase
                 type.BaseRate,
                 type.CurrencyCode,
                 type.Capacity,
+                type.AmenitiesJson,
                 type.IsActive
             })
             .ToListAsync(ct);
@@ -91,10 +161,151 @@ public sealed class HotelPmsController : ControllerBase
     {
         var result = await _service.CreateRoomTypeAsync(
             new CreateRoomTypeRequest(
-                dto.IdempotencyKey, dto.VenueId, dto.Name, dto.BaseRate, dto.Capacity),
+                dto.IdempotencyKey, dto.VenueId, dto.Name, dto.BaseRate, dto.Capacity, dto.Amenities),
             ct);
         return OperationResult(result);
     }
+
+    [HttpGet("rate-plans")]
+    public async Task<IActionResult> ListRatePlans(Guid venueId, CancellationToken ct)
+    {
+        var plans = await _db.HotelRatePlans.AsNoTracking()
+            .Where(plan => plan.VenueId == venueId)
+            .OrderBy(plan => plan.Code)
+            .Select(plan => new
+            {
+                plan.Id,
+                plan.VenueId,
+                plan.Code,
+                plan.Name,
+                plan.CurrencyCode,
+                plan.CancellationPolicyJson,
+                plan.DepositPolicyJson,
+                plan.EffectiveFrom,
+                plan.EffectiveTo,
+                plan.IsActive
+            })
+            .ToListAsync(ct);
+        return Ok(plans);
+    }
+
+    [HttpPost("rate-plans")]
+    public async Task<IActionResult> CreateRatePlan(
+        [FromBody] CreateHotelRatePlanDto dto,
+        CancellationToken ct) =>
+        OperationResult(await _propertySetupService.CreateRatePlanAsync(
+            new CreateHotelRatePlanRequest(
+                dto.VenueId, dto.Code, dto.Name, dto.EffectiveFrom, dto.EffectiveTo,
+                dto.CancellationPolicyJson, dto.DepositPolicyJson),
+            ct));
+
+    [HttpGet("rate-plans/{ratePlanId:guid}/seasonal-rates")]
+    public async Task<IActionResult> ListSeasonalRates(Guid ratePlanId, CancellationToken ct)
+    {
+        var rates = await (
+                from rate in _db.HotelSeasonalRates.AsNoTracking()
+                join roomType in _db.RoomTypes.AsNoTracking() on rate.RoomTypeId equals roomType.Id
+                where rate.RatePlanId == ratePlanId
+                orderby rate.EffectiveFrom, roomType.Name
+                select new
+                {
+                    rate.Id,
+                    rate.RatePlanId,
+                    rate.RoomTypeId,
+                    RoomTypeName = roomType.Name,
+                    rate.EffectiveFrom,
+                    rate.EffectiveTo,
+                    rate.NightlyRate,
+                    rate.CurrencyCode,
+                    rate.MinimumNights
+                })
+            .ToListAsync(ct);
+        return Ok(rates);
+    }
+
+    [HttpPost("seasonal-rates")]
+    public async Task<IActionResult> CreateSeasonalRate(
+        [FromBody] CreateHotelSeasonalRateDto dto,
+        CancellationToken ct) =>
+        OperationResult(await _propertySetupService.CreateSeasonalRateAsync(
+            new CreateHotelSeasonalRateRequest(
+                dto.RatePlanId, dto.RoomTypeId, dto.EffectiveFrom, dto.EffectiveTo,
+                dto.NightlyRate, dto.MinimumNights),
+            ct));
+
+    [HttpGet("charge-codes")]
+    public async Task<IActionResult> ListChargeCodes(Guid venueId, CancellationToken ct)
+    {
+        var chargeCodes = await (
+                from code in _db.HotelChargeCodes.AsNoTracking()
+                join account in _db.ChartOfAccounts.AsNoTracking() on code.GlAccountId equals account.Id
+                where code.VenueId == venueId
+                orderby code.Code
+                select new
+                {
+                    code.Id,
+                    code.VenueId,
+                    code.GlAccountId,
+                    AccountCode = account.Code,
+                    AccountName = account.Name,
+                    code.Code,
+                    code.Name,
+                    code.Category,
+                    code.IsTaxable,
+                    code.RequiresApprovalForAdjustment,
+                    code.IsActive
+                })
+            .ToListAsync(ct);
+        return Ok(chargeCodes);
+    }
+
+    [HttpPost("charge-codes")]
+    public async Task<IActionResult> CreateChargeCode(
+        [FromBody] CreateHotelChargeCodeDto dto,
+        CancellationToken ct) =>
+        OperationResult(await _propertySetupService.CreateChargeCodeAsync(
+            new CreateHotelChargeCodeRequest(
+                dto.VenueId, dto.GlAccountId, dto.Code, dto.Name, dto.Category,
+                dto.IsTaxable, dto.RequiresApprovalForAdjustment),
+            ct));
+
+    [HttpGet("charge-rules")]
+    public async Task<IActionResult> ListChargeRules(Guid venueId, CancellationToken ct)
+    {
+        var rules = await (
+                from rule in _db.HotelChargeRules.AsNoTracking()
+                join code in _db.HotelChargeCodes.AsNoTracking() on rule.ChargeCodeId equals code.Id
+                where rule.VenueId == venueId
+                orderby rule.Sequence, rule.EffectiveFrom
+                select new
+                {
+                    rule.Id,
+                    rule.ChargeCodeId,
+                    ChargeCode = code.Code,
+                    rule.RuleType,
+                    rule.CalculationType,
+                    rule.CalculationBasis,
+                    rule.Rate,
+                    rule.EffectiveFrom,
+                    rule.EffectiveTo,
+                    rule.IsInclusive,
+                    rule.IsActive,
+                    rule.Sequence
+                })
+            .ToListAsync(ct);
+        return Ok(rules);
+    }
+
+    [HttpPost("charge-rules")]
+    public async Task<IActionResult> CreateChargeRule(
+        [FromBody] CreateHotelChargeRuleDto dto,
+        CancellationToken ct) =>
+        OperationResult(await _propertySetupService.CreateChargeRuleAsync(
+            new CreateHotelChargeRuleRequest(
+                dto.VenueId, dto.ChargeCodeId, dto.RuleType, dto.CalculationType,
+                dto.CalculationBasis, dto.Rate, dto.EffectiveFrom, dto.EffectiveTo,
+                dto.IsInclusive, dto.Sequence),
+            ct));
 
     [HttpGet("rooms")]
     public async Task<IActionResult> ListRooms(Guid venueId, CancellationToken ct)
@@ -112,7 +323,8 @@ public sealed class HotelPmsController : ControllerBase
                     RoomTypeName = type.Name,
                     room.RoomNumber,
                     room.Floor,
-                    room.Status
+                    room.Status,
+                    room.FeaturesJson
                 })
             .ToListAsync(ct);
         return Ok(rooms);
@@ -130,7 +342,8 @@ public sealed class HotelPmsController : ControllerBase
                 dto.RoomTypeId,
                 dto.RoomNumber,
                 dto.Floor,
-                dto.InitialStatus),
+                dto.InitialStatus,
+                dto.Features),
             ct);
         return OperationResult(result);
     }
@@ -153,12 +366,13 @@ public sealed class HotelPmsController : ControllerBase
         [FromQuery] DateOnly checkOut,
         [FromQuery] int adults = 1,
         [FromQuery] int children = 0,
+        [FromQuery] Guid? ratePlanId = null,
         CancellationToken ct = default)
     {
         try
         {
             return Ok(await _service.GetAvailabilityAsync(
-                venueId, roomTypeId, checkIn, checkOut, adults, children, ct));
+                venueId, roomTypeId, checkIn, checkOut, adults, children, ct, ratePlanId));
         }
         catch (ArgumentException exception)
         {
@@ -176,7 +390,8 @@ public sealed class HotelPmsController : ControllerBase
         [FromQuery] PageRequest? page,
         CancellationToken ct)
     {
-        var query = _db.HotelGuests.AsNoTracking();
+        var query = _db.HotelGuests.AsNoTracking()
+            .Where(guest => guest.MergedIntoGuestId == null);
         if (!string.IsNullOrWhiteSpace(search))
         {
             var term = search.Trim();
@@ -199,10 +414,45 @@ public sealed class HotelPmsController : ControllerBase
                 guest.IdentityDocumentType,
                 guest.IdentityDocumentLast4,
                 guest.Nationality,
+                guest.PreferencesJson,
+                guest.CorporateAccountId,
+                CorporateAccountName = _db.HotelCorporateAccounts
+                    .Where(account => account.Id == guest.CorporateAccountId)
+                    .Select(account => account.Name)
+                    .FirstOrDefault(),
                 guest.CreatedAt
             })
             .ToPagedResultAsync(page ?? new PageRequest(), ct);
         return Ok(result);
+    }
+
+    [HttpGet("guests/{id:guid}")]
+    public async Task<IActionResult> GetGuest(Guid id, CancellationToken ct)
+    {
+        var guest = await _db.HotelGuests.AsNoTracking()
+            .Where(item => item.Id == id)
+            .Select(item => new
+            {
+                item.Id,
+                item.FirstName,
+                item.LastName,
+                item.Email,
+                item.Phone,
+                item.IdentityDocumentType,
+                item.IdentityDocumentLast4,
+                item.Nationality,
+                item.PreferencesJson,
+                item.CorporateAccountId,
+                CorporateAccountName = _db.HotelCorporateAccounts
+                    .Where(account => account.Id == item.CorporateAccountId)
+                    .Select(account => account.Name)
+                    .FirstOrDefault(),
+                item.MergedIntoGuestId,
+                item.MergedAt,
+                item.CreatedAt
+            })
+            .FirstOrDefaultAsync(ct);
+        return guest is null ? NotFound() : Ok(guest);
     }
 
     [HttpPost("guests")]
@@ -223,6 +473,78 @@ public sealed class HotelPmsController : ControllerBase
             ct);
         return OperationResult(result);
     }
+
+    [HttpGet("corporate-accounts")]
+    public async Task<IActionResult> ListCorporateAccounts(CancellationToken ct)
+    {
+        var accounts = await _db.HotelCorporateAccounts.AsNoTracking()
+            .Where(account => account.IsActive)
+            .OrderBy(account => account.Name)
+            .Select(account => new
+            {
+                account.Id,
+                account.Code,
+                account.Name,
+                account.BillingEmail
+            })
+            .ToListAsync(ct);
+        return Ok(accounts);
+    }
+
+    [HttpPost("corporate-accounts")]
+    public async Task<IActionResult> CreateCorporateAccount(
+        [FromBody] CreateHotelCorporateAccountDto dto,
+        CancellationToken ct) =>
+        OperationResult(await _guestProfileService.CreateCorporateAccountAsync(
+            new CreateHotelCorporateAccountRequest(dto.Code, dto.Name, dto.BillingEmail), ct));
+
+    [HttpPut("guests/{id:guid}/profile")]
+    public async Task<IActionResult> UpdateGuestProfile(
+        Guid id,
+        [FromBody] UpdateHotelGuestProfileDto dto,
+        CancellationToken ct) =>
+        OperationResult(await _guestProfileService.UpdateGuestProfileAsync(
+            id, new UpdateHotelGuestProfileRequest(dto.PreferencesJson, dto.CorporateAccountId), ct));
+
+    [HttpPost("guests/{sourceId:guid}/merge")]
+    public async Task<IActionResult> MergeGuests(
+        Guid sourceId,
+        [FromBody] MergeHotelGuestsDto dto,
+        CancellationToken ct) =>
+        OperationResult(await _guestProfileService.MergeGuestsAsync(sourceId, dto.TargetGuestId, ct));
+
+    [HttpGet("reservation-groups")]
+    public async Task<IActionResult> ListReservationGroups(Guid venueId, CancellationToken ct)
+    {
+        var groups = await _db.HotelReservationGroups.AsNoTracking()
+            .Where(group => group.VenueId == venueId)
+            .OrderBy(group => group.Code)
+            .Select(group => new
+            {
+                group.Id,
+                group.VenueId,
+                group.Code,
+                group.Name,
+                group.OrganizerGuestId,
+                OrganizerName = _db.HotelGuests
+                    .Where(guest => guest.Id == group.OrganizerGuestId)
+                    .Select(guest => guest.FirstName + " " + guest.LastName)
+                    .FirstOrDefault(),
+                ReservationCount = _db.HotelReservations.Count(reservation => reservation.ReservationGroupId == group.Id),
+                group.CreatedAt
+            })
+            .ToListAsync(ct);
+        return Ok(groups);
+    }
+
+    [HttpPost("reservation-groups")]
+    public async Task<IActionResult> CreateReservationGroup(
+        [FromBody] CreateHotelReservationGroupDto dto,
+        CancellationToken ct) =>
+        OperationResult(await _reservationGroupService.CreateAsync(
+            new CreateHotelReservationGroupRequest(
+                dto.IdempotencyKey, dto.VenueId, dto.OrganizerGuestId, dto.Code, dto.Name),
+            ct));
 
     [HttpGet("reservations")]
     public async Task<IActionResult> ListReservations(
@@ -277,6 +599,13 @@ public sealed class HotelPmsController : ControllerBase
                 reservation.Children,
                 reservation.CurrencyCode,
                 reservation.RoomRate,
+                reservation.RatePlanId,
+                reservation.ReservationGroupId,
+                reservation.RateSnapshotJson,
+                reservation.DepositRequiredAmount,
+                reservation.DepositCollectedAmount,
+                reservation.DepositDueDate,
+                reservation.CancellationFeeAmount,
                 reservation.Balance,
                 reservation.CreatedAt
             })
@@ -298,7 +627,9 @@ public sealed class HotelPmsController : ControllerBase
                 dto.CheckIn,
                 dto.CheckOut,
                 dto.Adults,
-                dto.Children),
+                dto.Children,
+                dto.RatePlanId,
+                dto.ReservationGroupId),
             ct);
         if (!result.Success)
             return OperationResult(result);
@@ -308,6 +639,24 @@ public sealed class HotelPmsController : ControllerBase
             alreadyApplied = result.AlreadyApplied
         });
     }
+
+    [HttpPut("reservations/{id:guid}")]
+    public async Task<IActionResult> ModifyReservation(
+        Guid id,
+        [FromBody] ModifyHotelReservationDto dto,
+        CancellationToken ct) =>
+        OperationResult(await _service.ModifyReservationAsync(
+            id,
+            new ModifyHotelReservationRequest(
+                dto.CheckIn, dto.CheckOut, dto.Adults, dto.Children, dto.RatePlanId),
+            ct));
+
+    [HttpPost("reservations/{id:guid}/move")]
+    public async Task<IActionResult> MoveReservationRoom(
+        Guid id,
+        [FromBody] MoveHotelReservationRoomDto dto,
+        CancellationToken ct) =>
+        OperationResult(await _service.MoveReservationRoomAsync(id, dto.RoomId, ct));
 
     [HttpGet("reservations/{id:guid}")]
     public async Task<IActionResult> GetReservation(Guid id, CancellationToken ct)
@@ -327,6 +676,13 @@ public sealed class HotelPmsController : ControllerBase
                 item.Children,
                 item.CurrencyCode,
                 item.RoomRate,
+                item.RatePlanId,
+                item.ReservationGroupId,
+                item.RateSnapshotJson,
+                item.DepositRequiredAmount,
+                item.DepositCollectedAmount,
+                item.DepositDueDate,
+                item.CancellationFeeAmount,
                 item.Balance,
                 item.CheckedInAt,
                 item.CheckedOutAt,

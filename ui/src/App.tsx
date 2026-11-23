@@ -32,6 +32,7 @@ import MealBookingPage from './pages/meal-booking/MealBookingPage';
 import MealPortalPage from './pages/meal-booking/MealPortalPage';
 import { SecuritySettingsPage } from './pages/settings/SecuritySettingsPage';
 import { NotificationPreferencesPage } from './pages/settings/NotificationPreferencesPage';
+import { AuditLogsPage } from './pages/audit/AuditLogsPage';
 import { StorefrontRegistrationsPage } from './pages/storefront/StorefrontRegistrationsPage';
 import { StorefrontSettingsPage } from './pages/storefront/StorefrontSettingsPage';
 import { PlatformAdminLayout } from './pages/platform-admin/PlatformAdminLayout';
@@ -126,6 +127,7 @@ export default function App() {
           <Route path="deliveries" element={<DeliveriesPage />} />
           <Route path="suppliers" element={<SuppliersPage />} />
           <Route path="finance" element={<FinancePage />} />
+          <Route path="audit-log" element={<AuditLogsPage />} />
           <Route path="hotel" element={<HotelPmsPage />} />
           <Route path="tax-rates" element={<TaxRatesPage />} />
           <Route path="meal-booking/*" element={<MealBookingPage />} />

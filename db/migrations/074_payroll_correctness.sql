@@ -3,7 +3,8 @@ ALTER TABLE tenant_payroll_settings
         CHECK (week_start_day BETWEEN 0 AND 6);
 
 ALTER TABLE payroll_runs
-    ADD COLUMN input_snapshot_hash TEXT;
+    ADD COLUMN input_snapshot_hash TEXT,
+    ADD COLUMN version BIGINT NOT NULL DEFAULT 1 CHECK (version > 0);
 
 CREATE FUNCTION audit_tenant_payroll_settings_change()
 RETURNS TRIGGER AS $$
@@ -41,3 +42,7 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 CREATE TRIGGER trg_audit_tenant_payroll_settings
     AFTER INSERT OR UPDATE OR DELETE ON tenant_payroll_settings
     FOR EACH ROW EXECUTE FUNCTION audit_tenant_payroll_settings_change();
+
+CREATE TRIGGER trg_audit_payroll_line_items
+    AFTER INSERT OR UPDATE OR DELETE ON payroll_line_items
+    FOR EACH ROW EXECUTE FUNCTION write_audit_log();

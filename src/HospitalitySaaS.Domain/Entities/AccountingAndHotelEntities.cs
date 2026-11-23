@@ -251,6 +251,7 @@ public class RoomType : IMustHaveTenant
     public decimal BaseRate { get; set; }
     public string CurrencyCode { get; set; } = "USD";
     public int Capacity { get; set; }
+    public string AmenitiesJson { get; set; } = "[]";
     public bool IsActive { get; set; } = true;
     public Guid? IdempotencyKey { get; set; }
     public string? RequestHash { get; set; }
@@ -265,6 +266,7 @@ public class HotelRoom : IMustHaveTenant
     public string RoomNumber { get; set; } = string.Empty;
     public string? Floor { get; set; }
     public string Status { get; set; } = "OutOfService";
+    public string FeaturesJson { get; set; } = "[]";
     public Guid? IdempotencyKey { get; set; }
     public string? RequestHash { get; set; }
 }
@@ -280,10 +282,38 @@ public class HotelGuest : IMustHaveTenant
     public string? IdentityDocumentType { get; set; }
     public string? IdentityDocumentLast4 { get; set; }
     public string? Nationality { get; set; }
+    public string PreferencesJson { get; set; } = "{}";
+    public Guid? CorporateAccountId { get; set; }
+    public Guid? MergedIntoGuestId { get; set; }
+    public DateTimeOffset? MergedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid? IdempotencyKey { get; set; }
     public string? RequestHash { get; set; }
+}
+
+public class HotelCorporateAccount : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string? BillingEmail { get; set; }
+    public bool IsActive { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class HotelReservationGroup : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid VenueId { get; set; }
+    public Guid? OrganizerGuestId { get; set; }
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public Guid IdempotencyKey { get; set; }
+    public string RequestHash { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; }
 }
 
 public class HotelReservation : IMustHaveTenant
@@ -292,6 +322,7 @@ public class HotelReservation : IMustHaveTenant
     public Guid TenantId { get; set; }
     public Guid VenueId { get; set; }
     public Guid GuestId { get; set; }
+    public Guid? ReservationGroupId { get; set; }
     public Guid? RoomId { get; set; }
     public string Status { get; set; } = "Reserved";
     public DateOnly CheckIn { get; set; }
@@ -300,6 +331,14 @@ public class HotelReservation : IMustHaveTenant
     public int Children { get; set; }
     public string CurrencyCode { get; set; } = "USD";
     public decimal RoomRate { get; set; }
+    public Guid? RatePlanId { get; set; }
+    public string? RateSnapshotJson { get; set; }
+    public string? DepositPolicySnapshotJson { get; set; }
+    public string? CancellationPolicySnapshotJson { get; set; }
+    public decimal DepositRequiredAmount { get; set; }
+    public decimal DepositCollectedAmount { get; set; }
+    public DateOnly? DepositDueDate { get; set; }
+    public decimal CancellationFeeAmount { get; set; }
     public decimal Balance { get; set; }
     public DateTimeOffset? CheckedInAt { get; set; }
     public DateTimeOffset? CheckedOutAt { get; set; }
@@ -330,6 +369,100 @@ public class FolioCharge : IMustHaveTenant
     public string ChargeType { get; set; } = string.Empty;
     public decimal Amount { get; set; }
     public DateTimeOffset PostedAt { get; set; }
+}
+
+public class FolioPayment : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid FolioId { get; set; }
+    public decimal Amount { get; set; }
+    public string CurrencyCode { get; set; } = string.Empty;
+    public string PaymentMethod { get; set; } = string.Empty;
+    public string Status { get; set; } = "Posted";
+    public Guid? JournalEntryId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? VoidedAt { get; set; }
+    public string? VoidReason { get; set; }
+}
+
+public class HotelNightAudit : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid VenueId { get; set; }
+    public DateOnly BusinessDate { get; set; }
+    public string Status { get; set; } = "Open";
+    public Guid? JournalEntryId { get; set; }
+    public string? ReportSnapshotJson { get; set; }
+    public DateTimeOffset? ClosedAt { get; set; }
+    public Guid? ClosedByUserId { get; set; }
+}
+
+public class HotelRatePlan : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid VenueId { get; set; }
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string CurrencyCode { get; set; } = string.Empty;
+    public string? CancellationPolicyJson { get; set; }
+    public string? DepositPolicyJson { get; set; }
+    public DateOnly EffectiveFrom { get; set; }
+    public DateOnly? EffectiveTo { get; set; }
+    public bool IsActive { get; set; } = true;
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class HotelSeasonalRate : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid RatePlanId { get; set; }
+    public Guid RoomTypeId { get; set; }
+    public DateOnly EffectiveFrom { get; set; }
+    public DateOnly EffectiveTo { get; set; }
+    public decimal NightlyRate { get; set; }
+    public string CurrencyCode { get; set; } = string.Empty;
+    public int MinimumNights { get; set; } = 1;
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public enum HotelChargeCategory { RoomRevenue, Tax, ServiceCharge, OtherRevenue, DepositLiability }
+public enum HotelChargeRuleType { Tax, ServiceCharge }
+public enum HotelChargeCalculationType { Percentage, FixedPerNight }
+public enum HotelChargeCalculationBasis { RoomRevenue, PrecedingCharges }
+
+public class HotelChargeCode : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid VenueId { get; set; }
+    public Guid GlAccountId { get; set; }
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public HotelChargeCategory Category { get; set; }
+    public bool IsTaxable { get; set; }
+    public bool RequiresApprovalForAdjustment { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+public class HotelChargeRule : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid VenueId { get; set; }
+    public Guid ChargeCodeId { get; set; }
+    public HotelChargeRuleType RuleType { get; set; }
+    public HotelChargeCalculationType CalculationType { get; set; }
+    public HotelChargeCalculationBasis CalculationBasis { get; set; }
+    public decimal Rate { get; set; }
+    public DateOnly EffectiveFrom { get; set; }
+    public DateOnly? EffectiveTo { get; set; }
+    public bool IsInclusive { get; set; }
+    public bool IsActive { get; set; } = true;
+    public int Sequence { get; set; }
 }
 
 public class HousekeepingTask : IMustHaveTenant

@@ -35,6 +35,12 @@ public class AppDbContext : DbContext
     public DbSet<PayrollRun> PayrollRuns => Set<PayrollRun>();
     public DbSet<PayrollLineItem> PayrollLineItems => Set<PayrollLineItem>();
     public DbSet<TenantPayrollSettings> PayrollSettings => Set<TenantPayrollSettings>();
+    public DbSet<PayrollJurisdiction> PayrollJurisdictions => Set<PayrollJurisdiction>();
+    public DbSet<StaffPayrollProfile> StaffPayrollProfiles => Set<StaffPayrollProfile>();
+    public DbSet<PayrollDeductionType> PayrollDeductionTypes => Set<PayrollDeductionType>();
+    public DbSet<StaffDeductionAssignment> StaffDeductionAssignments => Set<StaffDeductionAssignment>();
+    public DbSet<PayrollPayslip> PayrollPayslips => Set<PayrollPayslip>();
+    public DbSet<PayrollFilingBatch> PayrollFilingBatches => Set<PayrollFilingBatch>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<TaxRate> TaxRates => Set<TaxRate>();
     public DbSet<Reservation> Reservations => Set<Reservation>();
@@ -134,9 +140,17 @@ public class AppDbContext : DbContext
     public DbSet<RoomType> RoomTypes => Set<RoomType>();
     public DbSet<HotelRoom> HotelRooms => Set<HotelRoom>();
     public DbSet<HotelGuest> HotelGuests => Set<HotelGuest>();
+    public DbSet<HotelCorporateAccount> HotelCorporateAccounts => Set<HotelCorporateAccount>();
+    public DbSet<HotelReservationGroup> HotelReservationGroups => Set<HotelReservationGroup>();
     public DbSet<HotelReservation> HotelReservations => Set<HotelReservation>();
     public DbSet<GuestFolio> GuestFolios => Set<GuestFolio>();
     public DbSet<FolioCharge> FolioCharges => Set<FolioCharge>();
+    public DbSet<FolioPayment> FolioPayments => Set<FolioPayment>();
+    public DbSet<HotelNightAudit> HotelNightAudits => Set<HotelNightAudit>();
+    public DbSet<HotelRatePlan> HotelRatePlans => Set<HotelRatePlan>();
+    public DbSet<HotelSeasonalRate> HotelSeasonalRates => Set<HotelSeasonalRate>();
+    public DbSet<HotelChargeCode> HotelChargeCodes => Set<HotelChargeCode>();
+    public DbSet<HotelChargeRule> HotelChargeRules => Set<HotelChargeRule>();
     public DbSet<HousekeepingTask> HousekeepingTasks => Set<HousekeepingTask>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -144,8 +158,10 @@ public class AppDbContext : DbContext
         base.OnModelCreating(modelBuilder);
 
         modelBuilder.Entity<Tenant>().ToTable("tenants");
+        modelBuilder.Entity<Tenant>().Property(tenant => tenant.TimeZone).HasColumnName("timezone");
         modelBuilder.Entity<Venue>().ToTable("venues");
         modelBuilder.Entity<Venue>().Property(v => v.OperatingHours).HasColumnType("jsonb");
+        modelBuilder.Entity<Venue>().Property(v => v.TimeZone).HasColumnName("timezone");
         modelBuilder.Entity<StaffRole>().ToTable("staff_roles");
         modelBuilder.Entity<StaffMember>().ToTable("staff_members");
         modelBuilder.Entity<OperationalShift>().ToTable("operational_shifts");
@@ -162,8 +178,26 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<StaffCompensation>().ToTable("staff_compensation");
         modelBuilder.Entity<TenantPayPeriodConfig>().ToTable("tenant_pay_period_config").HasKey(c => c.TenantId);
         modelBuilder.Entity<PayrollRun>().ToTable("payroll_runs");
+        modelBuilder.Entity<PayrollRun>().Property(run => run.Version).IsConcurrencyToken();
         modelBuilder.Entity<PayrollLineItem>().ToTable("payroll_line_items");
+        modelBuilder.Entity<PayrollLineItem>().Property(line => line.TaxRulesSnapshotJson).HasColumnType("jsonb");
+        modelBuilder.Entity<PayrollLineItem>().Property(line => line.DeductionsSnapshotJson).HasColumnType("jsonb");
         modelBuilder.Entity<TenantPayrollSettings>().ToTable("tenant_payroll_settings").HasKey(s => s.TenantId);
+        modelBuilder.Entity<PayrollJurisdiction>().ToTable("payroll_jurisdictions")
+            .Property(j => j.TaxRulesJson).HasColumnType("jsonb");
+        modelBuilder.Entity<PayrollJurisdiction>().Property(j => j.Status).HasConversion<string>();
+        modelBuilder.Entity<StaffPayrollProfile>().ToTable("staff_payroll_profiles");
+        modelBuilder.Entity<StaffPayrollProfile>().Property(p => p.TaxResidency).HasConversion<string>();
+        modelBuilder.Entity<StaffPayrollProfile>().Property(p => p.TaxCategory).HasConversion<string>();
+        modelBuilder.Entity<PayrollDeductionType>().ToTable("payroll_deduction_types");
+        modelBuilder.Entity<PayrollDeductionType>().Property(d => d.CalculationType).HasConversion<string>();
+        modelBuilder.Entity<PayrollDeductionType>().Property(d => d.CalculationBasis).HasConversion<string>();
+        modelBuilder.Entity<StaffDeductionAssignment>().ToTable("staff_deduction_assignments");
+        modelBuilder.Entity<PayrollPayslip>().ToTable("payroll_payslips")
+            .Property(p => p.PayeeSnapshotJson).HasColumnType("jsonb");
+        modelBuilder.Entity<PayrollPayslip>().Property(p => p.CalculationSnapshotJson).HasColumnType("jsonb");
+        modelBuilder.Entity<PayrollFilingBatch>().ToTable("payroll_filing_batches")
+            .Property(batch => batch.PayloadJson).HasColumnType("jsonb");
         modelBuilder.Entity<Payment>().ToTable("payments");
         modelBuilder.Entity<TaxRate>().ToTable("tax_rates");
         modelBuilder.Entity<Reservation>().ToTable("reservations");
@@ -193,6 +227,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<KitchenTicket>().ToTable("kitchen_tickets");
         modelBuilder.Entity<KitchenTicketLineItem>().ToTable("kitchen_ticket_line_items");
         modelBuilder.Entity<OutboxEvent>().ToTable("outbox_events");
+        modelBuilder.Entity<OutboxEvent>().Property(e => e.Payload).HasColumnType("jsonb");
         modelBuilder.Entity<Customer>().ToTable("customers");
         modelBuilder.Entity<CustomerFeedback>().ToTable("customer_feedback");
         modelBuilder.Entity<LoyaltyProgram>().ToTable("loyalty_programs");
@@ -294,10 +329,36 @@ public class AppDbContext : DbContext
             .HasOne<BankAccount>().WithMany().HasForeignKey(item => item.BankAccountId)
             .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<RoomType>().ToTable("room_types");
+        modelBuilder.Entity<RoomType>().Property(type => type.AmenitiesJson).HasColumnType("jsonb");
         modelBuilder.Entity<HotelRoom>().ToTable("rooms");
-        modelBuilder.Entity<HotelGuest>().ToTable("hotel_guests");
+        modelBuilder.Entity<HotelRoom>().Property(room => room.FeaturesJson).HasColumnType("jsonb");
+        modelBuilder.Entity<HotelCorporateAccount>().ToTable("hotel_corporate_accounts");
+        modelBuilder.Entity<HotelReservationGroup>().ToTable("hotel_reservation_groups");
+        modelBuilder.Entity<HotelReservationGroup>().HasOne<HotelGuest>().WithMany()
+            .HasForeignKey(group => group.OrganizerGuestId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelGuest>().ToTable("hotel_guests")
+            .Property(guest => guest.PreferencesJson).HasColumnType("jsonb");
+        modelBuilder.Entity<HotelGuest>().HasOne<HotelCorporateAccount>().WithMany()
+            .HasForeignKey(guest => guest.CorporateAccountId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelGuest>().HasOne<HotelGuest>().WithMany()
+            .HasForeignKey(guest => guest.MergedIntoGuestId)
+            .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<HotelReservation>().ToTable("hotel_reservations")
             .HasOne<HotelGuest>().WithMany().HasForeignKey(reservation => reservation.GuestId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelReservation>().Property(reservation => reservation.RateSnapshotJson)
+            .HasColumnType("jsonb");
+        modelBuilder.Entity<HotelReservation>().Property(reservation => reservation.DepositPolicySnapshotJson)
+            .HasColumnType("jsonb");
+        modelBuilder.Entity<HotelReservation>().Property(reservation => reservation.CancellationPolicySnapshotJson)
+            .HasColumnType("jsonb");
+        modelBuilder.Entity<HotelReservation>().HasOne<HotelReservationGroup>().WithMany()
+            .HasForeignKey(reservation => reservation.ReservationGroupId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelReservation>().HasOne<HotelRatePlan>().WithMany()
+            .HasForeignKey(reservation => reservation.RatePlanId)
             .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<HotelReservation>()
             .HasOne<HotelRoom>().WithMany().HasForeignKey(reservation => reservation.RoomId)
@@ -311,6 +372,24 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<FolioCharge>().ToTable("folio_charges")
             .HasOne<GuestFolio>().WithMany().HasForeignKey(charge => charge.FolioId)
             .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<FolioPayment>().ToTable("folio_payments")
+            .HasOne<GuestFolio>().WithMany().HasForeignKey(payment => payment.FolioId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<FolioPayment>().HasOne<JournalEntry>().WithMany()
+            .HasForeignKey(payment => payment.JournalEntryId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelNightAudit>().ToTable("night_audits")
+            .Property(audit => audit.ReportSnapshotJson).HasColumnType("jsonb");
+        modelBuilder.Entity<HotelRatePlan>().ToTable("hotel_rate_plans")
+            .Property(plan => plan.CancellationPolicyJson).HasColumnType("jsonb");
+        modelBuilder.Entity<HotelRatePlan>().Property(plan => plan.DepositPolicyJson).HasColumnType("jsonb");
+        modelBuilder.Entity<HotelSeasonalRate>().ToTable("hotel_seasonal_rates");
+        modelBuilder.Entity<HotelChargeCode>().ToTable("hotel_charge_codes");
+        modelBuilder.Entity<HotelChargeCode>().Property(code => code.Category).HasConversion<string>();
+        modelBuilder.Entity<HotelChargeRule>().ToTable("hotel_charge_rules");
+        modelBuilder.Entity<HotelChargeRule>().Property(rule => rule.RuleType).HasConversion<string>();
+        modelBuilder.Entity<HotelChargeRule>().Property(rule => rule.CalculationType).HasConversion<string>();
+        modelBuilder.Entity<HotelChargeRule>().Property(rule => rule.CalculationBasis).HasConversion<string>();
         modelBuilder.Entity<HousekeepingTask>().ToTable("housekeeping_tasks")
             .HasOne<HotelRoom>().WithMany().HasForeignKey(task => task.RoomId)
             .OnDelete(DeleteBehavior.Cascade);
@@ -385,6 +464,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TenantPayPeriodConfig>().Property(c => c.PeriodType).HasConversion<string>();
         modelBuilder.Entity<PayrollRun>().Property(r => r.Status).HasConversion<string>();
         modelBuilder.Entity<PayrollLineItem>().Property(l => l.PayTypeSnapshot).HasConversion<string>();
+        modelBuilder.Entity<PayrollFilingBatch>().Property(batch => batch.Status).HasConversion<string>();
         modelBuilder.Entity<Payment>().Property(p => p.Status).HasConversion<string>();
         modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(c => c.Provider).HasConversion<string>();
         modelBuilder.Entity<TenantIntegrationConfig>().ToTable("tenant_integration_configs");

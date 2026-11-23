@@ -47,6 +47,7 @@ const navItems: NavItem[] = [
   { to: '/suppliers', label: 'Suppliers', icon: <Package size={20} /> },
   { to: '/hotel', label: 'Hotel PMS', icon: <BedDouble size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/finance', label: 'Finance', icon: <BookOpen size={20} />, roles: ['Owner', 'Manager'] },
+  { to: '/audit-log', label: 'Audit Log', icon: <ClipboardList size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/tax-rates', label: 'Tax Rates', icon: <Percent size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/meal-booking', label: 'Meal Booking', icon: <Soup size={20} /> },
   { to: '/storefront/registrations', label: 'Storefront Signups', icon: <UserCheck size={20} />, roles: ['Owner', 'Manager'] },
