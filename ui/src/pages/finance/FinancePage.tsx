@@ -13,8 +13,9 @@ import {
 } from '../../lib/services';
 import { useAuth } from '../../hooks/useAuth';
 import { EmptyState, LoadingSpinner } from '../../components/shared';
+import { FinanceWorkflows } from './FinanceWorkflows';
 
-type FinanceTab = 'ledger' | 'accounts' | 'periods' | 'fx' | 'trial-balance';
+type FinanceTab = 'ledger' | 'accounts' | 'periods' | 'fx' | 'trial-balance' | 'workflows';
 type JournalLineForm = { accountId: string; debit: string; credit: string; memo: string };
 
 function localDate(value = new Date()) {
@@ -215,6 +216,7 @@ export function FinancePage() {
     { key: 'periods', label: 'Accounting periods' },
     { key: 'fx', label: 'FX & settings' },
     { key: 'trial-balance', label: 'Trial balance' },
+    { key: 'workflows', label: 'AR/AP & banking' },
   ];
 
   return (
@@ -456,6 +458,15 @@ export function FinancePage() {
             </div>
           )}
         </section>
+      )}
+      {tab === 'workflows' && (
+        <FinanceWorkflows
+          accounts={accounts}
+          currencies={currencies}
+          settings={settings}
+          venues={venues}
+          selectedVenueId={selectedVenueId}
+        />
       )}
     </div>
   );

@@ -93,6 +93,8 @@ public class JournalLine : IMustHaveTenant
     public decimal Debit { get; set; }
     public decimal Credit { get; set; }
     public string? Memo { get; set; }
+    public string? TransactionCurrencyCode { get; set; }
+    public decimal? TransactionAmount { get; set; }
 }
 
 public class ArInvoice : IMustHaveTenant
@@ -110,6 +112,18 @@ public class ArInvoice : IMustHaveTenant
     public DateOnly? DueDate { get; set; }
     public string Status { get; set; } = "Open";
     public DateTimeOffset IssuedAt { get; set; }
+    public DateOnly InvoiceDate { get; set; }
+    public string? AccountingBasis { get; set; }
+    public decimal? InvoiceFxRate { get; set; }
+    public decimal? BaseTotal { get; set; }
+    public decimal? BaseBalance { get; set; }
+    public Guid? ReceivableAccountId { get; set; }
+    public Guid? RevenueAccountId { get; set; }
+    public Guid? TaxAccountId { get; set; }
+    public Guid? JournalEntryId { get; set; }
+    public Guid? IdempotencyKey { get; set; }
+    public string? RequestHash { get; set; }
+    public string? Memo { get; set; }
 }
 
 public class ApInvoice : IMustHaveTenant
@@ -127,6 +141,105 @@ public class ApInvoice : IMustHaveTenant
     public DateOnly? DueDate { get; set; }
     public string Status { get; set; } = "Open";
     public DateTimeOffset IssuedAt { get; set; }
+    public DateOnly InvoiceDate { get; set; }
+    public string? AccountingBasis { get; set; }
+    public decimal? InvoiceFxRate { get; set; }
+    public decimal? BaseTotal { get; set; }
+    public decimal? BaseBalance { get; set; }
+    public Guid? PayableAccountId { get; set; }
+    public Guid? ExpenseAccountId { get; set; }
+    public Guid? TaxAccountId { get; set; }
+    public Guid? JournalEntryId { get; set; }
+    public Guid? IdempotencyKey { get; set; }
+    public string? RequestHash { get; set; }
+    public string? Memo { get; set; }
+}
+
+public class ArReceipt : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid InvoiceId { get; set; }
+    public decimal Amount { get; set; }
+    public string CurrencyCode { get; set; } = string.Empty;
+    public string? PaymentMethod { get; set; }
+    public string? Reference { get; set; }
+    public DateTimeOffset ReceivedAt { get; set; }
+    public Guid? BankAccountId { get; set; }
+    public decimal? SettlementAmount { get; set; }
+    public string? SettlementCurrencyCode { get; set; }
+    public decimal? SettlementFxRate { get; set; }
+    public decimal? InvoiceSettlementFxRate { get; set; }
+    public decimal? BaseAmount { get; set; }
+    public decimal? CarryingBaseAmount { get; set; }
+    public Guid? JournalEntryId { get; set; }
+    public Guid? IdempotencyKey { get; set; }
+    public string? RequestHash { get; set; }
+}
+
+public class ApPayment : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid InvoiceId { get; set; }
+    public decimal Amount { get; set; }
+    public string CurrencyCode { get; set; } = string.Empty;
+    public string? PaymentMethod { get; set; }
+    public string? Reference { get; set; }
+    public DateTimeOffset PaidAt { get; set; }
+    public Guid? BankAccountId { get; set; }
+    public decimal? SettlementAmount { get; set; }
+    public string? SettlementCurrencyCode { get; set; }
+    public decimal? SettlementFxRate { get; set; }
+    public decimal? InvoiceSettlementFxRate { get; set; }
+    public decimal? BaseAmount { get; set; }
+    public decimal? CarryingBaseAmount { get; set; }
+    public Guid? JournalEntryId { get; set; }
+    public Guid? IdempotencyKey { get; set; }
+    public string? RequestHash { get; set; }
+}
+
+public class BankAccount : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid? VenueId { get; set; }
+    public Guid? GlAccountId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string? AccountNumberMask { get; set; }
+    public string CurrencyCode { get; set; } = string.Empty;
+    public decimal OpeningBalance { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+public class BankTransaction : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid BankAccountId { get; set; }
+    public DateOnly TransactionDate { get; set; }
+    public string? Description { get; set; }
+    public decimal Amount { get; set; }
+    public string? ExternalReference { get; set; }
+    public Guid? MatchedJournalLineId { get; set; }
+    public DateTimeOffset? ReconciledAt { get; set; }
+    public Guid IdempotencyKey { get; set; }
+    public Guid? ReconciliationId { get; set; }
+}
+
+public class BankReconciliation : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid BankAccountId { get; set; }
+    public DateOnly StatementFrom { get; set; }
+    public DateOnly StatementTo { get; set; }
+    public decimal OpeningBalance { get; set; }
+    public decimal ClosingBalance { get; set; }
+    public string Status { get; set; } = "Draft";
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public Guid? CompletedByUserId { get; set; }
 }
 
 public class RoomType : IMustHaveTenant

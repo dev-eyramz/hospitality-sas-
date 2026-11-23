@@ -41,6 +41,62 @@ public sealed record CreateExchangeRateDto(
     DateOnly EffectiveFrom,
     string? RateSource);
 public sealed record ReviewExchangeRateDto(string? Note);
+public sealed record CreateArInvoiceDto(
+    Guid IdempotencyKey,
+    Guid CustomerId,
+    Guid? VenueId,
+    string InvoiceNumber,
+    string CurrencyCode,
+    DateOnly InvoiceDate,
+    decimal Subtotal,
+    decimal Tax,
+    Guid? ReceivableAccountId,
+    Guid RevenueAccountId,
+    Guid? TaxAccountId,
+    DateOnly? DueDate,
+    string? Memo);
+public sealed record CreateApInvoiceDto(
+    Guid IdempotencyKey,
+    Guid SupplierId,
+    Guid? VenueId,
+    string InvoiceNumber,
+    string CurrencyCode,
+    DateOnly InvoiceDate,
+    decimal Subtotal,
+    decimal Tax,
+    Guid? PayableAccountId,
+    Guid ExpenseAccountId,
+    Guid? TaxAccountId,
+    DateOnly? DueDate,
+    string? Memo);
+public sealed record SettleInvoiceDto(
+    Guid IdempotencyKey,
+    Guid BankAccountId,
+    decimal InvoiceAmount,
+    decimal Amount,
+    DateOnly TransactionDate,
+    string? PaymentMethod,
+    string? Reference);
+public sealed record CreateBankAccountDto(
+    Guid? VenueId,
+    Guid GlAccountId,
+    string Name,
+    string? AccountNumberMask,
+    string CurrencyCode,
+    decimal OpeningBalance);
+public sealed record CreateBankReconciliationDto(
+    Guid BankAccountId,
+    DateOnly StatementFrom,
+    DateOnly StatementTo,
+    decimal OpeningBalance,
+    decimal ClosingBalance);
+public sealed record ImportBankTransactionDto(
+    Guid IdempotencyKey,
+    DateOnly TransactionDate,
+    string? Description,
+    decimal Amount,
+    string? ExternalReference);
+public sealed record MatchBankTransactionDto(Guid JournalLineId);
 
 [ApiController]
 [Route("api/v1/finance")]
@@ -401,7 +457,9 @@ public sealed class FinanceController : ControllerBase
                             AccountName = account.Name,
                             line.Debit,
                             line.Credit,
-                            line.Memo
+                            line.Memo,
+                            line.TransactionCurrencyCode,
+                            line.TransactionAmount
                         })
                     .ToList()
             })
@@ -469,6 +527,435 @@ public sealed class FinanceController : ControllerBase
             TotalDebit = lines.Sum(line => line.Debit),
             TotalCredit = lines.Sum(line => line.Credit)
         });
+    }
+
+    [HttpGet("ar/invoices")]
+    public async Task<IActionResult> ListArInvoices([FromQuery] string? status, CancellationToken ct)
+    {
+        var query = _db.ArInvoices.AsNoTracking().AsQueryable();
+        if (!string.IsNullOrWhiteSpace(status))
+            query = query.Where(invoice => invoice.Status == status);
+        var invoices = await query
+            .OrderByDescending(invoice => invoice.InvoiceDate)
+            .ThenBy(invoice => invoice.InvoiceNumber)
+            .Select(invoice => new
+            {
+                invoice.Id,
+                invoice.CustomerId,
+                invoice.VenueId,
+                invoice.InvoiceNumber,
+                invoice.CurrencyCode,
+                invoice.InvoiceDate,
+                invoice.Subtotal,
+                invoice.Tax,
+                invoice.Total,
+                invoice.Balance,
+                invoice.Status,
+                invoice.DueDate,
+                invoice.JournalEntryId
+            })
+            .ToListAsync(ct);
+        return Ok(invoices);
+    }
+
+    [HttpPost("ar/invoices")]
+    public async Task<IActionResult> CreateArInvoice([FromBody] CreateArInvoiceDto dto, CancellationToken ct)
+    {
+        var result = await _service.CreateArInvoiceAsync(
+            new CreateArInvoiceRequest(
+                dto.IdempotencyKey, dto.CustomerId, dto.VenueId, dto.InvoiceNumber, dto.CurrencyCode,
+                dto.InvoiceDate, dto.Subtotal, dto.Tax, dto.ReceivableAccountId, dto.RevenueAccountId,
+                dto.TaxAccountId, dto.DueDate, dto.Memo),
+            ct);
+        return result.Success
+            ? result.AlreadyApplied
+                ? Ok(new { id = result.Id, alreadyApplied = true })
+                : CreatedAtAction(nameof(GetArInvoice), new { id = result.Id }, new { id = result.Id })
+            : OperationResult(result);
+    }
+
+    [HttpGet("ar/invoices/{id:guid}")]
+    public async Task<IActionResult> GetArInvoice(Guid id, CancellationToken ct)
+    {
+        var invoice = await _db.ArInvoices.AsNoTracking()
+            .Where(item => item.Id == id)
+            .Select(item => new
+            {
+                item.Id,
+                item.CustomerId,
+                item.VenueId,
+                item.InvoiceNumber,
+                item.CurrencyCode,
+                item.InvoiceDate,
+                item.AccountingBasis,
+                item.InvoiceFxRate,
+                item.Subtotal,
+                item.Tax,
+                item.Total,
+                item.Balance,
+                item.BaseTotal,
+                item.BaseBalance,
+                item.Status,
+                item.DueDate,
+                item.JournalEntryId,
+                Receipts = _db.ArReceipts.Where(receipt => receipt.InvoiceId == item.Id)
+                    .OrderBy(receipt => receipt.ReceivedAt)
+                    .Select(receipt => new
+                    {
+                        receipt.Id,
+                        receipt.Amount,
+                        receipt.CurrencyCode,
+                        receipt.SettlementAmount,
+                        receipt.SettlementCurrencyCode,
+                        receipt.InvoiceSettlementFxRate,
+                        receipt.BaseAmount,
+                        receipt.CarryingBaseAmount,
+                        receipt.PaymentMethod,
+                        receipt.Reference,
+                        receipt.ReceivedAt,
+                        receipt.JournalEntryId
+                    }).ToList()
+            })
+            .FirstOrDefaultAsync(ct);
+        return invoice is null ? NotFound() : Ok(invoice);
+    }
+
+    [HttpPost("ar/invoices/{id:guid}/receipts")]
+    public async Task<IActionResult> ReceiveArPayment(
+        Guid id,
+        [FromBody] SettleInvoiceDto dto,
+        CancellationToken ct)
+    {
+        var result = await _service.ReceiveArPaymentAsync(
+            id,
+            new SettleInvoiceRequest(
+                dto.IdempotencyKey, dto.BankAccountId, dto.InvoiceAmount, dto.Amount,
+                dto.TransactionDate, dto.PaymentMethod, dto.Reference),
+            ct);
+        return OperationResult(result);
+    }
+
+    [HttpGet("ap/invoices")]
+    public async Task<IActionResult> ListApInvoices([FromQuery] string? status, CancellationToken ct)
+    {
+        var query = _db.ApInvoices.AsNoTracking().AsQueryable();
+        if (!string.IsNullOrWhiteSpace(status))
+            query = query.Where(invoice => invoice.Status == status);
+        var invoices = await query
+            .OrderByDescending(invoice => invoice.InvoiceDate)
+            .ThenBy(invoice => invoice.InvoiceNumber)
+            .Select(invoice => new
+            {
+                invoice.Id,
+                invoice.SupplierId,
+                invoice.VenueId,
+                invoice.InvoiceNumber,
+                invoice.CurrencyCode,
+                invoice.InvoiceDate,
+                invoice.Subtotal,
+                invoice.Tax,
+                invoice.Total,
+                invoice.Balance,
+                invoice.Status,
+                invoice.DueDate,
+                invoice.JournalEntryId
+            })
+            .ToListAsync(ct);
+        return Ok(invoices);
+    }
+
+    [HttpPost("ap/invoices")]
+    public async Task<IActionResult> CreateApInvoice([FromBody] CreateApInvoiceDto dto, CancellationToken ct)
+    {
+        var result = await _service.CreateApInvoiceAsync(
+            new CreateApInvoiceRequest(
+                dto.IdempotencyKey, dto.SupplierId, dto.VenueId, dto.InvoiceNumber, dto.CurrencyCode,
+                dto.InvoiceDate, dto.Subtotal, dto.Tax, dto.PayableAccountId, dto.ExpenseAccountId,
+                dto.TaxAccountId, dto.DueDate, dto.Memo),
+            ct);
+        return result.Success
+            ? result.AlreadyApplied
+                ? Ok(new { id = result.Id, alreadyApplied = true })
+                : CreatedAtAction(nameof(GetApInvoice), new { id = result.Id }, new { id = result.Id })
+            : OperationResult(result);
+    }
+
+    [HttpGet("ap/invoices/{id:guid}")]
+    public async Task<IActionResult> GetApInvoice(Guid id, CancellationToken ct)
+    {
+        var invoice = await _db.ApInvoices.AsNoTracking()
+            .Where(item => item.Id == id)
+            .Select(item => new
+            {
+                item.Id,
+                item.SupplierId,
+                item.VenueId,
+                item.InvoiceNumber,
+                item.CurrencyCode,
+                item.InvoiceDate,
+                item.AccountingBasis,
+                item.InvoiceFxRate,
+                item.Subtotal,
+                item.Tax,
+                item.Total,
+                item.Balance,
+                item.BaseTotal,
+                item.BaseBalance,
+                item.Status,
+                item.DueDate,
+                item.JournalEntryId,
+                Payments = _db.ApPayments.Where(payment => payment.InvoiceId == item.Id)
+                    .OrderBy(payment => payment.PaidAt)
+                    .Select(payment => new
+                    {
+                        payment.Id,
+                        payment.Amount,
+                        payment.CurrencyCode,
+                        payment.SettlementAmount,
+                        payment.SettlementCurrencyCode,
+                        payment.InvoiceSettlementFxRate,
+                        payment.BaseAmount,
+                        payment.CarryingBaseAmount,
+                        payment.PaymentMethod,
+                        payment.Reference,
+                        payment.PaidAt,
+                        payment.JournalEntryId
+                    }).ToList()
+            })
+            .FirstOrDefaultAsync(ct);
+        return invoice is null ? NotFound() : Ok(invoice);
+    }
+
+    [HttpPost("ap/invoices/{id:guid}/payments")]
+    public async Task<IActionResult> PayApInvoice(
+        Guid id,
+        [FromBody] SettleInvoiceDto dto,
+        CancellationToken ct)
+    {
+        var result = await _service.PayApInvoiceAsync(
+            id,
+            new SettleInvoiceRequest(
+                dto.IdempotencyKey, dto.BankAccountId, dto.InvoiceAmount, dto.Amount,
+                dto.TransactionDate, dto.PaymentMethod, dto.Reference),
+            ct);
+        return OperationResult(result);
+    }
+
+    [HttpGet("bank-accounts")]
+    public async Task<IActionResult> ListBankAccounts(CancellationToken ct)
+    {
+        var accounts = await _db.BankAccounts.AsNoTracking()
+            .OrderBy(account => account.Name)
+            .Select(account => new
+            {
+                account.Id,
+                account.VenueId,
+                account.GlAccountId,
+                account.Name,
+                account.AccountNumberMask,
+                account.CurrencyCode,
+                account.OpeningBalance,
+                account.IsActive
+            })
+            .ToListAsync(ct);
+        return Ok(accounts);
+    }
+
+    [HttpGet("bank-accounts/{id:guid}")]
+    public async Task<IActionResult> GetBankAccount(Guid id, CancellationToken ct)
+    {
+        var account = await _db.BankAccounts.AsNoTracking()
+            .Where(item => item.Id == id)
+            .Select(item => new
+            {
+                item.Id,
+                item.VenueId,
+                item.GlAccountId,
+                item.Name,
+                item.AccountNumberMask,
+                item.CurrencyCode,
+                item.OpeningBalance,
+                item.IsActive
+            })
+            .FirstOrDefaultAsync(ct);
+        return account is null ? NotFound() : Ok(account);
+    }
+
+    [HttpPost("bank-accounts")]
+    public async Task<IActionResult> CreateBankAccount([FromBody] CreateBankAccountDto dto, CancellationToken ct)
+    {
+        var result = await _service.CreateBankAccountAsync(
+            new CreateBankAccountRequest(
+                dto.VenueId, dto.GlAccountId, dto.Name, dto.AccountNumberMask, dto.CurrencyCode, dto.OpeningBalance),
+            ct);
+        return result.Success
+            ? CreatedAtAction(nameof(GetBankAccount), new { id = result.Id }, new { id = result.Id })
+            : OperationResult(result);
+    }
+
+    [HttpGet("bank-reconciliations")]
+    public async Task<IActionResult> ListBankReconciliations(
+        [FromQuery] Guid? bankAccountId,
+        CancellationToken ct)
+    {
+        var query = _db.BankReconciliations.AsNoTracking().AsQueryable();
+        if (bankAccountId is not null)
+            query = query.Where(item => item.BankAccountId == bankAccountId);
+        var reconciliations = await query
+            .OrderByDescending(item => item.StatementFrom)
+            .Select(item => new
+            {
+                item.Id,
+                item.BankAccountId,
+                item.StatementFrom,
+                item.StatementTo,
+                item.OpeningBalance,
+                item.ClosingBalance,
+                item.Status,
+                item.CreatedAt,
+                item.CompletedAt,
+                item.CompletedByUserId
+            })
+            .ToListAsync(ct);
+        return Ok(reconciliations);
+    }
+
+    [HttpPost("bank-reconciliations")]
+    public async Task<IActionResult> CreateBankReconciliation(
+        [FromBody] CreateBankReconciliationDto dto,
+        CancellationToken ct)
+    {
+        var result = await _service.CreateBankReconciliationAsync(
+            new CreateBankReconciliationRequest(
+                dto.BankAccountId, dto.StatementFrom, dto.StatementTo, dto.OpeningBalance, dto.ClosingBalance),
+            ct);
+        return result.Success
+            ? CreatedAtAction(nameof(GetBankReconciliation), new { id = result.Id }, new { id = result.Id })
+            : OperationResult(result);
+    }
+
+    [HttpGet("bank-reconciliations/{id:guid}")]
+    public async Task<IActionResult> GetBankReconciliation(Guid id, CancellationToken ct)
+    {
+        var reconciliation = await _db.BankReconciliations.AsNoTracking()
+            .Where(item => item.Id == id)
+            .Select(item => new
+            {
+                item.Id,
+                item.BankAccountId,
+                item.StatementFrom,
+                item.StatementTo,
+                item.OpeningBalance,
+                item.ClosingBalance,
+                item.Status,
+                item.CreatedAt,
+                item.CompletedAt,
+                item.CompletedByUserId,
+                Transactions = _db.BankTransactions.Where(transaction => transaction.ReconciliationId == item.Id)
+                    .OrderBy(transaction => transaction.TransactionDate)
+                    .Select(transaction => new
+                    {
+                        transaction.Id,
+                        transaction.TransactionDate,
+                        transaction.Description,
+                        transaction.Amount,
+                        transaction.ExternalReference,
+                        transaction.MatchedJournalLineId,
+                        transaction.ReconciledAt
+                    }).ToList()
+            })
+            .FirstOrDefaultAsync(ct);
+        return reconciliation is null ? NotFound() : Ok(reconciliation);
+    }
+
+    [HttpPost("bank-reconciliations/{id:guid}/transactions")]
+    public async Task<IActionResult> ImportBankTransaction(
+        Guid id,
+        [FromBody] ImportBankTransactionDto dto,
+        CancellationToken ct)
+    {
+        var result = await _service.ImportBankTransactionAsync(
+            id,
+            new ImportBankTransactionRequest(
+                dto.IdempotencyKey, dto.TransactionDate, dto.Description, dto.Amount, dto.ExternalReference),
+            ct);
+        return OperationResult(result);
+    }
+
+    [HttpGet("bank-transactions/{id:guid}/match-options")]
+    public async Task<IActionResult> BankTransactionMatchOptions(Guid id, CancellationToken ct)
+    {
+        var transaction = await _db.BankTransactions.AsNoTracking()
+            .Where(item => item.Id == id)
+            .Select(item => new
+            {
+                item.BankAccountId,
+                item.TransactionDate,
+                item.Amount,
+                item.ReconciliationId
+            })
+            .FirstOrDefaultAsync(ct);
+        if (transaction is null)
+            return NotFound();
+        var reconciliation = await _db.BankReconciliations.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == transaction.ReconciliationId, ct);
+        var account = await _db.BankAccounts.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == transaction.BankAccountId, ct);
+        if (reconciliation is null || account?.GlAccountId is not Guid glAccountId)
+            return Conflict(new { error = "Bank transaction is not linked to a configured reconciliation and GL account." });
+
+        var candidates = await (
+                from line in _db.JournalLines.AsNoTracking()
+                join entry in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals entry.Id
+                join chart in _db.ChartOfAccounts.AsNoTracking() on line.AccountId equals chart.Id
+                where line.AccountId == glAccountId &&
+                      entry.Status == "Posted" &&
+                      entry.JournalDate >= reconciliation.StatementFrom &&
+                      entry.JournalDate <= reconciliation.StatementTo &&
+                      !_db.BankTransactions.Any(other => other.MatchedJournalLineId == line.Id)
+                orderby entry.JournalDate, entry.CreatedAt
+                select new
+                {
+                    line.Id,
+                    entry.JournalDate,
+                    entry.Description,
+                    chart.Code,
+                    chart.Name,
+                    line.Debit,
+                    line.Credit,
+                    line.TransactionCurrencyCode,
+                    line.TransactionAmount
+                })
+            .ToListAsync(ct);
+        var settings = await _db.TenantFinanceSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+        if (settings is null)
+            return Conflict(new { error = "Finance settings were not initialized for this tenant." });
+
+        return Ok(candidates.Where(line =>
+            line.TransactionAmount is decimal transactionAmount &&
+            line.TransactionCurrencyCode == account.CurrencyCode
+                ? transactionAmount == transaction.Amount
+                : account.CurrencyCode == settings.BaseCurrencyCode &&
+                  (line.TransactionCurrencyCode is null ||
+                   line.TransactionCurrencyCode == settings.BaseCurrencyCode) &&
+                  line.Debit - line.Credit == transaction.Amount));
+    }
+
+    [HttpPost("bank-transactions/{id:guid}/match")]
+    public async Task<IActionResult> MatchBankTransaction(
+        Guid id,
+        [FromBody] MatchBankTransactionDto dto,
+        CancellationToken ct)
+    {
+        var result = await _service.MatchBankTransactionAsync(id, dto.JournalLineId, ct);
+        return OperationResult(result);
+    }
+
+    [HttpPost("bank-reconciliations/{id:guid}/complete")]
+    public async Task<IActionResult> CompleteBankReconciliation(Guid id, CancellationToken ct)
+    {
+        var result = await _service.CompleteBankReconciliationAsync(id, CurrentActorId(), ct);
+        return OperationResult(result);
     }
 
     private Guid CurrentActorId()

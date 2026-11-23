@@ -126,6 +126,11 @@ public class AppDbContext : DbContext
     public DbSet<TenantExchangeRate> TenantExchangeRates => Set<TenantExchangeRate>();
     public DbSet<ArInvoice> ArInvoices => Set<ArInvoice>();
     public DbSet<ApInvoice> ApInvoices => Set<ApInvoice>();
+    public DbSet<ArReceipt> ArReceipts => Set<ArReceipt>();
+    public DbSet<ApPayment> ApPayments => Set<ApPayment>();
+    public DbSet<BankAccount> BankAccounts => Set<BankAccount>();
+    public DbSet<BankTransaction> BankTransactions => Set<BankTransaction>();
+    public DbSet<BankReconciliation> BankReconciliations => Set<BankReconciliation>();
     public DbSet<RoomType> RoomTypes => Set<RoomType>();
     public DbSet<HotelRoom> HotelRooms => Set<HotelRoom>();
     public DbSet<HotelGuest> HotelGuests => Set<HotelGuest>();
@@ -236,14 +241,56 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<ChartOfAccount>().ToTable("chart_of_accounts");
         modelBuilder.Entity<JournalEntry>().ToTable("journal_entries");
         modelBuilder.Entity<JournalLine>().ToTable("journal_lines");
+        modelBuilder.Entity<JournalLine>()
+            .HasOne<JournalEntry>()
+            .WithMany()
+            .HasForeignKey(line => line.JournalEntryId)
+            .OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<IsoCurrency>().ToTable("iso_currencies").HasKey(currency => currency.Code);
         modelBuilder.Entity<IsoCurrency>().Property(currency => currency.Code).HasColumnName("code");
         modelBuilder.Entity<IsoCurrency>().Property(currency => currency.Name).HasColumnName("name");
         modelBuilder.Entity<IsoCurrency>().Property(currency => currency.MinorUnits).HasColumnName("minor_units");
         modelBuilder.Entity<TenantFinanceSettings>().ToTable("tenant_finance_settings");
         modelBuilder.Entity<TenantExchangeRate>().ToTable("tenant_exchange_rates");
-        modelBuilder.Entity<ArInvoice>().ToTable("ar_invoices");
-        modelBuilder.Entity<ApInvoice>().ToTable("ap_invoices");
+        modelBuilder.Entity<ArInvoice>().ToTable("ar_invoices")
+            .HasOne<JournalEntry>().WithMany().HasForeignKey(invoice => invoice.JournalEntryId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<ApInvoice>().ToTable("ap_invoices")
+            .HasOne<JournalEntry>().WithMany().HasForeignKey(invoice => invoice.JournalEntryId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<ArReceipt>().ToTable("ar_receipts")
+            .HasOne<JournalEntry>().WithMany().HasForeignKey(receipt => receipt.JournalEntryId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<ArReceipt>()
+            .HasOne<ArInvoice>().WithMany().HasForeignKey(receipt => receipt.InvoiceId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<ArReceipt>()
+            .HasOne<BankAccount>().WithMany().HasForeignKey(receipt => receipt.BankAccountId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<ApPayment>().ToTable("ap_payments")
+            .HasOne<JournalEntry>().WithMany().HasForeignKey(payment => payment.JournalEntryId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<ApPayment>()
+            .HasOne<ApInvoice>().WithMany().HasForeignKey(payment => payment.InvoiceId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<ApPayment>()
+            .HasOne<BankAccount>().WithMany().HasForeignKey(payment => payment.BankAccountId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<BankAccount>().ToTable("bank_accounts")
+            .HasOne<ChartOfAccount>().WithMany().HasForeignKey(account => account.GlAccountId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<BankTransaction>().ToTable("bank_transactions")
+            .HasOne<BankAccount>().WithMany().HasForeignKey(item => item.BankAccountId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<BankTransaction>()
+            .HasOne<JournalLine>().WithMany().HasForeignKey(item => item.MatchedJournalLineId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<BankTransaction>()
+            .HasOne<BankReconciliation>().WithMany().HasForeignKey(item => item.ReconciliationId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<BankReconciliation>().ToTable("bank_reconciliations")
+            .HasOne<BankAccount>().WithMany().HasForeignKey(item => item.BankAccountId)
+            .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<RoomType>().ToTable("room_types");
         modelBuilder.Entity<HotelRoom>().ToTable("rooms");
         modelBuilder.Entity<HotelGuest>().ToTable("hotel_guests");

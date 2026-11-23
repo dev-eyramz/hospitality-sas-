@@ -73,7 +73,7 @@ public sealed record TrialBalanceLine(
     decimal Debit,
     decimal Credit);
 
-public sealed class FinanceService
+public sealed partial class FinanceService
 {
     private static readonly string[] AccountTypes = ["Asset", "Liability", "Equity", "Revenue", "Expense"];
     private static readonly string[] NormalBalances = ["Debit", "Credit"];
@@ -145,8 +145,12 @@ public sealed class FinanceService
         if (settings is null)
             return Failure("Finance settings were not initialized for this tenant.");
         if (settings.BaseCurrencyCode != currencyCode &&
-            await _db.JournalEntries.AnyAsync(ct))
-            return Failure("Tenant base currency cannot change after journal entries have been created.");
+            (await _db.JournalEntries.AnyAsync(ct) ||
+             await _db.ArInvoices.AnyAsync(ct) ||
+             await _db.ApInvoices.AnyAsync(ct) ||
+             await _db.BankAccounts.AnyAsync(ct) ||
+             await _db.TenantExchangeRates.AnyAsync(ct)))
+            return Failure("Tenant base currency cannot change after finance transactions, bank accounts, or exchange rates have been created.");
         settings.BaseCurrencyCode = currencyCode;
         settings.AccountingBasis = request.AccountingBasis;
         settings.FiscalYearStartMonth = request.FiscalYearStartMonth;
@@ -530,7 +534,9 @@ public sealed class FinanceService
             AccountId = line.AccountId,
             Debit = line.Debit,
             Credit = line.Credit,
-            Memo = line.Memo?.Trim()
+            Memo = line.Memo?.Trim(),
+            TransactionCurrencyCode = currencyCode,
+            TransactionAmount = line.Debit - line.Credit
         }).ToArray();
 
         _db.JournalEntries.Add(journal);
@@ -682,7 +688,9 @@ public sealed class FinanceService
             AccountId = line.AccountId,
             Debit = line.Credit,
             Credit = line.Debit,
-            Memo = $"Reversal: {line.Memo}".Trim()
+            Memo = $"Reversal: {line.Memo}".Trim(),
+            TransactionCurrencyCode = line.TransactionCurrencyCode,
+            TransactionAmount = line.TransactionAmount is null ? null : -line.TransactionAmount
         }).ToArray();
 
         _db.JournalEntries.Add(reversal);

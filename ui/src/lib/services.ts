@@ -858,6 +858,77 @@ export interface FinanceJournalDetail extends FinanceJournalDto {
     debit: number;
     credit: number;
     memo: string | null;
+    transactionCurrencyCode: string | null;
+    transactionAmount: number | null;
+  }[];
+}
+
+export interface FinanceInvoiceDto {
+  id: string;
+  customerId?: string;
+  supplierId?: string;
+  venueId: string | null;
+  invoiceNumber: string | null;
+  currencyCode: string;
+  invoiceDate: string;
+  accountingBasis?: string | null;
+  invoiceFxRate?: number | null;
+  subtotal: number;
+  tax: number;
+  total: number;
+  balance: number;
+  baseTotal?: number | null;
+  baseBalance?: number | null;
+  status: string;
+  dueDate: string | null;
+  journalEntryId: string | null;
+  receipts?: {
+    id: string;
+    amount: number;
+    currencyCode: string;
+    settlementAmount: number | null;
+    settlementCurrencyCode: string | null;
+    invoiceSettlementFxRate?: number | null;
+    baseAmount: number | null;
+    carryingBaseAmount: number | null;
+    paymentMethod: string | null;
+    reference: string | null;
+    receivedAt?: string;
+    paidAt?: string;
+    journalEntryId: string | null;
+  }[];
+}
+
+export interface FinanceBankAccountDto {
+  id: string;
+  venueId: string | null;
+  glAccountId: string | null;
+  name: string;
+  accountNumberMask: string | null;
+  currencyCode: string;
+  openingBalance: number;
+  isActive: boolean;
+}
+
+export interface FinanceBankReconciliationDto {
+  id: string;
+  bankAccountId: string;
+  statementFrom: string;
+  statementTo: string;
+  openingBalance: number;
+  closingBalance: number;
+  status: string;
+  createdAt: string;
+  completedAt: string | null;
+  completedByUserId: string | null;
+  transactions?: {
+    id: string;
+    transactionDate: string;
+    description: string | null;
+    amount: number;
+    externalReference: string | null;
+    matchedJournalLineId: string | null;
+    reconciledAt: string | null;
   }[];
 }
 
@@ -952,4 +1023,56 @@ export const financeApi = {
     api.post<{ id: string; alreadyApplied: boolean }>(`/finance/journals/${id}/reverse`, data),
   trialBalance: (from: string, to: string, venueId?: string) =>
     api.get<TrialBalanceDto>('/finance/reports/trial-balance', stripUndefined({ from, to, venueId })),
+  arInvoices: (status?: string) =>
+    api.get<FinanceInvoiceDto[]>('/finance/ar/invoices', stripUndefined({ status })),
+  arInvoice: (id: string) => api.get<FinanceInvoiceDto>(`/finance/ar/invoices/${id}`),
+  createArInvoice: (data: {
+    idempotencyKey: string; customerId: string; venueId: string | null; invoiceNumber: string;
+    currencyCode: string; invoiceDate: string; subtotal: number; tax: number;
+    receivableAccountId: string | null; revenueAccountId: string; taxAccountId: string | null;
+    dueDate: string | null; memo: string | null;
+  }) => api.post<{ id: string; alreadyApplied?: boolean }>('/finance/ar/invoices', data),
+  receiveArPayment: (id: string, data: {
+    idempotencyKey: string; bankAccountId: string; invoiceAmount: number; amount: number; transactionDate: string;
+    paymentMethod: string | null; reference: string | null;
+  }) => api.post<{ id: string; alreadyApplied: boolean }>(`/finance/ar/invoices/${id}/receipts`, data),
+  apInvoices: (status?: string) =>
+    api.get<FinanceInvoiceDto[]>('/finance/ap/invoices', stripUndefined({ status })),
+  apInvoice: (id: string) => api.get<FinanceInvoiceDto>(`/finance/ap/invoices/${id}`),
+  createApInvoice: (data: {
+    idempotencyKey: string; supplierId: string; venueId: string | null; invoiceNumber: string;
+    currencyCode: string; invoiceDate: string; subtotal: number; tax: number;
+    payableAccountId: string | null; expenseAccountId: string; taxAccountId: string | null;
+    dueDate: string | null; memo: string | null;
+  }) => api.post<{ id: string; alreadyApplied?: boolean }>('/finance/ap/invoices', data),
+  payApInvoice: (id: string, data: {
+    idempotencyKey: string; bankAccountId: string; invoiceAmount: number; amount: number; transactionDate: string;
+    paymentMethod: string | null; reference: string | null;
+  }) => api.post<{ id: string; alreadyApplied: boolean }>(`/finance/ap/invoices/${id}/payments`, data),
+  bankAccounts: () => api.get<FinanceBankAccountDto[]>('/finance/bank-accounts'),
+  createBankAccount: (data: {
+    venueId: string | null; glAccountId: string; name: string; accountNumberMask: string | null;
+    currencyCode: string; openingBalance: number;
+  }) => api.post<{ id: string }>('/finance/bank-accounts', data),
+  bankReconciliations: (bankAccountId?: string) =>
+    api.get<FinanceBankReconciliationDto[]>('/finance/bank-reconciliations', stripUndefined({ bankAccountId })),
+  createBankReconciliation: (data: {
+    bankAccountId: string; statementFrom: string; statementTo: string;
+    openingBalance: number; closingBalance: number;
+  }) => api.post<{ id: string }>('/finance/bank-reconciliations', data),
+  bankReconciliation: (id: string) =>
+    api.get<FinanceBankReconciliationDto>(`/finance/bank-reconciliations/${id}`),
+  importBankTransaction: (id: string, data: {
+    idempotencyKey: string; transactionDate: string; description: string | null;
+    amount: number; externalReference: string | null;
+  }) => api.post<{ id: string; alreadyApplied: boolean }>(`/finance/bank-reconciliations/${id}/transactions`, data),
+  bankTransactionMatchOptions: (id: string) =>
+    api.get<{
+      id: string; journalDate: string; description: string | null; code: string; name: string;
+      debit: number; credit: number; transactionCurrencyCode: string | null; transactionAmount: number | null;
+    }[]>(`/finance/bank-transactions/${id}/match-options`),
+  matchBankTransaction: (id: string, journalLineId: string) =>
+    api.post<{ id: string; alreadyApplied: boolean }>(`/finance/bank-transactions/${id}/match`, { journalLineId }),
+  completeBankReconciliation: (id: string) =>
+    api.post<{ id: string; alreadyApplied: boolean }>(`/finance/bank-reconciliations/${id}/complete`),
 };
