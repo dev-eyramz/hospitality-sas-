@@ -433,12 +433,19 @@ export const paymentsApi = {
 // ─── Payroll ───────────────────────────────────────────────────────
 export interface PayrollRunSummary {
   id: string; periodStart: string; periodEnd: string; status: string;
-  totalGross: number; totalTax: number; totalNet: number; currencyCode: string | null;
+  totalGross: number; totalTax: number; totalNet: number; currencyCode: string;
+  baseCurrencyCode: string; accrualFxRate: number | null;
+  paymentDate: string | null; paymentFxRate: number | null; paymentFxDifferenceBaseAmount: number | null;
+  journalEntryId: string | null; paymentJournalEntryId: string | null;
 }
 export interface PayrollRunDetail {
   id: string; periodStart: string; periodEnd: string; status: string;
   createdAt: string; finalizedAt: string | null; paidAt: string | null;
-  totalGross: number; totalTax: number; totalNet: number; currencyCode: string | null;
+  currencyCode: string; baseCurrencyCode: string; accrualFxRate: number | null;
+  accruedNetPayableBaseAmount: number | null; paymentDate: string | null;
+  paymentFxRate: number | null; paymentFxDifferenceBaseAmount: number | null;
+  journalEntryId: string | null; paymentJournalEntryId: string | null;
+  totalGross: number; totalTax: number; totalNet: number;
   lines: {
     staffMemberId: string; staffMemberName: string; payType: string;
     regularHours: number; overtimeHours: number; hourlyRateSnapshot: number;
@@ -478,6 +485,18 @@ export interface PayrollFilingBatch {
   id: string; jurisdictionId: string; filingType: string; periodStart: string; periodEnd: string;
   status: string; submissionReference: string | null; submittedAt: string | null; createdAt: string;
 }
+export interface PayrollAccountMapping {
+  wageExpenseAccountId: string;
+  employerContributionExpenseAccountId: string;
+  employeeTaxPayableAccountId: string;
+  employeeDeductionPayableAccountId: string;
+  netPayableAccountId: string;
+  paymentAssetAccountId: string;
+}
+export interface PayrollPayslipSummary {
+  id: string; staffMemberId: string; staffName: string; grossPay: number;
+  netPay: number; currencyCode: string; issuedAt: string | null;
+}
 
 export const payrollApi = {
   getRules: () =>
@@ -488,6 +507,12 @@ export const payrollApi = {
 
   listRuns: () =>
     api.get<PayrollRunSummary[]>('/payroll/runs'),
+
+  getAccountMapping: () =>
+    api.get<PayrollAccountMapping | null>('/payroll/account-mapping'),
+
+  updateAccountMapping: (mapping: PayrollAccountMapping) =>
+    api.put<void>('/payroll/account-mapping', mapping),
 
   listJurisdictions: () =>
     api.get<PayrollJurisdiction[]>('/payroll/jurisdictions'),
@@ -551,14 +576,23 @@ export const payrollApi = {
   getRun: (id: string) =>
     api.get<PayrollRunDetail>(`/payroll/runs/${id}`),
 
-  runPayroll: (periodStart: string, periodEnd: string) =>
-    api.post<{ id: string }>('/payroll/runs', { periodStart, periodEnd }),
+  listRunPayslips: (id: string) =>
+    api.get<PayrollPayslipSummary[]>(`/payroll/runs/${id}/payslips`),
+
+  downloadPayslipPdf: (id: string) =>
+    api.getBlob(`/payroll/payslips/${id}/pdf`),
+
+  listRunCurrencies: () =>
+    api.get<string[]>('/payroll/run-currencies'),
+
+  runPayroll: (periodStart: string, periodEnd: string, currencyCode: string) =>
+    api.post<{ id: string }>('/payroll/runs', { periodStart, periodEnd, currencyCode }),
 
   finalize: (id: string) =>
     api.post<void>(`/payroll/runs/${id}/finalize`),
 
-  markPaid: (id: string) =>
-    api.post<void>(`/payroll/runs/${id}/mark-paid`),
+  markPaid: (id: string, paymentDate: string) =>
+    api.post<void>(`/payroll/runs/${id}/mark-paid`, { paymentDate }),
 
   void: (id: string) =>
     api.post<void>(`/payroll/runs/${id}/void`),
@@ -1229,7 +1263,7 @@ export interface HotelGuestDto {
   corporateAccountName?: string | null; createdAt: string;
 }
 export interface HotelCorporateAccountDto {
-  id: string; code: string; name: string; billingEmail: string | null;
+  id: string; code: string; name: string; billingEmail: string | null; customerId: string | null;
 }
 export interface HotelReservationGroupDto {
   id: string; venueId: string; code: string; name: string;
@@ -1247,6 +1281,7 @@ export interface HotelReservationDto {
   ratePlanId?: string | null; reservationGroupId?: string | null; rateSnapshotJson?: string | null;
   depositRequiredAmount?: number; depositCollectedAmount?: number; depositDueDate?: string | null;
   cancellationFeeAmount?: number;
+  folioId?: string | null;
   checkedInAt?: string | null; checkedOutAt?: string | null;
   cancelledAt?: string | null; noShowAt?: string | null;
   guest?: Pick<HotelGuestDto, 'firstName' | 'lastName' | 'email' | 'phone'>;
@@ -1276,6 +1311,66 @@ export interface HousekeepingTaskDto {
   id: string; roomId: string; roomNumber: string; status: string; priority: string;
   dueAt: string | null; startedAt: string | null; completedAt: string | null;
   sourceReservationId: string | null; assignedTo: string | null;
+}
+export interface HotelFolioChargeDto {
+  id: string; folioWindowId: string; chargeCodeId: string | null; description: string;
+  chargeType: string; amount: number; businessDate: string | null;
+  adjustmentReason: string | null; approvedByUserId: string | null;
+  voidedAt: string | null; voidReason: string | null; postedAt: string;
+}
+export interface HotelFolioPaymentDto {
+  id: string; folioWindowId: string; amount: number; currencyCode: string;
+  paymentMethod: string; status: string; isDeposit: boolean; createdAt: string;
+  refundedAmount: number; appliedDepositAmount: number;
+}
+export interface HotelFolioAdjustmentDto {
+  id: string; actionType: string; status: string; description: string; amount: number;
+  reason: string; decisionReason: string | null; requestedByUserId: string;
+  decidedByUserId: string | null; createdAt: string; decidedAt: string | null;
+}
+export interface HotelFolioDetailsDto {
+  folio: { id: string; reservationId: string; currencyCode: string; balance: number; status: string };
+  charges: HotelFolioChargeDto[];
+  payments: HotelFolioPaymentDto[];
+  adjustments: HotelFolioAdjustmentDto[];
+  settlement: {
+    id: string; settlementType: string; amount: number;
+    arInvoiceId: string | null; settledAt: string;
+  } | null;
+}
+export interface HotelNightAuditDto {
+  id: string; venueId: string; businessDate: string; status: string;
+  journalEntryId: string | null; reportSnapshotJson: string | null; closedAt: string | null;
+}
+export interface HotelReportReservationDto {
+  id: string; guestId: string; guestFirstName?: string | null; guestLastName?: string | null;
+  guestName?: string | null; roomId: string | null; roomNumber: string | null;
+  checkIn: string; checkOut: string; status: string;
+}
+export interface HotelOccupancyReportDto {
+  venueId: string; from: string; to: string; auditedBusinessDays: number;
+  inventoryRoomNights: number; occupiedRoomNights: number; occupancy: number;
+  adr: number; revPar: number; roomRevenue: number;
+}
+export interface HotelArrivalsDeparturesReportDto {
+  venueId: string; businessDate: string;
+  arrivals: HotelReportReservationDto[]; departures: HotelReportReservationDto[];
+}
+export interface HotelInHouseReportDto extends HotelReportReservationDto {
+  adults: number; children: number; currencyCode: string; balance: number;
+}
+export interface HotelRevenueByChargeCodeDto {
+  code: string; name: string; category: string; amount: number; chargeCount: number;
+}
+export interface HotelCancellationReportDto {
+  venueId: string; from: string; to: string;
+  cancelled: HotelReportReservationDto[]; noShows: HotelReportReservationDto[]; feeTotal: number;
+}
+export interface HotelHousekeepingProductivityDto {
+  staffMemberId: string | null; completedTasks: number; averageMinutes: number;
+}
+export interface HotelFlashReportDto {
+  report: Record<string, unknown>; openInHouseBalance: number; activeHousekeepingTasks: number;
 }
 export const hotelPmsApi = {
   roomTypes: (venueId: string) =>
@@ -1321,8 +1416,10 @@ export const hotelPmsApi = {
   guests: (search?: string) =>
     api.get<PagedResponse<HotelGuestDto>>('/hotel/guests', stripUndefined({ search, page: 1, pageSize: 100 })),
   corporateAccounts: () => api.get<HotelCorporateAccountDto[]>('/hotel/corporate-accounts'),
-  createCorporateAccount: (data: { code: string; name: string; billingEmail?: string }) =>
+  createCorporateAccount: (data: { code: string; name: string; billingEmail?: string; customerId?: string }) =>
     api.post<{ id: string }>('/hotel/corporate-accounts', data),
+  setCorporateFinanceCustomer: (id: string, customerId?: string) =>
+    api.put<void>(`/hotel/corporate-accounts/${id}/finance-customer`, { customerId: customerId || null }),
   updateGuestProfile: (id: string, data: { preferencesJson: string; corporateAccountId?: string }) =>
     api.put<void>(`/hotel/guests/${id}/profile`, data),
   mergeGuests: (sourceGuestId: string, targetGuestId: string) =>
@@ -1342,6 +1439,11 @@ export const hotelPmsApi = {
     api.get<PagedResponse<HotelReservationDto>>(
       '/hotel/reservations', stripUndefined({ venueId, page: 1, pageSize: 100, ...params }),
     ),
+  folioDetails: (id: string) => api.get<HotelFolioDetailsDto>(`/hotel/folios/${id}`),
+  folioWindows: (id: string) =>
+    api.get<{ id: string; folioId: string; windowNumber: number; name: string; status: string; balance: number }[]>(
+      `/hotel/folios/${id}/windows`,
+    ),
   createReservation: (data: {
     idempotencyKey: string; venueId: string; guestId: string; roomId: string;
     checkIn: string; checkOut: string; adults: number; children: number;
@@ -1353,6 +1455,29 @@ export const hotelPmsApi = {
   moveReservationRoom: (id: string, roomId: string) =>
     api.post<void>(`/hotel/reservations/${id}/move`, { roomId }),
   checkIn: (id: string) => api.post<void>(`/hotel/reservations/${id}/check-in`),
+  collectDeposit: (id: string, data: {
+    idempotencyKey: string; amount: number; assetAccountId: string;
+    depositLiabilityChargeCodeId: string; paymentMethod: string;
+  }) => api.post<{ id: string; alreadyApplied: boolean }>(`/hotel/reservations/${id}/deposit`, data),
+  applyDeposit: (folioId: string, data: { paymentId: string; idempotencyKey: string; amount: number }) =>
+    api.post<{ id: string; alreadyApplied: boolean }>(`/hotel/folios/${folioId}/deposit-applications`, data),
+  collectFolioPayment: (folioId: string, data: {
+    folioWindowId: string; idempotencyKey: string; amount: number;
+    assetAccountId: string; paymentMethod: string;
+  }) => api.post<{ id: string; alreadyApplied: boolean }>(`/hotel/folios/${folioId}/payments`, data),
+  refundFolioPayment: (paymentId: string, data: {
+    idempotencyKey: string; amount: number; assetAccountId: string; reason: string;
+  }) => api.post<{ id: string; alreadyApplied: boolean }>(`/hotel/folio-payments/${paymentId}/refund`, data),
+  requestFolioAdjustment: (folioId: string, data: {
+    actionType: 'Adjustment' | 'Void'; folioWindowId?: string; chargeCodeId?: string;
+    chargeId?: string; idempotencyKey: string; amount: number; description: string; reason: string;
+  }) => api.post<{ id: string; alreadyApplied: boolean }>(`/hotel/folios/${folioId}/adjustment-requests`, data),
+  decideFolioAdjustment: (id: string, approve: boolean, decisionReason?: string) =>
+    api.post<{ id: string; alreadyApplied: boolean }>(`/hotel/adjustment-requests/${id}/decision`, { approve, decisionReason }),
+  settleFolioToCityLedger: (folioId: string, data: { idempotencyKey: string; dueDate?: string }) =>
+    api.post<{ id: string; alreadyApplied: boolean }>(`/hotel/folios/${folioId}/city-ledger-settlement`, data),
+  closeFolio: (folioId: string, idempotencyKey: string) =>
+    api.post<{ id: string; alreadyApplied: boolean }>(`/hotel/folios/${folioId}/close`, { idempotencyKey }),
   checkOut: (id: string) => api.post<void>(`/hotel/reservations/${id}/check-out`),
   cancelReservation: (id: string) => api.post<void>(`/hotel/reservations/${id}/cancel`),
   markNoShow: (id: string) => api.post<void>(`/hotel/reservations/${id}/no-show`),
@@ -1365,4 +1490,25 @@ export const hotelPmsApi = {
   }) => api.post<{ id: string }>('/hotel/housekeeping', data),
   changeHousekeepingStatus: (id: string, status: string) =>
     api.post<void>(`/hotel/housekeeping/${id}/status`, { status }),
+  nightAudits: (venueId: string, from?: string, to?: string) =>
+    api.get<HotelNightAuditDto[]>('/hotel/night-audits', stripUndefined({ venueId, from, to })),
+  closeNightAudit: (venueId: string, businessDate: string, idempotencyKey: string) =>
+    api.post<{ id: string; alreadyApplied: boolean }>(
+      `/hotel/night-audits/close?venueId=${encodeURIComponent(venueId)}&businessDate=${encodeURIComponent(businessDate)}`,
+      { idempotencyKey },
+    ),
+  occupancyReport: (venueId: string, from: string, to: string) =>
+    api.get<HotelOccupancyReportDto>('/hotel/reports/occupancy', { venueId, from, to }),
+  arrivalsDeparturesReport: (venueId: string, businessDate: string) =>
+    api.get<HotelArrivalsDeparturesReportDto>('/hotel/reports/arrivals-departures', { venueId, businessDate }),
+  inHouseReport: (venueId: string, businessDate: string) =>
+    api.get<HotelInHouseReportDto[]>('/hotel/reports/in-house', { venueId, businessDate }),
+  revenueByChargeCodeReport: (venueId: string, from: string, to: string) =>
+    api.get<HotelRevenueByChargeCodeDto[]>('/hotel/reports/revenue-by-charge-code', { venueId, from, to }),
+  cancellationReport: (venueId: string, from: string, to: string) =>
+    api.get<HotelCancellationReportDto>('/hotel/reports/cancellations-no-shows', { venueId, from, to }),
+  housekeepingProductivityReport: (venueId: string, from: string, to: string) =>
+    api.get<HotelHousekeepingProductivityDto[]>('/hotel/reports/housekeeping-productivity', { venueId, from, to }),
+  flashReport: (venueId: string, businessDate: string) =>
+    api.get<HotelFlashReportDto>('/hotel/reports/flash', { venueId, businessDate }),
 };

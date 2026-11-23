@@ -355,6 +355,10 @@ try
     builder.Services.AddScoped<GiftCardService>();
     builder.Services.AddScoped<SupplierService>();
     builder.Services.AddScoped<FinanceService>();
+    builder.Services.AddScoped<HotelLedgerService>();
+    builder.Services.AddScoped<HotelFolioService>();
+    builder.Services.AddScoped<HotelNightAuditService>();
+    builder.Services.AddScoped<HotelPmsReportService>();
     builder.Services.AddScoped<HotelPmsService>();
     builder.Services.AddScoped<HotelPropertySetupService>();
     builder.Services.AddScoped<HotelGuestProfileService>();
@@ -394,6 +398,7 @@ try
     builder.Services.AddHttpClient("HubtelGateway");
     builder.Services.AddHttpClient("PaystackGateway");
     builder.Services.AddScoped<IPaymentGatewayFactory, PaymentGatewayFactory>();
+    builder.Services.AddScoped<TenantPaymentAccountsService>();
     builder.Services.AddScoped<PaymentService>();
     // Background worker that polls every 21s for pending payments older
     // than 15 minutes and either resolves them (if the provider confirms

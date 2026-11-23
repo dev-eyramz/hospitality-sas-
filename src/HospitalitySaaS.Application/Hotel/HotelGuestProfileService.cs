@@ -8,7 +8,11 @@ using Npgsql;
 
 namespace HospitalitySaaS.Application.Hotel;
 
-public sealed record CreateHotelCorporateAccountRequest(string Code, string Name, string? BillingEmail);
+public sealed record CreateHotelCorporateAccountRequest(
+    string Code,
+    string Name,
+    string? BillingEmail,
+    Guid? CustomerId = null);
 public sealed record UpdateHotelGuestProfileRequest(string PreferencesJson, Guid? CorporateAccountId);
 
 public sealed class HotelGuestProfileService
@@ -35,6 +39,9 @@ public sealed class HotelGuestProfileService
         if (code.Length is < 1 or > 40 || name.Length is < 1 or > 160 ||
             email?.Length > 254 || email?.Length == 0)
             return Invalid("Corporate account code, name, or billing email is invalid.");
+        if (request.CustomerId is Guid customerId &&
+            !await _db.Customers.AnyAsync(customer => customer.Id == customerId, ct))
+            return Invalid("Select a Finance customer in this tenant for the corporate account.");
 
         var account = new HotelCorporateAccount
         {
@@ -43,6 +50,7 @@ public sealed class HotelGuestProfileService
             Code = code,
             Name = name,
             BillingEmail = email,
+            CustomerId = request.CustomerId,
             IsActive = true,
             CreatedAt = DateTimeOffset.UtcNow
         };
@@ -56,6 +64,33 @@ public sealed class HotelGuestProfileService
         {
             _db.Entry(account).State = EntityState.Detached;
             return Conflict("A corporate account with this code already exists.");
+        }
+    }
+
+    public async Task<HotelPmsOperationResult> SetCorporateFinanceCustomerAsync(
+        Guid corporateAccountId,
+        Guid? customerId,
+        CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is null)
+            return Invalid("No tenant resolved for this request.");
+        if (customerId is Guid selectedCustomerId &&
+            !await _db.Customers.AnyAsync(customer => customer.Id == selectedCustomerId, ct))
+            return Invalid("Select a Finance customer in this tenant.");
+        var account = await _db.HotelCorporateAccounts.FirstOrDefaultAsync(
+            item => item.Id == corporateAccountId && item.IsActive, ct);
+        if (account is null)
+            return NotFound("Active corporate account not found.");
+        account.CustomerId = customerId;
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+            return Success(account.Id);
+        }
+        catch (DbUpdateException exception) when (IsUniqueViolation(exception))
+        {
+            _db.Entry(account).State = EntityState.Unchanged;
+            return Conflict("That Finance customer is already assigned to another corporate account.");
         }
     }
 

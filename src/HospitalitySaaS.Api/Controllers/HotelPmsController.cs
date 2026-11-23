@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using HospitalitySaaS.Api.Common;
 using HospitalitySaaS.Application.Hotel;
 using HospitalitySaaS.Domain.Entities;
@@ -18,7 +19,12 @@ public sealed record CreateHotelGuestDto(
     string? IdentityDocumentLast4,
     string? Nationality);
 
-public sealed record CreateHotelCorporateAccountDto(string Code, string Name, string? BillingEmail);
+public sealed record CreateHotelCorporateAccountDto(
+    string Code,
+    string Name,
+    string? BillingEmail,
+    Guid? CustomerId = null);
+public sealed record SetHotelCorporateFinanceCustomerDto(Guid? CustomerId);
 public sealed record UpdateHotelGuestProfileDto(string PreferencesJson, Guid? CorporateAccountId);
 public sealed record MergeHotelGuestsDto(Guid TargetGuestId);
 
@@ -107,6 +113,50 @@ public sealed record CreateHotelChargeRuleDto(
     DateOnly? EffectiveTo,
     bool IsInclusive,
     int Sequence);
+public sealed record CreateHotelFolioWindowDto(string Name);
+public sealed record CollectHotelDepositDto(
+    Guid IdempotencyKey,
+    decimal Amount,
+    Guid AssetAccountId,
+    Guid DepositLiabilityChargeCodeId,
+    string PaymentMethod);
+public sealed record CollectHotelFolioPaymentDto(
+    Guid FolioWindowId,
+    Guid IdempotencyKey,
+    decimal Amount,
+    Guid AssetAccountId,
+    string PaymentMethod);
+public sealed record ApplyHotelDepositDto(Guid PaymentId, Guid IdempotencyKey, decimal Amount);
+public sealed record RefundHotelFolioPaymentDto(
+    Guid IdempotencyKey,
+    decimal Amount,
+    Guid AssetAccountId,
+    string Reason);
+public sealed record RequestHotelFolioAdjustmentDto(
+    string ActionType,
+    Guid? FolioWindowId,
+    Guid? ChargeCodeId,
+    Guid? ChargeId,
+    Guid IdempotencyKey,
+    decimal Amount,
+    string Description,
+    string Reason);
+public sealed record DecideHotelFolioAdjustmentDto(bool Approve, string? DecisionReason);
+public sealed record SettleHotelFolioToCityLedgerDto(Guid IdempotencyKey, DateOnly? DueDate);
+public sealed record CloseHotelFolioDto(Guid IdempotencyKey);
+public sealed record PostHotelFolioChargeDto(
+    Guid FolioWindowId,
+    Guid ChargeCodeId,
+    Guid IdempotencyKey,
+    string Description,
+    decimal Amount,
+    DateOnly BusinessDate,
+    string? AdjustmentReason);
+public sealed record TransferHotelFolioChargeDto(
+    Guid ToWindowId,
+    Guid IdempotencyKey,
+    string Reason);
+public sealed record CloseHotelNightAuditDto(Guid IdempotencyKey);
 
 [ApiController]
 [Authorize(Roles = "Owner,Manager")]
@@ -118,19 +168,28 @@ public sealed class HotelPmsController : ControllerBase
     private readonly HotelPropertySetupService _propertySetupService;
     private readonly HotelGuestProfileService _guestProfileService;
     private readonly HotelReservationGroupService _reservationGroupService;
+    private readonly HotelFolioService _folioService;
+    private readonly HotelNightAuditService _nightAuditService;
+    private readonly HotelPmsReportService _reportService;
 
     public HotelPmsController(
         AppDbContext db,
         HotelPmsService service,
         HotelPropertySetupService propertySetupService,
         HotelGuestProfileService guestProfileService,
-        HotelReservationGroupService reservationGroupService)
+        HotelReservationGroupService reservationGroupService,
+        HotelFolioService folioService,
+        HotelNightAuditService nightAuditService,
+        HotelPmsReportService reportService)
     {
         _db = db;
         _service = service;
         _propertySetupService = propertySetupService;
         _guestProfileService = guestProfileService;
         _reservationGroupService = reservationGroupService;
+        _folioService = folioService;
+        _nightAuditService = nightAuditService;
+        _reportService = reportService;
     }
 
     [HttpGet("room-types")]
@@ -485,7 +544,8 @@ public sealed class HotelPmsController : ControllerBase
                 account.Id,
                 account.Code,
                 account.Name,
-                account.BillingEmail
+                account.BillingEmail,
+                account.CustomerId
             })
             .ToListAsync(ct);
         return Ok(accounts);
@@ -496,7 +556,14 @@ public sealed class HotelPmsController : ControllerBase
         [FromBody] CreateHotelCorporateAccountDto dto,
         CancellationToken ct) =>
         OperationResult(await _guestProfileService.CreateCorporateAccountAsync(
-            new CreateHotelCorporateAccountRequest(dto.Code, dto.Name, dto.BillingEmail), ct));
+            new CreateHotelCorporateAccountRequest(dto.Code, dto.Name, dto.BillingEmail, dto.CustomerId), ct));
+
+    [HttpPut("corporate-accounts/{id:guid}/finance-customer")]
+    public async Task<IActionResult> SetCorporateFinanceCustomer(
+        Guid id,
+        [FromBody] SetHotelCorporateFinanceCustomerDto dto,
+        CancellationToken ct) =>
+        OperationResult(await _guestProfileService.SetCorporateFinanceCustomerAsync(id, dto.CustomerId, ct));
 
     [HttpPut("guests/{id:guid}/profile")]
     public async Task<IActionResult> UpdateGuestProfile(
@@ -607,6 +674,10 @@ public sealed class HotelPmsController : ControllerBase
                 reservation.DepositDueDate,
                 reservation.CancellationFeeAmount,
                 reservation.Balance,
+                FolioId = _db.GuestFolios
+                    .Where(folio => folio.ReservationId == reservation.Id)
+                    .Select(folio => (Guid?)folio.Id)
+                    .FirstOrDefault(),
                 reservation.CreatedAt
             })
             .ToPagedResultAsync(page, ct);
@@ -710,6 +781,270 @@ public sealed class HotelPmsController : ControllerBase
     public async Task<IActionResult> CheckIn(Guid id, CancellationToken ct) =>
         OperationResult(await _service.CheckInAsync(id, ct));
 
+    [HttpPost("reservations/{id:guid}/deposit")]
+    public async Task<IActionResult> CollectDeposit(
+        Guid id,
+        [FromBody] CollectHotelDepositDto dto,
+        CancellationToken ct) =>
+        FolioOperationResult(await _folioService.CollectDepositAsync(
+            new CollectHotelDepositRequest(
+                id, dto.IdempotencyKey, dto.Amount, dto.AssetAccountId,
+                dto.DepositLiabilityChargeCodeId, dto.PaymentMethod),
+            ct));
+
+    [HttpGet("folios/{folioId:guid}/windows")]
+    public async Task<IActionResult> ListFolioWindows(Guid folioId, CancellationToken ct) =>
+        Ok(await _folioService.ListWindowsAsync(folioId, ct));
+
+    [HttpGet("folios/{folioId:guid}")]
+    public async Task<IActionResult> GetFolio(Guid folioId, CancellationToken ct)
+    {
+        var folio = await _folioService.GetFolioDetailsAsync(folioId, ct);
+        return folio is null ? NotFound(new { error = "Guest folio not found." }) : Ok(folio);
+    }
+
+    [HttpPost("folios/{folioId:guid}/windows")]
+    public async Task<IActionResult> CreateFolioWindow(
+        Guid folioId,
+        [FromBody] CreateHotelFolioWindowDto dto,
+        CancellationToken ct) =>
+        FolioOperationResult(await _folioService.CreateWindowAsync(
+            new CreateHotelFolioWindowRequest(folioId, dto.Name), ct));
+
+    [HttpPost("folios/{folioId:guid}/charges")]
+    public async Task<IActionResult> PostFolioCharge(
+        Guid folioId,
+        [FromBody] PostHotelFolioChargeDto dto,
+        CancellationToken ct) =>
+        FolioOperationResult(await _folioService.PostChargeAsync(
+            new PostHotelFolioChargeRequest(
+                folioId, dto.FolioWindowId, dto.ChargeCodeId, dto.IdempotencyKey,
+                dto.Description, dto.Amount, dto.BusinessDate, dto.AdjustmentReason),
+            ct));
+
+    [HttpPost("folios/{folioId:guid}/payments")]
+    public async Task<IActionResult> CollectFolioPayment(
+        Guid folioId,
+        [FromBody] CollectHotelFolioPaymentDto dto,
+        CancellationToken ct) =>
+        FolioOperationResult(await _folioService.CollectPaymentAsync(
+            new CollectHotelFolioPaymentRequest(
+                folioId, dto.FolioWindowId, dto.IdempotencyKey, dto.Amount,
+                dto.AssetAccountId, dto.PaymentMethod),
+            ct));
+
+    [HttpPost("folios/{folioId:guid}/deposit-applications")]
+    public async Task<IActionResult> ApplyDeposit(
+        Guid folioId,
+        [FromBody] ApplyHotelDepositDto dto,
+        CancellationToken ct) =>
+        FolioOperationResult(await _folioService.ApplyDepositAsync(
+            new ApplyHotelDepositRequest(folioId, dto.PaymentId, dto.IdempotencyKey, dto.Amount), ct));
+
+    [HttpPost("folio-payments/{paymentId:guid}/refund")]
+    public async Task<IActionResult> RefundFolioPayment(
+        Guid paymentId,
+        [FromBody] RefundHotelFolioPaymentDto dto,
+        CancellationToken ct) =>
+        FolioOperationResult(await _folioService.RefundPaymentAsync(
+            new RefundHotelFolioPaymentRequest(
+                paymentId, dto.IdempotencyKey, dto.Amount, dto.AssetAccountId, dto.Reason), ct));
+
+    [HttpPost("folios/{folioId:guid}/adjustment-requests")]
+    public async Task<IActionResult> RequestFolioAdjustment(
+        Guid folioId,
+        [FromBody] RequestHotelFolioAdjustmentDto dto,
+        CancellationToken ct)
+    {
+        var actorId = CurrentActorId();
+        if (actorId is null)
+            return Unauthorized(new { error = "An authenticated PMS user is required." });
+        return FolioOperationResult(await _folioService.RequestAdjustmentAsync(
+            new RequestHotelFolioAdjustmentRequest(
+                folioId, dto.ActionType, dto.FolioWindowId, dto.ChargeCodeId, dto.ChargeId,
+                dto.IdempotencyKey, dto.Amount, dto.Description, dto.Reason, actorId.Value), ct));
+    }
+
+    [HttpPost("adjustment-requests/{requestId:guid}/decision")]
+    public async Task<IActionResult> DecideFolioAdjustment(
+        Guid requestId,
+        [FromBody] DecideHotelFolioAdjustmentDto dto,
+        CancellationToken ct)
+    {
+        var actorId = CurrentActorId();
+        if (actorId is null)
+            return Unauthorized(new { error = "An authenticated PMS user is required." });
+        return FolioOperationResult(await _folioService.DecideAdjustmentAsync(
+            new DecideHotelFolioAdjustmentRequest(
+                requestId, dto.Approve, dto.DecisionReason, actorId.Value), ct));
+    }
+
+    [HttpPost("folios/{folioId:guid}/city-ledger-settlement")]
+    public async Task<IActionResult> SettleFolioToCityLedger(
+        Guid folioId,
+        [FromBody] SettleHotelFolioToCityLedgerDto dto,
+        CancellationToken ct)
+    {
+        var actorId = CurrentActorId();
+        if (actorId is null)
+            return Unauthorized(new { error = "An authenticated PMS user is required." });
+        return FolioOperationResult(await _folioService.SettleToCityLedgerAsync(
+            new SettleHotelFolioToCityLedgerRequest(
+                folioId, dto.IdempotencyKey, dto.DueDate, actorId.Value), ct));
+    }
+
+    [HttpPost("folios/{folioId:guid}/close")]
+    public async Task<IActionResult> CloseFolio(
+        Guid folioId,
+        [FromBody] CloseHotelFolioDto dto,
+        CancellationToken ct)
+    {
+        var actorId = CurrentActorId();
+        if (actorId is null)
+            return Unauthorized(new { error = "An authenticated PMS user is required." });
+        return FolioOperationResult(await _folioService.CloseSettledFolioAsync(
+            new CloseHotelFolioRequest(folioId, dto.IdempotencyKey, actorId.Value), ct));
+    }
+
+    [HttpPost("folio-charges/{chargeId:guid}/transfer")]
+    public async Task<IActionResult> TransferFolioCharge(
+        Guid chargeId,
+        [FromBody] TransferHotelFolioChargeDto dto,
+        CancellationToken ct) =>
+        FolioOperationResult(await _folioService.TransferChargeAsync(
+            new TransferHotelFolioChargeRequest(
+                chargeId, dto.ToWindowId, dto.IdempotencyKey, dto.Reason), ct));
+
+    [HttpGet("reports/occupancy")]
+    public async Task<IActionResult> OccupancyReport(
+        [FromQuery] Guid venueId,
+        [FromQuery] DateOnly from,
+        [FromQuery] DateOnly to,
+        CancellationToken ct)
+    {
+        if (to < from)
+            return BadRequest(new { error = "to must not be earlier than from." });
+        return Ok(await _reportService.GetOccupancyAsync(venueId, from, to, ct));
+    }
+
+    [HttpGet("reports/arrivals-departures")]
+    public async Task<IActionResult> ArrivalsAndDeparturesReport(
+        [FromQuery] Guid venueId,
+        [FromQuery] DateOnly businessDate,
+        CancellationToken ct) =>
+        Ok(await _reportService.GetArrivalsAndDeparturesAsync(venueId, businessDate, ct));
+
+    [HttpGet("reports/in-house")]
+    public async Task<IActionResult> InHouseReport(
+        [FromQuery] Guid venueId,
+        [FromQuery] DateOnly businessDate,
+        CancellationToken ct) =>
+        Ok(await _reportService.GetInHouseAsync(venueId, businessDate, ct));
+
+    [HttpGet("reports/revenue-by-charge-code")]
+    public async Task<IActionResult> RevenueByChargeCodeReport(
+        [FromQuery] Guid venueId,
+        [FromQuery] DateOnly from,
+        [FromQuery] DateOnly to,
+        CancellationToken ct)
+    {
+        if (to < from)
+            return BadRequest(new { error = "to must not be earlier than from." });
+        return Ok(await _reportService.GetRevenueByChargeCodeAsync(venueId, from, to, ct));
+    }
+
+    [HttpGet("reports/cancellations-no-shows")]
+    public async Task<IActionResult> CancellationAndNoShowReport(
+        [FromQuery] Guid venueId,
+        [FromQuery] DateOnly from,
+        [FromQuery] DateOnly to,
+        CancellationToken ct)
+    {
+        if (to < from)
+            return BadRequest(new { error = "to must not be earlier than from." });
+        try
+        {
+            return Ok(await _reportService.GetCancellationAndNoShowAsync(venueId, from, to, ct));
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { error = exception.Message });
+        }
+    }
+
+    [HttpGet("reports/housekeeping-productivity")]
+    public async Task<IActionResult> HousekeepingProductivityReport(
+        [FromQuery] Guid venueId,
+        [FromQuery] DateOnly from,
+        [FromQuery] DateOnly to,
+        CancellationToken ct)
+    {
+        if (to < from)
+            return BadRequest(new { error = "to must not be earlier than from." });
+        try
+        {
+            return Ok(await _reportService.GetHousekeepingProductivityAsync(venueId, from, to, ct));
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { error = exception.Message });
+        }
+    }
+
+    [HttpGet("reports/flash")]
+    public async Task<IActionResult> ManagerFlashReport(
+        [FromQuery] Guid venueId,
+        [FromQuery] DateOnly businessDate,
+        CancellationToken ct)
+    {
+        var report = await _reportService.GetFlashReportAsync(venueId, businessDate, ct);
+        return report is null ? NotFound(new { error = "No closed night-audit report exists for that business date." }) : Ok(report);
+    }
+
+    [HttpGet("night-audits")]
+    public async Task<IActionResult> ListNightAudits(
+        [FromQuery] Guid venueId,
+        [FromQuery] DateOnly? from,
+        [FromQuery] DateOnly? to,
+        CancellationToken ct)
+    {
+        if (from is not null && to is not null && to < from)
+            return BadRequest(new { error = "to must not be earlier than from." });
+        var audits = _db.HotelNightAudits.AsNoTracking()
+            .Where(audit => audit.VenueId == venueId);
+        if (from is not null)
+            audits = audits.Where(audit => audit.BusinessDate >= from);
+        if (to is not null)
+            audits = audits.Where(audit => audit.BusinessDate <= to);
+        return Ok(await audits.OrderByDescending(audit => audit.BusinessDate)
+            .Select(audit => new
+            {
+                audit.Id,
+                audit.VenueId,
+                audit.BusinessDate,
+                audit.Status,
+                audit.JournalEntryId,
+                audit.ReportSnapshotJson,
+                audit.ClosedAt,
+                audit.ClosedByUserId
+            })
+            .ToListAsync(ct));
+    }
+
+    [HttpPost("night-audits/close")]
+    public async Task<IActionResult> CloseNightAudit(
+        [FromQuery] Guid venueId,
+        [FromQuery] DateOnly businessDate,
+        [FromBody] CloseHotelNightAuditDto dto,
+        CancellationToken ct)
+    {
+        var actorId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var parsedActorId)
+            ? parsedActorId
+            : (Guid?)null;
+        return NightAuditOperationResult(await _nightAuditService.CloseAsync(
+            venueId, businessDate, dto.IdempotencyKey, actorId, ct));
+    }
+
     [HttpPost("reservations/{id:guid}/check-out")]
     public async Task<IActionResult> CheckOut(Guid id, CancellationToken ct) =>
         OperationResult(await _service.CheckOutAsync(id, ct));
@@ -781,5 +1116,32 @@ public sealed class HotelPmsController : ControllerBase
         if (!result.Success)
             return Conflict(new { error = result.Error });
         return Ok(new { id = result.EntityId, alreadyApplied = result.AlreadyApplied });
+    }
+
+    private IActionResult FolioOperationResult(HotelFolioOperationResult result)
+    {
+        if (result.NotFound)
+            return NotFound(new { error = result.Error });
+        if (result.Invalid)
+            return BadRequest(new { error = result.Error });
+        if (!result.Success)
+            return Conflict(new { error = result.Error });
+        return Ok(new { id = result.Id, alreadyApplied = result.AlreadyApplied });
+    }
+
+    private Guid? CurrentActorId() =>
+        Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actorId)
+            ? actorId
+            : null;
+
+    private IActionResult NightAuditOperationResult(HotelNightAuditOperationResult result)
+    {
+        if (result.NotFound)
+            return NotFound(new { error = result.Error });
+        if (result.Invalid)
+            return BadRequest(new { error = result.Error });
+        if (!result.Success)
+            return Conflict(new { error = result.Error });
+        return Ok(new { id = result.AuditId, alreadyApplied = result.AlreadyApplied });
     }
 }

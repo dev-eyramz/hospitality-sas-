@@ -13,9 +13,14 @@ const statusBadge: Record<string, string> = {
 const weekDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const formatMoney = (amount: number, currencyCode: string | null) =>
   new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode || 'USD' }).format(amount);
+const localDateString = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
 
 export function PayrollPage() {
   const { data: runs, loading, error, refresh } = useApi(() => payrollApi.listRuns());
+  const { data: runCurrencies, error: runCurrenciesError } = useApi(() => payrollApi.listRunCurrencies());
   const { data: rules, loading: rulesLoading, error: rulesError, refresh: refreshRules } = useApi(() => payrollApi.getRules());
   const [processing, setProcessing] = useState<string | null>(null);
   const [savingRules, setSavingRules] = useState(false);
@@ -27,18 +32,29 @@ export function PayrollPage() {
     weekStartDay: 0,
   });
   const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({ periodStart: '', periodEnd: '' });
+  const [form, setForm] = useState({ periodStart: '', periodEnd: '', currencyCode: '' });
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [detailRunId, setDetailRunId] = useState<string | null>(null);
+  const [paymentRunId, setPaymentRunId] = useState<string | null>(null);
+  const [paymentDate, setPaymentDate] = useState(localDateString);
   const { data: detail, loading: detailLoading } = useApi(
     () => detailRunId ? payrollApi.getRun(detailRunId) : Promise.resolve(null),
+    [detailRunId]
+  );
+  const { data: detailPayslips, loading: payslipsLoading } = useApi(
+    () => detailRunId ? payrollApi.listRunPayslips(detailRunId) : Promise.resolve([]),
     [detailRunId]
   );
 
   useEffect(() => {
     if (rules) setRulesForm(rules);
   }, [rules]);
+
+  useEffect(() => {
+    if (runCurrencies?.length === 1)
+      setForm(current => ({ ...current, currencyCode: current.currencyCode || runCurrencies[0] || '' }));
+  }, [runCurrencies]);
 
   const handleSaveRules = async () => {
     setSavingRules(true);
@@ -54,13 +70,13 @@ export function PayrollPage() {
   };
 
   const handleCreateRun = async () => {
-    if (!form.periodStart || !form.periodEnd) return;
+    if (!form.periodStart || !form.periodEnd || !form.currencyCode) return;
     setProcessing('new');
     setFormError(null);
     try {
-      await payrollApi.runPayroll(form.periodStart, form.periodEnd);
+      await payrollApi.runPayroll(form.periodStart, form.periodEnd, form.currencyCode);
       setShowCreate(false);
-      setForm({ periodStart: '', periodEnd: '' });
+      setForm(current => ({ ...current, periodStart: '', periodEnd: '' }));
       setSuccessMsg('Payroll run created');
       setTimeout(() => setSuccessMsg(null), 3000);
       refresh();
@@ -77,10 +93,28 @@ export function PayrollPage() {
     finally { setProcessing(null); }
   };
 
-  const handleMarkPaid = async (id: string) => {
+  const handleMarkPaid = async (id: string, paidOn: string) => {
     setProcessing(id);
-    try { await payrollApi.markPaid(id); setSuccessMsg('Marked as paid'); setTimeout(() => setSuccessMsg(null), 3000); refresh(); } catch (err) { setFormError(err instanceof Error ? err.message : 'Failed'); }
+    try { await payrollApi.markPaid(id, paidOn); setPaymentRunId(null); setSuccessMsg('Marked as paid'); setTimeout(() => setSuccessMsg(null), 3000); refresh(); } catch (err) { setFormError(err instanceof Error ? err.message : 'Failed'); }
     finally { setProcessing(null); }
+  };
+
+  const handlePayslipDownload = async (id: string, staffName: string) => {
+    setProcessing(id);
+    setFormError(null);
+    try {
+      const pdf = await payrollApi.downloadPayslipPdf(id);
+      const url = URL.createObjectURL(pdf);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `payslip-${staffName.trim().replace(/[^a-zA-Z0-9-]+/g, '-')}.pdf`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to download payslip');
+    } finally {
+      setProcessing(null);
+    }
   };
 
   const handleVoid = async (id: string) => {
@@ -178,6 +212,11 @@ export function PayrollPage() {
                       <span className="text-sm text-gray-500">Gross: {formatMoney(run.totalGross, run.currencyCode)}</span>
                       <span className="text-sm text-gray-500">Tax: {formatMoney(run.totalTax, run.currencyCode)}</span>
                       <span className="text-sm text-gray-500">Net: {formatMoney(run.totalNet, run.currencyCode)}</span>
+                      {run.currencyCode !== run.baseCurrencyCode && run.accrualFxRate != null && (
+                        <span className="text-sm text-gray-500">
+                          FX: 1 {run.currencyCode} = {run.accrualFxRate} {run.baseCurrencyCode}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -186,11 +225,11 @@ export function PayrollPage() {
                   {run.status === 'Draft' && (
                     <>
                       <button onClick={() => handleFinalize(run.id)} disabled={processing === run.id} className="btn-primary text-sm">{processing === run.id ? '...' : 'Finalize'}</button>
-                      <button onClick={() => handleVoid(run.id)} disabled={processing === run.id} className="btn-ghost text-sm py-1.5 text-red-600 flex items-center gap-1"><Ban size={12} /> Void</button>
+                      <button onClick={() => handleVoid(run.id)} disabled={processing === run.id || run.journalEntryId != null} className="btn-ghost text-sm py-1.5 text-red-600 flex items-center gap-1"><Ban size={12} /> Void</button>
                     </>
                   )}
                   {run.status === 'Finalized' && (
-                    <button onClick={() => handleMarkPaid(run.id)} disabled={processing === run.id} className="btn-primary text-sm">{processing === run.id ? '...' : 'Mark Paid'}</button>
+                    <button onClick={() => { setPaymentRunId(run.id); setPaymentDate(localDateString()); setFormError(null); }} disabled={processing === run.id} className="btn-primary text-sm">{processing === run.id ? '...' : 'Mark Paid'}</button>
                   )}
                 </div>
               </div>
@@ -207,9 +246,39 @@ export function PayrollPage() {
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Period Start</label><input type="date" value={form.periodStart} onChange={e => setForm({ ...form, periodStart: e.target.value })} className="input-field" /></div>
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Period End</label><input type="date" value={form.periodEnd} onChange={e => setForm({ ...form, periodEnd: e.target.value })} className="input-field" /></div>
             </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Payroll Currency</label>
+              <select value={form.currencyCode} onChange={e => setForm({ ...form, currencyCode: e.target.value })} className="input-field" required>
+                <option value="">Select a currency</option>
+                {(runCurrencies ?? []).map(currency => <option key={currency} value={currency}>{currency}</option>)}
+              </select>
+              {runCurrenciesError && <p className="mt-1 text-sm text-red-700">{String(runCurrenciesError)}</p>}
+              <p className="mt-1 text-xs text-gray-500">Create separate runs for different currencies. FX uses approved rates effective on the period end.</p>
+            </div>
             <div className="flex justify-end gap-3 pt-2">
               <button onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
               <button onClick={handleCreateRun} disabled={processing === 'new' || !form.periodStart || !form.periodEnd} className="btn-primary">{processing === 'new' ? 'Creating...' : 'Create Run'}</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {paymentRunId && (
+        <Modal onClose={() => setPaymentRunId(null)} title="Record Payroll Payment">
+          <div className="space-y-4">
+            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Payment Date</label>
+              <input type="date" value={paymentDate} onChange={event => setPaymentDate(event.target.value)} className="input-field" required />
+            </div>
+            <p className="text-sm text-gray-600">
+              The latest approved exchange rate effective on this date will be used. Any difference from the accrued liability is posted to the configured realized FX gain or loss account.
+            </p>
+            <div className="flex justify-end gap-3">
+              <button onClick={() => setPaymentRunId(null)} className="btn-secondary">Cancel</button>
+              <button onClick={() => handleMarkPaid(paymentRunId, paymentDate)} disabled={!paymentDate || processing === paymentRunId} className="btn-primary">
+                {processing === paymentRunId ? 'Posting...' : 'Confirm Payment'}
+              </button>
             </div>
           </div>
         </Modal>
@@ -225,8 +294,22 @@ export function PayrollPage() {
                 <div><p className="text-xs text-gray-500 mb-1">Total Gross</p><p className="text-lg font-bold">{formatMoney(detail.totalGross, detail.currencyCode)}</p></div>
                 <div><p className="text-xs text-gray-500 mb-1">Employee Tax</p><p className="text-lg font-bold">{formatMoney(detail.totalTax, detail.currencyCode)}</p></div>
                 <div><p className="text-xs text-gray-500 mb-1">Net Pay</p><p className="text-lg font-bold">{formatMoney(detail.totalNet, detail.currencyCode)}</p></div>
+                {detail.currencyCode !== detail.baseCurrencyCode && detail.accrualFxRate != null && (
+                  <div><p className="text-xs text-gray-500 mb-1">Accrual FX (period end)</p><p className="text-sm">1 {detail.currencyCode} = {detail.accrualFxRate} {detail.baseCurrencyCode}</p></div>
+                )}
+                {detail.paymentDate && detail.paymentFxRate != null && (
+                  <div><p className="text-xs text-gray-500 mb-1">Payment FX ({detail.paymentDate})</p><p className="text-sm">1 {detail.currencyCode} = {detail.paymentFxRate} {detail.baseCurrencyCode}</p></div>
+                )}
+                {detail.paymentFxDifferenceBaseAmount != null && (
+                  <div><p className="text-xs text-gray-500 mb-1">Realized FX difference</p><p className="text-sm">{formatMoney(detail.paymentFxDifferenceBaseAmount, detail.baseCurrencyCode)}</p></div>
+                )}
                 <div><p className="text-xs text-gray-500 mb-1">Created</p><p className="text-sm">{new Date(detail.createdAt).toLocaleString()}</p></div>
               </div>
+              {detail.status === 'Draft' && detail.journalEntryId && (
+                <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                  An accrual journal has posted for this draft. Retry finalization to finish issuing payslips.
+                </p>
+              )}
               {(detail.lines ?? []).length > 0 && (
                 <div>
                   <h4 className="text-sm font-semibold text-gray-700 mb-2">Line Items ({detail.lines.length})</h4>
@@ -256,6 +339,33 @@ export function PayrollPage() {
                       </tbody>
                     </table>
                   </div>
+                </div>
+              )}
+              {detail.status !== 'Draft' && (
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-700 mb-2">Issued payslips</h4>
+                  {payslipsLoading ? <LoadingSpinner message="Loading payslips..." /> : (
+                    <ul className="divide-y text-sm">
+                      {(detailPayslips ?? []).map(slip => (
+                        <li key={slip.id} className="flex items-center justify-between gap-3 py-2">
+                          <span>{slip.staffName} · {formatMoney(slip.netPay, slip.currencyCode)}</span>
+                          <button
+                            onClick={() => void handlePayslipDownload(slip.id, slip.staffName)}
+                            disabled={processing === slip.id}
+                            className="btn-secondary text-xs"
+                          >
+                            {processing === slip.id ? 'Preparing...' : 'Download PDF'}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {detail.journalEntryId && (
+                    <p className="mt-2 text-xs text-gray-500">Payroll accrual journal: {detail.journalEntryId}</p>
+                  )}
+                  {detail.paymentJournalEntryId && (
+                    <p className="text-xs text-gray-500">Payroll payment journal: {detail.paymentJournalEntryId}</p>
+                  )}
                 </div>
               )}
               <div className="flex justify-end pt-2"><button onClick={() => setDetailRunId(null)} className="btn-secondary">Close</button></div>

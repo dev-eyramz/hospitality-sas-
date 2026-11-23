@@ -6,10 +6,12 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
+using System.Security.Cryptography;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record RunPayrollDto(DateOnly PeriodStart, DateOnly PeriodEnd);
+public record RunPayrollDto(DateOnly PeriodStart, DateOnly PeriodEnd, string? CurrencyCode = null);
+public record MarkPayrollPaidDto(DateOnly PaymentDate);
 public record UpdatePayrollRunDto(DateOnly? PeriodStart, DateOnly? PeriodEnd);
 public record UpdatePayrollSettingsDto(
     decimal OvertimeThresholdHours,
@@ -55,6 +57,13 @@ public record CreatePayrollFilingBatchDto(
     DateOnly PeriodStart,
     DateOnly PeriodEnd);
 public record SubmitPayrollFilingBatchDto(string SubmissionReference);
+public record UpdatePayrollAccountMappingDto(
+    Guid WageExpenseAccountId,
+    Guid EmployerContributionExpenseAccountId,
+    Guid EmployeeTaxPayableAccountId,
+    Guid EmployeeDeductionPayableAccountId,
+    Guid NetPayableAccountId,
+    Guid PaymentAssetAccountId);
 
 /// <summary>
 /// Every action here is Owner-only. Payroll involves real money and
@@ -77,11 +86,80 @@ public class PayrollController : ControllerBase
         _tenantContext = tenantContext;
     }
 
+    [HttpGet("account-mapping")]
+    public async Task<IActionResult> GetAccountMapping(CancellationToken ct)
+    {
+        var mapping = await _db.PayrollAccountMappings.AsNoTracking().FirstOrDefaultAsync(ct);
+        return Ok(mapping);
+    }
+
+    [HttpPut("account-mapping")]
+    public async Task<IActionResult> UpdateAccountMapping(
+        [FromBody] UpdatePayrollAccountMappingDto dto,
+        CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return Conflict(new { error = "No tenant is resolved for this request." });
+        var requirements = new[]
+        {
+            (Id: dto.WageExpenseAccountId, AccountType: "Expense", NormalBalance: "Debit"),
+            (Id: dto.EmployerContributionExpenseAccountId, AccountType: "Expense", NormalBalance: "Debit"),
+            (Id: dto.EmployeeTaxPayableAccountId, AccountType: "Liability", NormalBalance: "Credit"),
+            (Id: dto.EmployeeDeductionPayableAccountId, AccountType: "Liability", NormalBalance: "Credit"),
+            (Id: dto.NetPayableAccountId, AccountType: "Liability", NormalBalance: "Credit"),
+            (Id: dto.PaymentAssetAccountId, AccountType: "Asset", NormalBalance: "Debit")
+        };
+        if (requirements.Any(requirement => requirement.Id == Guid.Empty))
+            return BadRequest(new { error = "Select all six payroll account mappings." });
+        var accountIds = requirements.Select(requirement => requirement.Id).Distinct().ToArray();
+        var accountIdList = accountIds.ToList();
+        var accounts = await _db.ChartOfAccounts.AsNoTracking()
+            .Where(account => accountIdList.Contains(account.Id) && account.IsActive && account.VenueId == null)
+            .ToDictionaryAsync(account => account.Id, ct);
+        if (requirements.Any(requirement => !accounts.TryGetValue(requirement.Id, out var account) ||
+                                             account.AccountType != requirement.AccountType ||
+                                             account.NormalBalance != requirement.NormalBalance))
+            return BadRequest(new
+            {
+                error = "Choose active tenant-wide accounts: debit-normal Expense for payroll costs, credit-normal Liability for payroll obligations, and debit-normal Asset for payments."
+            });
+
+        var mapping = await _db.PayrollAccountMappings.FirstOrDefaultAsync(ct);
+        if (mapping is null)
+        {
+            mapping = new PayrollAccountMapping { TenantId = tenantId };
+            _db.PayrollAccountMappings.Add(mapping);
+        }
+        mapping.WageExpenseAccountId = dto.WageExpenseAccountId;
+        mapping.EmployerContributionExpenseAccountId = dto.EmployerContributionExpenseAccountId;
+        mapping.EmployeeTaxPayableAccountId = dto.EmployeeTaxPayableAccountId;
+        mapping.EmployeeDeductionPayableAccountId = dto.EmployeeDeductionPayableAccountId;
+        mapping.NetPayableAccountId = dto.NetPayableAccountId;
+        mapping.PaymentAssetAccountId = dto.PaymentAssetAccountId;
+        mapping.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(ct);
+        return Ok();
+    }
+
     [HttpPost("runs")]
     public async Task<IActionResult> RunPayroll([FromBody] RunPayrollDto dto, CancellationToken ct)
     {
-        var result = await _payrollService.RunPayrollAsync(new RunPayrollRequest(dto.PeriodStart, dto.PeriodEnd), ct);
+        var result = await _payrollService.RunPayrollAsync(
+            new RunPayrollRequest(dto.PeriodStart, dto.PeriodEnd, dto.CurrencyCode), ct);
         return result.Success ? Ok(new { id = result.PayrollRunId }) : Conflict(new { error = result.Error });
+    }
+
+    [HttpGet("run-currencies")]
+    public async Task<IActionResult> ListRunCurrencies(CancellationToken ct)
+    {
+        var currencies = await _db.PayrollJurisdictions.AsNoTracking()
+            .Where(jurisdiction => jurisdiction.IsActive &&
+                                   jurisdiction.Status == PayrollJurisdictionStatus.Approved)
+            .Select(jurisdiction => jurisdiction.CurrencyCode)
+            .Distinct()
+            .OrderBy(currency => currency)
+            .ToListAsync(ct);
+        return Ok(currencies);
     }
 
     [HttpGet("jurisdictions")]
@@ -477,10 +555,18 @@ public class PayrollController : ControllerBase
             run.CreatedAt,
             run.FinalizedAt,
             run.PaidAt,
+            run.CurrencyCode,
+            run.BaseCurrencyCode,
+            run.AccrualFxRate,
+            run.AccruedNetPayableBaseAmount,
+            run.PaymentDate,
+            run.PaymentFxRate,
+            run.PaymentFxDifferenceBaseAmount,
+            run.JournalEntryId,
+            run.PaymentJournalEntryId,
             TotalGross = run.LineItems.Sum(l => l.GrossPay),
             TotalTax = run.LineItems.Sum(l => l.EmployeeTaxes),
             TotalNet = run.LineItems.Sum(l => l.NetPay ?? 0m),
-            CurrencyCode = run.LineItems.Select(l => l.CurrencyCode).FirstOrDefault(),
             Lines = run.LineItems.Select(l => new
             {
                 l.StaffMemberId,
@@ -518,10 +604,17 @@ public class PayrollController : ControllerBase
             .Select(r => new
             {
                 r.Id, r.PeriodStart, r.PeriodEnd, Status = r.Status.ToString(),
+                r.JournalEntryId,
+                r.PaymentJournalEntryId,
+                r.BaseCurrencyCode,
+                r.AccrualFxRate,
+                r.PaymentDate,
+                r.PaymentFxRate,
+                r.PaymentFxDifferenceBaseAmount,
                 TotalGross = r.LineItems.Sum(l => l.GrossPay),
                 TotalTax = r.LineItems.Sum(l => l.EmployeeTaxes),
                 TotalNet = r.LineItems.Sum(l => l.NetPay ?? 0m),
-                CurrencyCode = r.LineItems.Select(l => l.CurrencyCode).FirstOrDefault()
+                CurrencyCode = r.CurrencyCode
             })
             .ToListAsync(ct);
 
@@ -573,6 +666,59 @@ public class PayrollController : ControllerBase
             })
             .FirstOrDefaultAsync(ct);
         return slip is null ? NotFound() : Ok(slip);
+    }
+
+    [HttpGet("runs/{id:guid}/payslips")]
+    public async Task<IActionResult> ListRunPayslips(Guid id, CancellationToken ct)
+    {
+        if (!await _db.PayrollRuns.AsNoTracking().AnyAsync(run => run.Id == id, ct))
+            return NotFound();
+        var slips = await (
+            from slip in _db.PayrollPayslips.AsNoTracking()
+            join staff in _db.StaffMembers.AsNoTracking() on slip.StaffMemberId equals staff.Id
+            where slip.PayrollRunId == id
+            orderby staff.LastName, staff.FirstName
+            select new
+            {
+                slip.Id,
+                slip.StaffMemberId,
+                StaffName = staff.FirstName + " " + staff.LastName,
+                slip.GrossPay,
+                slip.NetPay,
+                slip.CurrencyCode,
+                slip.IssuedAt
+            })
+            .ToListAsync(ct);
+        return Ok(slips);
+    }
+
+    [HttpGet("payslips/{id:guid}/pdf")]
+    public async Task<IActionResult> DownloadPayslipPdf(Guid id, CancellationToken ct)
+    {
+        var payslip = await _db.PayrollPayslips.AsNoTracking()
+            .Where(item => item.Id == id)
+            .Select(item => new { item.PdfContent, item.PdfSha256 })
+            .FirstOrDefaultAsync(ct);
+        if (payslip is null)
+            return NotFound();
+        if (payslip.PdfContent is null || string.IsNullOrWhiteSpace(payslip.PdfSha256))
+            return Conflict(new { error = "This payslip has no stored PDF document." });
+        byte[] expectedHash;
+        try
+        {
+            expectedHash = Convert.FromHexString(payslip.PdfSha256);
+        }
+        catch (FormatException)
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError,
+                new { error = "Stored payslip PDF integrity metadata is invalid." });
+        }
+        if (expectedHash.Length != 32 ||
+            !CryptographicOperations.FixedTimeEquals(
+                expectedHash, SHA256.HashData(payslip.PdfContent)))
+            return StatusCode(StatusCodes.Status500InternalServerError,
+                new { error = "Stored payslip PDF integrity verification failed." });
+        return File(payslip.PdfContent, "application/pdf", $"payslip-{id}.pdf");
     }
 
     [HttpGet("filings")]
@@ -743,9 +889,9 @@ public class PayrollController : ControllerBase
     }
 
     [HttpPost("runs/{id:guid}/mark-paid")]
-    public async Task<IActionResult> MarkPaid(Guid id, CancellationToken ct)
+    public async Task<IActionResult> MarkPaid(Guid id, [FromBody] MarkPayrollPaidDto dto, CancellationToken ct)
     {
-        var result = await _payrollService.MarkPaidAsync(id, ct);
+        var result = await _payrollService.MarkPaidAsync(id, dto.PaymentDate, ct);
         return result.Success ? Ok() : Conflict(new { error = result.Error });
     }
 
@@ -783,6 +929,8 @@ public class PayrollController : ControllerBase
 
         if (run.Status != PayrollRunStatus.Draft)
             return Conflict(new { error = $"Cannot delete payroll run in '{run.Status}' status." });
+        if (run.JournalEntryId is not null)
+            return Conflict(new { error = "This draft already has a posted accrual journal. Retry finalization instead of deleting it." });
 
         _db.Set<PayrollLineItem>().RemoveRange(run.LineItems);
         _db.Set<PayrollRun>().Remove(run);

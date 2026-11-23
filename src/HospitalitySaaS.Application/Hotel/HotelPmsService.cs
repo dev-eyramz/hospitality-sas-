@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using HospitalitySaaS.Application.Finance;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
@@ -93,11 +94,16 @@ public sealed class HotelPmsService
 
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
+    private readonly HotelLedgerService? _ledgerService;
 
-    public HotelPmsService(AppDbContext db, ITenantContext tenantContext)
+    public HotelPmsService(
+        AppDbContext db,
+        ITenantContext tenantContext,
+        HotelLedgerService? ledgerService = null)
     {
         _db = db;
         _tenantContext = tenantContext;
+        _ledgerService = ledgerService;
     }
 
     public async Task<HotelPmsOperationResult> CreateGuestAsync(
@@ -566,8 +572,18 @@ public sealed class HotelPmsService
             Balance = 0,
             Status = "Open"
         };
+        var primaryWindow = new HotelFolioWindow
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            FolioId = folio.Id,
+            WindowNumber = 1,
+            Name = "Primary",
+            Status = "Open"
+        };
         _db.HotelReservations.Add(reservation);
         _db.GuestFolios.Add(folio);
+        _db.HotelFolioWindows.Add(primaryWindow);
         try
         {
             await _db.SaveChangesAsync(ct);
@@ -795,6 +811,15 @@ public sealed class HotelPmsService
         if (!await _db.GuestFolios.AnyAsync(folio =>
                 folio.ReservationId == reservation.Id && folio.Status == "Open", ct))
             return Conflict("Reservation has no open guest folio.");
+        if (reservation.DepositRequiredAmount > reservation.DepositCollectedAmount)
+        {
+            var (localDate, dateError) = await GetVenueLocalDateAsync(reservation.VenueId, ct);
+            if (dateError is not null || localDate is null)
+                return Conflict(dateError ?? "Venue-local date could not be determined.");
+            if (reservation.DepositDueDate is DateOnly dueDate && localDate.Value >= dueDate)
+                return Conflict(
+                    $"A deposit of {reservation.CurrencyCode} {reservation.DepositRequiredAmount - reservation.DepositCollectedAmount:0.00} is due before check-in.");
+        }
 
         var now = DateTimeOffset.UtcNow;
         reservation.Status = "CheckedIn";
@@ -818,6 +843,57 @@ public sealed class HotelPmsService
             return Success(reservation.Id, alreadyApplied: true);
         if (reservation.Status != "CheckedIn" || reservation.RoomId is not Guid roomId)
             return Conflict("Only a checked-in reservation can be checked out.");
+
+        var folio = await _db.GuestFolios
+            .FromSqlInterpolated($"SELECT * FROM guest_folios WHERE reservation_id = {reservation.Id} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
+        if (folio is null)
+            return Conflict("Reservation has no guest folio.");
+        if (folio.Status == "Open")
+        {
+            if (folio.Balance != 0m)
+                return Conflict("Settle the folio balance before checking out.");
+            var deposits = await _db.FolioPayments.AsNoTracking()
+                .Where(payment => payment.FolioId == folio.Id && payment.IsDeposit &&
+                    (payment.Status == "Posted" || payment.Status == "Refunded"))
+                .Select(payment => new { payment.Id, payment.Amount })
+                .ToListAsync(ct);
+            foreach (var deposit in deposits)
+            {
+                var applied = await _db.HotelFolioDepositApplications
+                    .Where(application => application.PaymentId == deposit.Id)
+                    .SumAsync(application => (decimal?)application.Amount, ct) ?? 0m;
+                var refunded = await _db.HotelFolioRefunds
+                    .Where(refund => refund.PaymentId == deposit.Id)
+                    .SumAsync(refund => (decimal?)refund.Amount, ct) ?? 0m;
+                if (deposit.Amount - applied - refunded > 0m)
+                    return Conflict("Apply or refund all outstanding guest deposits before checking out.");
+            }
+            if (await _db.HotelFolioAdjustmentRequests.AnyAsync(item =>
+                    item.FolioId == folio.Id && item.Status == "Pending", ct))
+                return Conflict("Resolve pending adjustment or void approvals before checking out.");
+            folio.Status = "Closed";
+            var folioWindows = await _db.HotelFolioWindows
+                .Where(window => window.FolioId == folio.Id && window.Status == "Open")
+                .ToListAsync(ct);
+            foreach (var window in folioWindows)
+                window.Status = "Closed";
+            _db.HotelFolioSettlements.Add(new HotelFolioSettlement
+            {
+                Id = Guid.NewGuid(),
+                TenantId = folio.TenantId,
+                FolioId = folio.Id,
+                SettlementType = "ZeroBalanceClose",
+                Amount = 0m,
+                IdempotencyKey = CreateStableIdempotencyKey(folio.Id, "hotel_folio_checkout_close"),
+                RequestHash = $"zero-balance-checkout:{folio.Id:N}",
+                SettledAt = DateTimeOffset.UtcNow
+            });
+        }
+        else if (folio.Status != "Closed")
+        {
+            return Conflict("Reservation folio is in an invalid status.");
+        }
 
         var room = await _db.HotelRooms
             .FromSqlInterpolated($"SELECT * FROM rooms WHERE id = {roomId} FOR UPDATE")
@@ -1035,16 +1111,61 @@ public sealed class HotelPmsService
             return Conflict(feeError);
         if (cancellationFee > 0)
         {
+            if (_ledgerService is null)
+                return Conflict("Finance posting is unavailable; the configured cancellation fee was not applied.");
             var folio = await _db.GuestFolios
                 .FirstOrDefaultAsync(item => item.ReservationId == reservation.Id && item.Status == "Open", ct);
             if (folio is null)
                 return Conflict("An open folio is required to record the configured cancellation or no-show fee.");
+            var chargeCodeValue = targetStatus == "NoShow" ? "NO_SHOW" : "CANCEL_FEE";
+            var chargeCodes = await _db.HotelChargeCodes.AsNoTracking()
+                .Where(code => code.VenueId == reservation.VenueId &&
+                               code.Code == chargeCodeValue &&
+                               code.Category == HotelChargeCategory.OtherRevenue &&
+                               code.IsActive)
+                .ToListAsync(ct);
+            if (chargeCodes.Count != 1)
+                return Conflict($"Configure exactly one active {chargeCodeValue} other-revenue charge code before applying this fee.");
+            var receivable = await _db.ChartOfAccounts.AsNoTracking()
+                .FirstOrDefaultAsync(account => account.Code == "HOTEL-AR" &&
+                    (account.VenueId == null || account.VenueId == reservation.VenueId) &&
+                    account.IsActive && account.AccountType == "Asset" &&
+                    account.NormalBalance == "Debit", ct);
+            if (receivable is null)
+                return Conflict("Configure an active debit-normal Asset account with code HOTEL-AR before applying hotel fees.");
+            var (businessDate, dateError) = await GetVenueLocalDateAsync(reservation.VenueId, ct);
+            if (dateError is not null || businessDate is null)
+                return Conflict(dateError ?? "Venue-local date could not be determined.");
+            var journalKey = CreateStableIdempotencyKey(reservation.Id, targetStatus);
+            var journal = await _ledgerService.PostJournalAsync(
+                reservation.VenueId,
+                businessDate.Value,
+                journalKey,
+                "hotel_fee",
+                reservation.Id,
+                targetStatus == "NoShow" ? "Hotel no-show fee" : "Hotel cancellation fee",
+                [
+                    new JournalLineRequest(chargeCodes[0].GlAccountId, 0m, cancellationFee, "Hotel fee revenue"),
+                    new JournalLineRequest(receivable.Id, cancellationFee, 0m, "Hotel guest receivable")
+                ],
+                ct);
+            if (!journal.Success || journal.Id is null)
+                return Conflict(journal.Error ?? "Hotel fee could not be posted to Finance.");
             folio.Balance += cancellationFee;
+            reservation.Balance += cancellationFee;
             _db.FolioCharges.Add(new FolioCharge
             {
                 Id = Guid.NewGuid(),
                 TenantId = reservation.TenantId,
                 FolioId = folio.Id,
+                FolioWindowId = await _db.HotelFolioWindows
+                    .Where(window => window.FolioId == folio.Id && window.WindowNumber == 1)
+                    .Select(window => window.Id)
+                    .SingleAsync(ct),
+                ChargeCodeId = chargeCodes[0].Id,
+                JournalEntryId = journal.Id.Value,
+                IdempotencyKey = journalKey,
+                BusinessDate = businessDate.Value,
                 Description = targetStatus == "NoShow" ? "Configured no-show fee" : "Configured cancellation fee",
                 ChargeType = targetStatus == "NoShow" ? "NoShowFee" : "CancellationFee",
                 Amount = cancellationFee,
@@ -1297,6 +1418,12 @@ public sealed class HotelPmsService
 
     private static string? NormalizeOptional(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static Guid CreateStableIdempotencyKey(Guid sourceId, string operation)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes($"{sourceId:N}|{operation}"));
+        return new Guid(bytes.AsSpan(0, 16));
+    }
 
     private static bool TryNormalizeList(
         IReadOnlyList<string>? source,

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using EFCore.NamingConventions;
 using HospitalitySaaS.Application.Hotel;
 using HospitalitySaaS.Domain.Entities;
@@ -69,7 +70,7 @@ public sealed class HotelPmsWorkflowTests
         var checkOut = checkIn.AddDays(2);
         await using (var db = new AppDbContext(options, tenantContext))
         {
-            var service = new HotelPmsService(db, tenantContext);
+            var service = new HotelPmsService(db, tenantContext, new HotelLedgerService(db, tenantContext));
             var roomType = await service.CreateRoomTypeAsync(
                 new CreateRoomTypeRequest(Guid.NewGuid(), venueId, "Standard", 180m, 2, ["Wi-Fi", "Air conditioning"]),
                 CancellationToken.None);
@@ -93,6 +94,55 @@ public sealed class HotelPmsWorkflowTests
             Assert.Contains("Balcony", (await db.HotelRooms.AsNoTracking().SingleAsync(item => item.Id == roomId)).FeaturesJson);
 
             var propertySetup = new HotelPropertySetupService(db, tenantContext);
+            var receivableAccountId = Guid.NewGuid();
+            var feeRevenueAccountId = Guid.NewGuid();
+            var depositAssetAccountId = Guid.NewGuid();
+            var depositLiabilityAccountId = Guid.NewGuid();
+            await using (var financeConnection = new NpgsqlConnection(connectionString))
+            {
+                await financeConnection.OpenAsync();
+                await using var financeCommand = new NpgsqlCommand(
+                    """
+                    INSERT INTO chart_of_accounts
+                        (id, tenant_id, venue_id, code, name, account_type, normal_balance)
+                    VALUES
+                        (@receivableId, @tenantId, @venueId, 'HOTEL-AR', 'Hotel Receivable', 'Asset', 'Debit'),
+                        (@revenueId, @tenantId, @venueId, 'HOTEL-FEE', 'Hotel Fee Revenue', 'Revenue', 'Credit'),
+                        (@depositAssetId, @tenantId, @venueId, 'HOTEL-CASH', 'Hotel Cash', 'Asset', 'Debit'),
+                        (@depositLiabilityId, @tenantId, @venueId, 'HOTEL-DEPOSIT', 'Guest Deposits', 'Liability', 'Credit');
+                    INSERT INTO accounting_periods
+                        (tenant_id, venue_id, period_start, period_end, status)
+                    VALUES (@tenantId, @venueId, @periodStart, @periodEnd, 'Open');
+                    """, financeConnection);
+                financeCommand.Parameters.AddWithValue("receivableId", receivableAccountId);
+                financeCommand.Parameters.AddWithValue("revenueId", feeRevenueAccountId);
+                financeCommand.Parameters.AddWithValue("depositAssetId", depositAssetAccountId);
+                financeCommand.Parameters.AddWithValue("depositLiabilityId", depositLiabilityAccountId);
+                financeCommand.Parameters.AddWithValue("tenantId", tenantId);
+                financeCommand.Parameters.AddWithValue("venueId", venueId);
+                financeCommand.Parameters.AddWithValue("periodStart", DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(-30)));
+                financeCommand.Parameters.AddWithValue("periodEnd", DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(365)));
+                await financeCommand.ExecuteNonQueryAsync();
+            }
+            foreach (var (code, name) in new[]
+                     {
+                         ("CANCEL_FEE", "Cancellation Fee"),
+                         ("NO_SHOW", "No-show Fee")
+                     })
+            {
+                var feeCode = await propertySetup.CreateChargeCodeAsync(
+                    new CreateHotelChargeCodeRequest(
+                        venueId, feeRevenueAccountId, code, name,
+                        HotelChargeCategory.OtherRevenue, false, true),
+                    CancellationToken.None);
+                Assert.True(feeCode.Success, feeCode.Error);
+            }
+            var depositLiabilityCode = await propertySetup.CreateChargeCodeAsync(
+                new CreateHotelChargeCodeRequest(
+                    venueId, depositLiabilityAccountId, "DEPOSIT", "Guest Deposit",
+                    HotelChargeCategory.DepositLiability, false, false),
+                CancellationToken.None);
+            Assert.True(depositLiabilityCode.Success, depositLiabilityCode.Error);
             var ratePlan = await propertySetup.CreateRatePlanAsync(
                 new CreateHotelRatePlanRequest(
                     venueId, "FLEX", "Flexible",
@@ -145,8 +195,20 @@ public sealed class HotelPmsWorkflowTests
                 CancellationToken.None);
             Assert.True(duplicateGuest.Success, duplicateGuest.Error);
             var guestProfileService = new HotelGuestProfileService(db, tenantContext);
+            var financeCustomerId = Guid.NewGuid();
+            db.Customers.Add(new Customer
+            {
+                Id = financeCustomerId,
+                TenantId = tenantId,
+                FirstName = "Corporate",
+                LastName = "Billing",
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync(CancellationToken.None);
             var corporate = await guestProfileService.CreateCorporateAccountAsync(
-                new CreateHotelCorporateAccountRequest("CORP", "Corporate Account", "billing@example.test"),
+                new CreateHotelCorporateAccountRequest(
+                    "CORP", "Corporate Account", "billing@example.test", financeCustomerId),
                 CancellationToken.None);
             Assert.True(corporate.Success, corporate.Error);
             var profileUpdated = await guestProfileService.UpdateGuestProfileAsync(
@@ -222,6 +284,24 @@ public sealed class HotelPmsWorkflowTests
                 .Where(item => item.Id == lateCancellation.EntityId)
                 .Select(item => item.CancellationFeeAmount)
                 .SingleAsync());
+            var cancellationFolioId = await db.GuestFolios.AsNoTracking()
+                .Where(folio => folio.ReservationId == lateCancellation.EntityId)
+                .Select(folio => folio.Id)
+                .SingleAsync();
+            var cancellationCharge = await db.FolioCharges.AsNoTracking()
+                .SingleAsync(charge => charge.FolioId == cancellationFolioId &&
+                                       charge.ChargeType == "CancellationFee");
+            Assert.NotNull(cancellationCharge.JournalEntryId);
+            Assert.Equal("Posted", await db.JournalEntries.AsNoTracking()
+                .Where(entry => entry.Id == cancellationCharge.JournalEntryId)
+                .Select(entry => entry.Status)
+                .SingleAsync());
+            Assert.Equal(220m, await db.JournalLines.AsNoTracking()
+                .Where(line => line.JournalEntryId == cancellationCharge.JournalEntryId)
+                .SumAsync(line => line.Debit));
+            Assert.Equal(220m, await db.JournalLines.AsNoTracking()
+                .Where(line => line.JournalEntryId == cancellationCharge.JournalEntryId)
+                .SumAsync(line => line.Credit));
 
             var noShowReservation = await service.CreateReservationAsync(
                 new CreateHotelReservationRequest(
@@ -301,7 +381,7 @@ public sealed class HotelPmsWorkflowTests
 
             var folio = await db.GuestFolios.AsNoTracking()
                 .SingleAsync(item => item.ReservationId == reservationId);
-            Assert.Equal("Open", folio.Status);
+            Assert.Equal("Closed", folio.Status);
             Assert.Equal(0m, folio.Balance);
 
             var revenueAccountId = Guid.NewGuid();
@@ -350,6 +430,263 @@ public sealed class HotelPmsWorkflowTests
                     5m, checkIn, null, false, 1),
                 CancellationToken.None);
             Assert.True(serviceChargeRule.Success, serviceChargeRule.Error);
+
+            var checkInDate = DateOnly.FromDateTime(DateTime.UtcNow);
+            var depositRatePlan = await propertySetup.CreateRatePlanAsync(
+                new CreateHotelRatePlanRequest(
+                    venueId, "DEPOSIT", "Deposit Required",
+                    checkInDate, null,
+                    null,
+                    """{"version":1,"calculationType":"Fixed","amount":50,"collectionTiming":"AtCheckIn"}"""),
+                CancellationToken.None);
+            Assert.True(depositRatePlan.Success, depositRatePlan.Error);
+            var depositSeasonalRate = await propertySetup.CreateSeasonalRateAsync(
+                new CreateHotelSeasonalRateRequest(
+                    depositRatePlan.EntityId!.Value, roomTypeId, checkInDate, checkInDate, 180m, 1),
+                CancellationToken.None);
+            Assert.True(depositSeasonalRate.Success, depositSeasonalRate.Error);
+            var depositRoom = await service.CreateRoomAsync(
+                new CreateHotelRoomRequest(Guid.NewGuid(), venueId, roomTypeId, "103", "1", "VacantClean"),
+                CancellationToken.None);
+            Assert.True(depositRoom.Success, depositRoom.Error);
+            var depositReservation = await service.CreateReservationAsync(
+                new CreateHotelReservationRequest(
+                    Guid.NewGuid(), venueId, guestId, depositRoom.EntityId!.Value,
+                    checkInDate, checkInDate.AddDays(1), 1, 0, depositRatePlan.EntityId),
+                CancellationToken.None);
+            Assert.True(depositReservation.Success, depositReservation.Error);
+            var checkInBeforeDeposit = await service.CheckInAsync(
+                depositReservation.EntityId!.Value, CancellationToken.None);
+            Assert.False(checkInBeforeDeposit.Success);
+            Assert.Contains("deposit", checkInBeforeDeposit.Error, StringComparison.OrdinalIgnoreCase);
+            var nightAuditService = new HotelNightAuditService(
+                db, tenantContext, new HotelLedgerService(db, tenantContext));
+            var unresolvedAudit = await nightAuditService.CloseAsync(
+                venueId, checkInDate, Guid.NewGuid(), null, CancellationToken.None);
+            Assert.False(unresolvedAudit.Success);
+            Assert.Contains("pending arrival", unresolvedAudit.Error, StringComparison.OrdinalIgnoreCase);
+
+            var depositFolio = await db.GuestFolios.AsNoTracking()
+                .SingleAsync(item => item.ReservationId == depositReservation.EntityId);
+            var folioService = new HotelFolioService(
+                db, tenantContext, new HotelLedgerService(db, tenantContext),
+                new HospitalitySaaS.Application.Finance.FinanceService(db, tenantContext));
+            var depositRequest = new CollectHotelDepositRequest(
+                depositReservation.EntityId.Value, Guid.NewGuid(), 50m,
+                depositAssetAccountId, depositLiabilityCode.EntityId!.Value, "Card");
+            var collectedDeposit = await folioService.CollectDepositAsync(
+                depositRequest, CancellationToken.None);
+            Assert.True(collectedDeposit.Success, collectedDeposit.Error);
+            Assert.True((await folioService.CollectDepositAsync(
+                depositRequest, CancellationToken.None)).AlreadyApplied);
+            Assert.True((await service.CheckInAsync(
+                depositReservation.EntityId.Value, CancellationToken.None)).Success);
+            var depositPayment = await db.FolioPayments.AsNoTracking()
+                .SingleAsync(payment => payment.Id == collectedDeposit.Id);
+            Assert.True(depositPayment.IsDeposit);
+            Assert.NotNull(depositPayment.JournalEntryId);
+            Assert.Equal(50m, await db.JournalLines.AsNoTracking()
+                .Where(line => line.JournalEntryId == depositPayment.JournalEntryId)
+                .SumAsync(line => line.Debit));
+            Assert.Equal(50m, await db.JournalLines.AsNoTracking()
+                .Where(line => line.JournalEntryId == depositPayment.JournalEntryId)
+                .SumAsync(line => line.Credit));
+
+            var closedAudit = await nightAuditService.CloseAsync(
+                venueId, checkInDate, Guid.NewGuid(), null, CancellationToken.None);
+            Assert.True(closedAudit.Success, closedAudit.Error);
+            var closedAuditRecord = await db.HotelNightAudits.AsNoTracking()
+                .SingleAsync(audit => audit.Id == closedAudit.AuditId);
+            Assert.Equal("Closed", closedAuditRecord.Status);
+            Assert.NotNull(closedAuditRecord.JournalEntryId);
+            Assert.Contains("revPar", closedAuditRecord.ReportSnapshotJson);
+            Assert.Equal(180m, await db.FolioCharges.AsNoTracking()
+                .Where(charge => charge.BusinessDate == checkInDate &&
+                                 charge.FolioId == depositFolio.Id)
+                .SumAsync(charge => charge.Amount));
+            var unsettledCheckout = await service.CheckOutAsync(
+                depositReservation.EntityId.Value, CancellationToken.None);
+            Assert.False(unsettledCheckout.Success);
+            Assert.Contains("settle", unsettledCheckout.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal("CheckedIn", await db.HotelReservations.AsNoTracking()
+                .Where(item => item.Id == depositReservation.EntityId)
+                .Select(item => item.Status)
+                .SingleAsync());
+            var reportService = new HotelPmsReportService(db);
+            var occupancyReport = JsonSerializer.SerializeToElement(
+                await reportService.GetOccupancyAsync(venueId, checkInDate, checkInDate, CancellationToken.None));
+            Assert.Equal(180m, occupancyReport.GetProperty("roomRevenue").GetDecimal());
+            Assert.Equal(180m, occupancyReport.GetProperty("adr").GetDecimal());
+            Assert.Equal(3, (await reportService.GetRevenueByChargeCodeAsync(
+                venueId, checkInDate, checkInDate, CancellationToken.None)).Count);
+            Assert.Single(await reportService.GetInHouseAsync(
+                venueId, checkInDate, CancellationToken.None));
+            var cancellationReport = JsonSerializer.SerializeToElement(
+                await reportService.GetCancellationAndNoShowAsync(
+                    venueId, checkInDate, checkInDate, CancellationToken.None));
+            Assert.Equal(3, cancellationReport.GetProperty("cancelled").GetArrayLength());
+            Assert.Single(cancellationReport.GetProperty("noShows").EnumerateArray());
+            Assert.NotEmpty(await reportService.GetHousekeepingProductivityAsync(
+                venueId, DateOnly.FromDateTime(DateTime.UtcNow), DateOnly.FromDateTime(DateTime.UtcNow),
+                CancellationToken.None));
+            Assert.NotNull(await reportService.GetFlashReportAsync(
+                venueId, checkInDate, CancellationToken.None));
+
+            var primaryWindow = await db.HotelFolioWindows.AsNoTracking()
+                .SingleAsync(window => window.FolioId == depositFolio.Id && window.WindowNumber == 1);
+            var depositApplicationRequest = new ApplyHotelDepositRequest(
+                depositFolio.Id, depositPayment.Id, Guid.NewGuid(), 30m);
+            var depositApplication = await folioService.ApplyDepositAsync(
+                depositApplicationRequest, CancellationToken.None);
+            Assert.True(depositApplication.Success, depositApplication.Error);
+            Assert.True((await folioService.ApplyDepositAsync(
+                depositApplicationRequest, CancellationToken.None)).AlreadyApplied);
+            Assert.False((await folioService.ApplyDepositAsync(
+                depositApplicationRequest with { Amount = 31m },
+                CancellationToken.None)).Success);
+            var depositRefundRequest = new RefundHotelFolioPaymentRequest(
+                depositPayment.Id, Guid.NewGuid(), 20m, depositAssetAccountId, "Unused deposit release");
+            var depositRefund = await folioService.RefundPaymentAsync(
+                depositRefundRequest, CancellationToken.None);
+            Assert.True(depositRefund.Success, depositRefund.Error);
+            Assert.True((await folioService.RefundPaymentAsync(
+                depositRefundRequest, CancellationToken.None)).AlreadyApplied);
+            var depositSettlementDue = await db.GuestFolios.AsNoTracking()
+                .Where(item => item.Id == depositFolio.Id)
+                .Select(item => item.Balance)
+                .SingleAsync();
+            var firstFolioPayment = await folioService.CollectPaymentAsync(
+                new CollectHotelFolioPaymentRequest(
+                    depositFolio.Id, primaryWindow.Id, Guid.NewGuid(), depositSettlementDue,
+                    depositAssetAccountId, "Card"),
+                CancellationToken.None);
+            Assert.True(firstFolioPayment.Success, firstFolioPayment.Error);
+            var paymentRefundRequest = new RefundHotelFolioPaymentRequest(
+                firstFolioPayment.Id!.Value, Guid.NewGuid(), 10m, depositAssetAccountId,
+                "Partial folio payment refund");
+            var paymentRefund = await folioService.RefundPaymentAsync(
+                paymentRefundRequest, CancellationToken.None);
+            Assert.True(paymentRefund.Success, paymentRefund.Error);
+            Assert.True((await folioService.RefundPaymentAsync(
+                paymentRefundRequest, CancellationToken.None)).AlreadyApplied);
+            var replacementPayment = await folioService.CollectPaymentAsync(
+                new CollectHotelFolioPaymentRequest(
+                    depositFolio.Id, primaryWindow.Id, Guid.NewGuid(), 10m,
+                    depositAssetAccountId, "Card"),
+                CancellationToken.None);
+            Assert.True(replacementPayment.Success, replacementPayment.Error);
+            Assert.True((await folioService.CloseSettledFolioAsync(
+                new CloseHotelFolioRequest(depositFolio.Id, Guid.NewGuid(), Guid.NewGuid()),
+                CancellationToken.None)).Success);
+            Assert.Equal("Closed", await db.GuestFolios.AsNoTracking()
+                .Where(item => item.Id == depositFolio.Id)
+                .Select(item => item.Status)
+                .SingleAsync());
+            Assert.True((await service.CheckOutAsync(
+                depositReservation.EntityId.Value, CancellationToken.None)).Success);
+
+            var cityLedgerRoom = await service.CreateRoomAsync(
+                new CreateHotelRoomRequest(Guid.NewGuid(), venueId, roomTypeId, "104", "1", "VacantClean"),
+                CancellationToken.None);
+            Assert.True(cityLedgerRoom.Success, cityLedgerRoom.Error);
+            var cityLedgerReservation = await service.CreateReservationAsync(
+                new CreateHotelReservationRequest(
+                    Guid.NewGuid(), venueId, guestId, cityLedgerRoom.EntityId!.Value,
+                    checkInDate.AddDays(1), checkInDate.AddDays(2), 1, 0, ratePlan.EntityId),
+                CancellationToken.None);
+            Assert.True(cityLedgerReservation.Success, cityLedgerReservation.Error);
+            var cityLedgerFolio = await db.GuestFolios.AsNoTracking()
+                .SingleAsync(item => item.ReservationId == cityLedgerReservation.EntityId);
+            var cityLedgerWindow = await db.HotelFolioWindows.AsNoTracking()
+                .SingleAsync(item => item.FolioId == cityLedgerFolio.Id && item.WindowNumber == 1);
+            var cityCharge = await folioService.PostChargeAsync(
+                new PostHotelFolioChargeRequest(
+                    cityLedgerFolio.Id, cityLedgerWindow.Id, roomChargeCode.EntityId!.Value,
+                    Guid.NewGuid(), "Room charge", 120m, checkInDate.AddDays(1)),
+                CancellationToken.None);
+            Assert.True(cityCharge.Success, cityCharge.Error);
+            var requesterId = Guid.NewGuid();
+            var approverId = Guid.NewGuid();
+            var adjustmentRequest = new RequestHotelFolioAdjustmentRequest(
+                cityLedgerFolio.Id, "Adjustment", cityLedgerWindow.Id, roomChargeCode.EntityId,
+                null, Guid.NewGuid(), 10m, "Approved add-on", "Correct omitted room item", requesterId);
+            var adjustment = await folioService.RequestAdjustmentAsync(
+                adjustmentRequest, CancellationToken.None);
+            Assert.True(adjustment.Success, adjustment.Error);
+            Assert.True((await folioService.RequestAdjustmentAsync(
+                adjustmentRequest, CancellationToken.None)).AlreadyApplied);
+            Assert.False((await folioService.DecideAdjustmentAsync(
+                new DecideHotelFolioAdjustmentRequest(
+                    adjustment.Id!.Value, true, null, requesterId),
+                CancellationToken.None)).Success);
+            var approvedAdjustment = new DecideHotelFolioAdjustmentRequest(
+                adjustment.Id.Value, true, null, approverId);
+            Assert.True((await folioService.DecideAdjustmentAsync(
+                approvedAdjustment, CancellationToken.None)).Success);
+            Assert.True((await folioService.DecideAdjustmentAsync(
+                approvedAdjustment, CancellationToken.None)).AlreadyApplied);
+            var approvedCharge = await db.FolioCharges.AsNoTracking()
+                .SingleAsync(item => item.FolioId == cityLedgerFolio.Id && item.ChargeType == "Adjustment");
+            var voidRequest = await folioService.RequestAdjustmentAsync(
+                new RequestHotelFolioAdjustmentRequest(
+                    cityLedgerFolio.Id, "Void", null, null, approvedCharge.Id,
+                    Guid.NewGuid(), 0m, "Void approved add-on", "Duplicate item", Guid.NewGuid()),
+                CancellationToken.None);
+            Assert.True(voidRequest.Success, voidRequest.Error);
+            var approvedVoid = new DecideHotelFolioAdjustmentRequest(
+                voidRequest.Id!.Value, true, null, Guid.NewGuid());
+            Assert.True((await folioService.DecideAdjustmentAsync(
+                approvedVoid, CancellationToken.None)).Success);
+            Assert.True((await folioService.DecideAdjustmentAsync(
+                approvedVoid, CancellationToken.None)).AlreadyApplied);
+            Assert.NotNull(await db.FolioCharges.AsNoTracking()
+                .Where(item => item.Id == approvedCharge.Id)
+                .Select(item => item.VoidedAt)
+                .SingleAsync());
+            var citySettlementRequest = new SettleHotelFolioToCityLedgerRequest(
+                cityLedgerFolio.Id, Guid.NewGuid(), checkInDate.AddDays(31), Guid.NewGuid());
+            var citySettlement = await folioService.SettleToCityLedgerAsync(
+                citySettlementRequest, CancellationToken.None);
+            Assert.True(citySettlement.Success, citySettlement.Error);
+            var replayedCitySettlement = await folioService.SettleToCityLedgerAsync(
+                citySettlementRequest, CancellationToken.None);
+            Assert.True(replayedCitySettlement.AlreadyApplied);
+            Assert.Equal(citySettlement.Id, replayedCitySettlement.Id);
+            var cityInvoiceId = await db.HotelFolioSettlements.AsNoTracking()
+                .Where(item => item.Id == citySettlement.Id)
+                .Select(item => item.ArInvoiceId)
+                .SingleAsync();
+            var cityInvoice = await db.ArInvoices.AsNoTracking()
+                .SingleAsync(invoice => invoice.Id == cityInvoiceId);
+            Assert.Equal(120m, cityInvoice.Total);
+            Assert.Null(cityInvoice.JournalEntryId);
+            Assert.Equal("Closed", await db.GuestFolios.AsNoTracking()
+                .Where(item => item.Id == cityLedgerFolio.Id)
+                .Select(item => item.Status)
+                .SingleAsync());
+            var folioJournalIds = new HashSet<Guid>();
+            folioJournalIds.UnionWith(await db.HotelFolioDepositApplications.AsNoTracking()
+                .Select(item => item.JournalEntryId).ToListAsync());
+            folioJournalIds.UnionWith(await db.HotelFolioRefunds.AsNoTracking()
+                .Select(item => item.JournalEntryId).ToListAsync());
+            folioJournalIds.UnionWith(await db.HotelFolioAdjustmentRequests.AsNoTracking()
+                .Where(item => item.JournalEntryId != null)
+                .Select(item => item.JournalEntryId!.Value).ToListAsync());
+            foreach (var journalId in folioJournalIds)
+            {
+                var journalLines = db.JournalLines.AsNoTracking()
+                    .Where(line => line.JournalEntryId == journalId);
+                Assert.Equal(
+                    await journalLines.SumAsync(line => line.Debit),
+                    await journalLines.SumAsync(line => line.Credit));
+            }
+
+            var attemptedAuditRewrite = await db.HotelNightAudits
+                .SingleAsync(audit => audit.Id == closedAudit.AuditId);
+            attemptedAuditRewrite.ReportSnapshotJson = "{}";
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(CancellationToken.None));
+            Assert.False((await nightAuditService.CloseAsync(
+                venueId, checkInDate, Guid.NewGuid(), null, CancellationToken.None)).Success);
         }
 
         var firstTenantContext = new TenantContext();

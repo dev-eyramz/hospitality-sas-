@@ -42,12 +42,23 @@ public class PayrollRun : IMustHaveTenant
     public Guid TenantId { get; set; }
     public DateOnly PeriodStart { get; set; }
     public DateOnly PeriodEnd { get; set; }
+    public string CurrencyCode { get; set; } = string.Empty;
+    public string BaseCurrencyCode { get; set; } = string.Empty;
     public PayrollRunStatus Status { get; set; } = PayrollRunStatus.Draft;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? FinalizedAt { get; set; }
     public DateTimeOffset? PaidAt { get; set; }
+    public decimal? AccrualFxRate { get; set; }
+    public Guid? AccrualFxRateId { get; set; }
+    public decimal? AccruedNetPayableBaseAmount { get; set; }
+    public DateOnly? PaymentDate { get; set; }
+    public decimal? PaymentFxRate { get; set; }
+    public Guid? PaymentFxRateId { get; set; }
+    public decimal? PaymentFxDifferenceBaseAmount { get; set; }
     public string? InputSnapshotHash { get; set; }
     public long Version { get; set; } = 1;
+    public Guid? JournalEntryId { get; set; }
+    public Guid? PaymentJournalEntryId { get; set; }
 
     public ICollection<PayrollLineItem> LineItems { get; set; } = new List<PayrollLineItem>();
 }
@@ -187,6 +198,8 @@ public class PayrollPayslip : IMustHaveTenant
     public DateTimeOffset? IssuedAt { get; set; }
     public string? PayeeSnapshotJson { get; set; }
     public string? CalculationSnapshotJson { get; set; }
+    public byte[]? PdfContent { get; set; }
+    public string? PdfSha256 { get; set; }
 }
 
 public class PayrollFilingBatch : IMustHaveTenant
@@ -202,4 +215,17 @@ public class PayrollFilingBatch : IMustHaveTenant
     public DateTimeOffset? SubmittedAt { get; set; }
     public string PayloadJson { get; set; } = "{}";
     public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class PayrollAccountMapping : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid WageExpenseAccountId { get; set; }
+    public Guid EmployerContributionExpenseAccountId { get; set; }
+    public Guid EmployeeTaxPayableAccountId { get; set; }
+    public Guid EmployeeDeductionPayableAccountId { get; set; }
+    public Guid NetPayableAccountId { get; set; }
+    public Guid PaymentAssetAccountId { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
 }

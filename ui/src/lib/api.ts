@@ -66,6 +66,23 @@ class ApiClient {
     return this.request<T>(`${path}${qs}`);
   }
 
+  async getBlob(path: string): Promise<Blob> {
+    const headers: Record<string, string> = {};
+    const token = this.getToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const response = await fetch(`${API_BASE}${path}`, { headers });
+    if (response.status === 401) {
+      this.setToken(null);
+      this.onTokenExpired?.();
+      throw new Error('Session expired. Please log in again.');
+    }
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ message: response.statusText }));
+      throw new Error(error.error || error.message || `HTTP ${response.status}`);
+    }
+    return response.blob();
+  }
+
   post<T>(path: string, body?: unknown) {
     return this.request<T>(path, {
       method: 'POST',

@@ -1,5 +1,9 @@
+using System.Text;
+using System.Security.Cryptography;
 using EFCore.NamingConventions;
+using HospitalitySaaS.Application.Finance;
 using HospitalitySaaS.Application.Payroll;
+using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
@@ -30,8 +34,17 @@ public sealed class PayrollServicePostgresTests
         var compensationId = Guid.NewGuid();
         var jurisdictionId = Guid.NewGuid();
         var profileId = Guid.NewGuid();
-        var ssnitTypeId = Guid.NewGuid();
-        var ssnitAssignmentId = Guid.NewGuid();
+        var wageExpenseAccountId = Guid.NewGuid();
+        var employerExpenseAccountId = Guid.NewGuid();
+        var taxPayableAccountId = Guid.NewGuid();
+        var deductionPayableAccountId = Guid.NewGuid();
+        var netPayableAccountId = Guid.NewGuid();
+        var paymentAssetAccountId = Guid.NewGuid();
+        var foreignJurisdictionId = Guid.NewGuid();
+        var fxLossAccountId = Guid.NewGuid();
+        var fxGainAccountId = Guid.NewGuid();
+        var accrualFxRateId = Guid.NewGuid();
+        var paymentFxRateId = Guid.NewGuid();
         var subdomain = $"payroll-{Guid.NewGuid():N}";
 
         await using (var connection = new NpgsqlConnection(connectionString))
@@ -98,28 +111,28 @@ public sealed class PayrollServicePostgresTests
                     new NpgsqlParameter("jurisdictionId", jurisdictionId)
                 }),
                 ("""
-                 INSERT INTO payroll_deduction_types
-                     (id, tenant_id, code, name, calculation_type, calculation_basis, jurisdiction_id,
-                      is_employee_deduction, is_employer_contribution, is_pre_tax)
-                 VALUES (@deductionTypeId, @tenantId, 'SSNIT_EMPLOYEE', 'Employee SSNIT', 'Percentage',
-                         'BasicPay', @jurisdictionId, TRUE, FALSE, TRUE)
+                 INSERT INTO chart_of_accounts
+                     (id, tenant_id, code, name, account_type, normal_balance)
+                 VALUES
+                     (@wageExpenseId, @tenantId, 'PAY-WAGE', 'Payroll Wage Expense', 'Expense', 'Debit'),
+                     (@employerExpenseId, @tenantId, 'PAY-EMPLOYER', 'Employer Contribution Expense', 'Expense', 'Debit'),
+                     (@taxPayableId, @tenantId, 'PAY-TAX', 'Employee Tax Payable', 'Liability', 'Credit'),
+                     (@deductionPayableId, @tenantId, 'PAY-DEDUCT', 'Employee Deduction Payable', 'Liability', 'Credit'),
+                     (@netPayableId, @tenantId, 'PAY-NET', 'Net Wages Payable', 'Liability', 'Credit'),
+                     (@paymentAssetId, @tenantId, 'PAY-CASH', 'Payroll Cash', 'Asset', 'Debit');
+                 INSERT INTO accounting_periods
+                     (tenant_id, venue_id, period_start, period_end, status)
+                 VALUES (@tenantId, NULL, '2026-01-01', '2026-12-31', 'Open');
                  """, new[]
                 {
-                    new NpgsqlParameter("deductionTypeId", ssnitTypeId),
-                    new NpgsqlParameter("tenantId", tenantId),
-                    new NpgsqlParameter("jurisdictionId", jurisdictionId)
+                    new NpgsqlParameter("wageExpenseId", wageExpenseAccountId),
+                    new NpgsqlParameter("employerExpenseId", employerExpenseAccountId),
+                    new NpgsqlParameter("taxPayableId", taxPayableAccountId),
+                    new NpgsqlParameter("deductionPayableId", deductionPayableAccountId),
+                    new NpgsqlParameter("netPayableId", netPayableAccountId),
+                    new NpgsqlParameter("paymentAssetId", paymentAssetAccountId),
+                    new NpgsqlParameter("tenantId", tenantId)
                 }),
-                ("""
-                 INSERT INTO staff_deduction_assignments
-                     (id, tenant_id, staff_member_id, deduction_type_id, percentage, effective_from, is_active)
-                 VALUES (@assignmentId, @tenantId, @staffId, @deductionTypeId, 5.5, '2026-09-01', TRUE)
-                 """, new[]
-                {
-                    new NpgsqlParameter("assignmentId", ssnitAssignmentId),
-                    new NpgsqlParameter("tenantId", tenantId),
-                    new NpgsqlParameter("staffId", staffId),
-                    new NpgsqlParameter("deductionTypeId", ssnitTypeId)
-                })
             };
             foreach (var (sql, parameters) in seedCommands)
             {
@@ -139,6 +152,18 @@ public sealed class PayrollServicePostgresTests
 
         await using var db = new AppDbContext(options, tenantContext);
         var service = new PayrollService(db, tenantContext);
+        db.PayrollAccountMappings.Add(new PayrollAccountMapping
+        {
+            TenantId = tenantId,
+            WageExpenseAccountId = wageExpenseAccountId,
+            EmployerContributionExpenseAccountId = employerExpenseAccountId,
+            EmployeeTaxPayableAccountId = taxPayableAccountId,
+            EmployeeDeductionPayableAccountId = deductionPayableAccountId,
+            NetPayableAccountId = netPayableAccountId,
+            PaymentAssetAccountId = paymentAssetAccountId,
+            UpdatedAt = DateTimeOffset.UtcNow
+        });
+        await db.SaveChangesAsync(CancellationToken.None);
         await service.UpdatePayrollSettingsAsync(40m, 1.5m, false, (int)DayOfWeek.Monday, CancellationToken.None);
         Assert.Equal(DayOfWeek.Monday, (DayOfWeek)(await service.GetPayrollSettingsAsync(CancellationToken.None)).WeekStartDay);
 
@@ -176,17 +201,211 @@ public sealed class PayrollServicePostgresTests
             .SingleAsync(item => item.PayrollRunId == recalculated.PayrollRunId.Value);
         Assert.Equal(3041.67m, payslip.GrossPay);
         Assert.Equal(167.29m, payslip.EmployeeDeductions);
-        Assert.Equal(2874.38m, (await db.PayrollLineItems.AsNoTracking()
-            .SingleAsync(item => item.PayrollRunId == recalculated.PayrollRunId.Value)).TaxableGross);
+        var lineItem = await db.PayrollLineItems.AsNoTracking()
+            .SingleAsync(item => item.PayrollRunId == recalculated.PayrollRunId.Value);
+        Assert.Equal(2874.38m, lineItem.TaxableGross);
+        Assert.Contains("SSNIT_EMPLOYEE", lineItem.DeductionsSnapshotJson);
         Assert.Equal(382.62m, payslip.EmployeeTaxes);
         Assert.Equal(2491.76m, payslip.NetPay);
         Assert.NotNull(payslip.CalculationSnapshotJson);
+        var pdf = Encoding.ASCII.GetString(payslip.PdfContent!);
+        Assert.StartsWith("%PDF-1.4", pdf);
+        Assert.EndsWith("%%EOF\n", pdf);
+        Assert.Equal(
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payslip.PdfContent!)),
+            payslip.PdfSha256);
+        await using (var auditConnection = new NpgsqlConnection(connectionString))
+        {
+            await auditConnection.OpenAsync();
+            await using var auditCommand = new NpgsqlCommand(
+                "SELECT new_data ? 'pdf_content' FROM audit_logs WHERE table_name = 'payroll_payslips' AND row_id = @payslipId AND operation = 'INSERT'",
+                auditConnection);
+            auditCommand.Parameters.AddWithValue("payslipId", payslip.Id);
+            var pdfAudited = await auditCommand.ExecuteScalarAsync();
+            Assert.NotNull(pdfAudited);
+            Assert.False((bool)pdfAudited);
+        }
+        var accrualJournalId = await db.PayrollRuns.AsNoTracking()
+            .Where(run => run.Id == recalculated.PayrollRunId.Value)
+            .Select(run => run.JournalEntryId)
+            .SingleAsync();
+        Assert.NotNull(accrualJournalId);
+        var accrualJournal = await db.JournalEntries.AsNoTracking()
+            .SingleAsync(entry => entry.Id == accrualJournalId!.Value);
+        Assert.Equal("payroll_accrual", accrualJournal.SourceType);
+        Assert.Equal("Posted", accrualJournal.Status);
+        Assert.Equal(3041.67m, await db.JournalLines.AsNoTracking()
+            .Where(line => line.JournalEntryId == accrualJournal.Id)
+            .SumAsync(line => line.Debit));
+        Assert.Equal(3041.67m, await db.JournalLines.AsNoTracking()
+            .Where(line => line.JournalEntryId == accrualJournal.Id)
+            .SumAsync(line => line.Credit));
+
+        var retryRun = await db.PayrollRuns.SingleAsync(run => run.Id == recalculated.PayrollRunId.Value);
+        retryRun.Status = PayrollRunStatus.Draft;
+        retryRun.Version++;
+        await db.SaveChangesAsync();
+        var voidWithPostedJournal = await service.VoidAsync(retryRun.Id, CancellationToken.None);
+        Assert.False(voidWithPostedJournal.Success);
+        Assert.Contains("posted accrual journal", voidWithPostedJournal.Error);
+        retryRun.Status = PayrollRunStatus.Finalized;
+        retryRun.Version++;
+        await db.SaveChangesAsync();
 
         var voidFinalized = await service.VoidAsync(recalculated.PayrollRunId.Value, CancellationToken.None);
         Assert.False(voidFinalized.Success);
         Assert.Contains("immutable payslips", voidFinalized.Error);
 
-        var paid = await service.MarkPaidAsync(recalculated.PayrollRunId.Value, CancellationToken.None);
+        var paid = await service.MarkPaidAsync(
+            recalculated.PayrollRunId.Value, new DateOnly(2026, 10, 31), CancellationToken.None);
         Assert.True(paid.Success, paid.Error);
+        var paymentJournalId = await db.PayrollRuns.AsNoTracking()
+            .Where(run => run.Id == recalculated.PayrollRunId.Value)
+            .Select(run => run.PaymentJournalEntryId)
+            .SingleAsync();
+        Assert.NotNull(paymentJournalId);
+        Assert.Equal(2491.76m, await db.JournalLines.AsNoTracking()
+            .Where(line => line.JournalEntryId == paymentJournalId.Value)
+            .SumAsync(line => line.Debit));
+        Assert.Equal(2491.76m, await db.JournalLines.AsNoTracking()
+            .Where(line => line.JournalEntryId == paymentJournalId.Value)
+            .SumAsync(line => line.Credit));
+
+        var originalJurisdiction = await db.PayrollJurisdictions.AsNoTracking()
+            .SingleAsync(jurisdiction => jurisdiction.Id == jurisdictionId);
+        db.PayrollJurisdictions.Add(new PayrollJurisdiction
+        {
+            Id = foreignJurisdictionId,
+            TenantId = tenantId,
+            CountryCode = "GBR",
+            RegionCode = "ENG",
+            CurrencyCode = "GBP",
+            TaxYear = 2026,
+            TaxRulesJson = originalJurisdiction.TaxRulesJson,
+            IsActive = true,
+            EffectiveFrom = new DateOnly(2026, 1, 1),
+            RulesVersion = "fx-test",
+            Status = PayrollJurisdictionStatus.Approved,
+            ApprovedAt = DateTimeOffset.UtcNow,
+            ApprovedByUserId = tenantId
+        });
+        var profile = await db.StaffPayrollProfiles.SingleAsync(item => item.Id == profileId);
+        profile.PayrollJurisdictionId = foreignJurisdictionId;
+        profile.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
+
+        await using (var fxConnection = new NpgsqlConnection(connectionString))
+        {
+            await fxConnection.OpenAsync();
+            await using var transaction = await fxConnection.BeginTransactionAsync();
+            var fxSetup = new NpgsqlCommand(
+                """
+                INSERT INTO chart_of_accounts
+                    (id, tenant_id, code, name, account_type, normal_balance)
+                VALUES
+                    (@fxLossId, @tenantId, 'PAY-FX-LOSS', 'Payroll FX Loss', 'Expense', 'Debit'),
+                    (@fxGainId, @tenantId, 'PAY-FX-GAIN', 'Payroll FX Gain', 'Revenue', 'Credit');
+                UPDATE tenant_finance_settings
+                SET realized_fx_loss_account_id = @fxLossId,
+                    realized_fx_gain_account_id = @fxGainId
+                WHERE tenant_id = @tenantId;
+                INSERT INTO tenant_exchange_rates
+                    (id, tenant_id, source_currency_code, target_currency_code, rate, effective_from,
+                     status, rate_source, created_by_user_id, reviewed_by_user_id, reviewed_at)
+                VALUES
+                    (@accrualRateId, @tenantId, 'GBP', 'GHS', 15.00000000, '2026-10-31',
+                     'Approved', 'Payroll integration test', @tenantId, @tenantId, NOW()),
+                    (@paymentRateId, @tenantId, 'GBP', 'GHS', 16.00000000, '2026-11-15',
+                     'Approved', 'Payroll integration test', @tenantId, @tenantId, NOW());
+                """,
+                fxConnection,
+                transaction);
+            fxSetup.Parameters.AddWithValue("fxLossId", fxLossAccountId);
+            fxSetup.Parameters.AddWithValue("fxGainId", fxGainAccountId);
+            fxSetup.Parameters.AddWithValue("tenantId", tenantId);
+            fxSetup.Parameters.AddWithValue("accrualRateId", accrualFxRateId);
+            fxSetup.Parameters.AddWithValue("paymentRateId", paymentFxRateId);
+            await fxSetup.ExecuteNonQueryAsync();
+            await transaction.CommitAsync();
+        }
+
+        var foreignRunResult = await service.RunPayrollAsync(
+            new RunPayrollRequest(new DateOnly(2026, 10, 1), new DateOnly(2026, 10, 31), "GBP"),
+            CancellationToken.None);
+        Assert.True(foreignRunResult.Success, foreignRunResult.Error);
+        var foreignRun = await db.PayrollRuns.SingleAsync(run => run.Id == foreignRunResult.PayrollRunId);
+        Assert.Equal("GBP", foreignRun.CurrencyCode);
+        Assert.Equal("GHS", foreignRun.BaseCurrencyCode);
+        Assert.Equal(15m, foreignRun.AccrualFxRate);
+        Assert.Equal(accrualFxRateId, foreignRun.AccrualFxRateId);
+        var accrualKey = new Guid(SHA256.HashData(
+            Encoding.UTF8.GetBytes($"{foreignRun.Id:D}:payroll:accrual")).AsSpan(0, 16));
+        var financeService = new FinanceService(db, tenantContext);
+        var orphanedAccrual = await financeService.CreatePayrollJournalDraftAsync(
+            new CreateJournalDraftRequest(
+                accrualKey,
+                foreignRun.PeriodEnd,
+                null,
+                "Simulated payroll accrual after interrupted finalization",
+                [
+                    new JournalLineRequest(wageExpenseAccountId, 45625.05m, 0m, "Gross payroll expense"),
+                    new JournalLineRequest(taxPayableAccountId, 0m, 5739.30m, "Employee tax withholding payable"),
+                    new JournalLineRequest(deductionPayableAccountId, 0m, 2509.35m, "Employee deductions payable"),
+                    new JournalLineRequest(netPayableAccountId, 0m, 37376.40m, "Net wages payable")
+                ]),
+            CancellationToken.None);
+        Assert.True(orphanedAccrual.Success, orphanedAccrual.Error);
+        var orphanedAccrualPosted = await financeService.PostJournalAsync(
+            orphanedAccrual.Id!.Value, CancellationToken.None);
+        Assert.True(orphanedAccrualPosted.Success, orphanedAccrualPosted.Error);
+
+        var foreignFinalized = await service.FinalizeAsync(foreignRun.Id, CancellationToken.None);
+        Assert.True(foreignFinalized.Success, foreignFinalized.Error);
+
+        var foreignAccrualJournalId = foreignRun.JournalEntryId!.Value;
+        Assert.Equal(orphanedAccrual.Id, foreignRun.JournalEntryId);
+        Assert.Equal(37376.40m, foreignRun.AccruedNetPayableBaseAmount);
+        Assert.Equal(1, await db.JournalEntries.AsNoTracking()
+            .CountAsync(entry => entry.IdempotencyKey == accrualKey));
+        Assert.Equal(45625.05m, await db.JournalLines.AsNoTracking()
+            .Where(line => line.JournalEntryId == foreignAccrualJournalId)
+            .SumAsync(line => line.Debit));
+        Assert.Equal(45625.05m, await db.JournalLines.AsNoTracking()
+            .Where(line => line.JournalEntryId == foreignAccrualJournalId)
+            .SumAsync(line => line.Credit));
+
+        var paymentKey = new Guid(SHA256.HashData(
+            Encoding.UTF8.GetBytes($"{foreignRun.Id:D}:payroll:payment")).AsSpan(0, 16));
+        var foreignPaid = await service.MarkPaidAsync(
+            foreignRun.Id, new DateOnly(2026, 11, 15), CancellationToken.None);
+        Assert.True(foreignPaid.Success, foreignPaid.Error);
+        Assert.Equal(16m, foreignRun.PaymentFxRate);
+        Assert.Equal(paymentFxRateId, foreignRun.PaymentFxRateId);
+        Assert.Equal(2491.76m, foreignRun.PaymentFxDifferenceBaseAmount);
+        var foreignPaymentJournalId = foreignRun.PaymentJournalEntryId!.Value;
+        Assert.Equal(2491.76m, await db.JournalLines.AsNoTracking()
+            .Where(line => line.JournalEntryId == foreignPaymentJournalId &&
+                           line.AccountId == fxLossAccountId)
+            .SumAsync(line => line.Debit));
+        Assert.Equal(1, await db.JournalEntries.AsNoTracking()
+            .CountAsync(entry => entry.IdempotencyKey == paymentKey));
+        Assert.Equal(39868.16m, await db.JournalLines.AsNoTracking()
+            .Where(line => line.JournalEntryId == foreignPaymentJournalId)
+            .SumAsync(line => line.Debit));
+        Assert.Equal(39868.16m, await db.JournalLines.AsNoTracking()
+            .Where(line => line.JournalEntryId == foreignPaymentJournalId)
+            .SumAsync(line => line.Credit));
+        foreignRun.Status = PayrollRunStatus.Finalized;
+        foreignRun.PaymentJournalEntryId = null;
+        foreignRun.PaidAt = null;
+        foreignRun.Version++;
+        await db.SaveChangesAsync();
+        var recoveredPayment = await service.MarkPaidAsync(
+            foreignRun.Id, new DateOnly(2026, 11, 16), CancellationToken.None);
+        Assert.True(recoveredPayment.Success, recoveredPayment.Error);
+        Assert.Equal(foreignPaymentJournalId, foreignRun.PaymentJournalEntryId);
+        Assert.Equal(new DateOnly(2026, 11, 15), foreignRun.PaymentDate);
+        Assert.Equal(1, await db.JournalEntries.AsNoTracking()
+            .CountAsync(entry => entry.IdempotencyKey == paymentKey));
     }
 }

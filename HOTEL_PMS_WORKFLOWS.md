@@ -23,6 +23,12 @@ Migration 079 adds versioned, effective-dated rate-plan snapshots for
 reservation deposits and cancellation/no-show policies. Reservation creation
 calculates the required deposit and due date from the quoted stay; cancellation
 and no-show transitions evaluate the saved policy in the venue time zone.
+Migration 080 adds folio windows, transfer records, and Finance metadata for
+folio charges and payments. Night-audit close and PMS report APIs use the
+existing `night_audits` report snapshot fields. Migration 081 prevents updates
+to a closed night-audit record at the database layer. Migration 082 adds deposit
+application/refund ledgers, adjustment/void approvals, city-ledger settlement
+records, and corporate-account links to Finance customers.
 
 ## Delivered
 
@@ -48,25 +54,45 @@ and no-show transitions evaluate the saved policy in the venue time zone.
   per-room overlap or rate-quote behavior.
 - Rate plans can configure fixed or stay-percentage deposits due at booking,
   a number of days before arrival, or check-in. Reservations snapshot the
-  selected policy, required amount, and due date. Cancellation/no-show rules
-  support free-cancellation days and fixed, first-night, full-stay, or
-  percentage fees; calculated fees are recorded as folio charges.
-- Check-in requires a vacant-clean room and an open folio. Check-out changes
-  the room to vacant-dirty and creates one room-turn housekeeping task in the
-  same transaction. Housekeeping task transitions update room readiness.
+  selected policy, required amount, and due date.
+- Check-in requires a vacant-clean room and an open folio. When a deposit is
+  due, it must be collected first. Collection is idempotent and posts cash
+  against a configured deposit-liability account; the liability is not treated
+  as earned revenue.
+- Cancellation/no-show rules support free-cancellation days and fixed,
+  first-night, full-stay, or percentage fees. Assessed fees require the
+  configured fee code, `HOTEL-AR`, and an open Finance period, then create a
+  balanced posted journal and folio charge atomically.
+- Folio workflows support multiple windows, mapped charges, direct payments,
+  transfers, partial deposit applications and refunds, payment refunds, and
+  independently approved adjustments/voids. Deposit applications release the
+  liability against `HOTEL-AR`; deposit refunds debit the liability rather than
+  revenue. All monetary movements post balanced journals and use idempotency
+  keys.
+- City-ledger settlement requires an active corporate account mapped to a
+  tenant Finance customer. It creates an AR invoice through `FinanceService`
+  and closes the folio without posting revenue a second time; revenue was
+  already recognized by the original folio charges. AR receipts continue
+  through the Finance settlement workflow.
+- Check-out requires a zero folio balance and no outstanding deposit or
+  unresolved approval; it closes the folio/windows, releases the room, and
+  creates the room-turn housekeeping task in one transaction. A city-ledger
+  invoice can settle a positive balance before check-out.
+- Night audit blocks unresolved arrivals, posts the in-house nightly room,
+  tax, and service-charge amounts from saved reservation rate snapshots,
+  updates folio balances, posts one summarized balanced Finance journal, and
+  closes the business date with an immutable report snapshot. Reclosing a
+  closed date is rejected. The snapshot includes occupancy, ADR, RevPAR,
+  revenue by department, and payment totals by method.
+- PMS report APIs expose occupancy/ADR/RevPAR, arrivals and departures,
+  in-house guests, revenue by charge code, cancellation/no-show events,
+  housekeeping productivity, and a manager's flash report. Dedicated folio,
+  night-audit, and report screens are available in the PMS UI.
 - Tenant/property foreign references are checked in the database. Guest audit
   records omit direct personal details; the underlying guest data remains
   tenant-scoped by RLS.
 
-## Not included in this slice
+## Remaining work
 
-Deposit collection, liability posting and release, and cancellation/no-show fee
-Finance posting are not implemented. Cancellation fees currently increase the
-open folio balance but do not create a journal. Check-in does not enforce
-collection of a due deposit. Room assignment at creation without a room, folio
-charge/tax posting and settlement, refunds and transfers, guest folio closure,
-night audit, property-local check-in times, and front-desk/housekeeping-specific
-roles are also not implemented. Configured charge rules are persisted but are
-not yet applied to folios. The reservation creates an empty open folio; this
-is not a completed billing workflow. These remaining workflows must integrate
-with the Finance ledger and approved property/accounting policies.
+Property-local check-in times and front-desk/housekeeping-specific roles remain.
+Global payroll expansion and other non-PMS ERP gaps are tracked separately.

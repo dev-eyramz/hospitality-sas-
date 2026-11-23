@@ -299,6 +299,7 @@ public class HotelCorporateAccount : IMustHaveTenant
     public string Code { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string? BillingEmail { get; set; }
+    public Guid? CustomerId { get; set; }
     public bool IsActive { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 }
@@ -360,15 +361,112 @@ public class GuestFolio : IMustHaveTenant
     public string Status { get; set; } = "Open";
 }
 
+public class HotelFolioWindow : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid FolioId { get; set; }
+    public int WindowNumber { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Status { get; set; } = "Open";
+}
+
+public class HotelFolioTransfer : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid FolioId { get; set; }
+    public Guid ChargeId { get; set; }
+    public Guid FromWindowId { get; set; }
+    public Guid ToWindowId { get; set; }
+    public string Reason { get; set; } = string.Empty;
+    public Guid IdempotencyKey { get; set; }
+    public string RequestHash { get; set; } = string.Empty;
+    public DateTimeOffset TransferredAt { get; set; }
+}
+
+public class HotelFolioRefund : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid FolioId { get; set; }
+    public Guid PaymentId { get; set; }
+    public decimal Amount { get; set; }
+    public string Reason { get; set; } = string.Empty;
+    public Guid JournalEntryId { get; set; }
+    public Guid IdempotencyKey { get; set; }
+    public string RequestHash { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class HotelFolioDepositApplication : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid FolioId { get; set; }
+    public Guid PaymentId { get; set; }
+    public decimal Amount { get; set; }
+    public Guid JournalEntryId { get; set; }
+    public Guid IdempotencyKey { get; set; }
+    public string RequestHash { get; set; } = string.Empty;
+    public DateTimeOffset AppliedAt { get; set; }
+}
+
+public class HotelFolioAdjustmentRequest : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid FolioId { get; set; }
+    public string ActionType { get; set; } = string.Empty;
+    public Guid? FolioWindowId { get; set; }
+    public Guid? ChargeCodeId { get; set; }
+    public Guid? ChargeId { get; set; }
+    public decimal Amount { get; set; }
+    public string Description { get; set; } = string.Empty;
+    public string Reason { get; set; } = string.Empty;
+    public string Status { get; set; } = "Pending";
+    public Guid RequestedByUserId { get; set; }
+    public Guid? DecidedByUserId { get; set; }
+    public string? DecisionReason { get; set; }
+    public Guid? PostedChargeId { get; set; }
+    public Guid? JournalEntryId { get; set; }
+    public Guid IdempotencyKey { get; set; }
+    public string RequestHash { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? DecidedAt { get; set; }
+}
+
+public class HotelFolioSettlement : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid FolioId { get; set; }
+    public string SettlementType { get; set; } = string.Empty;
+    public decimal Amount { get; set; }
+    public Guid? ArInvoiceId { get; set; }
+    public Guid IdempotencyKey { get; set; }
+    public string RequestHash { get; set; } = string.Empty;
+    public DateTimeOffset SettledAt { get; set; }
+}
+
 public class FolioCharge : IMustHaveTenant
 {
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }
     public Guid FolioId { get; set; }
+    public Guid FolioWindowId { get; set; }
+    public Guid? ChargeCodeId { get; set; }
+    public Guid? JournalEntryId { get; set; }
+    public Guid? IdempotencyKey { get; set; }
+    public DateOnly? BusinessDate { get; set; }
     public string Description { get; set; } = string.Empty;
     public string ChargeType { get; set; } = string.Empty;
     public decimal Amount { get; set; }
     public DateTimeOffset PostedAt { get; set; }
+    public string? AdjustmentReason { get; set; }
+    public Guid? ApprovedByUserId { get; set; }
+    public DateTimeOffset? VoidedAt { get; set; }
+    public string? VoidReason { get; set; }
 }
 
 public class FolioPayment : IMustHaveTenant
@@ -376,11 +474,15 @@ public class FolioPayment : IMustHaveTenant
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }
     public Guid FolioId { get; set; }
+    public Guid FolioWindowId { get; set; }
     public decimal Amount { get; set; }
     public string CurrencyCode { get; set; } = string.Empty;
     public string PaymentMethod { get; set; } = string.Empty;
     public string Status { get; set; } = "Posted";
     public Guid? JournalEntryId { get; set; }
+    public Guid IdempotencyKey { get; set; }
+    public string RequestHash { get; set; } = string.Empty;
+    public bool IsDeposit { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? VoidedAt { get; set; }
     public string? VoidReason { get; set; }

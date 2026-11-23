@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { payrollApi, staffApi } from '../../lib/services';
+import { useEffect, useState } from 'react';
+import { financeApi, payrollApi, staffApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 
 const today = new Date().toISOString().slice(0, 10);
@@ -10,6 +10,8 @@ export function PayrollCompliance() {
   const { data: deductionTypes, refresh: refreshDeductionTypes } = useApi(() => payrollApi.listDeductionTypes());
   const { data: staff } = useApi(() => staffApi.list());
   const { data: filings, refresh: refreshFilings } = useApi(() => payrollApi.listFilingBatches());
+  const { data: financeAccounts } = useApi(() => financeApi.accounts());
+  const { data: accountMapping, refresh: refreshAccountMapping } = useApi(() => payrollApi.getAccountMapping());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -36,6 +38,15 @@ export function PayrollCompliance() {
     jurisdictionId: '', periodStart: '', periodEnd: '',
   });
   const [submissionReference, setSubmissionReference] = useState('');
+  const [accountMappingForm, setAccountMappingForm] = useState({
+    wageExpenseAccountId: '', employerContributionExpenseAccountId: '',
+    employeeTaxPayableAccountId: '', employeeDeductionPayableAccountId: '',
+    netPayableAccountId: '', paymentAssetAccountId: '',
+  });
+
+  useEffect(() => {
+    if (accountMapping) setAccountMappingForm(accountMapping);
+  }, [accountMapping]);
 
   const runAction = async (action: () => Promise<void>, success: string) => {
     setBusy(true);
@@ -124,8 +135,19 @@ export function PayrollCompliance() {
     refreshFilings();
   }, 'External filing reference recorded.');
 
+  const saveAccountMapping = () => runAction(async () => {
+    if (Object.values(accountMappingForm).some(id => !id))
+      throw new Error('Select all six payroll account mappings.');
+    await payrollApi.updateAccountMapping(accountMappingForm);
+    refreshAccountMapping();
+  }, 'Payroll Finance accounts saved.');
+
   const activeJurisdictions = (jurisdictions ?? []).filter(item => item.isActive);
   const approvedJurisdictions = activeJurisdictions.filter(item => item.status === 'Approved');
+  const tenantAccounts = (financeAccounts ?? []).filter(account => account.isActive && account.venueId == null);
+  const expenseAccounts = tenantAccounts.filter(account => account.accountType === 'Expense' && account.normalBalance === 'Debit');
+  const liabilityAccounts = tenantAccounts.filter(account => account.accountType === 'Liability' && account.normalBalance === 'Credit');
+  const assetAccounts = tenantAccounts.filter(account => account.accountType === 'Asset' && account.normalBalance === 'Debit');
 
   return (
     <section className="card p-6 space-y-5">
@@ -138,6 +160,37 @@ export function PayrollCompliance() {
       </div>
       {error && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</div>}
       {message && <div role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-700">{message}</div>}
+
+      <details>
+        <summary className="cursor-pointer font-medium">Payroll Finance accounts</summary>
+        <p className="mt-2 text-sm text-gray-500">
+          Finalizing accrues payroll costs and liabilities. Marking a run paid clears net wages payable
+          against the selected asset account. Use active tenant-wide accounts and verify the mappings.
+        </p>
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          {([
+            ['wageExpenseAccountId', 'Wage expense', expenseAccounts],
+            ['employerContributionExpenseAccountId', 'Employer contribution expense', expenseAccounts],
+            ['employeeTaxPayableAccountId', 'Employee tax payable', liabilityAccounts],
+            ['employeeDeductionPayableAccountId', 'Employee deduction payable', liabilityAccounts],
+            ['netPayableAccountId', 'Net wages payable', liabilityAccounts],
+            ['paymentAssetAccountId', 'Payment cash/bank asset', assetAccounts],
+          ] as const).map(([field, label, accounts]) => (
+            <label key={field} className="text-sm">{label}
+              <select className="input-field mt-1" required value={accountMappingForm[field]}
+                onChange={event => setAccountMappingForm({ ...accountMappingForm, [field]: event.target.value })}>
+                <option value="">Select account</option>
+                {accounts.map(account => (
+                  <option key={account.id} value={account.id}>{account.code} · {account.name}</option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+        <button disabled={busy || !tenantAccounts.length} onClick={() => void saveAccountMapping()} className="btn-primary mt-3">
+          Save payroll account mappings
+        </button>
+      </details>
 
       <details>
         <summary className="cursor-pointer font-medium">Tax jurisdictions</summary>
@@ -203,9 +256,8 @@ export function PayrollCompliance() {
           </div>
         </div>
         <p className="mt-3 text-xs text-amber-700">
-          Ghana PAYE guidance identifies SSNIT at 5.5% of basic salary as a pre-tax deduction.
-          Configure and assign any applicable deduction only after verifying current SSNIT limits and worker eligibility.
-          The system does not auto-assign it.
+          The Ghana 2026 preset applies the GRA-published 5.5% SSNIT deduction on basic pay
+          to Employee profiles before PAYE. Review eligibility and the official schedule before approving rules.
         </p>
       </details>
 

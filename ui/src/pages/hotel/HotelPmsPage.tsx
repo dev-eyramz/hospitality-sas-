@@ -1,12 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BedDouble, CalendarCheck, ClipboardCheck, Plus, RefreshCw, Settings2 } from 'lucide-react';
+import { BarChart3, BedDouble, CalendarCheck, ClipboardCheck, Plus, ReceiptText, RefreshCw, Settings2 } from 'lucide-react';
 import {
+  customersApi,
   financeApi,
   hotelPmsApi,
+  type CustomerDto,
   type FinanceAccountDto,
   type HotelChargeCodeDto,
   type HotelChargeRuleDto,
   type HotelCorporateAccountDto,
+  type HotelFolioDetailsDto,
+  type HotelNightAuditDto,
+  type HotelOccupancyReportDto,
+  type HotelArrivalsDeparturesReportDto,
+  type HotelInHouseReportDto,
+  type HotelRevenueByChargeCodeDto,
+  type HotelCancellationReportDto,
+  type HotelHousekeepingProductivityDto,
+  type HotelFlashReportDto,
   type HotelGuestDto,
   type HotelRatePlanDto,
   type HotelReservationDto,
@@ -19,7 +30,7 @@ import {
 } from '../../lib/services';
 import { EmptyState, LoadingSpinner, VenueSelector } from '../../components/shared';
 
-type HotelTab = 'reservations' | 'rooms' | 'housekeeping' | 'setup';
+type HotelTab = 'reservations' | 'rooms' | 'housekeeping' | 'setup' | 'folios' | 'reports';
 
 function localDate(value = new Date()) {
   const year = value.getFullYear();
@@ -54,6 +65,8 @@ const tabs: { id: HotelTab; label: string; icon: typeof BedDouble }[] = [
   { id: 'rooms', label: 'Rooms', icon: BedDouble },
   { id: 'housekeeping', label: 'Housekeeping', icon: ClipboardCheck },
   { id: 'setup', label: 'Property setup', icon: Settings2 },
+  { id: 'folios', label: 'Folios', icon: ReceiptText },
+  { id: 'reports', label: 'Night audit & reports', icon: BarChart3 },
 ];
 
 export function HotelPmsPage() {
@@ -63,6 +76,7 @@ export function HotelPmsPage() {
   const [rooms, setRooms] = useState<HotelRoomDto[]>([]);
   const [guests, setGuests] = useState<HotelGuestDto[]>([]);
   const [corporateAccounts, setCorporateAccounts] = useState<HotelCorporateAccountDto[]>([]);
+  const [customers, setCustomers] = useState<CustomerDto[]>([]);
   const [reservations, setReservations] = useState<HotelReservationDto[]>([]);
   const [reservationGroups, setReservationGroups] = useState<HotelReservationGroupDto[]>([]);
   const [tasks, setTasks] = useState<HousekeepingTaskDto[]>([]);
@@ -84,9 +98,39 @@ export function HotelPmsPage() {
   const [guestSearch, setGuestSearch] = useState('');
   const [profileGuestId, setProfileGuestId] = useState('');
   const [profileForm, setProfileForm] = useState({ preferencesJson: '{}', corporateAccountId: '' });
-  const [corporateAccountForm, setCorporateAccountForm] = useState({ code: '', name: '', billingEmail: '' });
+  const [corporateAccountForm, setCorporateAccountForm] = useState({
+    code: '', name: '', billingEmail: '', customerId: '',
+  });
   const [mergeForm, setMergeForm] = useState({ sourceGuestId: '', targetGuestId: '' });
   const [reservationGroupForm, setReservationGroupForm] = useState({ code: '', name: '', organizerGuestId: '' });
+  const [depositCollectionForm, setDepositCollectionForm] = useState({
+    assetAccountId: '', depositLiabilityChargeCodeId: '', paymentMethod: 'Card',
+  });
+  const [selectedFolioId, setSelectedFolioId] = useState('');
+  const [folioDetails, setFolioDetails] = useState<HotelFolioDetailsDto | null>(null);
+  const [folioWindows, setFolioWindows] = useState<Awaited<ReturnType<typeof hotelPmsApi.folioWindows>>>([]);
+  const [folioAssetAccountId, setFolioAssetAccountId] = useState('');
+  const [folioPaymentForm, setFolioPaymentForm] = useState({ folioWindowId: '', amount: '', paymentMethod: 'Card' });
+  const [depositApplicationForm, setDepositApplicationForm] = useState({ paymentId: '', amount: '' });
+  const [refundForm, setRefundForm] = useState({ paymentId: '', amount: '', reason: '' });
+  const [adjustmentForm, setAdjustmentForm] = useState({
+    actionType: 'Adjustment' as 'Adjustment' | 'Void',
+    folioWindowId: '', chargeCodeId: '', chargeId: '', amount: '', description: '', reason: '',
+  });
+  const [adjustmentDecisionReason, setAdjustmentDecisionReason] = useState('');
+  const [cityLedgerDueDate, setCityLedgerDueDate] = useState(dateOffset(30));
+  const [reportDate, setReportDate] = useState(localDate());
+  const [reportData, setReportData] = useState<{
+    occupancy: HotelOccupancyReportDto;
+    arrivals: HotelArrivalsDeparturesReportDto;
+    inHouse: HotelInHouseReportDto[];
+    revenue: HotelRevenueByChargeCodeDto[];
+    cancellations: HotelCancellationReportDto;
+    housekeeping: HotelHousekeepingProductivityDto[];
+    audit: HotelNightAuditDto | null;
+    flash: HotelFlashReportDto | null;
+  } | null>(null);
+  const [corporateCustomerSelections, setCorporateCustomerSelections] = useState<Record<string, string>>({});
 
   const [roomTypeForm, setRoomTypeForm] = useState({ name: '', baseRate: '', capacity: '2', amenities: '' });
   const [roomForm, setRoomForm] = useState({
@@ -127,7 +171,7 @@ export function HotelPmsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [typeRows, roomRows, guestPage, reservationPage, taskPage, planRows, codeRows, ruleRows, accountRows, corporateRows, groupRows] = await Promise.all([
+      const [typeRows, roomRows, guestPage, reservationPage, taskPage, planRows, codeRows, ruleRows, accountRows, corporateRows, groupRows, customerRows] = await Promise.all([
         hotelPmsApi.roomTypes(venueId),
         hotelPmsApi.rooms(venueId),
         hotelPmsApi.guests(),
@@ -139,11 +183,13 @@ export function HotelPmsPage() {
         financeApi.accounts(venueId),
         hotelPmsApi.corporateAccounts(),
         hotelPmsApi.reservationGroups(venueId),
+        customersApi.list(),
       ]);
       setRoomTypes(typeRows);
       setRooms(roomRows);
       setGuests(guestPage.items);
       setCorporateAccounts(corporateRows);
+      setCustomers(customerRows);
       setReservationGroups(groupRows);
       setReservations(reservationPage.items);
       setTasks(taskPage.items);
@@ -151,6 +197,18 @@ export function HotelPmsPage() {
       setChargeCodes(codeRows);
       setChargeRules(ruleRows);
       setGlAccounts(accountRows.filter(account => account.isActive));
+      setFolioAssetAccountId(current => current || accountRows.find(account =>
+        account.isActive && account.accountType === 'Asset' && account.normalBalance === 'Debit')?.id || '');
+      setCorporateCustomerSelections(current => Object.fromEntries(
+        corporateRows.map(account => [account.id, current[account.id] ?? account.customerId ?? '']),
+      ));
+      setDepositCollectionForm(current => ({
+        ...current,
+        assetAccountId: current.assetAccountId || accountRows.find(account =>
+          account.isActive && account.accountType === 'Asset' && account.normalBalance === 'Debit')?.id || '',
+        depositLiabilityChargeCodeId: current.depositLiabilityChargeCodeId ||
+          codeRows.find(code => code.isActive && code.category === 'DepositLiability')?.id || '',
+      }));
       setRoomForm(current => ({
         ...current,
         roomTypeId: current.roomTypeId || typeRows[0]?.id || '',
@@ -184,6 +242,7 @@ export function HotelPmsPage() {
         ratePlanId: current.ratePlanId || planRows[0]?.id || '',
         reservationGroupId: current.reservationGroupId || '',
       }));
+      setSelectedFolioId(current => current || reservationPage.items.find(reservation => reservation.folioId)?.folioId || '');
       setProfileGuestId(current => current || guestPage.items[0]?.id || '');
       setMergeForm(current => ({
         ...current,
@@ -201,7 +260,75 @@ export function HotelPmsPage() {
     }
   }, [venueId]);
 
+  const refreshFolio = useCallback(async () => {
+    if (!selectedFolioId) {
+      setFolioDetails(null);
+      setFolioWindows([]);
+      return;
+    }
+    try {
+      const [details, windows] = await Promise.all([
+        hotelPmsApi.folioDetails(selectedFolioId),
+        hotelPmsApi.folioWindows(selectedFolioId),
+      ]);
+      setFolioDetails(details);
+      setFolioWindows(windows);
+      setFolioPaymentForm(current => ({
+        ...current,
+        folioWindowId: windows.some(window => window.id === current.folioWindowId)
+          ? current.folioWindowId
+          : windows.find(window => window.status === 'Open')?.id || '',
+      }));
+      setDepositApplicationForm(current => ({
+        ...current,
+        paymentId: details.payments.find(payment =>
+          payment.isDeposit && payment.status === 'Posted' &&
+          payment.amount > payment.refundedAmount + payment.appliedDepositAmount)?.id || '',
+      }));
+      setRefundForm(current => ({
+        ...current,
+        paymentId: details.payments.find(payment =>
+          payment.status === 'Posted' && payment.amount > payment.refundedAmount)?.id || '',
+      }));
+      setAdjustmentForm(current => ({
+        ...current,
+        folioWindowId: windows.find(window => window.status === 'Open')?.id || '',
+        chargeCodeId: current.chargeCodeId || chargeCodes.find(code =>
+          code.isActive && code.requiresApprovalForAdjustment &&
+          !['Tax', 'DepositLiability'].includes(code.category))?.id || '',
+      }));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Folio details could not be loaded.');
+    }
+  }, [selectedFolioId, chargeCodes]);
+
+  const loadReportData = useCallback(async () => {
+    if (!venueId || !reportDate) return;
+    setError(null);
+    try {
+      const [occupancy, arrivals, inHouse, revenue, cancellations, housekeeping, audits] = await Promise.all([
+        hotelPmsApi.occupancyReport(venueId, reportDate, reportDate),
+        hotelPmsApi.arrivalsDeparturesReport(venueId, reportDate),
+        hotelPmsApi.inHouseReport(venueId, reportDate),
+        hotelPmsApi.revenueByChargeCodeReport(venueId, reportDate, reportDate),
+        hotelPmsApi.cancellationReport(venueId, reportDate, reportDate),
+        hotelPmsApi.housekeepingProductivityReport(venueId, reportDate, reportDate),
+        hotelPmsApi.nightAudits(venueId, reportDate, reportDate),
+      ]);
+      const audit = audits.find(item => item.businessDate === reportDate && item.status === 'Closed') || null;
+      const flash = audit ? await hotelPmsApi.flashReport(venueId, reportDate) : null;
+      setReportData({ occupancy, arrivals, inHouse, revenue, cancellations, housekeeping, audit, flash });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'PMS reports could not be loaded.');
+    }
+  }, [venueId, reportDate]);
+
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void refreshFolio(); }, [refreshFolio]);
+  useEffect(() => {
+    if (tab === 'reports')
+      void loadReportData();
+  }, [tab, loadReportData]);
 
   useEffect(() => {
     let active = true;
@@ -449,12 +576,120 @@ export function HotelPmsPage() {
     void runAction(() => hotelPmsApi.moveReservationRoom(reservation.id, moveRoomId), 'Guest moved to the selected room.');
   };
 
+  const collectReservationDeposit = (reservation: HotelReservationDto) => {
+    const remaining = (reservation.depositRequiredAmount || 0) - (reservation.depositCollectedAmount || 0);
+    if (remaining <= 0 || !depositCollectionForm.assetAccountId || !depositCollectionForm.depositLiabilityChargeCodeId)
+      return;
+    void runAction(() => hotelPmsApi.collectDeposit(reservation.id, {
+      idempotencyKey: newIdempotencyKey(),
+      amount: remaining,
+      assetAccountId: depositCollectionForm.assetAccountId,
+      depositLiabilityChargeCodeId: depositCollectionForm.depositLiabilityChargeCodeId,
+      paymentMethod: depositCollectionForm.paymentMethod,
+    }), 'Deposit collected and posted to the guest-deposit liability account.');
+  };
+
+  const runFolioAction = async (action: () => Promise<unknown>, successMessage: string) => {
+    const success = await runAction(action, successMessage);
+    if (success) await refreshFolio();
+    return success;
+  };
+
+  const collectFolioPayment = () => {
+    if (!selectedFolioId || !folioPaymentForm.folioWindowId || !folioAssetAccountId) return;
+    void runFolioAction(() => hotelPmsApi.collectFolioPayment(selectedFolioId, {
+      folioWindowId: folioPaymentForm.folioWindowId,
+      idempotencyKey: newIdempotencyKey(),
+      amount: Number(folioPaymentForm.amount),
+      assetAccountId: folioAssetAccountId,
+      paymentMethod: folioPaymentForm.paymentMethod,
+    }), 'Folio payment posted to Finance.');
+  };
+
+  const applyGuestDeposit = () => {
+    if (!selectedFolioId || !depositApplicationForm.paymentId) return;
+    void runFolioAction(() => hotelPmsApi.applyDeposit(selectedFolioId, {
+      paymentId: depositApplicationForm.paymentId,
+      idempotencyKey: newIdempotencyKey(),
+      amount: Number(depositApplicationForm.amount),
+    }), 'Guest deposit applied against the hotel receivable.');
+  };
+
+  const refundFolioPayment = () => {
+    if (!refundForm.paymentId || !folioAssetAccountId) return;
+    void runFolioAction(() => hotelPmsApi.refundFolioPayment(refundForm.paymentId, {
+      idempotencyKey: newIdempotencyKey(),
+      amount: Number(refundForm.amount),
+      assetAccountId: folioAssetAccountId,
+      reason: refundForm.reason,
+    }), 'Refund posted to Finance.');
+  };
+
+  const requestFolioAdjustment = () => {
+    if (!selectedFolioId) return;
+    const isAdjustment = adjustmentForm.actionType === 'Adjustment';
+    void runFolioAction(() => hotelPmsApi.requestFolioAdjustment(selectedFolioId, {
+      actionType: adjustmentForm.actionType,
+      folioWindowId: isAdjustment ? adjustmentForm.folioWindowId : undefined,
+      chargeCodeId: isAdjustment ? adjustmentForm.chargeCodeId : undefined,
+      chargeId: isAdjustment ? undefined : adjustmentForm.chargeId,
+      idempotencyKey: newIdempotencyKey(),
+      amount: isAdjustment ? Number(adjustmentForm.amount) : 0,
+      description: adjustmentForm.description,
+      reason: adjustmentForm.reason,
+    }), `${isAdjustment ? 'Adjustment' : 'Void'} submitted for independent approval.`);
+  };
+
+  const decideFolioAdjustment = (requestId: string, approve: boolean) => {
+    void runFolioAction(
+      () => hotelPmsApi.decideFolioAdjustment(
+        requestId, approve, adjustmentDecisionReason || undefined,
+      ),
+      approve ? 'Folio adjustment approved and posted.' : 'Folio adjustment rejected.',
+    );
+  };
+
+  const settleFolioToCityLedger = () => {
+    if (!selectedFolioId) return;
+    void runFolioAction(() => hotelPmsApi.settleFolioToCityLedger(selectedFolioId, {
+      idempotencyKey: newIdempotencyKey(),
+      dueDate: cityLedgerDueDate || undefined,
+    }), 'Folio transferred to the corporate Finance AR ledger.');
+  };
+
+  const closeFolio = () => {
+    if (!selectedFolioId) return;
+    void runFolioAction(
+      () => hotelPmsApi.closeFolio(selectedFolioId, newIdempotencyKey()),
+      'Folio closed after settlement.',
+    );
+  };
+
+  const closeNightAudit = async () => {
+    if (!venueId || !reportDate) return;
+    const success = await runAction(
+      () => hotelPmsApi.closeNightAudit(venueId, reportDate, newIdempotencyKey()),
+      `Night audit closed for ${reportDate}.`,
+    );
+    if (success) await loadReportData();
+  };
+
   const createCorporateAccount = async () => {
     const success = await runAction(() => hotelPmsApi.createCorporateAccount({
       ...corporateAccountForm,
       billingEmail: corporateAccountForm.billingEmail || undefined,
+      customerId: corporateAccountForm.customerId || undefined,
     }), 'Corporate account created.');
-    if (success) setCorporateAccountForm({ code: '', name: '', billingEmail: '' });
+    if (success) setCorporateAccountForm({ code: '', name: '', billingEmail: '', customerId: '' });
+  };
+
+  const setCorporateFinanceCustomer = (accountId: string) => {
+    void runAction(
+      () => hotelPmsApi.setCorporateFinanceCustomer(
+        accountId, corporateCustomerSelections[accountId] || undefined,
+      ),
+      'Corporate Finance customer mapping saved.',
+    );
   };
 
   const createReservationGroup = async () => {
@@ -668,7 +903,7 @@ export function HotelPmsPage() {
               {['Fixed', 'PercentageOfStay'].includes(ratePlanForm.noShowFeeType) && (
                 <input className={inputClass} type="number" min="0.01" step="0.01" placeholder={ratePlanForm.noShowFeeType === 'Fixed' ? 'No-show fee amount' : 'No-show fee percent'} value={ratePlanForm.noShowFeeAmount} onChange={event => setRatePlanForm({ ...ratePlanForm, noShowFeeAmount: event.target.value })} />
               )}
-              <p className="text-xs text-gray-500 md:col-span-3">Fees are configured per plan, evaluated using the venue time zone, and added to the folio for later Finance posting.</p>
+              <p className="text-xs text-gray-500 md:col-span-3">Fees are configured per plan, evaluated in the venue time zone, and posted to Finance when assessed.</p>
             </div>
             <div className="grid gap-3 rounded-lg border border-gray-100 p-3 md:grid-cols-4">
               <h4 className="font-medium md:col-span-4">Reservation deposit requirement</h4>
@@ -683,7 +918,7 @@ export function HotelPmsPage() {
               {ratePlanForm.depositCollectionTiming === 'DaysBeforeCheckIn' && (
                 <input className={inputClass} type="number" min="0" max="365" placeholder="Days before check-in" value={ratePlanForm.depositDueDaysBeforeCheckIn} onChange={event => setRatePlanForm({ ...ratePlanForm, depositDueDaysBeforeCheckIn: event.target.value })} />
               )}
-              <p className="text-xs text-gray-500 md:col-span-4">Leave the amount blank for no deposit. Collection remains a separate liability-posting step.</p>
+              <p className="text-xs text-gray-500 md:col-span-4">Leave the amount blank for no deposit. Collect a due deposit from the reservation list; it posts to a liability account until earned.</p>
             </div>
             <div className="grid gap-3 rounded-lg border border-gray-100 p-3 md:grid-cols-3">
               <select className={inputClass} value={seasonalRateForm.ratePlanId} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, ratePlanId: event.target.value })}>
@@ -867,7 +1102,25 @@ export function HotelPmsPage() {
                 <input className={inputClass} placeholder="Account code" value={corporateAccountForm.code} onChange={event => setCorporateAccountForm({ ...corporateAccountForm, code: event.target.value })} />
                 <input className={inputClass} placeholder="Company name" value={corporateAccountForm.name} onChange={event => setCorporateAccountForm({ ...corporateAccountForm, name: event.target.value })} />
                 <input className={inputClass} type="email" placeholder="Billing email (optional)" value={corporateAccountForm.billingEmail} onChange={event => setCorporateAccountForm({ ...corporateAccountForm, billingEmail: event.target.value })} />
-                <button className="btn-primary md:col-span-3" onClick={() => void createCorporateAccount()} disabled={saving || !corporateAccountForm.code.trim() || !corporateAccountForm.name.trim()}>Add corporate account</button>
+                <select className={inputClass} aria-label="Corporate Finance customer" value={corporateAccountForm.customerId} onChange={event => setCorporateAccountForm({ ...corporateAccountForm, customerId: event.target.value })}>
+                  <option value="">Link Finance customer later</option>
+                  {customers.map(customer => <option key={customer.id} value={customer.id}>{customer.firstName} {customer.lastName}{customer.email ? ` · ${customer.email}` : ''}</option>)}
+                </select>
+                <button className="btn-primary md:col-span-2" onClick={() => void createCorporateAccount()} disabled={saving || !corporateAccountForm.code.trim() || !corporateAccountForm.name.trim()}>Add corporate account</button>
+              </div>
+              <div className="mt-4 space-y-2 border-t border-gray-100 pt-3">
+                <p className="text-sm font-medium text-gray-700">Finance customer mappings</p>
+                {corporateAccounts.map(account => (
+                  <div key={account.id} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] sm:items-center">
+                    <span className="text-sm">{account.code} · {account.name}</span>
+                    <select className={inputClass} aria-label={`Finance customer for ${account.name}`} value={corporateCustomerSelections[account.id] || ''} onChange={event => setCorporateCustomerSelections(current => ({ ...current, [account.id]: event.target.value }))}>
+                      <option value="">No Finance customer</option>
+                      {customers.map(customer => <option key={customer.id} value={customer.id}>{customer.firstName} {customer.lastName}{customer.email ? ` · ${customer.email}` : ''}</option>)}
+                    </select>
+                    <button className="text-sm text-brand-700 hover:underline" onClick={() => setCorporateFinanceCustomer(account.id)} disabled={saving}>Save mapping</button>
+                  </div>
+                ))}
+                {corporateAccounts.length === 0 && <p className="text-xs text-gray-500">Create a corporate account to enable city-ledger billing.</p>}
               </div>
             </details>
             <details className="rounded-lg border border-gray-200 p-3">
@@ -900,7 +1153,43 @@ export function HotelPmsPage() {
           </section>
 
           <section className="card">
-            <h3 className="mb-4 font-semibold text-gray-900">Reservations</h3>
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h3 className="font-semibold text-gray-900">Reservations</h3>
+                <p className="mt-1 text-sm text-gray-500">Deposits post to a liability account until earned.</p>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <select
+                  className={inputClass}
+                  aria-label="Deposit cash or bank account"
+                  value={depositCollectionForm.assetAccountId}
+                  onChange={event => setDepositCollectionForm({ ...depositCollectionForm, assetAccountId: event.target.value })}
+                >
+                  <option value="">Select receipt account</option>
+                  {glAccounts.filter(account => account.accountType === 'Asset' && account.normalBalance === 'Debit')
+                    .map(account => <option key={account.id} value={account.id}>{account.code} · {account.name}</option>)}
+                </select>
+                <select
+                  className={inputClass}
+                  aria-label="Deposit liability charge code"
+                  value={depositCollectionForm.depositLiabilityChargeCodeId}
+                  onChange={event => setDepositCollectionForm({ ...depositCollectionForm, depositLiabilityChargeCodeId: event.target.value })}
+                >
+                  <option value="">Select deposit liability</option>
+                  {chargeCodes.filter(code => code.isActive && code.category === 'DepositLiability')
+                    .map(code => <option key={code.id} value={code.id}>{code.code} · {code.name}</option>)}
+                </select>
+                <select
+                  className={inputClass}
+                  aria-label="Deposit payment method"
+                  value={depositCollectionForm.paymentMethod}
+                  onChange={event => setDepositCollectionForm({ ...depositCollectionForm, paymentMethod: event.target.value })}
+                >
+                  <option value="Card">Card</option><option value="Cash">Cash</option>
+                  <option value="BankTransfer">Bank transfer</option><option value="Other">Other</option>
+                </select>
+              </div>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead><tr className="border-b text-xs uppercase text-gray-500"><th className="py-2">Guest</th><th>Room</th><th>Stay</th><th>Group</th><th>Status</th><th>Rate/night</th><th>Actions</th></tr></thead>
@@ -925,6 +1214,16 @@ export function HotelPmsPage() {
                         ) : null}
                       </td>
                       <td className="space-x-2 whitespace-nowrap">
+                        {(reservation.depositRequiredAmount || 0) > (reservation.depositCollectedAmount || 0) &&
+                          ['Reserved', 'CheckedIn'].includes(reservation.status) && (
+                            <button
+                              className="text-brand-700 hover:underline"
+                              onClick={() => collectReservationDeposit(reservation)}
+                              disabled={saving || !depositCollectionForm.assetAccountId || !depositCollectionForm.depositLiabilityChargeCodeId}
+                            >
+                              Collect deposit
+                            </button>
+                          )}
                         {reservation.status === 'Reserved' && <>
                           <button className="text-brand-700 hover:underline" onClick={() => beginReservationEdit(reservation)} disabled={saving}>Edit</button>
                           <button className="text-brand-700 hover:underline" onClick={() => changeReservation(reservation, 'checkIn')} disabled={saving}>Check in</button>
@@ -1025,6 +1324,345 @@ export function HotelPmsPage() {
             {tasks.length === 0 && <EmptyState icon={<ClipboardCheck size={40} className="text-gray-300" />} title="No housekeeping tasks" description="Tasks are created at checkout or can be added manually." />}
           </div>
         </section>
+      )}
+
+      {!loading && tab === 'folios' && (
+        <div className="space-y-6">
+          <section className="card grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
+            <div>
+              <h3 className="font-semibold text-gray-900">Guest folio</h3>
+              <p className="mt-1 text-sm text-gray-500">Charges and payments post through Finance. Deposits remain liabilities until applied or refunded.</p>
+            </div>
+            <select
+              className={inputClass}
+              aria-label="Select reservation folio"
+              value={selectedFolioId}
+              onChange={event => setSelectedFolioId(event.target.value)}
+            >
+              <option value="">Select a reservation folio</option>
+              {reservations.map(reservation => {
+                if (!reservation.folioId) return null;
+                return (
+                  <option key={reservation.folioId} value={reservation.folioId}>
+                    {reservation.guestFirstName} {reservation.guestLastName} · Room {reservation.roomNumber || 'unassigned'} · {reservation.status}
+                  </option>
+                );
+              })}
+            </select>
+          </section>
+
+          {folioDetails && (
+            <>
+              <section className="card flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm text-gray-500">Folio status</p>
+                  <p className="font-semibold text-gray-900">{folioDetails.folio.status}</p>
+                </div>
+                <div>
+                  <p className="text-sm text-gray-500">Outstanding balance</p>
+                  <p className="text-xl font-bold text-gray-900">
+                    {folioDetails.folio.currencyCode} {folioDetails.folio.balance.toFixed(2)}
+                  </p>
+                </div>
+                {folioDetails.settlement && (
+                  <div className="text-sm">
+                    <p className="text-gray-500">Settlement</p>
+                    <p className="font-medium">{folioDetails.settlement.settlementType}
+                      {folioDetails.settlement.arInvoiceId ? ` · AR ${folioDetails.settlement.arInvoiceId}` : ''}
+                    </p>
+                  </div>
+                )}
+              </section>
+
+              <section className="card space-y-3">
+                <h3 className="font-semibold text-gray-900">Charges</h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead><tr className="border-b text-xs uppercase text-gray-500"><th className="py-2">Date</th><th>Description</th><th>Type</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {folioDetails.charges.map(charge => (
+                        <tr key={charge.id}>
+                          <td className="py-2">{charge.businessDate || '—'}</td>
+                          <td>{charge.description}{charge.adjustmentReason ? <span className="block text-xs text-gray-500">{charge.adjustmentReason}</span> : null}</td>
+                          <td>{charge.chargeType}</td>
+                          <td>{folioDetails.folio.currencyCode} {charge.amount.toFixed(2)}</td>
+                          <td>{charge.voidedAt ? `Voided: ${charge.voidReason}` : 'Posted'}</td>
+                          <td>
+                            {!charge.voidedAt && folioDetails.folio.status === 'Open' && (
+                              <button
+                                className="text-red-700 hover:underline"
+                                disabled={saving}
+                                onClick={() => setAdjustmentForm(current => ({
+                                  ...current, actionType: 'Void', chargeId: charge.id,
+                                  description: `Void ${charge.description}`, reason: '',
+                                }))}
+                              >
+                                Select for void
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                      {folioDetails.charges.length === 0 && <tr><td className="py-3 text-gray-500" colSpan={6}>No charges have been posted.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section className="card space-y-3">
+                <h3 className="font-semibold text-gray-900">Payments, deposit application, and refunds</h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead><tr className="border-b text-xs uppercase text-gray-500"><th className="py-2">Type</th><th>Method</th><th>Amount</th><th>Applied</th><th>Refunded</th><th>Status</th></tr></thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {folioDetails.payments.map(payment => (
+                        <tr key={payment.id}>
+                          <td className="py-2">{payment.isDeposit ? 'Advance deposit' : 'Folio payment'}</td>
+                          <td>{payment.paymentMethod}</td>
+                          <td>{payment.currencyCode} {payment.amount.toFixed(2)}</td>
+                          <td>{payment.currencyCode} {payment.appliedDepositAmount.toFixed(2)}</td>
+                          <td>{payment.currencyCode} {payment.refundedAmount.toFixed(2)}</td>
+                          <td>{payment.status}</td>
+                        </tr>
+                      ))}
+                      {folioDetails.payments.length === 0 && <tr><td className="py-3 text-gray-500" colSpan={6}>No payments have been collected.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="grid gap-3 lg:grid-cols-3">
+                  <div className="space-y-3 rounded-lg border border-gray-100 p-3">
+                    <h4 className="font-medium">Apply advance deposit</h4>
+                    <select className={inputClass} value={depositApplicationForm.paymentId} onChange={event => setDepositApplicationForm({ ...depositApplicationForm, paymentId: event.target.value })}>
+                      <option value="">Select unapplied deposit</option>
+                      {folioDetails.payments.filter(payment =>
+                        payment.isDeposit && payment.amount > payment.refundedAmount + payment.appliedDepositAmount)
+                        .map(payment => <option key={payment.id} value={payment.id}>
+                          {payment.paymentMethod} · remaining {(payment.amount - payment.refundedAmount - payment.appliedDepositAmount).toFixed(2)}
+                        </option>)}
+                    </select>
+                    <input className={inputClass} type="number" min="0.01" step="0.01" placeholder="Amount to apply" value={depositApplicationForm.amount} onChange={event => setDepositApplicationForm({ ...depositApplicationForm, amount: event.target.value })} />
+                    <button className="btn-secondary w-full" onClick={applyGuestDeposit} disabled={
+                      saving || folioDetails.folio.status !== 'Open' || !depositApplicationForm.paymentId || Number(depositApplicationForm.amount) <= 0
+                    }>Apply to receivable</button>
+                  </div>
+                  <div className="space-y-3 rounded-lg border border-gray-100 p-3">
+                    <h4 className="font-medium">Collect folio payment</h4>
+                    <select className={inputClass} value={folioPaymentForm.folioWindowId} onChange={event => setFolioPaymentForm({ ...folioPaymentForm, folioWindowId: event.target.value })}>
+                      <option value="">Select open window</option>
+                      {folioWindows.filter(window => window.status === 'Open').map(window => <option key={window.id} value={window.id}>{window.name}</option>)}
+                    </select>
+                    <input className={inputClass} type="number" min="0.01" step="0.01" placeholder="Payment amount" value={folioPaymentForm.amount} onChange={event => setFolioPaymentForm({ ...folioPaymentForm, amount: event.target.value })} />
+                    <div className="grid grid-cols-2 gap-2">
+                      <select className={inputClass} value={folioAssetAccountId} onChange={event => setFolioAssetAccountId(event.target.value)}>
+                        <option value="">Receipt account</option>
+                        {glAccounts.filter(account => account.accountType === 'Asset' && account.normalBalance === 'Debit')
+                          .map(account => <option key={account.id} value={account.id}>{account.code}</option>)}
+                      </select>
+                      <select className={inputClass} value={folioPaymentForm.paymentMethod} onChange={event => setFolioPaymentForm({ ...folioPaymentForm, paymentMethod: event.target.value })}>
+                        {['Card', 'Cash', 'BankTransfer', 'Other'].map(method => <option key={method}>{method}</option>)}
+                      </select>
+                    </div>
+                    <button className="btn-secondary w-full" onClick={collectFolioPayment} disabled={
+                      saving || folioDetails.folio.status !== 'Open' || !folioPaymentForm.folioWindowId ||
+                      !folioAssetAccountId || Number(folioPaymentForm.amount) <= 0
+                    }>Post payment</button>
+                  </div>
+                  <div className="space-y-3 rounded-lg border border-gray-100 p-3">
+                    <h4 className="font-medium">Refund payment / release deposit</h4>
+                    <select className={inputClass} value={refundForm.paymentId} onChange={event => setRefundForm({ ...refundForm, paymentId: event.target.value })}>
+                      <option value="">Select payment</option>
+                      {folioDetails.payments.filter(payment =>
+                        payment.status === 'Posted' && payment.amount > payment.refundedAmount)
+                        .map(payment => <option key={payment.id} value={payment.id}>
+                          {payment.isDeposit ? 'Deposit' : payment.paymentMethod} · refundable {(payment.amount - payment.refundedAmount - (payment.isDeposit ? payment.appliedDepositAmount : 0)).toFixed(2)}
+                        </option>)}
+                    </select>
+                    <input className={inputClass} type="number" min="0.01" step="0.01" placeholder="Refund amount" value={refundForm.amount} onChange={event => setRefundForm({ ...refundForm, amount: event.target.value })} />
+                    <input className={inputClass} placeholder="Required refund reason" value={refundForm.reason} onChange={event => setRefundForm({ ...refundForm, reason: event.target.value })} />
+                    <button className="btn-secondary w-full" onClick={refundFolioPayment} disabled={
+                      saving || folioDetails.folio.status !== 'Open' || !refundForm.paymentId ||
+                      !refundForm.reason.trim() || Number(refundForm.amount) <= 0 || !folioAssetAccountId
+                    }>Post refund</button>
+                  </div>
+                </div>
+              </section>
+
+              <section className="card space-y-4">
+                <div>
+                  <h3 className="font-semibold text-gray-900">Adjustment and void approval</h3>
+                  <p className="mt-1 text-sm text-gray-500">A different Owner/Manager must approve the request; approved entries post a reversing or adjustment journal.</p>
+                </div>
+                <div className="grid gap-3 md:grid-cols-3">
+                  <select className={inputClass} value={adjustmentForm.actionType} onChange={event => setAdjustmentForm(current => ({ ...current, actionType: event.target.value as 'Adjustment' | 'Void' }))}>
+                    <option value="Adjustment">Adjustment</option><option value="Void">Void charge</option>
+                  </select>
+                  {adjustmentForm.actionType === 'Adjustment' ? (
+                    <>
+                      <select className={inputClass} value={adjustmentForm.folioWindowId} onChange={event => setAdjustmentForm({ ...adjustmentForm, folioWindowId: event.target.value })}>
+                        <option value="">Select open window</option>
+                        {folioWindows.filter(window => window.status === 'Open').map(window => <option key={window.id} value={window.id}>{window.name}</option>)}
+                      </select>
+                      <select className={inputClass} value={adjustmentForm.chargeCodeId} onChange={event => setAdjustmentForm({ ...adjustmentForm, chargeCodeId: event.target.value })}>
+                        <option value="">Select approved charge code</option>
+                        {chargeCodes.filter(code => code.isActive && code.requiresApprovalForAdjustment && !['Tax', 'DepositLiability'].includes(code.category))
+                          .map(code => <option key={code.id} value={code.id}>{code.code} · {code.name}</option>)}
+                      </select>
+                      <input className={inputClass} type="number" step="0.01" placeholder="Adjustment amount (+/-)" value={adjustmentForm.amount} onChange={event => setAdjustmentForm({ ...adjustmentForm, amount: event.target.value })} />
+                    </>
+                  ) : (
+                    <select className={inputClass} value={adjustmentForm.chargeId} onChange={event => setAdjustmentForm({ ...adjustmentForm, chargeId: event.target.value })}>
+                      <option value="">Select posted charge to void</option>
+                      {folioDetails.charges.filter(charge => !charge.voidedAt)
+                        .map(charge => <option key={charge.id} value={charge.id}>{charge.description} · {charge.amount.toFixed(2)}</option>)}
+                    </select>
+                  )}
+                  <input className={inputClass} placeholder="Description" value={adjustmentForm.description} onChange={event => setAdjustmentForm({ ...adjustmentForm, description: event.target.value })} />
+                  <input className={inputClass} placeholder="Required reason" value={adjustmentForm.reason} onChange={event => setAdjustmentForm({ ...adjustmentForm, reason: event.target.value })} />
+                  <button className="btn-primary" onClick={requestFolioAdjustment} disabled={
+                    saving || folioDetails.folio.status !== 'Open' || !adjustmentForm.description.trim() ||
+                    !adjustmentForm.reason.trim() ||
+                    (adjustmentForm.actionType === 'Adjustment' &&
+                      (!adjustmentForm.folioWindowId || !adjustmentForm.chargeCodeId || Number(adjustmentForm.amount) === 0)) ||
+                    (adjustmentForm.actionType === 'Void' && !adjustmentForm.chargeId)
+                  }>Submit for independent approval</button>
+                </div>
+                <div className="space-y-2">
+                  {folioDetails.adjustments.map(adjustment => (
+                    <div key={adjustment.id} className="flex flex-wrap items-center justify-between gap-3 rounded border border-gray-100 p-3 text-sm">
+                      <div>
+                        <p className="font-medium">{adjustment.actionType} · {adjustment.status} · {adjustment.description}</p>
+                        <p className="text-xs text-gray-500">{adjustment.reason}{adjustment.decisionReason ? ` · ${adjustment.decisionReason}` : ''}</p>
+                      </div>
+                      {adjustment.status === 'Pending' && (
+                        <div className="flex gap-2">
+                          <input className="input-field py-1" aria-label="Decision or rejection reason" placeholder="Decision note / rejection reason" value={adjustmentDecisionReason} onChange={event => setAdjustmentDecisionReason(event.target.value)} />
+                          <button className="text-green-700 hover:underline" onClick={() => decideFolioAdjustment(adjustment.id, true)} disabled={saving}>Approve</button>
+                          <button className="text-red-700 hover:underline" onClick={() => decideFolioAdjustment(adjustment.id, false)} disabled={saving || !adjustmentDecisionReason.trim()}>Reject</button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  {folioDetails.adjustments.length === 0 && <p className="text-sm text-gray-500">No adjustment or void requests.</p>}
+                </div>
+              </section>
+
+              <section className="card flex flex-wrap items-end justify-between gap-4">
+                <div className="space-y-2">
+                  <h3 className="font-semibold text-gray-900">Settle and close folio</h3>
+                  <p className="text-sm text-gray-500">City-ledger settlement creates a Finance AR invoice without posting revenue twice.</p>
+                  <label className="block text-sm text-gray-600">
+                    Corporate invoice due date
+                    <input className={`${inputClass} mt-1`} type="date" value={cityLedgerDueDate} onChange={event => setCityLedgerDueDate(event.target.value)} />
+                  </label>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button className="btn-secondary" onClick={settleFolioToCityLedger} disabled={
+                    saving || folioDetails.folio.status !== 'Open' || folioDetails.folio.balance <= 0
+                  }>City-ledger AR invoice</button>
+                  <button className="btn-primary" onClick={closeFolio} disabled={
+                    saving || folioDetails.folio.status !== 'Open' || folioDetails.folio.balance !== 0
+                  }>Close settled folio</button>
+                </div>
+              </section>
+            </>
+          )}
+          {!selectedFolioId && <EmptyState title="Select a folio" description="Choose a reservation to view its charges, payments, approvals, and settlement." />}
+        </div>
+      )}
+
+      {!loading && tab === 'reports' && (
+        <div className="space-y-6">
+          <section className="card flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h3 className="font-semibold text-gray-900">Night audit and PMS reports</h3>
+              <p className="mt-1 text-sm text-gray-500">Audit close posts nightly room/tax/service charges and an immutable Finance summary.</p>
+            </div>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-sm text-gray-600">Business date
+                <input className={`${inputClass} mt-1`} type="date" value={reportDate} onChange={event => setReportDate(event.target.value)} />
+              </label>
+              <button className="btn-secondary" onClick={() => void loadReportData()} disabled={saving}>Refresh reports</button>
+              <button className="btn-primary" onClick={() => void closeNightAudit()} disabled={saving || reportData?.audit?.status === 'Closed'}>
+                {reportData?.audit?.status === 'Closed' ? 'Audit closed' : 'Close business day'}
+              </button>
+            </div>
+          </section>
+
+          {reportData && (
+            <>
+              <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+                {[
+                  ['Occupancy', `${reportData.occupancy.occupancy.toFixed(2)}%`],
+                  ['ADR', reportData.occupancy.adr.toFixed(2)],
+                  ['RevPAR', reportData.occupancy.revPar.toFixed(2)],
+                  ['Room revenue', reportData.occupancy.roomRevenue.toFixed(2)],
+                  ['Audited days', String(reportData.occupancy.auditedBusinessDays)],
+                ].map(([label, value]) => (
+                  <div key={label} className="card"><p className="text-sm text-gray-500">{label}</p><p className="mt-1 text-xl font-bold text-gray-900">{value}</p></div>
+                ))}
+              </section>
+              <section className="grid gap-6 xl:grid-cols-2">
+                <div className="card space-y-3">
+                  <h3 className="font-semibold text-gray-900">Arrivals and departures</h3>
+                  <p className="text-sm text-gray-500">{reportData.arrivals.arrivals.length} arrivals · {reportData.arrivals.departures.length} departures</p>
+                  {[...reportData.arrivals.arrivals, ...reportData.arrivals.departures].map(item => (
+                    <div key={`${item.id}-${item.checkIn === reportDate ? 'arrival' : 'departure'}`} className="flex justify-between border-t border-gray-100 py-2 text-sm">
+                      <span>{item.guestFirstName} {item.guestLastName} · Room {item.roomNumber || 'unassigned'}</span>
+                      <span>{item.status} · {item.checkIn === reportDate ? 'Arrival' : 'Departure'}</span>
+                    </div>
+                  ))}
+                  {reportData.arrivals.arrivals.length + reportData.arrivals.departures.length === 0 && <p className="text-sm text-gray-500">No arrivals or departures for this date.</p>}
+                </div>
+                <div className="card space-y-3">
+                  <h3 className="font-semibold text-gray-900">In-house guests</h3>
+                  {reportData.inHouse.map(item => (
+                    <div key={item.id} className="flex justify-between border-t border-gray-100 py-2 text-sm">
+                      <span>{item.guestFirstName} {item.guestLastName} · Room {item.roomNumber}</span>
+                      <span>{item.currencyCode} {item.balance.toFixed(2)}</span>
+                    </div>
+                  ))}
+                  {reportData.inHouse.length === 0 && <p className="text-sm text-gray-500">No in-house guests.</p>}
+                </div>
+                <div className="card space-y-3">
+                  <h3 className="font-semibold text-gray-900">Revenue by charge code</h3>
+                  {reportData.revenue.map(item => (
+                    <div key={item.code} className="flex justify-between border-t border-gray-100 py-2 text-sm">
+                      <span>{item.code} · {item.name} <span className="text-gray-500">({item.category})</span></span>
+                      <span>{item.amount.toFixed(2)} · {item.chargeCount} postings</span>
+                    </div>
+                  ))}
+                  {reportData.revenue.length === 0 && <p className="text-sm text-gray-500">No folio revenue for this date.</p>}
+                </div>
+                <div className="card space-y-3">
+                  <h3 className="font-semibold text-gray-900">Cancellations and no-shows</h3>
+                  <p className="text-sm text-gray-500">{reportData.cancellations.cancelled.length} cancellations · {reportData.cancellations.noShows.length} no-shows · fees {reportData.cancellations.feeTotal.toFixed(2)}</p>
+                  {[...reportData.cancellations.cancelled, ...reportData.cancellations.noShows].map((item, index) => (
+                    <div key={`${item.id}-${index}`} className="border-t border-gray-100 py-2 text-sm">
+                      {item.guestName || `${item.guestFirstName || ''} ${item.guestLastName || ''}`} · {item.status} · {item.checkIn}
+                    </div>
+                  ))}
+                </div>
+                <div className="card space-y-3">
+                  <h3 className="font-semibold text-gray-900">Housekeeping productivity</h3>
+                  {reportData.housekeeping.map((item, index) => (
+                    <div key={`${item.staffMemberId || 'unassigned'}-${index}`} className="flex justify-between border-t border-gray-100 py-2 text-sm">
+                      <span>{item.staffMemberId || 'Unassigned'}</span>
+                      <span>{item.completedTasks} completed · {item.averageMinutes.toFixed(1)} average minutes</span>
+                    </div>
+                  ))}
+                  {reportData.housekeeping.length === 0 && <p className="text-sm text-gray-500">No inspected housekeeping tasks for this date.</p>}
+                </div>
+              </section>
+              {reportData.flash && (
+                <section className="card space-y-2">
+                  <h3 className="font-semibold text-gray-900">Manager flash report</h3>
+                  <p className="text-sm text-gray-600">Open in-house balance {reportData.flash.openInHouseBalance.toFixed(2)} · {reportData.flash.activeHousekeepingTasks} active housekeeping tasks</p>
+                  <pre className="max-h-96 overflow-auto rounded bg-gray-50 p-3 text-xs">{JSON.stringify(reportData.flash.report, null, 2)}</pre>
+                </section>
+              )}
+            </>
+          )}
+        </div>
       )}
     </div>
   );

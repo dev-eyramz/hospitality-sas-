@@ -23,6 +23,19 @@ public sealed record CreateArInvoiceRequest(
     DateOnly? DueDate,
     string? Memo);
 
+public sealed record CreateHotelCityLedgerInvoiceRequest(
+    Guid IdempotencyKey,
+    Guid CustomerId,
+    Guid VenueId,
+    string InvoiceNumber,
+    string CurrencyCode,
+    DateOnly InvoiceDate,
+    decimal Amount,
+    DateOnly? DueDate,
+    Guid ReceivableAccountId,
+    Guid RevenueAccountId,
+    string Memo);
+
 public sealed record CreateApInvoiceRequest(
     Guid IdempotencyKey,
     Guid SupplierId,
@@ -78,6 +91,105 @@ internal sealed record FinanceInvoiceValidation(
 
 public sealed partial class FinanceService
 {
+    public async Task<FinanceOperationResult> CreateHotelCityLedgerInvoiceAsync(
+        CreateHotelCityLedgerInvoiceRequest request,
+        CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return Failure("No tenant resolved for this request.");
+        var validation = await ValidateInvoiceRequestAsync(
+            request.IdempotencyKey, request.InvoiceNumber, request.CurrencyCode,
+            request.InvoiceDate, request.Amount, 0m, null, request.Memo, ct);
+        if (validation.Error is not null)
+            return Failure(validation.Error);
+        var settings = validation.Settings!;
+        var hash = HashText(JsonSerializer.Serialize(new
+        {
+            Type = "HotelCityLedger",
+            request.CustomerId,
+            request.VenueId,
+            InvoiceNumber = request.InvoiceNumber.Trim(),
+            CurrencyCode = validation.CurrencyCode,
+            request.InvoiceDate,
+            request.DueDate,
+            request.Amount,
+            request.ReceivableAccountId,
+            request.RevenueAccountId,
+            Memo = request.Memo.Trim()
+        }));
+        var existing = await _db.ArInvoices.AsNoTracking()
+            .FirstOrDefaultAsync(invoice => invoice.IdempotencyKey == request.IdempotencyKey, ct);
+        if (existing is not null)
+            return existing.RequestHash == hash
+                ? Success(existing.Id, alreadyApplied: true)
+                : Failure("This idempotency key was already used with a different AR invoice.");
+        if (!await _db.Customers.AnyAsync(customer => customer.Id == request.CustomerId, ct))
+            return Failure("The corporate account's Finance customer is not available in this tenant.");
+        if (!await ValidateVenueAsync(request.VenueId, ct) ||
+            !await AccountMatchesAsync(request.ReceivableAccountId, "Asset", "Debit", request.VenueId, ct) ||
+            !await AccountMatchesAsync(request.RevenueAccountId, "Revenue", "Credit", request.VenueId, ct))
+            return Failure("City-ledger Finance accounts or venue are invalid.");
+
+        var invoiceRate = await GetApprovedRateAsync(
+            validation.CurrencyCode!, settings.BaseCurrencyCode, request.InvoiceDate, ct);
+        if (invoiceRate is null)
+            return Failure($"No approved {validation.CurrencyCode} to {settings.BaseCurrencyCode} rate is effective on the invoice date.");
+        var total = decimal.Round(request.Amount, validation.CurrencyScale, MidpointRounding.AwayFromZero);
+        var baseTotal = ConvertToBase(total, invoiceRate.Value, validation.BaseCurrencyScale);
+        if (baseTotal <= 0 || baseTotal > MaximumJournalLineAmount)
+            return Failure("City-ledger invoice amount is not representable in tenant base-currency precision.");
+
+        var transaction = _db.Database.CurrentTransaction is null
+            ? await _db.Database.BeginTransactionAsync(ct)
+            : null;
+        try
+        {
+            var invoice = new ArInvoice
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenantId,
+                VenueId = request.VenueId,
+                CustomerId = request.CustomerId,
+                InvoiceNumber = request.InvoiceNumber.Trim(),
+                CurrencyCode = validation.CurrencyCode!,
+                Subtotal = total,
+                Tax = 0,
+                Total = total,
+                Balance = total,
+                DueDate = request.DueDate,
+                Status = "Open",
+                IssuedAt = DateTimeOffset.UtcNow,
+                InvoiceDate = request.InvoiceDate,
+                AccountingBasis = settings.AccountingBasis,
+                InvoiceFxRate = invoiceRate.Value,
+                BaseTotal = baseTotal,
+                BaseBalance = settings.AccountingBasis == "Accrual" ? baseTotal : 0,
+                ReceivableAccountId = request.ReceivableAccountId,
+                RevenueAccountId = request.RevenueAccountId,
+                IdempotencyKey = request.IdempotencyKey,
+                RequestHash = hash,
+                Memo = request.Memo.Trim()
+            };
+            _db.ArInvoices.Add(invoice);
+            await _db.SaveChangesAsync(ct);
+            if (transaction is not null)
+                await transaction.CommitAsync(ct);
+            return Success(invoice.Id);
+        }
+        catch (DbUpdateException exception) when (IsUniqueViolation(exception))
+        {
+            if (transaction is not null)
+                await transaction.RollbackAsync(ct);
+            DetachAddedEntries();
+            return await ResolveInvoiceDuplicateAsync(request.IdempotencyKey, hash, ct);
+        }
+        finally
+        {
+            if (transaction is not null)
+                await transaction.DisposeAsync();
+        }
+    }
+
     public async Task<FinanceOperationResult> CreateArInvoiceAsync(
         CreateArInvoiceRequest request,
         CancellationToken ct)

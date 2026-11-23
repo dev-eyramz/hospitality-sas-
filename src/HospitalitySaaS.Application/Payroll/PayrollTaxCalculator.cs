@@ -5,6 +5,15 @@ using HospitalitySaaS.Domain.Entities;
 namespace HospitalitySaaS.Application.Payroll;
 
 public sealed record PayrollTaxBand(decimal UpperAnnualIncome, decimal RatePercent);
+public sealed record PayrollStandardDeductionRule(
+    string Code,
+    string Name,
+    decimal RatePercent,
+    PayrollDeductionBasis CalculationBasis,
+    bool IsEmployeeDeduction,
+    bool IsEmployerContribution,
+    bool IsPreTax,
+    PayrollTaxCategory? AppliesToCategory);
 
 public sealed record PayrollTaxRules
 {
@@ -20,6 +29,7 @@ public sealed record PayrollTaxRules
     public decimal? JuniorStaffOvertimeExcessRatePercent { get; init; }
     public decimal? NonResidentOvertimeRatePercent { get; init; }
     public bool RequiresMonthlyPeriodsForSpecialOvertime { get; init; }
+    public PayrollStandardDeductionRule[] StandardDeductions { get; init; } = [];
 }
 
 public sealed record PayrollTaxCalculation(
@@ -64,7 +74,19 @@ public static class PayrollTaxCalculator
         JuniorStaffOvertimeRatePercent = 5m,
         JuniorStaffOvertimeExcessRatePercent = 10m,
         NonResidentOvertimeRatePercent = 20m,
-        RequiresMonthlyPeriodsForSpecialOvertime = true
+        RequiresMonthlyPeriodsForSpecialOvertime = true,
+        StandardDeductions =
+        [
+            new(
+                "SSNIT_EMPLOYEE",
+                "Employee SSNIT contribution",
+                5.5m,
+                PayrollDeductionBasis.BasicPay,
+                IsEmployeeDeduction: true,
+                IsEmployerContribution: false,
+                IsPreTax: true,
+                AppliesToCategory: PayrollTaxCategory.Employee)
+        ]
     };
 
     public static PayrollTaxCalculation Calculate(
@@ -195,6 +217,18 @@ public static class PayrollTaxCalculator
             rules.JuniorStaffOvertimeExcessRatePercent is < 0 or > 100 ||
             rules.NonResidentOvertimeRatePercent is < 0 or > 100)
             return "Special overtime thresholds and rates are invalid.";
+        if (rules.StandardDeductions is null ||
+            rules.StandardDeductions.Any(rule =>
+                string.IsNullOrWhiteSpace(rule.Code) || rule.Code.Length > 40 ||
+                string.IsNullOrWhiteSpace(rule.Name) || rule.Name.Length > 160 ||
+                rule.RatePercent is < 0 or > 100 ||
+                !Enum.IsDefined(rule.CalculationBasis) ||
+                (rule.AppliesToCategory is not null && !Enum.IsDefined(rule.AppliesToCategory.Value)) ||
+                (!rule.IsEmployeeDeduction && !rule.IsEmployerContribution) ||
+                (rule.IsPreTax && !rule.IsEmployeeDeduction)) ||
+            rules.StandardDeductions.Select(rule => rule.Code)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Count() != rules.StandardDeductions.Length)
+            return "Standard deduction rules must have unique codes and valid calculation, applicability, and contribution settings.";
         return null;
     }
 

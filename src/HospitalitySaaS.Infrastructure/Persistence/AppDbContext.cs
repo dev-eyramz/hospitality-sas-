@@ -41,6 +41,7 @@ public class AppDbContext : DbContext
     public DbSet<StaffDeductionAssignment> StaffDeductionAssignments => Set<StaffDeductionAssignment>();
     public DbSet<PayrollPayslip> PayrollPayslips => Set<PayrollPayslip>();
     public DbSet<PayrollFilingBatch> PayrollFilingBatches => Set<PayrollFilingBatch>();
+    public DbSet<PayrollAccountMapping> PayrollAccountMappings => Set<PayrollAccountMapping>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<TaxRate> TaxRates => Set<TaxRate>();
     public DbSet<Reservation> Reservations => Set<Reservation>();
@@ -144,6 +145,12 @@ public class AppDbContext : DbContext
     public DbSet<HotelReservationGroup> HotelReservationGroups => Set<HotelReservationGroup>();
     public DbSet<HotelReservation> HotelReservations => Set<HotelReservation>();
     public DbSet<GuestFolio> GuestFolios => Set<GuestFolio>();
+    public DbSet<HotelFolioWindow> HotelFolioWindows => Set<HotelFolioWindow>();
+    public DbSet<HotelFolioTransfer> HotelFolioTransfers => Set<HotelFolioTransfer>();
+    public DbSet<HotelFolioRefund> HotelFolioRefunds => Set<HotelFolioRefund>();
+    public DbSet<HotelFolioDepositApplication> HotelFolioDepositApplications => Set<HotelFolioDepositApplication>();
+    public DbSet<HotelFolioAdjustmentRequest> HotelFolioAdjustmentRequests => Set<HotelFolioAdjustmentRequest>();
+    public DbSet<HotelFolioSettlement> HotelFolioSettlements => Set<HotelFolioSettlement>();
     public DbSet<FolioCharge> FolioCharges => Set<FolioCharge>();
     public DbSet<FolioPayment> FolioPayments => Set<FolioPayment>();
     public DbSet<HotelNightAudit> HotelNightAudits => Set<HotelNightAudit>();
@@ -179,6 +186,14 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TenantPayPeriodConfig>().ToTable("tenant_pay_period_config").HasKey(c => c.TenantId);
         modelBuilder.Entity<PayrollRun>().ToTable("payroll_runs");
         modelBuilder.Entity<PayrollRun>().Property(run => run.Version).IsConcurrencyToken();
+        modelBuilder.Entity<PayrollRun>().Property(run => run.AccrualFxRate).HasPrecision(18, 8);
+        modelBuilder.Entity<PayrollRun>().Property(run => run.PaymentFxRate).HasPrecision(18, 8);
+        modelBuilder.Entity<PayrollRun>().Property(run => run.AccruedNetPayableBaseAmount).HasPrecision(19, 4);
+        modelBuilder.Entity<PayrollRun>().Property(run => run.PaymentFxDifferenceBaseAmount).HasPrecision(19, 4);
+        modelBuilder.Entity<PayrollRun>().HasOne<JournalEntry>().WithMany()
+            .HasForeignKey(run => run.JournalEntryId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<PayrollRun>().HasOne<JournalEntry>().WithMany()
+            .HasForeignKey(run => run.PaymentJournalEntryId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<PayrollLineItem>().ToTable("payroll_line_items");
         modelBuilder.Entity<PayrollLineItem>().Property(line => line.TaxRulesSnapshotJson).HasColumnType("jsonb");
         modelBuilder.Entity<PayrollLineItem>().Property(line => line.DeductionsSnapshotJson).HasColumnType("jsonb");
@@ -198,6 +213,8 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<PayrollPayslip>().Property(p => p.CalculationSnapshotJson).HasColumnType("jsonb");
         modelBuilder.Entity<PayrollFilingBatch>().ToTable("payroll_filing_batches")
             .Property(batch => batch.PayloadJson).HasColumnType("jsonb");
+        modelBuilder.Entity<PayrollAccountMapping>().ToTable("payroll_account_mappings")
+            .HasIndex(mapping => mapping.TenantId).IsUnique();
         modelBuilder.Entity<Payment>().ToTable("payments");
         modelBuilder.Entity<TaxRate>().ToTable("tax_rates");
         modelBuilder.Entity<Reservation>().ToTable("reservations");
@@ -333,6 +350,9 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<HotelRoom>().ToTable("rooms");
         modelBuilder.Entity<HotelRoom>().Property(room => room.FeaturesJson).HasColumnType("jsonb");
         modelBuilder.Entity<HotelCorporateAccount>().ToTable("hotel_corporate_accounts");
+        modelBuilder.Entity<HotelCorporateAccount>().HasOne<Customer>().WithMany()
+            .HasForeignKey(account => account.CustomerId)
+            .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<HotelReservationGroup>().ToTable("hotel_reservation_groups");
         modelBuilder.Entity<HotelReservationGroup>().HasOne<HotelGuest>().WithMany()
             .HasForeignKey(group => group.OrganizerGuestId)
@@ -369,12 +389,54 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<GuestFolio>().ToTable("guest_folios")
             .HasOne<HotelReservation>().WithMany().HasForeignKey(folio => folio.ReservationId)
             .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<HotelFolioWindow>().ToTable("hotel_folio_windows")
+            .HasOne<GuestFolio>().WithMany().HasForeignKey(window => window.FolioId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<HotelFolioTransfer>().ToTable("hotel_folio_transfers");
+        modelBuilder.Entity<HotelFolioRefund>().ToTable("hotel_folio_refunds")
+            .HasOne<GuestFolio>().WithMany().HasForeignKey(refund => refund.FolioId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelFolioRefund>().HasOne<FolioPayment>().WithMany()
+            .HasForeignKey(refund => refund.PaymentId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelFolioRefund>().HasOne<JournalEntry>().WithMany()
+            .HasForeignKey(refund => refund.JournalEntryId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelFolioDepositApplication>().ToTable("hotel_folio_deposit_applications")
+            .HasOne<GuestFolio>().WithMany().HasForeignKey(application => application.FolioId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelFolioDepositApplication>().HasOne<FolioPayment>().WithMany()
+            .HasForeignKey(application => application.PaymentId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelFolioDepositApplication>().HasOne<JournalEntry>().WithMany()
+            .HasForeignKey(application => application.JournalEntryId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelFolioAdjustmentRequest>().ToTable("hotel_folio_adjustment_requests")
+            .HasOne<GuestFolio>().WithMany().HasForeignKey(request => request.FolioId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelFolioAdjustmentRequest>().HasOne<HotelFolioWindow>().WithMany()
+            .HasForeignKey(request => request.FolioWindowId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelFolioAdjustmentRequest>().HasOne<HotelChargeCode>().WithMany()
+            .HasForeignKey(request => request.ChargeCodeId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelFolioAdjustmentRequest>().HasOne<FolioCharge>().WithMany()
+            .HasForeignKey(request => request.ChargeId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelFolioAdjustmentRequest>().HasOne<FolioCharge>().WithMany()
+            .HasForeignKey(request => request.PostedChargeId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelFolioAdjustmentRequest>().HasOne<JournalEntry>().WithMany()
+            .HasForeignKey(request => request.JournalEntryId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelFolioSettlement>().ToTable("hotel_folio_settlements")
+            .HasOne<GuestFolio>().WithMany().HasForeignKey(settlement => settlement.FolioId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelFolioSettlement>().HasOne<ArInvoice>().WithMany()
+            .HasForeignKey(settlement => settlement.ArInvoiceId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<FolioCharge>().ToTable("folio_charges")
             .HasOne<GuestFolio>().WithMany().HasForeignKey(charge => charge.FolioId)
             .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<FolioCharge>().HasOne<HotelFolioWindow>().WithMany()
+            .HasForeignKey(charge => charge.FolioWindowId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<FolioCharge>().HasOne<JournalEntry>().WithMany()
+            .HasForeignKey(charge => charge.JournalEntryId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<FolioPayment>().ToTable("folio_payments")
             .HasOne<GuestFolio>().WithMany().HasForeignKey(payment => payment.FolioId)
             .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<FolioPayment>().HasOne<HotelFolioWindow>().WithMany()
+            .HasForeignKey(payment => payment.FolioWindowId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<FolioPayment>().HasOne<JournalEntry>().WithMany()
             .HasForeignKey(payment => payment.JournalEntryId)
             .OnDelete(DeleteBehavior.Restrict);

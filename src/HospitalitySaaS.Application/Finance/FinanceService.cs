@@ -455,8 +455,24 @@ public sealed partial class FinanceService
         return Success(period.Id);
     }
 
-    public async Task<FinanceOperationResult> CreateJournalDraftAsync(
+    public Task<FinanceOperationResult> CreateJournalDraftAsync(
         CreateJournalDraftRequest request,
+        CancellationToken ct) =>
+        CreateJournalDraftAsync(request, "manual", ct);
+
+    public Task<FinanceOperationResult> CreatePayrollJournalDraftAsync(
+        CreateJournalDraftRequest request,
+        CancellationToken ct) =>
+        CreateJournalDraftAsync(request, "payroll_accrual", ct);
+
+    public Task<FinanceOperationResult> CreatePayrollPaymentJournalDraftAsync(
+        CreateJournalDraftRequest request,
+        CancellationToken ct) =>
+        CreateJournalDraftAsync(request, "payroll_payment", ct);
+
+    private async Task<FinanceOperationResult> CreateJournalDraftAsync(
+        CreateJournalDraftRequest request,
+        string sourceType,
         CancellationToken ct)
     {
         if (_tenantContext.TenantId is not Guid tenantId)
@@ -492,11 +508,11 @@ public sealed partial class FinanceService
                 ? Success(existing.Id, alreadyApplied: true)
                 : Failure("This idempotency key was already used with a different journal request.");
 
-        var accountIds = request.Lines.Select(line => line.AccountId).Distinct().ToArray();
+        var accountIds = request.Lines.Select(line => line.AccountId).Distinct().ToList();
         var accounts = await _db.ChartOfAccounts.AsNoTracking()
             .Where(account => accountIds.Contains(account.Id) && account.IsActive)
             .ToListAsync(ct);
-        if (accounts.Count != accountIds.Length)
+        if (accounts.Count != accountIds.Count)
             return Failure("Every journal line must reference an active account in this tenant.");
         if (accounts.Any(account => account.VenueId is not null && account.VenueId != request.VenueId))
             return Failure("A venue-specific account cannot be used for a different venue.");
@@ -517,7 +533,7 @@ public sealed partial class FinanceService
             TenantId = tenantId,
             VenueId = request.VenueId,
             JournalDate = request.JournalDate,
-            SourceType = "manual",
+            SourceType = sourceType,
             Description = request.Description?.Trim(),
             Status = "Draft",
             CreatedAt = DateTimeOffset.UtcNow,
@@ -591,11 +607,11 @@ public sealed partial class FinanceService
             lines.Sum(line => line.Debit) <= 0 ||
             lines.Sum(line => line.Debit) != lines.Sum(line => line.Credit))
             return Failure("Journal debits and credits must be equal and non-zero before posting.");
-        var accountIds = lines.Select(line => line.AccountId).Distinct().ToArray();
+        var accountIds = lines.Select(line => line.AccountId).Distinct().ToList();
         if (await _db.ChartOfAccounts.CountAsync(account =>
                 accountIds.Contains(account.Id) &&
                 account.IsActive &&
-                (account.VenueId == null || account.VenueId == journal.VenueId), ct) != accountIds.Length)
+                (account.VenueId == null || account.VenueId == journal.VenueId), ct) != accountIds.Count)
             return Failure("Journal entries can only be posted with active accounts in the selected venue scope.");
 
         journal.Status = "Posted";
