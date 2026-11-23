@@ -11,6 +11,8 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [mustChangePassword, setMustChangePassword] = useState(false);
+  const [resendingVerification, setResendingVerification] = useState(false);
+  const [verificationMessage, setVerificationMessage] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -27,6 +29,24 @@ export function LoginPage() {
       setError(err instanceof Error ? err.message : 'Login failed.');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function resendVerification() {
+    setVerificationMessage(null);
+    if (!email.trim()) {
+      setVerificationMessage('Enter your email address first.');
+      return;
+    }
+
+    setResendingVerification(true);
+    try {
+      const result = await api.post<{ message: string }>('/account/resend-verification', { email });
+      setVerificationMessage(result.message);
+    } catch (err) {
+      setVerificationMessage(err instanceof Error ? err.message : 'Could not request verification.');
+    } finally {
+      setResendingVerification(false);
     }
   }
 
@@ -51,6 +71,13 @@ export function LoginPage() {
       <p className="text-sm text-gray-500 mt-4">
         <Link to="/forgot-password" className="text-brand-600">Forgot your password?</Link>
       </p>
+      <div className="mt-2">
+        <button type="button" disabled={resendingVerification} onClick={resendVerification}
+          className="text-sm text-brand-600 underline disabled:opacity-50">
+          {resendingVerification ? 'Sending…' : 'Resend email verification'}
+        </button>
+        {verificationMessage && <p className="mt-1 text-sm text-gray-600">{verificationMessage}</p>}
+      </div>
       <p className="text-sm text-gray-500 mt-2">
         New here? <Link to="/register" className="text-brand-600 underline">Create an account</Link>
       </p>

@@ -20,7 +20,7 @@ export function resolveSubdomainForDisplay(): string | null {
   // "mama-cordelia.hospitality-sas.com" -> "mama-cordelia".
   // Bare "hospitality-sas.com" or "localhost" has no tenant segment.
   if (parts.length >= 3 && host.endsWith('hospitality-sas.com')) {
-    return parts[0];
+    return parts[0] ?? null;
   }
 
   const params = new URLSearchParams(window.location.search);

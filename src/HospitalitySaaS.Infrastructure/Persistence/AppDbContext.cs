@@ -100,6 +100,11 @@ public class AppDbContext : DbContext
     public DbSet<CustomerAccount> CustomerAccounts => Set<CustomerAccount>();
     public DbSet<CustomerAccountDocument> CustomerAccountDocuments => Set<CustomerAccountDocument>();
     public DbSet<CustomerRefreshToken> CustomerRefreshTokens => Set<CustomerRefreshToken>();
+    public DbSet<CustomerRecurringOrderTemplate> CustomerRecurringOrderTemplates => Set<CustomerRecurringOrderTemplate>();
+    public DbSet<TeamMemberInvite> TeamMemberInvites => Set<TeamMemberInvite>();
+    public DbSet<CustomerAuthToken> CustomerAuthTokens => Set<CustomerAuthToken>();
+    public DbSet<CustomerRegistrationFile> CustomerRegistrationFiles => Set<CustomerRegistrationFile>();
+    public DbSet<StorefrontSettings> StorefrontSettings => Set<StorefrontSettings>();
     // Notification entities
     public DbSet<PushDeviceToken> PushDeviceTokens => Set<PushDeviceToken>();
     public DbSet<NotificationTemplate> NotificationTemplates => Set<NotificationTemplate>();
@@ -621,6 +626,8 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<CustomerAccount>().Property(e => e.ApprovedBy).HasColumnName("approved_by");
         modelBuilder.Entity<CustomerAccount>().Property(e => e.ApprovedAt).HasColumnName("approved_at");
         modelBuilder.Entity<CustomerAccount>().Property(e => e.CredentialsSentAt).HasColumnName("credentials_sent_at");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.TeamRole).HasColumnName("team_role");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.EmailVerifiedAt).HasColumnName("email_verified_at");
         modelBuilder.Entity<CustomerAccount>().Property(e => e.TermsAcceptedAt).HasColumnName("terms_accepted_at");
         modelBuilder.Entity<CustomerAccount>().Property(e => e.PrivacyAcceptedAt).HasColumnName("privacy_accepted_at");
         modelBuilder.Entity<CustomerAccount>().Property(e => e.IsActive).HasColumnName("is_active");
@@ -656,6 +663,8 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<CustomerRefreshToken>().Property(e => e.ReplacedByTokenId).HasColumnName("replaced_by_token_id");
         modelBuilder.Entity<CustomerRefreshToken>().Property(e => e.CreatedAt).HasColumnName("created_at");
         modelBuilder.Entity<CustomerRefreshToken>().HasIndex(e => e.TokenHash).IsUnique();
+
+        modelBuilder.ApplyStorefrontModel();
 
         modelBuilder.Entity<Reservation>().Property(r => r.Status).HasConversion<string>();
         modelBuilder.Entity<WaitlistEntry>().Property(w => w.Status).HasConversion<string>();

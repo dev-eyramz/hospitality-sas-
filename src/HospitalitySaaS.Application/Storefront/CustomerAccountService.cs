@@ -446,6 +446,9 @@ public class CustomerAccountService
         if (account.Status != CustomerAccountStatus.Approved || !account.IsActive)
             return new CustomerLoginResult(false, "This account is not active.", null, null, null, false);
 
+        if (account.TeamRole == "Member" && account.EmailVerifiedAt is null)
+            return new CustomerLoginResult(false, "Verify your email address before signing in.", null, null, null, false);
+
         if (!BCrypt.Net.BCrypt.Verify(request.Password, account.PasswordHash))
             return new CustomerLoginResult(false, "Invalid email or password.", null, null, null, false);
 
@@ -547,6 +550,7 @@ public class CustomerAccountService
 
         account.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
         account.MustChangePassword = false;
+        account.EmailVerifiedAt ??= DateTimeOffset.UtcNow;
         account.UpdatedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);
         return new ApprovalResult(true, null);

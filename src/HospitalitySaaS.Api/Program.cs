@@ -326,6 +326,12 @@ try
     // --- Application services ---
     builder.Services.AddScoped<AuthService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.CustomerAccountService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.CustomerOrderService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.TeamInviteService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.CustomerRecoveryService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.RegistrationFileService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.StorefrontSettingsService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.TeamOrderService>();
     builder.Services.AddScoped<ShiftSchedulingRules>();
     builder.Services.AddScoped<ShiftAssignmentService>();
     builder.Services.AddScoped<ShiftSwapPolicy>();
@@ -550,6 +556,10 @@ try
     bool IsAllowedStorefrontOrigin(string origin)
     {
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
+        if (uri.Scheme != Uri.UriSchemeHttps &&
+            !(builder.Environment.IsDevelopment() && uri.Scheme == Uri.UriSchemeHttp &&
+              (uri.Host == "localhost" || uri.Host == "127.0.0.1")))
+            return false;
         var host = uri.Host;
         foreach (var apex in storefrontApexDomains)
         {

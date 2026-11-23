@@ -31,6 +31,8 @@ import MealBookingPage from './pages/meal-booking/MealBookingPage';
 import MealPortalPage from './pages/meal-booking/MealPortalPage';
 import { SecuritySettingsPage } from './pages/settings/SecuritySettingsPage';
 import { NotificationPreferencesPage } from './pages/settings/NotificationPreferencesPage';
+import { StorefrontRegistrationsPage } from './pages/storefront/StorefrontRegistrationsPage';
+import { StorefrontSettingsPage } from './pages/storefront/StorefrontSettingsPage';
 import { PlatformAdminLayout } from './pages/platform-admin/PlatformAdminLayout';
 import { PlatformAdminLoginPage } from './pages/platform-admin/PlatformAdminLoginPage';
 import { PlatformAdminBillingPage } from './pages/platform-admin/PlatformAdminBillingPage';
@@ -129,6 +131,8 @@ export default function App() {
           <Route path="settings" element={<SettingsPage />} />
           <Route path="settings/security" element={<SecuritySettingsPage />} />
           <Route path="settings/notifications" element={<NotificationPreferencesPage />} />
+          <Route path="storefront/registrations" element={<StorefrontRegistrationsPage />} />
+          <Route path="storefront/settings" element={<StorefrontSettingsPage />} />
         </Route>
 
         {/* Catch-all redirect */}

@@ -4,7 +4,7 @@ import {
   Clock, CalendarOff, Package, UtensilsCrossed, ChefHat, ShoppingCart,
   CreditCard, Wallet, CalendarCheck, UsersRound, Armchair, BarChart3,
   Settings, ClipboardList, LogOut, ChevronDown, X, Menu, Timer, ShieldCheck,
-  UserCircle, Award, Gift, Truck, Percent, Soup, Bell, BookOpen
+  UserCircle, Award, Gift, Truck, Percent, Soup, Bell, BookOpen, UserCheck, Store
 } from 'lucide-react';
 import { useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
@@ -48,6 +48,8 @@ const navItems: NavItem[] = [
   { to: '/finance', label: 'Finance', icon: <BookOpen size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/tax-rates', label: 'Tax Rates', icon: <Percent size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/meal-booking', label: 'Meal Booking', icon: <Soup size={20} /> },
+  { to: '/storefront/registrations', label: 'Storefront Signups', icon: <UserCheck size={20} />, roles: ['Owner', 'Manager'] },
+  { to: '/storefront/settings', label: 'Storefront Settings', icon: <Store size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/reports', label: 'Reports', icon: <BarChart3 size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/settings', label: 'Settings', icon: <Settings size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/settings/security', label: 'Security', icon: <ShieldCheck size={20} /> },

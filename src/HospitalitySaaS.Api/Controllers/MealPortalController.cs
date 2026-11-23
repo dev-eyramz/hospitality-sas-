@@ -87,13 +87,19 @@ public class MealPortalController : ControllerBase
         if (!isValid || entityId is null)
             return BadRequest(new { message = error });
 
-        var order = await _orderService.PlaceOrderAsync(entityId.Value, new MealOrderService.PlaceOrderRequest(
-            request.MemberId, request.MealDate, request.MealType,
-            request.MenuItemName, request.MenuItemId,
-            request.Quantity, request.Preferences
-        ), ct);
-
-        return Ok(order);
+        try
+        {
+            var order = await _orderService.PlaceOrderAsync(entityId.Value, new MealOrderService.PlaceOrderRequest(
+                request.MemberId, request.MealDate, request.MealType,
+                request.MenuItemName, request.MenuItemId,
+                request.Quantity, request.Preferences
+            ), ct);
+            return Ok(order);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
     /// <summary>

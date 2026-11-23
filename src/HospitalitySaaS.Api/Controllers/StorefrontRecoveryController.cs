@@ -6,11 +6,11 @@ using Microsoft.AspNetCore.RateLimiting;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record ForgotPasswordDto([property: Required, EmailAddress, StringLength(254)] string Email);
-public record ResetPasswordDto(
+public record StorefrontForgotPasswordDto([property: Required, EmailAddress, StringLength(254)] string Email);
+public record StorefrontResetPasswordDto(
     [property: Required, StringLength(200, MinimumLength = 16)] string Token,
     [property: Required, StringLength(200, MinimumLength = 8)] string NewPassword);
-public record VerifyEmailDto([property: Required, StringLength(200, MinimumLength = 16)] string Token);
+public record StorefrontVerifyEmailDto([property: Required, StringLength(200, MinimumLength = 16)] string Token);
 
 /// <summary>
 /// Anonymous account-recovery endpoints for the tenant storefront. Tenant
@@ -30,7 +30,7 @@ public class StorefrontRecoveryController : ControllerBase
 
     [HttpPost("forgot-password")]
     [EnableRateLimiting("auth")]
-    public async Task<IActionResult> Forgot(ForgotPasswordDto dto, CancellationToken ct)
+    public async Task<IActionResult> Forgot(StorefrontForgotPasswordDto dto, CancellationToken ct)
     {
         await _service.RequestPasswordResetAsync(dto.Email, ct);
         return Ok(new { message = Generic });
@@ -38,7 +38,7 @@ public class StorefrontRecoveryController : ControllerBase
 
     [HttpPost("reset-password")]
     [EnableRateLimiting("auth")]
-    public async Task<IActionResult> Reset(ResetPasswordDto dto, CancellationToken ct)
+    public async Task<IActionResult> Reset(StorefrontResetPasswordDto dto, CancellationToken ct)
     {
         var r = await _service.ResetPasswordAsync(dto.Token, dto.NewPassword, ct);
         return r.Success ? Ok() : BadRequest(new { error = r.Error });
@@ -46,7 +46,7 @@ public class StorefrontRecoveryController : ControllerBase
 
     [HttpPost("resend-verification")]
     [EnableRateLimiting("auth")]
-    public async Task<IActionResult> Resend(ForgotPasswordDto dto, CancellationToken ct)
+    public async Task<IActionResult> Resend(StorefrontForgotPasswordDto dto, CancellationToken ct)
     {
         await _service.ResendVerificationAsync(dto.Email, ct);
         return Ok(new { message = Generic });
@@ -54,7 +54,7 @@ public class StorefrontRecoveryController : ControllerBase
 
     [HttpPost("verify-email")]
     [EnableRateLimiting("auth")]
-    public async Task<IActionResult> Verify(VerifyEmailDto dto, CancellationToken ct)
+    public async Task<IActionResult> Verify(StorefrontVerifyEmailDto dto, CancellationToken ct)
     {
         var r = await _service.VerifyEmailAsync(dto.Token, ct);
         return r.Success ? Ok() : BadRequest(new { error = r.Error });

@@ -43,7 +43,7 @@ interface MenuItem {
 export function BrowsePage() {
   const { session, logout } = useCustomerAuth();
   const navigate = useNavigate();
-  const settings = useStorefrontSettings();
+  const { settings, error: settingsError } = useStorefrontSettings();
   const [tenant, setTenant] = useState<TenantInfo | null>(null);
   const [venues, setVenues] = useState<Venue[]>([]);
   const [selectedVenueId, setSelectedVenueId] = useState<string | null>(null);
@@ -143,9 +143,8 @@ export function BrowsePage() {
         deliveryAddress: null,
       });
 
+      let templateWarning: string | null = null;
       if (saveAsRecurring) {
-        // Best-effort: a failed template save shouldn't make a
-        // successfully placed order look like it failed.
         try {
           await api.post('/orders/templates', {
             venueId: selectedVenueId,
@@ -155,14 +154,17 @@ export function BrowsePage() {
             activeDays: 'MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY',
             deliveryAddress: null,
           });
-        } catch {
-          // Swallowed intentionally — see comment above.
+        } catch (err) {
+          templateWarning = err instanceof Error
+            ? `Order placed, but the recurring template could not be saved: ${err.message}`
+            : 'Order placed, but the recurring template could not be saved.';
         }
       }
 
       setCart({});
       setSaveAsRecurring(false);
-      setOrderConfirmation(`Order placed (#${order.orderId.slice(0, 8)}). The kitchen has it now.`);
+      setOrderConfirmation(templateWarning ??
+        `Order placed (#${order.orderId.slice(0, 8)}). The kitchen has it now.`);
     } catch (err) {
       setOrderError(err instanceof Error ? err.message : 'Could not place the order.');
     } finally {
@@ -224,6 +226,11 @@ export function BrowsePage() {
       {settings?.orderingPaused && (
         <div className="mx-4 sm:mx-6 mt-4 rounded-lg bg-amber-50 text-amber-800 text-sm px-4 py-3">
           {settings.pausedMessage ?? 'Online ordering is paused right now. You can still browse the menu.'}
+        </div>
+      )}
+      {settingsError && (
+        <div className="mx-4 sm:mx-6 mt-4 rounded-lg bg-amber-50 text-amber-800 text-sm px-4 py-3">
+          Storefront settings could not be loaded: {settingsError}
         </div>
       )}
 

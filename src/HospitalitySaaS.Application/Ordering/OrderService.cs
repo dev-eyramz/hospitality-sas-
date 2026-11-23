@@ -23,7 +23,8 @@ public record PlaceOrderRequest(
     string? CustomerName = null,
     string? CustomerPhone = null,
     DeliveryAddressRequest? DeliveryAddress = null,
-    Guid? ServedByStaffMemberId = null);
+    Guid? ServedByStaffMemberId = null,
+    Guid? CustomerAccountId = null);
 
 public record OrderOperationResult(bool Success, string? Error, Guid? OrderId = null);
 
@@ -189,6 +190,7 @@ public class OrderService
             Channel = request.Channel,
             Status = OrderStatus.Placed,
             DiningTableId = request.DiningTableId,
+            CustomerAccountId = request.CustomerAccountId,
             CustomerName = request.CustomerName,
             CustomerPhone = request.CustomerPhone,
             ServedByStaffMemberId = request.ServedByStaffMemberId,

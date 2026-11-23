@@ -1,4 +1,4 @@
-# Phase 3 — Tenant-Scoped Storefront: SCAFFOLD (v1)
+# Phase 3 — Tenant-Scoped Storefront: Implementation Status
 
 Tenant-scoped storefront customer registration/login (Individual /
 Team), per the locked scope: reachable only at a tenant's own
@@ -185,7 +185,7 @@ issues, in priority order. All 5 are now fixed:
    automatic model validation now rejects malformed payloads with a
    400 before any handler code runs.
 
-## Known gaps / not verified in this environment
+## Historical review notes (before Stage 5–7 integration)
 
 - **No `dotnet restore`/build was run.** This container's network
   allowlist doesn't include nuget.org (only npm/pip/crates/github
@@ -229,7 +229,18 @@ issues, in priority order. All 5 are now fixed:
   something named `new PlaceOrderRequest(...)`, but that's an unrelated
   same-named record local to the `MealBooking` namespace — not this
   type — so it's unaffected by construction, not by luck.)
-- Everything under "Open items" below this section is still open.
+- The open-item list below predates the Stage 5–7 integration. See the
+  current validation and remaining limitations below.
+
+## Current validation
+
+- The API builds locally with .NET 10; the staff UI and customer
+  storefront both pass their production TypeScript/Vite builds.
+- Migrations 001–071 were applied to disposable local PostgreSQL 16.
+  Storefront migrations 067–071 were rolled back in reverse order and
+  reapplied successfully.
+- Backend tests and focused EF model-mapping tests run through the
+  test project, which now explicitly enables test execution.
 
 ## Open items (partially addressed this round — see checked items)
 
@@ -365,9 +376,11 @@ issues, in priority order. All 5 are now fixed:
   (`fulfillmentType`) fail with names; storefront DTOs now opt in.
 
 ## Still open
-- Autonomous recurring orders (see above — needs your decision).
-- Delivery fees/zones and a delivery checkout form (storefront checkout is
-  pickup-only today).
-- Email notifications for order status; payments at storefront checkout.
-- Team meal prices: root `MealOrderService` prices every order at 0.
-- Nothing here has been compiled or run (no dotnet/npm build possible).
+- Autonomous recurring orders; templates are manually retriggered.
+- Delivery fees/zones and delivery checkout (the storefront checkout
+  currently offers pickup).
+- Payment capture at storefront checkout and customer order-status
+  email notifications.
+- Team ordering supports schedule prices for Prepaid entities only;
+  Postpaid and PayAsYouEat settlement flows still need integration.
+- Registration-file retention/deletion policy.

@@ -6,6 +6,7 @@ using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace HospitalitySaaS.Application.Storefront;
 
@@ -37,13 +38,17 @@ public class CustomerRecoveryService
     private readonly ITenantContext _tenantContext;
     private readonly IConfiguration _config;
     private readonly IEmailSender _emailSender;
+    private readonly ILogger<CustomerRecoveryService> _logger;
 
-    public CustomerRecoveryService(AppDbContext db, ITenantContext tenantContext, IConfiguration config, IEmailSender emailSender)
+    public CustomerRecoveryService(
+        AppDbContext db, ITenantContext tenantContext, IConfiguration config,
+        IEmailSender emailSender, ILogger<CustomerRecoveryService> logger)
     {
         _db = db;
         _tenantContext = tenantContext;
         _config = config;
         _emailSender = emailSender;
+        _logger = logger;
     }
 
     private Guid TenantId => _tenantContext.TenantId
@@ -73,7 +78,7 @@ public class CustomerRecoveryService
             "We received a request to reset your password. Use this link within 1 hour:\n\n" +
             $"{BaseUrl}/reset-password?token={Uri.EscapeDataString(raw)}\n\n" +
             "If you didn't ask for this, you can ignore this email — your password hasn't changed.";
-        _ = await _emailSender.SendAsync(account.Email, "Reset your password", body, ct);
+        await SendEmailAsync(account, "Reset your password", body, ct);
     }
 
     public async Task<ApprovalResult> ResetPasswordAsync(string rawToken, string newPassword, CancellationToken ct)
@@ -133,7 +138,7 @@ public class CustomerRecoveryService
             "Please confirm your email address to finish setting up your account:\n\n" +
             $"{BaseUrl}/verify-email?token={Uri.EscapeDataString(raw)}\n\n" +
             "This link is valid for 3 days.";
-        _ = await _emailSender.SendAsync(account.Email, "Confirm your email", body, ct);
+        await SendEmailAsync(account, "Confirm your email", body, ct);
     }
 
     public async Task ResendVerificationAsync(string email, CancellationToken ct)
@@ -219,4 +224,19 @@ public class CustomerRecoveryService
     }
 
     private static string Hash(string raw) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
+
+    private async Task SendEmailAsync(CustomerAccount account, string subject, string body, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _emailSender.SendAsync(account.Email, subject, body, ct);
+            if (!result.Success)
+                _logger.LogWarning("Storefront email delivery failed for customer account {CustomerAccountId}: {Error}",
+                    account.Id, result.Error);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "Storefront email delivery threw for customer account {CustomerAccountId}.", account.Id);
+        }
+    }
 }

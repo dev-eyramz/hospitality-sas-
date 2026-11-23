@@ -97,6 +97,8 @@ public class TeamOrderService
     {
         var caller = await LoadCallerAsync(accountId, ct);
         if (caller is null) return new(false, NotATeamMember, null);
+        if (caller.Entity.BillingMode != BillingMode.Prepaid)
+            return new(false, "Storefront meal ordering currently requires Prepaid billing.", null);
 
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         if (req.MealDate < today || req.MealDate > today.AddDays(MaxDaysAhead))
@@ -112,11 +114,14 @@ public class TeamOrderService
                 : string.Equals(i.Name, req.MenuItemName, StringComparison.OrdinalIgnoreCase));
         if (item is null)
             return new(false, "That item isn't on the menu for the selected day and meal.", null);
+        if (item.Price < 0)
+            return new(false, "That menu item has an invalid price. Contact the venue.", null);
 
         try
         {
             var order = await _mealOrders.PlaceOrderAsync(caller.EntityId,
-                new MealOrderService.PlaceOrderRequest(caller.MemberId, req.MealDate, req.MealType, item.Name, item.MenuItemId, req.Quantity), ct);
+                new MealOrderService.PlaceOrderRequest(caller.MemberId, req.MealDate, req.MealType,
+                    item.Name, item.MenuItemId, req.Quantity), ct);
             return new(true, null, order);
         }
         catch (InvalidOperationException ex)

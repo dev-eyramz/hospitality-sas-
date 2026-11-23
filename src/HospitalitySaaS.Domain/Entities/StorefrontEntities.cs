@@ -39,6 +39,7 @@ public class CustomerAccount : IMustHaveTenant
 
     public CustomerEntityType EntityType { get; set; }
     public CustomerTeamKind? TeamKind { get; set; }
+    public string TeamRole { get; set; } = "Admin";
 
     public string Email { get; set; } = string.Empty;
     public string? Phone { get; set; }
@@ -61,6 +62,7 @@ public class CustomerAccount : IMustHaveTenant
     public Guid? ApprovedBy { get; set; }
     public DateTimeOffset? ApprovedAt { get; set; }
     public DateTimeOffset? CredentialsSentAt { get; set; }
+    public DateTimeOffset? EmailVerifiedAt { get; set; }
 
     public DateTimeOffset TermsAcceptedAt { get; set; }
     public DateTimeOffset PrivacyAcceptedAt { get; set; }
@@ -116,4 +118,89 @@ public class CustomerRefreshToken : IMustHaveTenant
     public DateTimeOffset? RevokedAt { get; set; }
     public Guid? ReplacedByTokenId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+}
+
+public sealed record RecurringOrderTemplateLine(Guid MenuItemId, int Quantity, string? Notes);
+
+public class CustomerRecurringOrderTemplate : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid CustomerAccountId { get; set; }
+    public Guid VenueId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public FulfillmentType FulfillmentType { get; set; }
+    public List<RecurringOrderTemplateLine> LineItems { get; set; } = [];
+    public string ActiveDays { get; set; } = "MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY";
+    public string? DeliveryStreet { get; set; }
+    public string? DeliveryCity { get; set; }
+    public string? DeliveryRegion { get; set; }
+    public string? DeliveryPostalCode { get; set; }
+    public string? DeliveryCountry { get; set; }
+    public string? DeliveryNotes { get; set; }
+    public bool IsActive { get; set; } = true;
+    public DateTimeOffset? LastPlacedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public Venue? Venue { get; set; }
+}
+
+public class TeamMemberInvite : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid ContractEntityId { get; set; }
+    public Guid CreatedByAccountId { get; set; }
+    public string TokenHash { get; set; } = string.Empty;
+    public string? InvitedEmail { get; set; }
+    public string? Label { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+    public int? MaxUses { get; set; }
+    public int CurrentUses { get; set; }
+    public bool IsActive { get; set; } = true;
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public class CustomerAuthToken : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid CustomerAccountId { get; set; }
+    public string Purpose { get; set; } = string.Empty;
+    public string TokenHash { get; set; } = string.Empty;
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? UsedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class CustomerRegistrationFile : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid CustomerAccountId { get; set; }
+    public string DocumentType { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public string ContentType { get; set; } = string.Empty;
+    public int SizeBytes { get; set; }
+    public string Sha256 { get; set; } = string.Empty;
+    public byte[] Content { get; set; } = [];
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class StorefrontSettings : IMustHaveTenant
+{
+    public Guid TenantId { get; set; }
+    public string? Tagline { get; set; }
+    public string? Description { get; set; }
+    public string? LogoUrl { get; set; }
+    public string? PrimaryColor { get; set; }
+    public string? ContactPhone { get; set; }
+    public string? ContactEmail { get; set; }
+    public string? Address { get; set; }
+    public string? OpeningHours { get; set; }
+    public decimal MinOrderAmount { get; set; }
+    public bool OrderingPaused { get; set; }
+    public string? PausedMessage { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
 }

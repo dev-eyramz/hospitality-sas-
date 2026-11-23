@@ -62,7 +62,10 @@ public class MealOrderService
     /// </summary>
     public async Task<MealOrderDto> PlaceOrderAsync(Guid entityId, PlaceOrderRequest request, CancellationToken ct)
     {
-        var entity = await _db.ContractEntities.FirstOrDefaultAsync(e => e.Id == entityId, ct)
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var entity = await _db.ContractEntities
+            .FromSqlInterpolated($"SELECT * FROM contract_entities WHERE id = {entityId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct)
             ?? throw new InvalidOperationException("Contract entity not found.");
 
         var member = await _db.EntityMembers
@@ -72,6 +75,8 @@ public class MealOrderService
 
         if (!member.IsActive)
             throw new InvalidOperationException("Member is not active.");
+        if (entity.BillingMode != BillingMode.Prepaid)
+            throw new InvalidOperationException("Meal ordering currently requires Prepaid billing.");
 
         // Check cut-off time
         var cutoffTime = request.MealDate.ToDateTime(TimeOnly.MinValue).AddDays(-1)
@@ -86,9 +91,29 @@ public class MealOrderService
         if (existingOrder)
             throw new InvalidOperationException("Member already has an order for this date and meal type.");
 
-        // Calculate price (use menu item price or default)
-        var unitPrice = 0m; // Could look up from schedule
+        var dayOfWeek = request.MealDate.DayOfWeek.ToString().ToUpperInvariant();
+        var schedules = await _db.MealPlanSchedules.AsNoTracking()
+            .Where(s => s.TenantId == entity.TenantId
+                && s.Status == "PUBLISHED"
+                && s.ValidFrom <= request.MealDate
+                && s.ValidTo >= request.MealDate
+                && s.ActiveDays.Contains(dayOfWeek)
+                && s.MealType == request.MealType)
+            .ToListAsync(ct);
+        var menuItem = schedules
+            .SelectMany(s => s.MenuItems ?? [])
+            .FirstOrDefault(item => request.MenuItemId.HasValue
+                ? item.MenuItemId == request.MenuItemId
+                : string.Equals(item.Name, request.MenuItemName, StringComparison.OrdinalIgnoreCase));
+        if (menuItem is null)
+            throw new InvalidOperationException("Meal item is not available in a published schedule for the selected date and meal.");
+        if (menuItem.Price < 0)
+            throw new InvalidOperationException("Meal item price cannot be negative.");
+
+        var unitPrice = menuItem.Price;
         var totalPrice = unitPrice * request.Quantity;
+        if (entity.BillingMode == BillingMode.Prepaid && entity.CreditBalance < totalPrice)
+            throw new InvalidOperationException("The contract entity does not have enough prepaid credit.");
 
         // Determine financial allocation
         var entityCovered = totalPrice;
@@ -142,6 +167,7 @@ public class MealOrderService
         }
 
         await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return ToDto(order, member);
     }
 

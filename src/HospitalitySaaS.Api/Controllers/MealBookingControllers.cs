@@ -262,15 +262,29 @@ public class MealOrdersController : ControllerBase
     [HttpPost]
     public async Task<IActionResult> Place(Guid entityId, [FromBody] MealOrderService.PlaceOrderRequest request, CancellationToken ct)
     {
-        var order = await _service.PlaceOrderAsync(entityId, request, ct);
-        return Ok(order);
+        try
+        {
+            var order = await _service.PlaceOrderAsync(entityId, request, ct);
+            return Ok(order);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
     }
 
     [HttpPost("bulk")]
     public async Task<IActionResult> BulkPlace(Guid entityId, [FromBody] MealOrderService.BulkPlaceOrderRequest request, CancellationToken ct)
     {
-        var orders = await _service.BulkPlaceOrdersAsync(entityId, request, ct);
-        return Ok(orders);
+        try
+        {
+            var orders = await _service.BulkPlaceOrdersAsync(entityId, request, ct);
+            return Ok(orders);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
     }
 
     [HttpPut("{id:guid}/status")]

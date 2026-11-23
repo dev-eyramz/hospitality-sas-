@@ -40,7 +40,11 @@ export function TeamOrderPage() {
   }, [date, mealType]);
 
   const loadOrders = useCallback(async () => {
-    try { setOrders(await api.get<MealOrder[]>('/team/meal-orders')); } catch { /* shown via menu errors */ }
+    try {
+      setOrders(await api.get<MealOrder[]>('/team/meal-orders'));
+    } catch (err) {
+      setMessage({ ok: false, text: err instanceof Error ? err.message : 'Could not load your orders.' });
+    }
   }, []);
 
   useEffect(() => { loadMenu(); }, [loadMenu]);

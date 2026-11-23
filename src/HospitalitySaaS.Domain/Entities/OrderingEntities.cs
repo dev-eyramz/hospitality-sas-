@@ -241,6 +241,7 @@ public class Order : IMustHaveTenant
     public OrderStatus Status { get; set; } = OrderStatus.Placed;
 
     public Guid? DiningTableId { get; set; }        // set when FulfillmentType == DineIn
+    public Guid? CustomerAccountId { get; set; }
     public string? CustomerName { get; set; }
     public string? CustomerPhone { get; set; }
 

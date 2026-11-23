@@ -16,21 +16,29 @@ export interface StorefrontSettings {
   pausedMessage: string | null;
 }
 
-const Ctx = createContext<StorefrontSettings | null>(null);
+interface StorefrontSettingsState {
+  settings: StorefrontSettings | null;
+  error: string | null;
+}
 
-/** Loads the tenant's public branding once and applies its colour. Failure is non-fatal: defaults apply. */
+const SettingsCtx = createContext<StorefrontSettingsState>({ settings: null, error: null });
+
+/** Loads the tenant's public branding once and applies its colour. */
 export function StorefrontSettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<StorefrontSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     api.get<StorefrontSettings>('/settings')
       .then((s) => { if (!cancelled) { setSettings(s); applyBrandColor(s.primaryColor); } })
-      .catch(() => { /* default look */ });
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load storefront settings.');
+      });
     return () => { cancelled = true; };
   }, []);
 
-  return <Ctx.Provider value={settings}>{children}</Ctx.Provider>;
+  return <SettingsCtx.Provider value={{ settings, error }}>{children}</SettingsCtx.Provider>;
 }
 
-export const useStorefrontSettings = () => useContext(Ctx);
+export const useStorefrontSettings = () => useContext(SettingsCtx);
