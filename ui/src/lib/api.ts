@@ -3,6 +3,20 @@ const API_BASE = '/api/v1';
 type TokenExpiredCallback = () => void;
 type AuthTokenType = 'tenant' | 'platformAdmin';
 
+function isPagedResult(value: unknown): value is {
+  items: unknown[];
+  page: number;
+  pageSize: number;
+  totalCount: number;
+} {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const result = value as Record<string, unknown>;
+  return Array.isArray(result.items)
+    && typeof result.page === 'number'
+    && typeof result.pageSize === 'number'
+    && typeof result.totalCount === 'number';
+}
+
 class ApiClient {
   private readonly onTokenExpired: Partial<Record<AuthTokenType, TokenExpiredCallback>> = {};
 
@@ -59,7 +73,11 @@ class ApiClient {
       : {};
   }
 
-  private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  private async request<T>(
+    path: string,
+    options: RequestInit = {},
+    preservePagedResult = false,
+  ): Promise<T> {
     const tokenType = this.getAuthTokenType(path);
     const publicAuthRequest = this.isPublicAuthRequest(path);
     const headers: Record<string, string> = {
@@ -79,7 +97,7 @@ class ApiClient {
     });
 
     // Auto-logout on 401 (token expired or invalid)
-    if (response.status === 401) {
+    if (response.status === 401 && !publicAuthRequest) {
       if (tokenType === 'platformAdmin') this.setPlatformAdminToken(null);
       else this.setToken(null);
       this.onTokenExpired[tokenType]?.();
@@ -95,12 +113,18 @@ class ApiClient {
     // Some endpoints return empty body on 200 (e.g. finalize, mark-paid)
     const text = await response.text();
     if (!text) return undefined as T;
-    return JSON.parse(text) as T;
+    const payload: unknown = JSON.parse(text);
+    return (isPagedResult(payload) && !preservePagedResult ? payload.items : payload) as T;
   }
 
   get<T>(path: string, params?: Record<string, string>) {
     const qs = params ? '?' + new URLSearchParams(params).toString() : '';
     return this.request<T>(`${path}${qs}`);
+  }
+
+  getPaged<T>(path: string, params?: Record<string, string>) {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return this.request<T>(`${path}${qs}`, {}, true);
   }
 
   async getBlob(path: string): Promise<Blob> {

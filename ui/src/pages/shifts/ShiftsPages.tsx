@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { Clock, Plus, ArrowLeftRight, X, CheckCircle, XCircle } from 'lucide-react';
+import { Clock, Plus, ArrowLeftRight, X, CheckCircle, XCircle, UserCheck, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { Modal } from '../venues/VenuesPage';
-import { shiftAssignmentsApi, shiftSwapsApi, staffApi } from '../../lib/services';
+import { operationalShiftsApi, shiftAssignmentsApi, shiftSwapsApi, staffApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
+import { useAuth } from '../../hooks/useAuth';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
 
 const assignmentStatusBadge: Record<string, string> = {
@@ -17,13 +19,29 @@ const swapStatusBadge: Record<string, string> = {
 
 export function ShiftsPage() {
   const [venueId, setVenueId] = useState('');
-  const { data: staff, loading, error, refresh } = useApi(
+  const { data: staff, loading: staffLoading, error: staffError, refresh: refreshStaff } = useApi(
     () => staffApi.list({ venueId }),
-    [venueId]
+    [venueId],
+    !!venueId
   );
-  const { data: assignments, refresh: refreshAssignments } = useApi(
+  const { data: assignments, loading: assignmentsLoading, error: assignmentsError, refresh: refreshAssignments } = useApi(
     () => shiftAssignmentsApi.list({ venueId: venueId || undefined }),
-    [venueId]
+    [venueId],
+    !!venueId
+  );
+  const { data: shiftTemplates, loading: shiftsLoading, error: shiftsError, refresh: refreshShifts } = useApi(
+    () => venueId ? operationalShiftsApi.list({ venueId }) : Promise.resolve([]),
+    [venueId],
+    !!venueId,
+  );
+  const loading = staffLoading || assignmentsLoading || shiftsLoading;
+  const error = staffError || assignmentsError || shiftsError;
+  const refresh = () => Promise.all([refreshStaff(), refreshAssignments(), refreshShifts()]);
+  const venueSelector = (
+    <div className="flex items-center gap-4">
+      <label className="text-sm font-medium text-gray-700">Venue:</label>
+      <VenueSelector onChange={setVenueId} />
+    </div>
   );
 
   const [showModal, setShowModal] = useState(false);
@@ -63,18 +81,27 @@ export function ShiftsPage() {
     }
   };
 
-  if (loading) return <LoadingSpinner message="Loading staff..." />;
-  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
+  const handleUpdateAssignmentStatus = async (id: string, status: string) => {
+    try {
+      await shiftAssignmentsApi.update(id, status);
+      setSuccessMsg(`Assignment marked ${status}`);
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refreshAssignments();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to update assignment status');
+    }
+  };
+
+  if (!venueId) return <div className="space-y-6">{venueSelector}<p className="text-sm text-gray-500">Select a venue to view shifts. <Link className="text-brand-600 hover:underline" to="/scheduling/templates">Manage shift templates</Link></p></div>;
+  if (loading) return <div className="space-y-6">{venueSelector}<LoadingSpinner message="Loading staff..." /></div>;
+  if (error) return <div className="space-y-6">{venueSelector}<ErrorBanner error={error} onRetry={refresh} /></div>;
 
   const activeStaff = (staff ?? []).filter(s => s.employmentStatus === 'Active');
   const allAssignments = assignments ?? [];
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
-      </div>
+      {venueSelector}
 
       {successMsg && <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800">{successMsg}</div>}
       {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
@@ -84,8 +111,12 @@ export function ShiftsPage() {
           <h3 className="text-lg font-semibold">Shift Assignments</h3>
           <p className="text-sm text-gray-500 mt-1">Assign staff members to operational shifts</p>
         </div>
-        <button onClick={() => setShowModal(true)} className="btn-primary"><Plus size={18} className="mr-2" /> Assign Shift</button>
+        <div className="flex items-center gap-3">
+          <Link className="text-sm text-brand-600 hover:underline" to="/scheduling/templates">Manage templates</Link>
+          <button onClick={() => setShowModal(true)} disabled={!shiftTemplates?.length} className="btn-primary disabled:opacity-50"><Plus size={18} className="mr-2" /> Assign Shift</button>
+        </div>
       </div>
+      {shiftTemplates?.length === 0 && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Create a shift template before assigning staff.</p>}
 
       {/* Assignment list */}
       {allAssignments.length > 0 && (
@@ -111,9 +142,15 @@ export function ShiftsPage() {
                     <td className="px-6 py-4 text-sm text-gray-600">{new Date(a.startsAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
                     <td className="px-6 py-4"><span className={`badge ${assignmentStatusBadge[a.status] ?? 'bg-gray-100 text-gray-700'}`}>{a.status}</span></td>
                     <td className="px-6 py-4 text-right">
-                      {a.status === 'Scheduled' && (
-                        <button onClick={() => handleCancel(a.id)} className="btn-ghost text-xs py-1.5 text-red-600 flex items-center gap-1 ml-auto"><X size={12} /> Cancel</button>
-                      )}
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {a.status === 'Scheduled' && (
+                          <>
+                            <button onClick={() => handleUpdateAssignmentStatus(a.id, 'Completed')} className="btn-ghost text-xs py-1.5 text-green-700">Complete</button>
+                            <button onClick={() => handleUpdateAssignmentStatus(a.id, 'NoShow')} className="btn-ghost text-xs py-1.5 text-amber-700">No-show</button>
+                            <button onClick={() => handleCancel(a.id)} className="btn-ghost text-xs py-1.5 text-red-600 flex items-center gap-1"><X size={12} /> Cancel</button>
+                          </>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -164,8 +201,11 @@ export function ShiftsPage() {
               </select>
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Shift ID</label>
-              <input value={form.shiftId} onChange={e => setForm({ ...form, shiftId: e.target.value })} className="input-field" placeholder="Operational shift ID" />
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Shift Template</label>
+              <select value={form.shiftId} onChange={e => setForm({ ...form, shiftId: e.target.value })} className="input-field">
+                <option value="">Select a shift...</option>
+                {(shiftTemplates ?? []).map(shift => <option key={shift.id} value={shift.id}>{shift.label} — {new Date(shift.startsAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</option>)}
+              </select>
             </div>
             <div className="flex justify-end gap-3 pt-2">
               <button onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button>
@@ -179,10 +219,12 @@ export function ShiftsPage() {
 }
 
 export function ShiftSwapsPage() {
+  const { user } = useAuth();
   const [venueId, setVenueId] = useState('');
   const { data: staff, loading, error, refresh } = useApi(
     () => staffApi.list({ venueId }),
-    [venueId]
+    [venueId],
+    !!venueId
   );
   const { data: swaps, refresh: refreshSwaps } = useApi(
     () => shiftSwapsApi.list(),
@@ -196,6 +238,14 @@ export function ShiftSwapsPage() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [rejectSwap, setRejectSwap] = useState<{ id: string } | null>(null);
   const [rejectNotes, setRejectNotes] = useState('');
+
+  const requireManagerStaffId = () => {
+    if (!user?.staffMemberId) {
+      setFormError('Your account must be linked to a staff member profile before taking this manager action.');
+      return null;
+    }
+    return user.staffMemberId;
+  };
 
   const handleRequest = async () => {
     if (!form.shiftAssignmentId || !form.requestingStaffId) return;
@@ -227,9 +277,26 @@ export function ShiftSwapsPage() {
     }
   };
 
-  const handleApprove = async (swapId: string) => {
+  const handlePeerAccept = async (swapId: string, acceptingStaffId: string) => {
+    if (!acceptingStaffId) {
+      setFormError('A staff member profile is required to accept a swap.');
+      return;
+    }
     try {
-      await shiftSwapsApi.approve(swapId, '00000000-0000-0000-0000-000000000000');
+      await shiftSwapsApi.peerAccept(swapId, acceptingStaffId);
+      setSuccessMsg('Swap accepted by peer');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refreshSwaps();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to accept swap');
+    }
+  };
+
+  const handleApprove = async (swapId: string) => {
+    const managerId = requireManagerStaffId();
+    if (!managerId) return;
+    try {
+      await shiftSwapsApi.approve(swapId, managerId);
       setSuccessMsg('Swap approved');
       setTimeout(() => setSuccessMsg(null), 3000);
       refreshSwaps();
@@ -240,8 +307,10 @@ export function ShiftSwapsPage() {
 
   const handleReject = async () => {
     if (!rejectSwap) return;
+    const managerId = requireManagerStaffId();
+    if (!managerId) return;
     try {
-      await shiftSwapsApi.reject(rejectSwap.id, '00000000-0000-0000-0000-000000000000', rejectNotes || undefined);
+      await shiftSwapsApi.reject(rejectSwap.id, managerId, rejectNotes || undefined);
       setRejectSwap(null);
       setRejectNotes('');
       setSuccessMsg('Swap rejected');
@@ -252,18 +321,35 @@ export function ShiftSwapsPage() {
     }
   };
 
-  if (loading) return <LoadingSpinner message="Loading..." />;
-  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
+  const handleDelete = async (swapId: string) => {
+    if (!confirm('Delete this swap request? This cannot be undone.')) return;
+    try {
+      await shiftSwapsApi.delete(swapId);
+      setSuccessMsg('Swap deleted');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refreshSwaps();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to delete swap');
+    }
+  };
+
+  const venueSelector = (
+    <div className="flex items-center gap-4">
+      <label className="text-sm font-medium text-gray-700">Venue:</label>
+      <VenueSelector onChange={setVenueId} />
+    </div>
+  );
+
+  if (!venueId) return <div className="space-y-6">{venueSelector}</div>;
+  if (loading) return <div className="space-y-6">{venueSelector}<LoadingSpinner message="Loading..." /></div>;
+  if (error) return <div className="space-y-6">{venueSelector}<ErrorBanner error={error} onRetry={refresh} /></div>;
 
   const activeStaff = (staff ?? []).filter(s => s.employmentStatus === 'Active');
   const allSwaps = swaps ?? [];
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
-      </div>
+      {venueSelector}
 
       {successMsg && <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800">{successMsg}</div>}
       {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
@@ -296,20 +382,31 @@ export function ShiftSwapsPage() {
                 const target = activeStaff.find(s => s.id === swap.targetStaffId);
                 return (
                   <tr key={swap.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4 text-sm font-medium">{requester ? `${requester.firstName} ${requester.lastName}` : swap.requestingStaffId.slice(0, 8)}</td>
+                    <td className="px-6 py-4 text-sm">
+                      <div className="font-medium">{requester ? `${requester.firstName} ${requester.lastName}` : swap.requestingStaffId.slice(0, 8)}</div>
+                      <div className="font-mono text-xs text-gray-400">{swap.id.slice(0, 8)}…</div>
+                    </td>
                     <td className="px-6 py-4 text-sm">{target ? `${target.firstName} ${target.lastName}` : 'Any staff'}</td>
                     <td className="px-6 py-4"><span className={`badge ${swapStatusBadge[swap.status] ?? 'bg-gray-100 text-gray-700'}`}>{swap.status}</span></td>
                     <td className="px-6 py-4 text-sm text-gray-500">{new Date(swap.createdAt).toLocaleDateString()}</td>
-                    <td className="px-6 py-4 flex gap-1 justify-end">
-                      {swap.status === 'PendingPeer' && (
-                        <button onClick={() => handleCancel(swap.id)} className="btn-ghost text-xs py-1.5 text-red-600 flex items-center gap-1"><X size={12} /> Cancel</button>
-                      )}
-                      {swap.status === 'PendingManager' && (
-                        <>
-                          <button onClick={() => handleApprove(swap.id)} className="btn-ghost text-xs py-1.5 text-green-600 flex items-center gap-1"><CheckCircle size={12} /> Approve</button>
-                          <button onClick={() => { setRejectSwap({ id: swap.id }); setRejectNotes(''); setFormError(null); }} className="btn-ghost text-xs py-1.5 text-red-600 flex items-center gap-1"><XCircle size={12} /> Reject</button>
-                        </>
-                      )}
+                    <td className="px-6 py-4">
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {swap.status === 'PendingPeer' && user?.staffMemberId && (swap.targetStaffId === null || swap.targetStaffId === user.staffMemberId) && (
+                          <button onClick={() => handlePeerAccept(swap.id, user.staffMemberId!)} className="btn-ghost text-xs py-1.5 text-blue-700 flex items-center gap-1"><UserCheck size={12} /> Accept as me</button>
+                        )}
+                        {(swap.status === 'PendingPeer' || swap.status === 'PendingManager') && (
+                          <button onClick={() => handleCancel(swap.id)} className="btn-ghost text-xs py-1.5 text-red-600 flex items-center gap-1"><X size={12} /> Cancel</button>
+                        )}
+                        {swap.status === 'PendingManager' && (user?.role === 'Owner' || user?.role === 'Manager') && (
+                          <>
+                            <button onClick={() => handleApprove(swap.id)} className="btn-ghost text-xs py-1.5 text-green-600 flex items-center gap-1"><CheckCircle size={12} /> Approve</button>
+                            <button onClick={() => { setRejectSwap({ id: swap.id }); setRejectNotes(''); setFormError(null); }} className="btn-ghost text-xs py-1.5 text-red-600 flex items-center gap-1"><XCircle size={12} /> Reject</button>
+                          </>
+                        )}
+                        {(user?.role === 'Owner' || user?.role === 'Manager') && (
+                          <button onClick={() => handleDelete(swap.id)} className="btn-ghost text-xs py-1.5 text-gray-600 flex items-center gap-1"><Trash2 size={12} /> Delete</button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );

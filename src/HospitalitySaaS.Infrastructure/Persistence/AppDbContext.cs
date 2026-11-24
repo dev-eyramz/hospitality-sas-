@@ -183,6 +183,14 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TimeClockEntry>().ToTable("time_clock_entries");
         modelBuilder.Entity<TimeOffRequest>().ToTable("time_off_requests");
         modelBuilder.Entity<UserAccount>().ToTable("user_accounts");
+        modelBuilder.Entity<UserAccountJobRole>().ToTable("user_account_job_roles");
+        modelBuilder.Entity<UserAccountJobRole>().HasKey(role => role.Id);
+        modelBuilder.Entity<UserAccountJobRole>().Property(role => role.JobRole).HasConversion<string>();
+        modelBuilder.Entity<UserAccountJobRole>()
+            .HasOne<UserAccount>()
+            .WithMany(user => user.JobRoleAssignments)
+            .HasForeignKey(role => role.UserAccountId)
+            .OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<ApiKey>().ToTable("api_keys");
         modelBuilder.Entity<RefreshToken>().ToTable("refresh_tokens");
         modelBuilder.Entity<PasswordResetToken>().ToTable("password_reset_tokens");
@@ -317,6 +325,9 @@ public class AppDbContext : DbContext
             .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<ApInvoice>().ToTable("ap_invoices")
             .HasOne<JournalEntry>().WithMany().HasForeignKey(invoice => invoice.JournalEntryId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<ApInvoice>()
+            .HasOne<PurchaseOrder>().WithMany().HasForeignKey(invoice => invoice.PurchaseOrderId)
             .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<ArReceipt>().ToTable("ar_receipts")
             .HasOne<JournalEntry>().WithMany().HasForeignKey(receipt => receipt.JournalEntryId)

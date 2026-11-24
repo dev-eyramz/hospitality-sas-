@@ -17,7 +17,7 @@ export function App() {
   return (
     <StorefrontSettingsProvider>
     <CustomerAuthProvider>
-      <BrowserRouter>
+      <BrowserRouter basename="/shop">
         <Routes>
           <Route path="/" element={<BrowsePage />} />
           <Route path="/register" element={<RegisterPage />} />

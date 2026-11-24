@@ -1,7 +1,7 @@
 import { NavLink, useLocation, Outlet } from 'react-router-dom';
 import {
   LayoutDashboard, Building2, Users, ScrollText, CreditCard,
-  LogOut, X, Menu, Shield, Settings, Server, Plug, Receipt
+  LogOut, X, Menu, Shield, Settings, Server, Plug, Receipt, ExternalLink, Wallet
 } from 'lucide-react';
 import { useState } from 'react';
 import { usePlatformAdminAuth } from '../../hooks/usePlatformAdminAuth';
@@ -19,6 +19,7 @@ const navItems: NavItem[] = [
   { to: '/admin/admins', label: 'Admins', icon: <Users size={18} />, description: 'Admin accounts' },
   { to: '/admin/audit-log', label: 'Audit Log', icon: <ScrollText size={18} />, description: 'Activity trail' },
   { to: '/admin/payment-gateways', label: 'Gateways', icon: <CreditCard size={18} />, description: 'Payment providers' },
+  { to: '/admin/payment-accounts', label: 'Payment Accounts', icon: <Wallet size={18} />, description: 'Tenant balances & transfers' },
   { to: '/admin/integrations', label: 'Integrations', icon: <Plug size={18} />, description: 'Email, SMS, Maps' },
   { to: '/admin/billing', label: 'Billing', icon: <Receipt size={18} />, description: 'Subscriptions & revenue' },
   { to: '/admin/settings', label: 'Settings', icon: <Settings size={18} />, description: 'Platform config' },
@@ -139,6 +140,10 @@ export function PlatformAdminHeader({ onMenuToggle }: { onMenuToggle: () => void
         </div>
       </div>
       <div className="flex items-center gap-3">
+        <a href="/swagger" target="_blank" rel="noreferrer" className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-slate-600 hover:text-indigo-700 rounded-lg hover:bg-indigo-50" aria-label="Open API documentation">
+          <ExternalLink size={15} />
+          <span className="hidden sm:inline">API docs</span>
+        </a>
         <div className="flex items-center gap-2 px-3 py-1.5 bg-indigo-50 rounded-lg border border-indigo-200/60">
           <div className="w-2 h-2 bg-indigo-500 rounded-full animate-pulse" />
           <span className="text-xs font-semibold text-indigo-700 uppercase tracking-wide">Admin</span>

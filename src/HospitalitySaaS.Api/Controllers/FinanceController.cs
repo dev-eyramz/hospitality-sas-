@@ -68,7 +68,8 @@ public sealed record CreateApInvoiceDto(
     Guid ExpenseAccountId,
     Guid? TaxAccountId,
     DateOnly? DueDate,
-    string? Memo);
+    string? Memo,
+    Guid? PurchaseOrderId = null);
 public sealed record SettleInvoiceDto(
     Guid IdempotencyKey,
     Guid BankAccountId,
@@ -658,7 +659,8 @@ public sealed class FinanceController : ControllerBase
                 invoice.Balance,
                 invoice.Status,
                 invoice.DueDate,
-                invoice.JournalEntryId
+                invoice.JournalEntryId,
+                invoice.PurchaseOrderId
             })
             .ToListAsync(ct);
         return Ok(invoices);
@@ -671,7 +673,7 @@ public sealed class FinanceController : ControllerBase
             new CreateApInvoiceRequest(
                 dto.IdempotencyKey, dto.SupplierId, dto.VenueId, dto.InvoiceNumber, dto.CurrencyCode,
                 dto.InvoiceDate, dto.Subtotal, dto.Tax, dto.PayableAccountId, dto.ExpenseAccountId,
-                dto.TaxAccountId, dto.DueDate, dto.Memo),
+                dto.TaxAccountId, dto.DueDate, dto.Memo, dto.PurchaseOrderId),
             ct);
         return result.Success
             ? result.AlreadyApplied
@@ -704,6 +706,7 @@ public sealed class FinanceController : ControllerBase
                 item.Status,
                 item.DueDate,
                 item.JournalEntryId,
+                item.PurchaseOrderId,
                 Payments = _db.ApPayments.Where(payment => payment.InvoiceId == item.Id)
                     .OrderBy(payment => payment.PaidAt)
                     .Select(payment => new

@@ -2,6 +2,23 @@ namespace HospitalitySaaS.Domain.Entities;
 
 public enum UserRole { Owner, Manager, Staff }
 
+public enum TenantJobRole
+{
+    GeneralStaff,
+    FrontDesk,
+    Housekeeping,
+    Finance,
+    PayrollHr,
+    RestaurantOperations,
+    KitchenManager,
+    KitchenStaff,
+    InventoryPurchasing,
+    Server,
+    Host,
+    Bartender,
+    Cashier
+}
+
 /// <summary>
 /// Login identity, distinct from StaffMember — see 022_user_accounts.sql
 /// for why they're separate. Never serialize PasswordHash back to a
@@ -23,6 +40,15 @@ public class UserAccount : IMustHaveTenant
     public DateTimeOffset CreatedAt { get; set; }
 
     public StaffMember? StaffMember { get; set; }
+    public ICollection<UserAccountJobRole> JobRoleAssignments { get; set; } = new List<UserAccountJobRole>();
+}
+
+public class UserAccountJobRole : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid UserAccountId { get; set; }
+    public TenantJobRole JobRole { get; set; }
 }
 
 /// <summary>

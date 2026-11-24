@@ -10,11 +10,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record MenuItemDto(Guid Id, string Name, string? Category, decimal Price, bool IsAvailable, Guid? KitchenStationId, string? PhotoUrl);
-public record CreateMenuItemDto(Guid VenueId, string Name, string? Description, string? Category, decimal Price, Guid? KitchenStationId);
+public record MenuItemDto(Guid Id, string Name, string? Category, decimal Price, bool IsAvailable, Guid? KitchenStationId, string? PhotoUrl, Guid? MenuCategoryId);
+public record CreateMenuItemDto(Guid VenueId, string Name, string? Description, string? Category, decimal Price, Guid? KitchenStationId, Guid? MenuCategoryId = null);
 public record AddIngredientDto(Guid InventoryItemId, decimal QuantityRequired);
 public record SetAvailabilityDto(bool IsAvailable, string? Reason);
-public record UpdateMenuItemDto(string? Name, string? Description, string? Category, decimal? Price, Guid? KitchenStationId);
+public record UpdateMenuItemDto(string? Name, string? Description, string? Category, decimal? Price, Guid? KitchenStationId, Guid? MenuCategoryId = null, bool ClearMenuCategory = false);
 public record BulkPriceUpdateLineDto(Guid MenuItemId, decimal NewPrice);
 public record BulkPriceUpdateDto(List<BulkPriceUpdateLineDto> Updates);
 
@@ -42,7 +42,7 @@ public class MenuItemsController : ControllerBase
 
         var result = await query
             .OrderBy(m => m.Category).ThenBy(m => m.Name)
-            .Select(m => new MenuItemDto(m.Id, m.Name, m.Category, m.Price, m.IsAvailable, m.KitchenStationId, m.PhotoUrl))
+            .Select(m => new MenuItemDto(m.Id, m.Name, m.Category, m.Price, m.IsAvailable, m.KitchenStationId, m.PhotoUrl, m.MenuCategoryId))
             .ToPagedResultAsync(page, ct);
 
         return Ok(result);
@@ -54,6 +54,9 @@ public class MenuItemsController : ControllerBase
     {
         if (_tenantContext.TenantId is null)
             return BadRequest("No tenant resolved for this request.");
+        if (dto.MenuCategoryId is not null
+            && !await _db.Set<MenuCategory>().AnyAsync(c => c.Id == dto.MenuCategoryId && c.VenueId == dto.VenueId, ct))
+            return BadRequest(new { error = "Menu category must belong to the selected venue." });
 
         var item = new MenuItem
         {
@@ -63,6 +66,7 @@ public class MenuItemsController : ControllerBase
             Name = dto.Name,
             Description = dto.Description,
             Category = dto.Category,
+            MenuCategoryId = dto.MenuCategoryId,
             Price = dto.Price,
             KitchenStationId = dto.KitchenStationId,
             CreatedAt = DateTimeOffset.UtcNow
@@ -83,7 +87,7 @@ public class MenuItemsController : ControllerBase
 
         return Ok(new
         {
-            item.Id, item.VenueId, item.Name, item.Description, item.Category,
+            item.Id, item.VenueId, item.Name, item.Description, item.Category, item.MenuCategoryId,
             item.Price, item.IsAvailable, item.KitchenStationId, item.PhotoUrl, item.CreatedAt
         });
     }
@@ -144,11 +148,17 @@ public class MenuItemsController : ControllerBase
         if (item is null)
             return NotFound();
 
+        if (dto.MenuCategoryId is not null
+            && !await _db.Set<MenuCategory>().AnyAsync(c => c.Id == dto.MenuCategoryId && c.VenueId == item.VenueId, ct))
+            return BadRequest(new { error = "Menu category must belong to the item's venue." });
+
         if (dto.Name is not null) item.Name = dto.Name;
         if (dto.Description is not null) item.Description = dto.Description;
         if (dto.Category is not null) item.Category = dto.Category;
         if (dto.Price is not null) item.Price = dto.Price.Value;
         if (dto.KitchenStationId is not null) item.KitchenStationId = dto.KitchenStationId;
+        if (dto.ClearMenuCategory) item.MenuCategoryId = null;
+        else if (dto.MenuCategoryId is not null) item.MenuCategoryId = dto.MenuCategoryId;
 
         await _db.SaveChangesAsync(ct);
         return Ok();

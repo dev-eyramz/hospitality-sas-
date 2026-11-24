@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("HospitalitySaaS.Application")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+27b4fc5250baebfd4075b81d46b5c1ae92347b46")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+1fd9391509273ebf7b9cbae431f7e726393b97f2")]
 [assembly: System.Reflection.AssemblyProductAttribute("HospitalitySaaS.Application")]
 [assembly: System.Reflection.AssemblyTitleAttribute("HospitalitySaaS.Application")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

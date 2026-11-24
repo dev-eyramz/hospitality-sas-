@@ -38,12 +38,21 @@ export function StorefrontSettingsPage() {
 
   const input = 'w-full border rounded-lg px-3 py-2 text-sm';
   const label = 'block text-sm font-medium text-gray-700 mb-1';
+  const hostname = window.location.hostname;
+  const subdomain = localStorage.getItem('tenant_subdomain');
+  const storefrontHostname = (hostname === 'localhost' || hostname === '127.0.0.1') && subdomain
+    ? `${subdomain}.localhost`
+    : hostname;
+  const storefrontUrl = `${window.location.protocol}//${storefrontHostname}${window.location.port ? `:${window.location.port}` : ''}/shop/`;
 
   return (
     <form onSubmit={save} className="max-w-2xl space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Storefront settings</h1>
         <p className="text-sm text-gray-500 mt-1">How your customer storefront looks and whether it accepts orders.</p>
+        <a href={storefrontUrl} target="_blank" rel="noreferrer" className="mt-2 inline-flex text-sm font-medium text-indigo-600 hover:text-indigo-700">
+          Preview customer storefront
+        </a>
       </div>
 
       <section className="space-y-4">

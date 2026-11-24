@@ -36,6 +36,8 @@ public class PromotionService
         var order = await _db.Set<Order>().AsNoTracking().FirstOrDefaultAsync(o => o.Id == orderId, ct);
         if (order is null)
             return new PromotionRedeemResult(false, "Order not found.", null);
+        if (order.DiscountAmount > 0 || !string.IsNullOrWhiteSpace(order.DiscountReason))
+            return new PromotionRedeemResult(false, "A discount has already been applied to this order.", null);
 
         var promotion = await _db.Set<Promotion>()
             .FirstOrDefaultAsync(p => p.VenueId == order.VenueId && p.Code == code, ct);

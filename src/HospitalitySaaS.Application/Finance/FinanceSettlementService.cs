@@ -49,7 +49,8 @@ public sealed record CreateApInvoiceRequest(
     Guid ExpenseAccountId,
     Guid? TaxAccountId,
     DateOnly? DueDate,
-    string? Memo);
+    string? Memo,
+    Guid? PurchaseOrderId = null);
 
 public sealed record SettleInvoiceRequest(
     Guid IdempotencyKey,
@@ -392,7 +393,8 @@ public sealed partial class FinanceService
             request.ExpenseAccountId,
             request.TaxAccountId,
             request.DueDate,
-            Memo = request.Memo?.Trim()
+            Memo = request.Memo?.Trim(),
+            request.PurchaseOrderId
         }));
 
         var existing = await _db.ApInvoices.AsNoTracking()
@@ -403,8 +405,29 @@ public sealed partial class FinanceService
                 : Failure("This idempotency key was already used with a different AP invoice.");
         if (!await ValidateVenueAsync(request.VenueId, ct))
             return Failure("Venue not found in this tenant.");
-        if (!await AccountMatchesAsync(request.ExpenseAccountId, "Expense", "Debit", request.VenueId, ct))
-            return Failure("Expense account must be active and available to this venue.");
+        if (request.PurchaseOrderId is Guid purchaseOrderId)
+        {
+            var purchaseOrder = await _db.PurchaseOrders.AsNoTracking()
+                .FirstOrDefaultAsync(order => order.Id == purchaseOrderId, ct);
+            if (purchaseOrder is null)
+                return Failure("Purchase order not found.", notFound: true);
+            if (purchaseOrder.Status != PurchaseOrderStatus.Received)
+                return Failure("A purchase order must be fully received before its supplier invoice can be posted.");
+            if (purchaseOrder.SupplierId != request.SupplierId ||
+                purchaseOrder.VenueId != request.VenueId)
+                return Failure("Purchase order supplier and venue must match the AP invoice.");
+            if (currencyCode != settings.BaseCurrencyCode ||
+                request.Subtotal != purchaseOrder.TotalCost)
+                return Failure("A linked AP invoice must use the tenant base currency and match the received purchase order subtotal.");
+            if (await _db.ApInvoices.AnyAsync(invoice =>
+                    invoice.PurchaseOrderId == purchaseOrderId, ct))
+                return Failure("This purchase order already has a linked AP invoice.");
+        }
+        var postingAccountType = request.PurchaseOrderId is null ? "Expense" : "Asset";
+        if (!await AccountMatchesAsync(request.ExpenseAccountId, postingAccountType, "Debit", request.VenueId, ct))
+            return Failure(request.PurchaseOrderId is null
+                ? "Expense account must be active and available to this venue."
+                : "Inventory asset account must be active and available to this venue.");
         if (request.Tax > 0 &&
             (request.TaxAccountId is null ||
              !await AccountMatchesAsync(request.TaxAccountId.Value, "Asset", "Debit", request.VenueId, ct)))
@@ -462,6 +485,7 @@ public sealed partial class FinanceService
             TaxAccountId = request.TaxAccountId,
             IdempotencyKey = request.IdempotencyKey,
             RequestHash = invoiceHash,
+            PurchaseOrderId = request.PurchaseOrderId,
             Memo = request.Memo?.Trim()
         };
         _db.ApInvoices.Add(invoice);
@@ -511,6 +535,10 @@ public sealed partial class FinanceService
         {
             await transaction.RollbackAsync(ct);
             DetachAddedEntries();
+            if (request.PurchaseOrderId is Guid duplicatePurchaseOrderId &&
+                await _db.ApInvoices.AsNoTracking()
+                    .AnyAsync(item => item.PurchaseOrderId == duplicatePurchaseOrderId, ct))
+                return Failure("This purchase order already has a linked AP invoice.");
             return await ResolveInvoiceDuplicateAsync(request.IdempotencyKey, invoiceHash, ct, isAp: true);
         }
     }
@@ -676,8 +704,9 @@ public sealed partial class FinanceService
         if (request.TransactionDate < reconciliation.StatementFrom ||
             request.TransactionDate > reconciliation.StatementTo)
             return Failure("Transaction date must fall within the statement period.");
-        var bankAccount = await _db.BankAccounts.AsNoTracking()
-            .FirstOrDefaultAsync(account => account.Id == reconciliation.BankAccountId, ct);
+        var bankAccount = await _db.BankAccounts
+            .FromSqlInterpolated($"SELECT * FROM bank_accounts WHERE id = {reconciliation.BankAccountId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
         if (bankAccount is null)
             return Failure("Bank account not found.", notFound: true);
         var scale = await GetCurrencyScaleAsync(bankAccount.CurrencyCode, ct);
@@ -999,6 +1028,8 @@ public sealed partial class FinanceService
             return Failure("Settlement bank account must be tenant-wide or belong to the invoice venue.");
         if (!await AccountMatchesAsync(bankGlAccountId, "Asset", "Debit", venueId, ct))
             return Failure("Settlement bank account's GL mapping must be active and available to the invoice venue.");
+        if (await IsInCompletedBankStatementAsync([bankGlAccountId], request.TransactionDate, ct))
+            return Failure("A completed bank reconciliation prevents settlements on that account and transaction date.");
 
         var settings = await _db.TenantFinanceSettings.AsNoTracking().FirstOrDefaultAsync(ct);
         if (settings is null)

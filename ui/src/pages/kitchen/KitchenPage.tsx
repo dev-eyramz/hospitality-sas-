@@ -4,6 +4,7 @@ import { kitchenApi, type KitchenTicketDto, type KitchenStationDto } from '../..
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
+import { useAuth } from '../../hooks/useAuth';
 
 const severityColors = { OnTime: 'border-t-green-500', Warning: 'border-t-amber-500', Late: 'border-t-red-500' };
 const nextStatus: Record<string, { label: string; icon: React.ReactNode; color: string; newStatus: string }> = {
@@ -13,14 +14,27 @@ const nextStatus: Record<string, { label: string; icon: React.ReactNode; color: 
 };
 
 export function KitchenPage() {
+  const { user } = useAuth();
+  const canManageKitchen = user?.role === 'Owner' || user?.role === 'Manager'
+    || user?.jobRoles.includes('KitchenManager') === true;
   const [venueId, setVenueId] = useState('');
-  const { data: tickets, loading, error, refresh } = useApi(
+  const { data: tickets, loading, error: ticketsError, refresh: refreshTickets } = useApi(
     () => kitchenApi.listTickets({ venueId: venueId || undefined, activeOnly: true }),
-    [venueId]
+    [venueId],
+    !!venueId
   );
-  const { data: stations, refresh: refreshStations } = useApi(
+  const { data: stations, error: stationsError, refresh: refreshStations } = useApi(
     () => kitchenApi.listStations(venueId),
-    [venueId]
+    [venueId],
+    !!venueId
+  );
+  const error = ticketsError || stationsError;
+  const refresh = () => Promise.all([refreshTickets(), refreshStations()]);
+  const venueSelector = (
+    <div className="flex items-center gap-4">
+      <label className="text-sm font-medium text-gray-700">Venue:</label>
+      <VenueSelector onChange={setVenueId} />
+    </div>
   );
 
   const [showStationModal, setShowStationModal] = useState(false);
@@ -42,9 +56,16 @@ export function KitchenPage() {
   };
 
   const handleVoidTicket = async (ticket: KitchenTicketDto) => {
-    if (!confirm(`Void ticket #${ticket.orderNumber}? This cannot be undone.`)) return;
+    const reason = window.prompt(`Void ticket #${ticket.orderNumber}? Enter a reason:`);
+    if (reason === null) return;
+    const trimmed = reason.trim();
+    if (!trimmed) {
+      setFormError('A void reason is required.');
+      return;
+    }
+    setFormError(null);
     try {
-      await kitchenApi.voidTicket(ticket.id);
+      await kitchenApi.voidTicket(ticket.id, trimmed);
       setSuccessMsg('Ticket voided');
       setTimeout(() => setSuccessMsg(null), 3000);
       refresh();
@@ -106,18 +127,16 @@ export function KitchenPage() {
     return `${m}:${s.toString().padStart(2, '0')}`;
   };
 
-  if (loading) return <LoadingSpinner message="Loading kitchen display..." />;
-  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
+  if (!venueId) return <div className="space-y-6">{venueSelector}</div>;
+  if (loading) return <div className="space-y-6">{venueSelector}<LoadingSpinner message="Loading kitchen display..." /></div>;
+  if (error) return <div className="space-y-6">{venueSelector}<ErrorBanner error={error} onRetry={refresh} /></div>;
 
   const activeTickets = (tickets ?? []).filter(t => t.status !== 'Bumped' && t.status !== 'Voided');
   const allStations = stations ?? [];
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
-      </div>
+      {venueSelector}
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
       {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
@@ -134,14 +153,14 @@ export function KitchenPage() {
               ))}
             </div>
           </div>
-          <div className="flex gap-2">
+          {canManageKitchen && <div className="flex gap-2">
             <button onClick={() => setShowManageStations(!showManageStations)} className="btn-ghost text-xs py-1.5">Manage Stations</button>
             <button onClick={() => { setShowStationModal(true); setFormError(null); }} className="btn-secondary text-xs py-1.5"><Plus size={12} className="mr-1" /> Add Station</button>
-          </div>
+          </div>}
         </div>
       )}
 
-      {showManageStations && allStations.length > 0 && (
+      {canManageKitchen && showManageStations && allStations.length > 0 && (
         <div className="card overflow-hidden">
           <table className="w-full">
             <thead><tr className="border-b border-gray-200 bg-gray-50">
@@ -203,7 +222,7 @@ export function KitchenPage() {
                     {nextStatus[ticket.status]!.icon} {nextStatus[ticket.status]!.label}
                   </button>
                 )}
-                {ticket.status !== 'Bumped' && (
+                {canManageKitchen && ticket.status !== 'Bumped' && (
                   <button onClick={() => handleVoidTicket(ticket)} className="btn-ghost text-xs py-2 text-red-600 flex items-center gap-1">
                     <XCircle size={14} /> Void
                   </button>
@@ -214,7 +233,7 @@ export function KitchenPage() {
         </div>
       )}
 
-      {showStationModal && (
+      {canManageKitchen && showStationModal && (
         <Modal onClose={() => setShowStationModal(false)} title="Add Kitchen Station">
           <div className="space-y-4">
             {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
@@ -225,7 +244,7 @@ export function KitchenPage() {
         </Modal>
       )}
 
-      {editStation && (
+      {canManageKitchen && editStation && (
         <Modal onClose={() => setEditStation(null)} title="Edit Station">
           <div className="space-y-4">
             {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}

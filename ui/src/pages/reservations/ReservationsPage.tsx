@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Plus, Users, Eye, Edit2 } from 'lucide-react';
-import { reservationsApi } from '../../lib/services';
+import { Plus, Users, Eye, Edit2, Armchair } from 'lucide-react';
+import { reservationsApi, diningTablesApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
@@ -17,6 +17,10 @@ export function ReservationsPage() {
     () => venueId ? reservationsApi.list(venueId) : Promise.resolve([]),
     [venueId]
   );
+  const { data: tables } = useApi(
+    () => venueId ? diningTablesApi.list(venueId) : Promise.resolve([]),
+    [venueId]
+  );
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({ customerName: '', customerPhone: '', partySize: '2', reservationTime: '', notes: '' });
   const [creating, setCreating] = useState(false);
@@ -30,6 +34,8 @@ export function ReservationsPage() {
   const [editRes, setEditRes] = useState<{ id: string; customerName: string; customerPhone: string; partySize: number; reservationTime: string; notes: string } | null>(null);
   const [editForm, setEditForm] = useState({ customerName: '', customerPhone: '', partySize: '', reservationTime: '', notes: '' });
   const [saving, setSaving] = useState(false);
+  const [seatRes, setSeatRes] = useState<{ id: string; customerName: string } | null>(null);
+  const [seatTableId, setSeatTableId] = useState('');
 
   const handleCreate = async () => {
     if (!venueId || !form.customerName.trim() || !form.reservationTime) return;
@@ -85,6 +91,24 @@ export function ReservationsPage() {
     }
   };
 
+  const handleSeat = async () => {
+    if (!seatRes || !seatTableId) return;
+    setSaving(true);
+    setFormError(null);
+    try {
+      await reservationsApi.seat(seatRes.id, seatTableId);
+      setSeatRes(null);
+      setSeatTableId('');
+      setSuccessMsg('Reservation seated');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to seat reservation');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   if (loading) return <LoadingSpinner message="Loading reservations..." />;
   if (error) return <ErrorBanner error={error} onRetry={refresh} />;
 
@@ -130,7 +154,8 @@ export function ReservationsPage() {
                       <button onClick={() => { setEditRes({ id: r.id, customerName: r.customerName, customerPhone: r.customerPhone ?? '', partySize: r.partySize, reservationTime: r.reservationTime, notes: r.notes ?? '' }); setEditForm({ customerName: r.customerName, customerPhone: r.customerPhone ?? '', partySize: String(r.partySize), reservationTime: r.reservationTime.slice(0, 16), notes: r.notes ?? '' }); setFormError(null); }} className="btn-ghost text-xs py-1.5 flex items-center gap-0.5"><Edit2 size={10} /> Edit</button>
                     )}
                     {r.status === 'Requested' && <button onClick={() => handleAction(r.id, 'confirm')} className="btn-primary text-xs py-1.5">Confirm</button>}
-                    {r.status === 'Confirmed' && <button onClick={() => handleAction(r.id, 'complete')} className="btn-primary text-xs py-1.5">Complete</button>}
+                    {r.status === 'Confirmed' && <button onClick={() => { setFormError(null); setSeatRes({ id: r.id, customerName: r.customerName }); setSeatTableId(''); }} className="btn-primary text-xs py-1.5 flex items-center gap-1"><Armchair size={12} /> Seat</button>}
+                    {r.status === 'Seated' && <button onClick={() => handleAction(r.id, 'complete')} className="btn-primary text-xs py-1.5">Complete</button>}
                     {r.status === 'Confirmed' && <button onClick={() => handleAction(r.id, 'noShow')} className="btn-ghost text-xs py-1.5 text-amber-600">No-Show</button>}
                     {!['Completed', 'Cancelled', 'NoShow'].includes(r.status) && <button onClick={() => handleAction(r.id, 'cancel')} className="btn-ghost text-xs py-1.5 text-red-600">Cancel</button>}
                   </td>
@@ -180,6 +205,26 @@ export function ReservationsPage() {
           ) : (
             <EmptyState title="Not found" description="Reservation details could not be loaded" />
           )}
+        </Modal>
+      )}
+
+      {seatRes && (
+        <Modal onClose={() => setSeatRes(null)} title={`Seat ${seatRes.customerName}`}>
+          <div className="space-y-4">
+            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Dining table</label>
+              <select value={seatTableId} onChange={e => setSeatTableId(e.target.value)} className="input-field">
+                <option value="">Select a table...</option>
+                {(tables ?? []).filter(t => t.status === 'Available').map(t => <option key={t.id} value={t.id}>{t.label} (capacity {t.seatCapacity})</option>)}
+                {(tables ?? []).filter(t => t.status !== 'Available').map(t => <option key={t.id} value={t.id}>{t.label} ({t.status}, capacity {t.seatCapacity})</option>)}
+              </select>
+            </div>
+            <div className="flex justify-end gap-3 pt-2">
+              <button onClick={() => setSeatRes(null)} className="btn-secondary">Cancel</button>
+              <button onClick={handleSeat} disabled={saving || !seatTableId} className="btn-primary">{saving ? 'Seating...' : 'Seat Reservation'}</button>
+            </div>
+          </div>
         </Modal>
       )}
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus, Search, AlertTriangle, Package, Edit2, Trash2, History, ClipboardList, CheckCircle } from 'lucide-react';
 import { Modal } from '../venues/VenuesPage';
-import { inventoryApi, type InventoryItemDto } from '../../lib/services';
+import { inventoryApi, inventoryCategoriesApi, type InventoryCategoryDto, type InventoryItemDto } from '../../lib/services';
 import { VenueSelector, LoadingSpinner, ErrorBanner, EmptyState } from '../../components/shared';
 import { useApi } from '../../hooks/useApi';
 import { useAuth } from '../../hooks/useAuth';
@@ -11,8 +11,13 @@ export function InventoryPage() {
   const { user } = useAuth();
   const canManageCounts = user?.role === 'Owner' || user?.role === 'Manager';
   const { data: items, loading, error, refresh } = useApi(
-    () => inventoryApi.list({ venueId: venueId || undefined }),
+    () => inventoryApi.list({ venueId: venueId || undefined, page: 1, pageSize: 100 }),
     [venueId]
+  );
+  const { data: categories } = useApi<InventoryCategoryDto[]>(
+    () => venueId ? inventoryCategoriesApi.list(venueId) : Promise.resolve([]),
+    [venueId],
+    !!venueId,
   );
   const { data: counts, loading: countsLoading, error: countsError, refresh: refreshCounts } = useApi(
     () => venueId && canManageCounts ? inventoryApi.listCounts(venueId) : Promise.resolve([]),
@@ -30,28 +35,29 @@ export function InventoryPage() {
   const [search, setSearch] = useState('');
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [showModal, setShowModal] = useState(false);
-  const [newItem, setNewItem] = useState({ name: '', unit: 'Each', reorderThreshold: '' });
+  const [newItem, setNewItem] = useState({ name: '', unit: 'Each', reorderThreshold: '', inventoryCategoryId: '' });
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [adjustItem, setAdjustItem] = useState<{ id: string; name: string } | null>(null);
   const [adjustForm, setAdjustForm] = useState({ movementType: 'Received', quantityDelta: '1', notes: '' });
   const [editItem, setEditItem] = useState<InventoryItemDto | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', reorderThreshold: '' });
+  const [editForm, setEditForm] = useState({ name: '', reorderThreshold: '', inventoryCategoryId: '' });
   const [movementsItem, setMovementsItem] = useState<{ id: string; name: string } | null>(null);
   const { data: movements, loading: movLoading } = useApi(
     () => movementsItem ? inventoryApi.listMovements(movementsItem.id) : Promise.resolve([]),
     [movementsItem?.id ?? '']
   );
 
-  const filtered = (items ?? []).filter(i => {
+  const inventoryItems = items?.items ?? [];
+  const filtered = inventoryItems.filter(i => {
     const matchesSearch = i.name.toLowerCase().includes(search.toLowerCase());
     const isLow = i.currentQuantity <= i.reorderThreshold;
     const matchesLowStock = !lowStockOnly || isLow;
     return matchesSearch && matchesLowStock;
   });
 
-  const lowStockCount = (items ?? []).filter(i => i.currentQuantity <= i.reorderThreshold).length;
+  const lowStockCount = inventoryItems.filter(i => i.currentQuantity <= i.reorderThreshold).length;
 
   useEffect(() => {
     if (!selectedCount) return;
@@ -137,9 +143,13 @@ export function InventoryPage() {
     setCreating(true);
     setFormError(null);
     try {
-      await inventoryApi.create({ venueId, name: newItem.name, unit: newItem.unit, reorderThreshold: parseFloat(newItem.reorderThreshold) || 0 });
+      await inventoryApi.create({
+        venueId, name: newItem.name, unit: newItem.unit,
+        reorderThreshold: parseFloat(newItem.reorderThreshold) || 0,
+        inventoryCategoryId: newItem.inventoryCategoryId || undefined,
+      });
       setShowModal(false);
-      setNewItem({ name: '', unit: 'Each', reorderThreshold: '' });
+      setNewItem({ name: '', unit: 'Each', reorderThreshold: '', inventoryCategoryId: '' });
       setSuccessMsg('Item created');
       setTimeout(() => setSuccessMsg(null), 3000);
       refresh();
@@ -152,17 +162,30 @@ export function InventoryPage() {
 
   const handleAdjust = async () => {
     if (!adjustItem || !adjustForm.quantityDelta) return;
+    const quantity = parseFloat(adjustForm.quantityDelta);
+    if (!Number.isFinite(quantity) || quantity === 0) {
+      setFormError('Enter a non-zero quantity.');
+      return;
+    }
+    if (adjustForm.movementType === 'Wasted' && !adjustForm.notes.trim()) {
+      setFormError('A reason is required when recording waste.');
+      return;
+    }
     setCreating(true);
     setFormError(null);
     try {
-      await inventoryApi.adjustStock(adjustItem.id, adjustForm.movementType, parseFloat(adjustForm.quantityDelta) || 0, adjustForm.notes || undefined);
+      if (adjustForm.movementType === 'Wasted') {
+        await inventoryApi.recordWaste(adjustItem.id, Math.abs(quantity), adjustForm.notes.trim());
+      } else {
+        await inventoryApi.adjustStock(adjustItem.id, adjustForm.movementType, quantity, adjustForm.notes.trim() || undefined);
+      }
       setAdjustItem(null);
       setAdjustForm({ movementType: 'Received', quantityDelta: '1', notes: '' });
-      setSuccessMsg('Stock adjusted');
+      setSuccessMsg(adjustForm.movementType === 'Wasted' ? 'Waste recorded' : 'Stock adjusted');
       setTimeout(() => setSuccessMsg(null), 3000);
       refresh();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to adjust stock');
+      setFormError(err instanceof Error ? err.message : (adjustForm.movementType === 'Wasted' ? 'Failed to record waste' : 'Failed to adjust stock'));
     } finally {
       setCreating(false);
     }
@@ -173,7 +196,12 @@ export function InventoryPage() {
     setCreating(true);
     setFormError(null);
     try {
-      await inventoryApi.update(editItem.id, { name: editForm.name, reorderThreshold: parseFloat(editForm.reorderThreshold) || 0 });
+      await inventoryApi.update(editItem.id, {
+        name: editForm.name,
+        reorderThreshold: parseFloat(editForm.reorderThreshold) || 0,
+        inventoryCategoryId: editForm.inventoryCategoryId || undefined,
+        clearInventoryCategory: !editForm.inventoryCategoryId,
+      });
       setEditItem(null);
       setSuccessMsg('Item updated');
       setTimeout(() => setSuccessMsg(null), 3000);
@@ -211,9 +239,9 @@ export function InventoryPage() {
       {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="stat-card"><p className="text-sm text-gray-500 mb-1">Total Items</p><p className="text-2xl font-bold">{(items ?? []).length}</p></div>
+        <div className="stat-card"><p className="text-sm text-gray-500 mb-1">Total Items</p><p className="text-2xl font-bold">{inventoryItems.length}</p></div>
         <div className="stat-card"><p className="text-sm text-gray-500 mb-1">Low Stock Alerts</p><p className="text-2xl font-bold text-red-600">{lowStockCount}</p></div>
-        <div className="stat-card"><p className="text-sm text-gray-500 mb-1">Total Units</p><p className="text-2xl font-bold">{(items ?? []).reduce((sum, i) => sum + i.currentQuantity, 0).toFixed(0)}</p></div>
+        <div className="stat-card"><p className="text-sm text-gray-500 mb-1">Total Units</p><p className="text-2xl font-bold">{inventoryItems.reduce((sum, i) => sum + i.currentQuantity, 0).toFixed(0)}</p></div>
       </div>
 
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -253,7 +281,10 @@ export function InventoryPage() {
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
                         <Package size={18} className={isLow ? 'text-red-500' : 'text-gray-400'} />
-                        <span className="font-medium text-gray-900">{item.name}</span>
+                        <div>
+                          <span className="font-medium text-gray-900">{item.name}</span>
+                          {item.inventoryCategoryId && <p className="text-xs text-gray-500">{categories?.find(category => category.id === item.inventoryCategoryId)?.name ?? 'Category'}</p>}
+                        </div>
                       </div>
                     </td>
                     <td className="px-6 py-4 text-sm font-medium">{item.currentQuantity}</td>
@@ -267,7 +298,7 @@ export function InventoryPage() {
                     <td className="px-6 py-4 flex gap-1">
                       <button onClick={() => setAdjustItem({ id: item.id, name: item.name })} className="btn-ghost text-xs py-1.5">Adjust</button>
                       <button onClick={() => setMovementsItem({ id: item.id, name: item.name })} className="btn-ghost text-xs py-1.5 flex items-center gap-0.5"><History size={10} /></button>
-                      <button onClick={() => { setEditItem(item); setEditForm({ name: item.name, reorderThreshold: String(item.reorderThreshold) }); setFormError(null); }} className="btn-ghost text-xs py-1.5 flex items-center gap-0.5"><Edit2 size={10} /></button>
+                      <button onClick={() => { setEditItem(item); setEditForm({ name: item.name, reorderThreshold: String(item.reorderThreshold), inventoryCategoryId: item.inventoryCategoryId ?? '' }); setFormError(null); }} className="btn-ghost text-xs py-1.5 flex items-center gap-0.5"><Edit2 size={10} /></button>
                       <button onClick={() => handleDeactivate(item)} className="btn-ghost text-xs py-1.5 text-red-600 flex items-center gap-0.5"><Trash2 size={10} /></button>
                     </td>
                   </tr>
@@ -397,9 +428,9 @@ export function InventoryPage() {
                 <option>Received</option><option>Used</option><option>Wasted</option><option>Returned</option><option>Correction</option>
               </select>
             </div>
-            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Quantity (+/-)</label><input type="number" step="0.01" value={adjustForm.quantityDelta} onChange={e => setAdjustForm({ ...adjustForm, quantityDelta: e.target.value })} className="input-field" /></div>
-            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Notes</label><input value={adjustForm.notes} onChange={e => setAdjustForm({ ...adjustForm, notes: e.target.value })} className="input-field" placeholder="e.g. Delivery received, spoilage..." /></div>
-            <div className="flex justify-end gap-3 pt-2"><button onClick={() => setAdjustItem(null)} className="btn-secondary">Cancel</button><button onClick={handleAdjust} disabled={creating} className="btn-primary">{creating ? 'Adjusting...' : 'Adjust Stock'}</button></div>
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">{adjustForm.movementType === 'Wasted' ? 'Quantity wasted' : 'Quantity (+/-)'}</label><input type="number" min={adjustForm.movementType === 'Wasted' ? '0.01' : undefined} step="0.01" value={adjustForm.quantityDelta} onChange={e => setAdjustForm({ ...adjustForm, quantityDelta: e.target.value })} className="input-field" /></div>
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">{adjustForm.movementType === 'Wasted' ? 'Reason (required)' : 'Notes'}</label><input value={adjustForm.notes} onChange={e => setAdjustForm({ ...adjustForm, notes: e.target.value })} className="input-field" placeholder={adjustForm.movementType === 'Wasted' ? 'e.g. Spoilage, breakage, expired' : 'e.g. Delivery received, correction...'} /></div>
+            <div className="flex justify-end gap-3 pt-2"><button onClick={() => setAdjustItem(null)} className="btn-secondary">Cancel</button><button onClick={handleAdjust} disabled={creating} className="btn-primary">{creating ? (adjustForm.movementType === 'Wasted' ? 'Recording...' : 'Adjusting...') : (adjustForm.movementType === 'Wasted' ? 'Record Waste' : 'Adjust Stock')}</button></div>
           </div>
         </Modal>
       )}
@@ -410,6 +441,7 @@ export function InventoryPage() {
             {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Name</label><input value={editForm.name} onChange={e => setEditForm({ ...editForm, name: e.target.value })} className="input-field" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Reorder Threshold</label><input type="number" value={editForm.reorderThreshold} onChange={e => setEditForm({ ...editForm, reorderThreshold: e.target.value })} className="input-field" /></div>
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Category</label><select value={editForm.inventoryCategoryId} onChange={e => setEditForm({ ...editForm, inventoryCategoryId: e.target.value })} className="input-field"><option value="">Uncategorized</option>{(categories ?? []).map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div>
             <div className="flex justify-end gap-3 pt-2"><button onClick={() => setEditItem(null)} className="btn-secondary">Cancel</button><button onClick={handleEdit} disabled={creating} className="btn-primary">{creating ? 'Saving...' : 'Save Changes'}</button></div>
           </div>
         </Modal>
@@ -456,6 +488,7 @@ export function InventoryPage() {
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Unit</label><select value={newItem.unit} onChange={e => setNewItem({ ...newItem, unit: e.target.value })} className="input-field"><option>Each</option><option>Kg</option><option>G</option><option>L</option><option>Ml</option><option>Oz</option><option>Lb</option></select></div>
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Reorder Threshold</label><input type="number" value={newItem.reorderThreshold} onChange={e => setNewItem({ ...newItem, reorderThreshold: e.target.value })} className="input-field" /></div>
             </div>
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Category</label><select value={newItem.inventoryCategoryId} onChange={e => setNewItem({ ...newItem, inventoryCategoryId: e.target.value })} className="input-field"><option value="">Uncategorized</option>{(categories ?? []).map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div>
             <div className="flex justify-end gap-3 pt-2"><button onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button><button onClick={handleCreate} disabled={creating} className="btn-primary">{creating ? 'Creating...' : 'Create Item'}</button></div>
           </div>
         </Modal>

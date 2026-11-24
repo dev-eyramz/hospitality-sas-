@@ -11,10 +11,20 @@ interface PlatformAdminAuthState {
 }
 
 function decodeAdminJwt(token: string): PlatformAdminUser {
-  const payload = JSON.parse(atob(token.split('.')[1]!));
+  const encodedPayload = token.split('.')[1];
+  if (!encodedPayload) throw new Error('Invalid platform-admin access token.');
+  const base64Payload = encodedPayload.replace(/-/g, '+').replace(/_/g, '/');
+  const payload = JSON.parse(atob(base64Payload + '='.repeat((4 - base64Payload.length % 4) % 4)));
+  const email = payload.email ?? payload['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress'];
+  const tokenType = payload.token_type;
+
+  if (typeof email !== 'string' || tokenType !== 'platform_admin') {
+    throw new Error('Platform-admin access token is missing required user claims.');
+  }
+
   return {
-    email: payload.email,
-    tokenType: payload.token_type,
+    email,
+    tokenType,
   };
 }
 

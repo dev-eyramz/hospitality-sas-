@@ -9,6 +9,7 @@ import react from '@vitejs/plugin-react'
 // header the API's local dev config can special-case. See
 // PHASE3_STOREFRONT_NOTES.md.
 export default defineConfig({
+  base: '/shop/',
   plugins: [react()],
   server: {
     port: 5174,

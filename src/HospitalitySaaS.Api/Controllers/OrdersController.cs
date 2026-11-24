@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using HospitalitySaaS.Api.Common;
 using HospitalitySaaS.Application.Kitchen;
 using HospitalitySaaS.Application.Ordering;
@@ -82,9 +83,9 @@ public class OrdersController : ControllerBase
         {
             order.Id,
             order.OrderNumber,
-            order.FulfillmentType,
-            order.Channel,
-            order.Status,
+            FulfillmentType = order.FulfillmentType.ToString(),
+            Channel = order.Channel.ToString(),
+            Status = order.Status.ToString(),
             order.Subtotal,
             order.Tax,
             order.TipAmount,
@@ -92,7 +93,7 @@ public class OrdersController : ControllerBase
             order.DiscountReason,
             order.Notes,
             order.Total,
-            order.PaymentStatus,
+            PaymentStatus = order.PaymentStatus.ToString(),
             order.PlacedAt,
             Lines = order.LineItems.Select(l => new
             {
@@ -109,10 +110,26 @@ public class OrdersController : ControllerBase
         if (status is not null)
             query = query.Where(o => o.Status == status);
 
-        var result = await query
+        var pageResult = await query
             .OrderByDescending(o => o.PlacedAt)
-            .Select(o => new { o.Id, o.OrderNumber, o.FulfillmentType, o.Status, o.Total, o.PlacedAt })
+            .Select(o => new
+            {
+                o.Id, o.OrderNumber,
+                o.FulfillmentType,
+                o.Status,
+                o.Total, o.PlacedAt
+            })
             .ToPagedResultAsync(page, ct);
+
+        var result = new PagedResult<object>(
+            pageResult.Items.Select(o => (object)new
+            {
+                o.Id, o.OrderNumber,
+                FulfillmentType = o.FulfillmentType.ToString(),
+                Status = o.Status.ToString(),
+                o.Total, o.PlacedAt
+            }).ToList(),
+            pageResult.Page, pageResult.PageSize, pageResult.TotalCount);
 
         return Ok(result);
     }
@@ -128,7 +145,19 @@ public class OrdersController : ControllerBase
     public async Task<IActionResult> UpdateStatus(Guid id, [FromBody] UpdateOrderStatusDto dto, CancellationToken ct)
     {
         if (dto.NewStatus == OrderStatus.Cancelled)
+        {
+            var canCancel = User.IsInRole("Owner") || User.IsInRole("Manager");
+            if (!canCancel && Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
+            {
+                canCancel = await _db.Set<UserAccountJobRole>()
+                    .AnyAsync(assignment => assignment.UserAccountId == userId
+                        && assignment.JobRole == TenantJobRole.RestaurantOperations, ct);
+            }
+            if (!canCancel)
+                return Forbid();
+
             return await CancelAndVoidTicketsAsync(id, "Cancelled via status update", ct);
+        }
 
         if (dto.NewStatus == OrderStatus.Confirmed)
         {

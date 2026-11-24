@@ -3,6 +3,7 @@ import { Calendar, Plus, AlertCircle, CheckCircle, XCircle } from 'lucide-react'
 import { Modal } from '../venues/VenuesPage';
 import { timeOffApi, staffApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
+import { useAuth } from '../../hooks/useAuth';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
 
 const statusBadge: Record<string, string> = {
@@ -11,6 +12,7 @@ const statusBadge: Record<string, string> = {
 };
 
 export function TimeOffPage() {
+  const { user } = useAuth();
   const [venueId, setVenueId] = useState('');
   const { data: staff, loading, error, refresh } = useApi(
     () => venueId ? staffApi.list({ venueId }) : Promise.resolve([]),
@@ -56,10 +58,11 @@ export function TimeOffPage() {
     }
   };
 
-  const handleCheckConflicts = async () => {
-    if (!lastRequestId) return;
+  const handleCheckConflicts = async (requestId?: string) => {
+    const id = requestId ?? lastRequestId;
+    if (!id) return;
     try {
-      const result = await timeOffApi.getConflicts(lastRequestId);
+      const result = await timeOffApi.getConflicts(id);
       setConflictCheck({ conflicts: result?.conflictingAssignmentIds ?? [] });
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to check conflicts');
@@ -68,12 +71,16 @@ export function TimeOffPage() {
 
   const handleReview = async () => {
     if (!reviewRequest) return;
+    if (!user?.staffMemberId) {
+      setFormError('Your account must be linked to a staff member profile before reviewing time-off requests.');
+      return;
+    }
     setSubmitting(true);
     setFormError(null);
     try {
       await timeOffApi.review(
         reviewRequest.id,
-        '00000000-0000-0000-0000-000000000000',
+        user.staffMemberId,
         reviewForm.approve,
         reviewForm.notes || undefined
       );
@@ -86,6 +93,19 @@ export function TimeOffPage() {
       setFormError(err instanceof Error ? err.message : 'Failed to review request');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleCancelRequest = async (id: string) => {
+    if (!confirm('Cancel this time-off request?')) return;
+    setFormError(null);
+    try {
+      await timeOffApi.cancel(id);
+      setSuccessMsg('Request cancelled');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refreshRequests();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to cancel request');
     }
   };
 
@@ -107,7 +127,7 @@ export function TimeOffPage() {
         <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800 flex items-center justify-between">
           <span>{successMsg}</span>
           {lastRequestId && (
-            <button onClick={handleCheckConflicts} className="btn-secondary text-xs py-1 ml-3">Check Conflicts</button>
+            <button onClick={() => void handleCheckConflicts(lastRequestId)} className="btn-secondary text-xs py-1 ml-3">Check Conflicts</button>
           )}
         </div>
       )}
@@ -151,11 +171,21 @@ export function TimeOffPage() {
                     <td className="px-6 py-4 text-sm text-gray-500">{req.reason || '—'}</td>
                     <td className="px-6 py-4"><span className={`badge ${statusBadge[req.status] ?? 'bg-gray-100 text-gray-700'}`}>{req.status}</span></td>
                     <td className="px-6 py-4 text-right">
-                      {req.status === 'Pending' && (
-                        <button onClick={() => { setReviewRequest({ id: req.id, staffName: staffMember ? `${staffMember.firstName} ${staffMember.lastName}` : 'Unknown' }); setReviewForm({ approve: true, notes: '' }); setFormError(null); }} className="btn-secondary text-xs py-1.5">
-                          Review
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <button onClick={() => void handleCheckConflicts(req.id)} className="btn-ghost text-xs py-1.5">
+                          Conflicts
                         </button>
-                      )}
+                        {req.status === 'Pending' && (user?.role === 'Owner' || user?.role === 'Manager') && (
+                          <button onClick={() => { setReviewRequest({ id: req.id, staffName: staffMember ? `${staffMember.firstName} ${staffMember.lastName}` : 'Unknown' }); setReviewForm({ approve: true, notes: '' }); setFormError(null); }} className="btn-secondary text-xs py-1.5">
+                            Review
+                          </button>
+                        )}
+                        {req.status !== 'Cancelled' && (
+                          <button onClick={() => handleCancelRequest(req.id)} className="btn-ghost text-xs py-1.5 text-red-600">
+                            Cancel
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );

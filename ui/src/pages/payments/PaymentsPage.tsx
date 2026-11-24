@@ -4,6 +4,7 @@ import { paymentsApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
+import { useAuth } from '../../hooks/useAuth';
 
 const statusBadge: Record<string, string> = {
   Pending: 'bg-amber-100 text-amber-800', Succeeded: 'bg-green-100 text-green-800',
@@ -11,6 +12,9 @@ const statusBadge: Record<string, string> = {
 };
 
 export function PaymentsPage() {
+  const { user } = useAuth();
+  const canRefund = user?.role === 'Owner' || user?.role === 'Manager'
+    || user?.jobRoles.includes('RestaurantOperations') === true;
   const { data: payments, loading, error, refresh } = useApi(
     () => paymentsApi.list(),
     []
@@ -94,7 +98,7 @@ export function PaymentsPage() {
                   <td className="px-6 py-4 text-right text-sm text-gray-500">{new Date(p.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
                   <td className="px-6 py-4 flex gap-1 justify-end">
                     <button onClick={() => setDetailPayment(p.id)} className="btn-ghost text-xs py-1.5 flex items-center gap-0.5"><Eye size={10} /> Detail</button>
-                    {p.status === 'Succeeded' && (
+                    {canRefund && p.status === 'Succeeded' && (
                       <button onClick={() => handleRefund(p.orderId)} disabled={processing === p.orderId} className="btn-ghost text-xs py-1.5 text-red-600">
                         {processing === p.orderId ? '...' : 'Refund'}
                       </button>

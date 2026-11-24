@@ -14,6 +14,8 @@ Each run uses one payroll currency; employees in other currencies are processed 
 
 Jurisdiction rules must be reviewed and approved by a tenant owner. Approved tax rules cannot be edited; create a new rules version for changes. Effective-dated profiles and deductions cannot overlap for the same employee/type. The calculation engine supports annualized progressive rates, non-resident rates, casual-worker rates, configured pre-tax deductions, and jurisdiction-defined overtime rates.
 
+Payroll endpoints use tenant job-role authorization: users assigned Payroll/HR can perform payroll workflows, while actions explicitly restricted to owners remain owner-only.
+
 ## Ghana 2026 preset
 
 The GRA's [PAYE guidance](https://gra.gov.gh/domestic-tax/tax-types/paye/) lists these 2026 resident annual chargeable-income bands:

@@ -71,10 +71,10 @@ public class SupplierService
         if (!await _db.Suppliers.AnyAsync(supplier => supplier.Id == request.SupplierId && supplier.IsActive, ct))
             return new SupplierOperationResult(false, "Active supplier not found.");
 
-        var inventoryItemIds = request.Lines.Select(line => line.InventoryItemId).ToArray();
+        var inventoryItemIds = request.Lines.Select(line => line.InventoryItemId).ToList();
         var validItemCount = await _db.InventoryItems
             .CountAsync(item => item.VenueId == request.VenueId && inventoryItemIds.Contains(item.Id), ct);
-        if (validItemCount != inventoryItemIds.Length)
+        if (validItemCount != inventoryItemIds.Count)
             return new SupplierOperationResult(false, "Every purchase order item must belong to the selected venue.");
 
         var totalCost = request.Lines.Sum(l => l.QuantityOrdered * l.UnitCost);

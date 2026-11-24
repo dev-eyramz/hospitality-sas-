@@ -3,7 +3,7 @@ import { Receipt, Settings, CreditCard, FileText, RefreshCw, XCircle, CheckCircl
 import { usePlatformAdminAuth } from '../../hooks/usePlatformAdminAuth';
 import type { SubscriptionPlan, TenantSubscription, SubscriptionInvoice, PlatformBillingConfig } from '../../lib/platformAdminTypes';
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5001';
+const API_BASE = '/api/v1';
 
 export function PlatformAdminBillingPage() {
   const { token } = usePlatformAdminAuth();
@@ -26,10 +26,10 @@ export function PlatformAdminBillingPage() {
     setError(null);
     try {
       const [plansRes, subsRes, invoicesRes, configRes] = await Promise.all([
-        fetch(`${API_BASE}/api/v1/platform-admin/subscriptions/plans`, { headers }),
-        fetch(`${API_BASE}/api/v1/platform-admin/subscriptions`, { headers }),
-        fetch(`${API_BASE}/api/v1/platform-admin/subscriptions/invoices`, { headers }),
-        fetch(`${API_BASE}/api/v1/platform-admin/subscriptions/billing-config`, { headers }),
+        fetch(`${API_BASE}/platform-admin/subscriptions/plans`, { headers }),
+        fetch(`${API_BASE}/platform-admin/subscriptions`, { headers }),
+        fetch(`${API_BASE}/platform-admin/subscriptions/invoices`, { headers }),
+        fetch(`${API_BASE}/platform-admin/subscriptions/billing-config`, { headers }),
       ]);
       if (plansRes.ok) setPlans(await plansRes.json());
       if (subsRes.ok) setSubscriptions(await subsRes.json());
@@ -44,7 +44,7 @@ export function PlatformAdminBillingPage() {
 
   async function cancelSubscription(subscriptionId: string) {
     if (!confirm('Cancel this subscription? The tenant will lose access at the end of their billing period.')) return;
-    const res = await fetch(`${API_BASE}/api/v1/platform-admin/subscriptions/${subscriptionId}/cancel`, {
+    const res = await fetch(`${API_BASE}/platform-admin/subscriptions/${subscriptionId}/cancel`, {
       method: 'POST', headers
     });
     if (res.ok) {
@@ -56,7 +56,7 @@ export function PlatformAdminBillingPage() {
   }
 
   async function renewSubscription(subscriptionId: string) {
-    const res = await fetch(`${API_BASE}/api/v1/platform-admin/subscriptions/${subscriptionId}/renew`, {
+    const res = await fetch(`${API_BASE}/platform-admin/subscriptions/${subscriptionId}/renew`, {
       method: 'POST', headers
     });
     if (res.ok) {
@@ -376,7 +376,7 @@ function BillingConfigTab({
     setMessage(null);
 
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-    const res = await fetch(`${API_BASE}/api/v1/platform-admin/subscriptions/billing-config`, {
+    const res = await fetch(`${API_BASE}/platform-admin/subscriptions/billing-config`, {
       method: 'PUT',
       headers,
       body: JSON.stringify(form),

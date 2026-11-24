@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Plus, Search, X, Minus } from 'lucide-react';
-import { ordersApi, menuItemsApi } from '../../lib/services';
+import { ordersApi, menuItemsApi, promotionsApi, staffApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
+import { OrderSplitsPanel } from './OrderSplitsPanel';
 
 const statusBadge: Record<string, string> = {
   Placed: 'bg-gray-100 text-gray-800', Confirmed: 'bg-blue-100 text-blue-800', Preparing: 'bg-yellow-100 text-yellow-800',
@@ -41,6 +42,20 @@ export function OrdersPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [promotionCode, setPromotionCode] = useState('');
+  const [promotionError, setPromotionError] = useState('');
+  const [promotionMessage, setPromotionMessage] = useState('');
+  const [staffMembers, setStaffMembers] = useState<{ id: string; firstName: string; lastName: string }[]>([]);
+  const [tipAmount, setTipAmount] = useState('');
+  const [discountAmount, setDiscountAmount] = useState('');
+  const [discountReason, setDiscountReason] = useState('');
+  const [compStaffId, setCompStaffId] = useState('');
+  const [compReason, setCompReason] = useState('');
+  const [voidReason, setVoidReason] = useState('');
+  const [voidLineId, setVoidLineId] = useState<string | null>(null);
+  const [addMenuItemId, setAddMenuItemId] = useState('');
+  const [addQty, setAddQty] = useState('1');
+  const [receipt, setReceipt] = useState<Awaited<ReturnType<typeof ordersApi.getReceipt>> | null>(null);
 
   // Order form state
   const [orderForm, setOrderForm] = useState({ fulfillmentType: 'DineIn', channel: 'InPerson', customerName: '' });
@@ -112,14 +127,124 @@ export function OrdersPage() {
     }
   };
 
+  const handleRedeemPromotion = async () => {
+    if (!orderDetail || !promotionCode.trim()) return;
+    setActionLoading(true);
+    setPromotionError('');
+    setPromotionMessage('');
+    try {
+      const result = await promotionsApi.redeem(orderDetail.id, promotionCode.trim().toUpperCase());
+      const refreshedOrder = await ordersApi.get(orderDetail.id);
+      setOrderDetail(refreshedOrder);
+      setPromotionCode('');
+      setPromotionMessage(`Promotion applied: $${result.discountAmount.toFixed(2)} discount.`);
+      refresh();
+    } catch (err) {
+      setPromotionError(err instanceof Error ? err.message : 'Could not redeem promotion.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const loadOrderDetail = async (id: string) => {
     setSelectedOrder(id);
     setDetailLoading(true);
+    setPromotionCode('');
+    setPromotionError('');
+    setPromotionMessage('');
+    setTipAmount('');
+    setDiscountAmount('');
+    setDiscountReason('');
+    setCompStaffId('');
+    setCompReason('');
+    setVoidLineId(null);
+    setVoidReason('');
+    setAddMenuItemId('');
+    setAddQty('1');
+    setReceipt(null);
     try {
-      const detail = await ordersApi.get(id);
+      const [detail, staffList] = await Promise.all([
+        ordersApi.get(id),
+        staffApi.list().catch(() => [] as any[]),
+      ]);
       setOrderDetail(detail);
+      setStaffMembers((staffList ?? []).map((s: any) => ({ id: s.id, firstName: s.firstName, lastName: s.lastName })));
     } catch { setOrderDetail(null); }
     finally { setDetailLoading(false); }
+  };
+
+  const handleSetTip = async () => {
+    if (!orderDetail) return;
+    const amount = parseFloat(tipAmount);
+    if (Number.isNaN(amount) || amount < 0) { setFormError('Enter a valid tip amount'); return; }
+    setActionLoading(true); setFormError(null);
+    try {
+      await ordersApi.setTip(orderDetail.id, amount);
+      setSuccessMsg('Tip updated'); setTimeout(() => setSuccessMsg(null), 3000);
+      await loadOrderDetail(orderDetail.id); refresh();
+    } catch (err) { setFormError(err instanceof Error ? err.message : 'Failed to set tip'); }
+    finally { setActionLoading(false); }
+  };
+
+  const handleManualDiscount = async () => {
+    if (!orderDetail) return;
+    const amount = parseFloat(discountAmount);
+    if (Number.isNaN(amount) || amount <= 0 || !discountReason.trim()) { setFormError('Enter discount amount and reason'); return; }
+    setActionLoading(true); setFormError(null);
+    try {
+      await ordersApi.applyDiscount(orderDetail.id, amount, discountReason.trim());
+      setSuccessMsg('Discount applied'); setTimeout(() => setSuccessMsg(null), 3000);
+      await loadOrderDetail(orderDetail.id); refresh();
+    } catch (err) { setFormError(err instanceof Error ? err.message : 'Failed to apply discount'); }
+    finally { setActionLoading(false); }
+  };
+
+  const handleComp = async () => {
+    if (!orderDetail) return;
+    if (!compStaffId || !compReason.trim()) { setFormError('Select staff member and enter comp reason'); return; }
+    if (!confirm('Comp this order? This applies a 100% discount and records the comp reason.')) return;
+    setActionLoading(true); setFormError(null);
+    try {
+      await ordersApi.comp(orderDetail.id, compStaffId, compReason.trim());
+      setSuccessMsg('Order comped'); setTimeout(() => setSuccessMsg(null), 3000);
+      await loadOrderDetail(orderDetail.id); refresh();
+    } catch (err) { setFormError(err instanceof Error ? err.message : 'Failed to comp order'); }
+    finally { setActionLoading(false); }
+  };
+
+  const handleViewReceipt = async () => {
+    if (!orderDetail) return;
+    setActionLoading(true); setFormError(null);
+    try {
+      const r = await ordersApi.getReceipt(orderDetail.id);
+      setReceipt(r);
+    } catch (err) { setFormError(err instanceof Error ? err.message : 'Failed to load receipt'); }
+    finally { setActionLoading(false); }
+  };
+
+  const handleAddLineToOrder = async () => {
+    if (!orderDetail || !addMenuItemId) return;
+    const qty = parseInt(addQty, 10) || 1;
+    setActionLoading(true); setFormError(null);
+    try {
+      await ordersApi.addLine(orderDetail.id, addMenuItemId, qty);
+      setSuccessMsg('Line added to order'); setTimeout(() => setSuccessMsg(null), 3000);
+      setAddMenuItemId(''); setAddQty('1');
+      await loadOrderDetail(orderDetail.id); refresh();
+    } catch (err) { setFormError(err instanceof Error ? err.message : 'Failed to add line (order may not be editable)'); }
+    finally { setActionLoading(false); }
+  };
+
+  const handleVoidLine = async (lineId: string) => {
+    if (!orderDetail || !voidReason.trim()) { setFormError('Enter a void reason'); return; }
+    setActionLoading(true); setFormError(null);
+    try {
+      await ordersApi.voidLine(orderDetail.id, lineId, voidReason.trim());
+      setSuccessMsg('Line voided'); setTimeout(() => setSuccessMsg(null), 3000);
+      setVoidLineId(null); setVoidReason('');
+      await loadOrderDetail(orderDetail.id); refresh();
+    } catch (err) { setFormError(err instanceof Error ? err.message : 'Failed to void line'); }
+    finally { setActionLoading(false); }
   };
 
   const addLine = () => setOrderLines([...orderLines, { menuItemId: '', quantity: 1, notes: '' }]);
@@ -202,32 +327,136 @@ export function OrdersPage() {
 
       {/* Order Detail Modal */}
       {selectedOrder && orderDetail && (
-        <Modal onClose={() => { setSelectedOrder(null); setOrderDetail(null); }} title={`Order #${orderDetail.orderNumber}`}>
+        <Modal onClose={() => { setSelectedOrder(null); setOrderDetail(null); setReceipt(null); }} title={`Order #${orderDetail.orderNumber}`}>
           {detailLoading ? <LoadingSpinner message="Loading..." /> : (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 text-sm">
-                <div><span className="text-gray-500">Status:</span> <span className={`badge ${statusBadge[orderDetail.status] ?? ''}`}>{orderDetail.status}</span></div>
-                <div><span className="text-gray-500">Type:</span> <span className={`badge ${typeBadge[orderDetail.fulfillmentType] ?? ''}`}>{orderDetail.fulfillmentType}</span></div>
-                <div><span className="text-gray-500">Channel:</span> {orderDetail.channel}</div>
-                <div><span className="text-gray-500">Payment:</span> {orderDetail.paymentStatus}</div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+                  <div><span className="text-gray-500">Status:</span> <span className={`badge ${statusBadge[orderDetail.status] ?? ''}`}>{orderDetail.status}</span></div>
+                  <div><span className="text-gray-500">Type:</span> <span className={`badge ${typeBadge[orderDetail.fulfillmentType] ?? ''}`}>{orderDetail.fulfillmentType}</span></div>
+                  <div><span className="text-gray-500">Channel:</span> {orderDetail.channel}</div>
+                  <div><span className="text-gray-500">Payment:</span> {orderDetail.paymentStatus}</div>
+                </div>
+                <button type="button" className="btn-secondary text-sm" onClick={() => void handleViewReceipt()} disabled={actionLoading}>View receipt</button>
               </div>
+
               <div>
                 <h4 className="text-sm font-semibold mb-2">Items</h4>
-                <div className="space-y-1">
-                  {orderDetail.lines.map((l, i) => (
-                    <div key={i} className="flex justify-between text-sm">
-                      <span>{l.quantity}x {l.menuItemNameSnapshot}</span>
-                      <span className="font-medium">${l.lineTotal.toFixed(2)}</span>
+                <div className="space-y-2">
+                  {orderDetail.lines.map((l) => (
+                    <div key={l.id} className={`text-sm border rounded-lg p-2 ${l.isVoided ? 'bg-red-50 border-red-100 opacity-80' : 'border-gray-100'}`}>
+                      <div className="flex justify-between gap-2">
+                        <span>{l.quantity}x {l.menuItemNameSnapshot} {l.isVoided && <span className="text-red-700 text-xs font-medium">(voided{l.voidReason ? `: ${l.voidReason}` : ''})</span>}</span>
+                        <span className="font-medium">${l.lineTotal.toFixed(2)}</span>
+                      </div>
+                      {!l.isVoided && ['Placed','Confirmed','Preparing','Ready'].includes(orderDetail.status) && (
+                        <div className="mt-2">
+                          {voidLineId === l.id ? (
+                            <div className="flex flex-wrap gap-2 items-center">
+                              <input className="input-field flex-1 min-w-[160px]" placeholder="Void reason" value={voidReason} onChange={e => setVoidReason(e.target.value)} />
+                              <button className="btn-secondary text-xs" disabled={actionLoading} onClick={() => void handleVoidLine(l.id)}>Confirm void</button>
+                              <button className="btn-ghost text-xs" onClick={() => { setVoidLineId(null); setVoidReason(''); }}>Cancel</button>
+                            </div>
+                          ) : (
+                            <button className="text-xs text-red-600 hover:underline" onClick={() => { setVoidLineId(l.id); setVoidReason(''); }}>Void line</button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
               </div>
+
+              {['Placed', 'Confirmed'].includes(orderDetail.status) && (
+                <section className="rounded-lg border border-gray-200 bg-gray-50 p-3 space-y-2">
+                  <h4 className="text-sm font-semibold text-gray-900">Add item to open order</h4>
+                  <div className="flex flex-wrap gap-2">
+                    <select className="input-field flex-1 min-w-[180px]" value={addMenuItemId} onChange={e => setAddMenuItemId(e.target.value)}>
+                      <option value="">Select menu item...</option>
+                      {allMenuItems.filter(m => m.isAvailable).map(m => <option key={m.id} value={m.id}>{m.name} — ${m.price.toFixed(2)}</option>)}
+                    </select>
+                    <input type="number" min={1} className="input-field w-20" value={addQty} onChange={e => setAddQty(e.target.value)} />
+                    <button className="btn-primary text-sm" disabled={actionLoading || !addMenuItemId} onClick={() => void handleAddLineToOrder()}>Add</button>
+                  </div>
+                </section>
+              )}
+
               <div className="border-t pt-3 space-y-1 text-sm">
                 <div className="flex justify-between"><span className="text-gray-500">Subtotal</span><span>${orderDetail.subtotal.toFixed(2)}</span></div>
                 <div className="flex justify-between"><span className="text-gray-500">Tax</span><span>${orderDetail.tax.toFixed(2)}</span></div>
+                {orderDetail.discountAmount > 0 && <div className="flex justify-between text-green-700"><span>Discount{orderDetail.discountReason ? ` — ${orderDetail.discountReason}` : ''}</span><span>−${orderDetail.discountAmount.toFixed(2)}</span></div>}
                 <div className="flex justify-between"><span className="text-gray-500">Tip</span><span>${orderDetail.tipAmount.toFixed(2)}</span></div>
                 <div className="flex justify-between font-semibold text-base"><span>Total</span><span>${orderDetail.total.toFixed(2)}</span></div>
               </div>
+
+              {orderDetail.paymentStatus !== 'Paid' && (
+                <section className="rounded-lg border border-gray-200 bg-gray-50 p-3 space-y-2">
+                  <h4 className="text-sm font-semibold text-gray-900">Tip</h4>
+                  <div className="flex gap-2">
+                    <input type="number" min={0} step="0.01" className="input-field w-32" placeholder="Amount" value={tipAmount} onChange={e => setTipAmount(e.target.value)} />
+                    <button className="btn-secondary text-sm" disabled={actionLoading} onClick={() => void handleSetTip()}>Set tip</button>
+                  </div>
+                </section>
+              )}
+
+              {orderDetail.paymentStatus !== 'Paid' && !orderDetail.discountReason && (
+                <>
+                  <section className="rounded-lg border border-gray-200 bg-gray-50 p-4">
+                    <h4 className="text-sm font-semibold text-gray-900">Redeem promotion</h4>
+                    <p className="mt-1 text-xs text-gray-500">Promo codes cannot be combined with a manual discount or another code.</p>
+                    {promotionError && <p role="alert" className="mt-2 text-sm text-red-700">{promotionError}</p>}
+                    {promotionMessage && <p role="status" className="mt-2 text-sm text-green-700">{promotionMessage}</p>}
+                    <div className="mt-3 flex gap-2">
+                      <input aria-label="Promotion code" className="input-field" value={promotionCode} onChange={event => setPromotionCode(event.target.value)} placeholder="Promo code" />
+                      <button type="button" className="btn-primary shrink-0" disabled={actionLoading || !promotionCode.trim()} onClick={() => void handleRedeemPromotion()}>{actionLoading ? 'Applying...' : 'Apply'}</button>
+                    </div>
+                  </section>
+                  <section className="rounded-lg border border-amber-200 bg-amber-50 p-4 space-y-2">
+                    <h4 className="text-sm font-semibold text-gray-900">Manual discount / comp</h4>
+                    <p className="text-xs text-gray-600">Manager/owner actions. Manual discount and comp are mutually exclusive with promo codes.</p>
+                    <div className="flex flex-wrap gap-2">
+                      <input type="number" min={0} step="0.01" className="input-field w-28" placeholder="Discount $" value={discountAmount} onChange={e => setDiscountAmount(e.target.value)} />
+                      <input className="input-field flex-1 min-w-[160px]" placeholder="Discount reason" value={discountReason} onChange={e => setDiscountReason(e.target.value)} />
+                      <button className="btn-secondary text-sm" disabled={actionLoading} onClick={() => void handleManualDiscount()}>Apply discount</button>
+                    </div>
+                    <div className="flex flex-wrap gap-2 pt-1 border-t border-amber-200">
+                      <select className="input-field min-w-[180px]" value={compStaffId} onChange={e => setCompStaffId(e.target.value)}>
+                        <option value="">Comped by (staff)</option>
+                        {staffMembers.map(s => <option key={s.id} value={s.id}>{s.firstName} {s.lastName}</option>)}
+                      </select>
+                      <input className="input-field flex-1 min-w-[160px]" placeholder="Comp reason" value={compReason} onChange={e => setCompReason(e.target.value)} />
+                      <button className="btn-secondary text-sm" disabled={actionLoading} onClick={() => void handleComp()}>Comp order</button>
+                    </div>
+                  </section>
+                </>
+              )}
+              {orderDetail.paymentStatus !== 'Paid' && orderDetail.discountReason && (
+                <p className="text-xs text-gray-500">A discount is already applied to this order{orderDetail.discountReason.startsWith('Promo:') ? ' (promotion redeemed)' : ''}.</p>
+              )}
+
+              {receipt && (
+                <section className="rounded-lg border border-gray-200 bg-white p-4 space-y-2">
+                  <div className="flex justify-between items-center">
+                    <h4 className="text-sm font-semibold text-gray-900">Receipt · #{receipt.orderNumber}</h4>
+                    <button className="btn-ghost text-xs" onClick={() => setReceipt(null)}>Close</button>
+                  </div>
+                  <div className="text-xs text-gray-500">Placed {new Date(receipt.placedAt).toLocaleString()} · Payment: {receipt.paymentStatus}{receipt.customerName ? ` · ${receipt.customerName}` : ''}</div>
+                  <div className="divide-y divide-gray-100 text-sm">
+                    {receipt.lines.map((l, i) => (
+                      <div key={i} className="flex justify-between py-1"><span>{l.quantity}x {l.menuItemNameSnapshot}</span><span>${l.lineTotal.toFixed(2)}</span></div>
+                    ))}
+                  </div>
+                  <div className="border-t pt-2 space-y-1 text-sm">
+                    <div className="flex justify-between"><span>Subtotal</span><span>${receipt.subtotal.toFixed(2)}</span></div>
+                    <div className="flex justify-between"><span>Tax</span><span>${receipt.tax.toFixed(2)}</span></div>
+                    {receipt.discountAmount > 0 && <div className="flex justify-between text-green-700"><span>Discount</span><span>−${receipt.discountAmount.toFixed(2)}</span></div>}
+                    <div className="flex justify-between"><span>Tip</span><span>${receipt.tipAmount.toFixed(2)}</span></div>
+                    <div className="flex justify-between font-semibold"><span>Total</span><span>${receipt.total.toFixed(2)}</span></div>
+                  </div>
+                </section>
+              )}
+
+              <OrderSplitsPanel order={orderDetail} />
             </div>
           )}
         </Modal>

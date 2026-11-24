@@ -29,11 +29,28 @@ interface AuthState {
 const AuthContext = createContext<AuthState | null>(null);
 
 function decodeJwt(token: string): User {
-  const payload = JSON.parse(atob(token.split('.')[1]!));
+  const encodedPayload = token.split('.')[1];
+  if (!encodedPayload) throw new Error('Invalid tenant access token.');
+  const base64Payload = encodedPayload.replace(/-/g, '+').replace(/_/g, '/');
+  const payload = JSON.parse(atob(base64Payload + '='.repeat((4 - base64Payload.length % 4) % 4)));
+  const email = payload.email ?? payload['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress'];
+  const role = payload.role ?? payload['http://schemas.microsoft.com/ws/2008/06/identity/claims/role'];
+  const rawJobRoles = payload.job_role;
+  const jobRoles = Array.isArray(rawJobRoles)
+    ? rawJobRoles.filter((value: unknown): value is string => typeof value === 'string')
+    : typeof rawJobRoles === 'string' ? [rawJobRoles] : [];
+  const tenantId = payload.tenant_id;
+
+  if (typeof email !== 'string' || typeof tenantId !== 'string'
+    || (role !== 'Owner' && role !== 'Manager' && role !== 'Staff')) {
+    throw new Error('Tenant access token is missing required user claims.');
+  }
+
   return {
-    email: payload.email,
-    role: payload.role,
-    tenantId: payload.tenant_id,
+    email,
+    role,
+    jobRoles,
+    tenantId,
     staffMemberId: payload.staff_member_id || null,
   };
 }

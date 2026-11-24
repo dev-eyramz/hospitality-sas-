@@ -10,6 +10,7 @@ import {
   type FinanceBankReconciliationDto,
   type FinanceInvoiceDto,
   type FinanceSettingsDto,
+  type PurchaseOrderDto,
   type SupplierDto,
   type VenueDto,
 } from '../../lib/services';
@@ -93,6 +94,8 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
   const [section, setSection] = useState<'ar' | 'ap' | 'bank'>('ar');
   const [customers, setCustomers] = useState<CustomerDto[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierDto[]>([]);
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderDto[]>([]);
+  const [selectedApPurchaseOrderId, setSelectedApPurchaseOrderId] = useState('');
   const [arInvoices, setArInvoices] = useState<FinanceInvoiceDto[]>([]);
   const [apInvoices, setApInvoices] = useState<FinanceInvoiceDto[]>([]);
   const [bankAccounts, setBankAccounts] = useState<FinanceBankAccountDto[]>([]);
@@ -127,16 +130,18 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [customerRows, supplierRows, arRows, apRows, bankRows, reconciliationRows] = await Promise.all([
-        customersApi.list(),
-        suppliersApi.listSuppliers(),
+      const [customerPage, supplierPage, purchaseOrderPage, arRows, apRows, bankRows, reconciliationRows] = await Promise.all([
+        customersApi.list({ page: 1, pageSize: 100 }),
+        suppliersApi.listSuppliers(true, { page: 1, pageSize: 100 }),
+        suppliersApi.listPurchaseOrders({ status: 'Received', page: 1, pageSize: 100 }),
         financeApi.arInvoices(),
         financeApi.apInvoices(),
         financeApi.bankAccounts(),
         financeApi.bankReconciliations(),
       ]);
-      setCustomers(customerRows);
-      setSuppliers(supplierRows);
+      setCustomers(customerPage.items);
+      setSuppliers(supplierPage.items);
+      setPurchaseOrders(purchaseOrderPage.items);
       setArInvoices(arRows);
       setApInvoices(apRows);
       setBankAccounts(bankRows);
@@ -154,6 +159,16 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
 
   useEffect(() => { void load(); }, [load]);
 
+  useEffect(() => {
+    if (selectedApPurchaseOrderId &&
+        !purchaseOrders.some(order =>
+          order.id === selectedApPurchaseOrderId &&
+          (!selectedVenueId || order.venueId === selectedVenueId))) {
+      setSelectedApPurchaseOrderId('');
+      setApForm(form => ({ ...form, operationAccountId: '' }));
+    }
+  }, [purchaseOrders, selectedVenueId, selectedApPurchaseOrderId]);
+
   const runAction = async (action: () => Promise<unknown>, message: string) => {
     setSaving(true);
     setError(null);
@@ -170,16 +185,23 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
   };
 
   const activeBankAccounts = bankAccounts.filter(account => account.isActive);
+  const availablePurchaseOrders = purchaseOrders.filter(order =>
+    !selectedVenueId || order.venueId === selectedVenueId);
   const availableAccounts = accounts.filter(account =>
     account.isActive && (account.venueId === null || account.venueId === selectedVenueId));
   const accountsOfType = (type: string) => availableAccounts.filter(account => account.accountType === type);
 
   const createInvoice = (type: 'ar' | 'ap') => runAction(async () => {
     const form = type === 'ar' ? arForm : apForm;
+    const linkedPurchaseOrder = type === 'ap'
+      ? availablePurchaseOrders.find(order => order.id === selectedApPurchaseOrderId)
+      : undefined;
+    if (type === 'ap' && selectedApPurchaseOrderId && !linkedPurchaseOrder)
+      throw new Error('The selected purchase order is no longer available. Refresh and select it again.');
     const data = {
       idempotencyKey: crypto.randomUUID(),
       partyId: form.partyId,
-      venueId: selectedVenueId || null,
+      venueId: linkedPurchaseOrder?.venueId ?? (selectedVenueId || null),
       invoiceNumber: form.invoiceNumber.trim(),
       currencyCode: form.currencyCode,
       invoiceDate: form.invoiceDate,
@@ -206,9 +228,10 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
         invoiceNumber: data.invoiceNumber, currencyCode: data.currencyCode, invoiceDate: data.invoiceDate,
         subtotal: data.subtotal, tax: data.tax, payableAccountId: data.subledgerAccountId,
         expenseAccountId: data.operationAccountId, taxAccountId: data.taxAccountId,
-        dueDate: data.dueDate, memo: data.memo,
+        dueDate: data.dueDate, memo: data.memo, purchaseOrderId: linkedPurchaseOrder?.id ?? null,
       });
       setApForm(emptyInvoiceForm(settings?.baseCurrencyCode ?? 'USD'));
+      setSelectedApPurchaseOrderId('');
     }
   }, `${type === 'ar' ? 'AR' : 'AP'} invoice posted.`);
 
@@ -360,10 +383,33 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
       {section === 'ap' && (
         <div className="space-y-5">
           <InvoiceEditor
-            type="ap" form={apForm} onChange={setApForm} onSubmit={() => createInvoice('ap')}
+            type="ap" form={apForm}
+            onChange={form => {
+              const supplierChanged = form.partyId !== apForm.partyId;
+              if (supplierChanged) {
+                setSelectedApPurchaseOrderId('');
+              }
+              setApForm(supplierChanged ? { ...form, operationAccountId: '' } : form);
+            }}
+            onSubmit={() => createInvoice('ap')}
             parties={suppliers.map(supplier => ({ id: supplier.id, name: supplier.name }))}
             accounts={availableAccounts} currencies={currencies} venues={venues} selectedVenueId={selectedVenueId}
             basis={settings?.accountingBasis ?? 'Accrual'} saving={saving}
+            purchaseOrders={availablePurchaseOrders}
+            purchaseOrderId={selectedApPurchaseOrderId}
+            onPurchaseOrderChange={id => {
+              setSelectedApPurchaseOrderId(id);
+              const purchaseOrder = availablePurchaseOrders.find(order => order.id === id);
+              setApForm(form => ({
+                ...form,
+                partyId: purchaseOrder?.supplierId ?? form.partyId,
+                subtotal: purchaseOrder ? String(purchaseOrder.totalCost) : form.subtotal,
+                currencyCode: purchaseOrder
+                  ? settings?.baseCurrencyCode ?? form.currencyCode
+                  : form.currencyCode,
+                operationAccountId: '',
+              }));
+            }}
           />
           <InvoiceTable
             type="ap" invoices={apInvoices}
@@ -490,6 +536,7 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
 
 function InvoiceEditor({
   type, form, onChange, onSubmit, parties, accounts, currencies, venues, selectedVenueId, basis, saving,
+  purchaseOrders = [], purchaseOrderId = '', onPurchaseOrderChange,
 }: {
   type: 'ar' | 'ap';
   form: InvoiceForm;
@@ -502,8 +549,11 @@ function InvoiceEditor({
   selectedVenueId: string;
   basis: string;
   saving: boolean;
+  purchaseOrders?: PurchaseOrderDto[];
+  purchaseOrderId?: string;
+  onPurchaseOrderChange?: (id: string) => void;
 }) {
-  const operationType = type === 'ar' ? 'Revenue' : 'Expense';
+  const operationType = type === 'ar' ? 'Revenue' : purchaseOrderId ? 'Asset' : 'Expense';
   const subledgerType = type === 'ar' ? 'Asset' : 'Liability';
   const taxType = type === 'ar' ? 'Liability' : 'Asset';
   const accountOptions = (accountType: string) =>
@@ -522,15 +572,26 @@ function InvoiceEditor({
         </select>
         <input className="input-field" placeholder="Invoice number" value={form.invoiceNumber} onChange={event => update('invoiceNumber', event.target.value)} />
         <input className="input-field" type="date" value={form.invoiceDate} onChange={event => update('invoiceDate', event.target.value)} />
-        <select className="input-field" value={form.currencyCode} onChange={event => update('currencyCode', event.target.value)}>
+        {type === 'ap' && (
+          <select className="input-field" aria-label="Received purchase order" value={purchaseOrderId}
+            onChange={event => onPurchaseOrderChange?.(event.target.value)}>
+            <option value="">No purchase order link</option>
+            {purchaseOrders.map(order => (
+              <option key={order.id} value={order.id}>
+                {order.supplierName} · {order.totalCost.toFixed(2)} · {order.id.slice(0, 8)}
+              </option>
+            ))}
+          </select>
+        )}
+        <select className="input-field" value={form.currencyCode} disabled={Boolean(purchaseOrderId)} onChange={event => update('currencyCode', event.target.value)}>
           {currencies.map(currency => <option key={currency.code} value={currency.code}>{currency.code} — {currency.name}</option>)}
         </select>
-        <input className="input-field" type="number" min="0.0001" step="0.0001" placeholder="Subtotal" value={form.subtotal} onChange={event => update('subtotal', event.target.value)} />
+        <input className="input-field" type="number" min="0.0001" step="0.0001" placeholder="Subtotal" value={form.subtotal} disabled={Boolean(purchaseOrderId)} onChange={event => update('subtotal', event.target.value)} />
         <input className="input-field" type="number" min="0" step="0.0001" placeholder="Tax" value={form.tax} onChange={event => update('tax', event.target.value)} />
         <input className="input-field" type="date" aria-label="Due date" value={form.dueDate} onChange={event => update('dueDate', event.target.value)} />
         <input className="input-field" placeholder="Memo (optional)" value={form.memo} onChange={event => update('memo', event.target.value)} />
         <select className="input-field" value={form.operationAccountId} onChange={event => update('operationAccountId', event.target.value)}>
-          <option value="">{operationType} account</option>{accountOptions(operationType).map(account => <option key={account.id} value={account.id}>{account.code} — {account.name}</option>)}
+          <option value="">{type === 'ap' && purchaseOrderId ? 'Inventory asset account' : `${operationType} account`}</option>{accountOptions(operationType).map(account => <option key={account.id} value={account.id}>{account.code} — {account.name}</option>)}
         </select>
         {basis === 'Accrual' && (
           <select className="input-field" value={form.subledgerAccountId} onChange={event => update('subledgerAccountId', event.target.value)}>
@@ -565,9 +626,10 @@ function InvoiceTable({
     <div className="card overflow-x-auto">
       <div className="border-b border-gray-100 p-5"><h2 className="font-semibold">{type === 'ar' ? 'Customer invoices' : 'Supplier invoices'}</h2></div>
       <table className="w-full text-left text-sm">
-        <thead className="bg-gray-50 text-xs uppercase text-gray-500"><tr><th className="px-4 py-3">Number</th><th className="px-4 py-3">Party</th><th className="px-4 py-3">Date / due</th><th className="px-4 py-3">Total</th><th className="px-4 py-3">Balance</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Action</th></tr></thead>
+        <thead className="bg-gray-50 text-xs uppercase text-gray-500"><tr><th className="px-4 py-3">Number</th>{type === 'ap' && <th className="px-4 py-3">Purchase order</th>}<th className="px-4 py-3">Party</th><th className="px-4 py-3">Date / due</th><th className="px-4 py-3">Total</th><th className="px-4 py-3">Balance</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Action</th></tr></thead>
         <tbody className="divide-y divide-gray-100">{invoices.map(invoice => <tr key={invoice.id}>
           <td className="px-4 py-3 font-medium">{invoice.invoiceNumber}</td>
+          {type === 'ap' && <td className="px-4 py-3">{invoice.purchaseOrderId?.slice(0, 8) ?? '—'}</td>}
           <td className="px-4 py-3">{parties.find(party => party.id === (type === 'ar' ? invoice.customerId : invoice.supplierId))?.name ?? '—'}</td>
           <td className="px-4 py-3">{invoice.invoiceDate}{invoice.dueDate ? ` / ${invoice.dueDate}` : ''}</td>
           <td className="px-4 py-3">{invoice.total.toFixed(4)} {invoice.currencyCode}</td>

@@ -37,6 +37,20 @@ class StorefrontApiClient {
     this.onTokenExpired = cb;
   }
 
+  private isPublicAuthRequest(path: string): boolean {
+    return [
+      '/auth/login',
+      '/auth/register/',
+      '/auth/refresh',
+      '/register/',
+      '/account/forgot-password',
+      '/account/reset-password',
+      '/account/verify-email',
+      '/account/resend-verification',
+      '/team/join',
+    ].some((route) => path.startsWith(route));
+  }
+
   async request<T>(path: string, options: RequestInit = {}): Promise<T> {
     // Multipart bodies need the browser to set the boundary itself.
     const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
@@ -45,12 +59,13 @@ class StorefrontApiClient {
       ...(options.headers as Record<string, string>),
     };
 
-    const token = this.getToken();
+    const publicAuthRequest = this.isPublicAuthRequest(path);
+    const token = publicAuthRequest ? null : this.getToken();
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
     const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
 
-    if (response.status === 401) {
+    if (response.status === 401 && !publicAuthRequest) {
       this.setToken(null);
       this.setRefreshToken(null);
       this.onTokenExpired?.();

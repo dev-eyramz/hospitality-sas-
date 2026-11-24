@@ -26,13 +26,20 @@ public class OAuthLoginService
     private readonly ITenantContext _tenantContext;
     private readonly IOAuthProviderFactory _providerFactory;
     private readonly AuthService _authService;
+    private readonly TenantSessionCommandInterceptor _sessionInterceptor;
 
-    public OAuthLoginService(AppDbContext db, ITenantContext tenantContext, IOAuthProviderFactory providerFactory, AuthService authService)
+    public OAuthLoginService(
+        AppDbContext db,
+        ITenantContext tenantContext,
+        IOAuthProviderFactory providerFactory,
+        AuthService authService,
+        TenantSessionCommandInterceptor sessionInterceptor)
     {
         _db = db;
         _tenantContext = tenantContext;
         _providerFactory = providerFactory;
         _authService = authService;
+        _sessionInterceptor = sessionInterceptor;
     }
 
     /// <summary>
@@ -67,7 +74,7 @@ public class OAuthLoginService
             ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(10),
             CreatedAt = DateTimeOffset.UtcNow
         });
-        await _db.SaveChangesAsync(ct);
+        await SaveChangesWithTenantSessionAsync(ct);
 
         var url = provider.BuildAuthorizationUrl(state, codeChallenge, redirectUri);
         return new OAuthAuthorizeUrlResult(true, null, url, state);
@@ -168,7 +175,7 @@ public class OAuthLoginService
             });
         }
 
-        await _db.SaveChangesAsync(ct);
+        await SaveChangesWithTenantSessionAsync(ct);
         return (true, null);
     }
 
@@ -193,7 +200,7 @@ public class OAuthLoginService
             return false;
 
         _db.OAuthAccounts.Remove(link);
-        await _db.SaveChangesAsync(ct);
+        await SaveChangesWithTenantSessionAsync(ct);
         return true;
     }
 
@@ -212,7 +219,7 @@ public class OAuthLoginService
         // same "consumed the moment it's looked up" posture as every
         // other single-use token in this codebase.
         _db.OAuthLoginStates.Remove(row);
-        await _db.SaveChangesAsync(ct);
+        await SaveChangesWithTenantSessionAsync(ct);
 
         return row;
     }
@@ -243,7 +250,7 @@ public class OAuthLoginService
             if (linkedUser is not null)
             {
                 existingLink.LastLoginAt = DateTimeOffset.UtcNow;
-                await _db.SaveChangesAsync(ct);
+                await SaveChangesWithTenantSessionAsync(ct);
             }
             return linkedUser;
         }
@@ -279,6 +286,15 @@ public class OAuthLoginService
             EmailVerifiedAt = identity.EmailVerified ? DateTimeOffset.UtcNow : null,
             CreatedAt = DateTimeOffset.UtcNow
         };
+        if (!isFirstUserForTenant)
+        {
+            newUser.JobRoleAssignments.Add(new UserAccountJobRole
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenantId,
+                JobRole = TenantJobRole.GeneralStaff
+            });
+        }
         _db.Set<UserAccount>().Add(newUser);
 
         _db.OAuthAccounts.Add(new OAuthAccount
@@ -293,8 +309,20 @@ public class OAuthLoginService
             LastLoginAt = DateTimeOffset.UtcNow
         });
 
-        await _db.SaveChangesAsync(ct);
+        await SaveChangesWithTenantSessionAsync(ct);
         return newUser;
+    }
+
+    private async Task SaveChangesWithTenantSessionAsync(CancellationToken ct)
+    {
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        if (_db.ChangeTracker.HasChanges())
+        {
+            await _sessionInterceptor.SetLocalSessionVariablesAsync(_db.Database.GetDbConnection(), ct);
+            _sessionInterceptor.SkipPrependForNextCommand();
+            await _db.SaveChangesAsync(ct);
+        }
+        await transaction.CommitAsync(ct);
     }
 
     private static string GenerateUrlSafeToken(int byteLength)

@@ -613,6 +613,8 @@ public sealed partial class FinanceService
                 account.IsActive &&
                 (account.VenueId == null || account.VenueId == journal.VenueId), ct) != accountIds.Count)
             return Failure("Journal entries can only be posted with active accounts in the selected venue scope.");
+        if (await IsInCompletedBankStatementAsync(accountIds, journal.JournalDate, ct))
+            return Failure("A completed bank reconciliation prevents new ledger postings to that account and statement date.");
 
         journal.Status = "Posted";
         journal.PostedAt = DateTimeOffset.UtcNow;
@@ -679,6 +681,12 @@ public sealed partial class FinanceService
         var originalLines = await _db.JournalLines.AsNoTracking()
             .Where(line => line.JournalEntryId == original.Id)
             .ToListAsync(ct);
+        if (await IsInCompletedBankStatementAsync(
+                originalLines.Select(line => line.AccountId),
+                reversalDate,
+                ct))
+            return Failure("A completed bank reconciliation prevents reversals to that account and statement date.");
+
         var reversal = new JournalEntry
         {
             Id = Guid.NewGuid(),
@@ -688,8 +696,7 @@ public sealed partial class FinanceService
             SourceType = "reversal",
             SourceId = original.Id,
             Description = reason.Trim(),
-            Status = "Posted",
-            PostedAt = DateTimeOffset.UtcNow,
+            Status = "Draft",
             CreatedAt = DateTimeOffset.UtcNow,
             IdempotencyKey = idempotencyKey,
             RequestHash = requestHash,
@@ -713,6 +720,9 @@ public sealed partial class FinanceService
         _db.JournalLines.AddRange(reversalLines);
         try
         {
+            await _db.SaveChangesAsync(ct);
+            reversal.Status = "Posted";
+            reversal.PostedAt = DateTimeOffset.UtcNow;
             await _db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
             return Success(reversal.Id);
@@ -781,6 +791,27 @@ public sealed partial class FinanceService
                 FOR UPDATE
                 """)
             .FirstOrDefaultAsync(period => period.Status == "Open", ct);
+    }
+
+    private async Task<bool> IsInCompletedBankStatementAsync(
+        IEnumerable<Guid> accountIds,
+        DateOnly journalDate,
+        CancellationToken ct)
+    {
+        var accountIdArray = accountIds.Distinct().ToArray();
+        if (accountIdArray.Length == 0)
+            return false;
+
+        var bankAccounts = await _db.BankAccounts
+            .FromSqlInterpolated($"SELECT * FROM bank_accounts WHERE gl_account_id = ANY({accountIdArray}) ORDER BY id FOR UPDATE")
+            .ToListAsync(ct);
+        var bankAccountIds = bankAccounts.Select(account => account.Id).ToList();
+        return bankAccountIds.Count > 0 &&
+               await _db.BankReconciliations.AsNoTracking().AnyAsync(reconciliation =>
+                   bankAccountIds.Contains(reconciliation.BankAccountId) &&
+                   reconciliation.Status == "Completed" &&
+                   journalDate >= reconciliation.StatementFrom &&
+                   journalDate <= reconciliation.StatementTo, ct);
     }
 
     private static string ComputeRequestHash(CreateJournalDraftRequest request)

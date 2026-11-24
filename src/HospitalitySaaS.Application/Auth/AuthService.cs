@@ -126,10 +126,19 @@ public class AuthService
             IsActive = true,
             CreatedAt = DateTimeOffset.UtcNow
         };
+        if (!isFirstUserForTenant)
+        {
+            user.JobRoleAssignments.Add(new UserAccountJobRole
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenantId,
+                JobRole = TenantJobRole.GeneralStaff
+            });
+        }
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password);
 
         _db.Set<UserAccount>().Add(user);
-        await _db.SaveChangesAsync(ct);
+        await SaveChangesWithTenantSessionAsync(ct);
 
         // Best-effort — a failed verification email should not fail
         // registration itself (the account is real and usable either
@@ -158,7 +167,18 @@ public class AuthService
             return new ChangeRoleResult(false, "User not found.");
 
         user.Role = newRole;
-        await _db.SaveChangesAsync(ct);
+        if (newRole == UserRole.Staff &&
+            !await _db.Set<UserAccountJobRole>().AnyAsync(role => role.UserAccountId == userId, ct))
+        {
+            _db.Set<UserAccountJobRole>().Add(new UserAccountJobRole
+            {
+                Id = Guid.NewGuid(),
+                TenantId = user.TenantId,
+                UserAccountId = user.Id,
+                JobRole = TenantJobRole.GeneralStaff
+            });
+        }
+        await SaveChangesWithTenantSessionAsync(ct);
         return new ChangeRoleResult(true, null);
     }
 
@@ -226,7 +246,7 @@ public class AuthService
     {
         user.LastLoginAt = DateTimeOffset.UtcNow;
 
-        var (token, expiresAt) = IssueAccessToken(user);
+        var (token, expiresAt) = await IssueAccessTokenAsync(user, ct);
         var refreshToken = await IssueRefreshTokenAsync(user, deviceInfo, ipAddress, ct);
 
         // The TenantSessionCommandInterceptor prepends SET LOCAL to every
@@ -296,7 +316,7 @@ public class AuthService
             ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5),
             CreatedAt = DateTimeOffset.UtcNow
         });
-        await _db.SaveChangesAsync(ct);
+        await SaveChangesWithTenantSessionAsync(ct);
 
         return rawChallenge;
     }
@@ -326,7 +346,7 @@ public class AuthService
         if (challenge.AttemptCount >= 5)
         {
             challenge.ConsumedAt = DateTimeOffset.UtcNow; // burn the challenge — force a fresh login attempt after too many wrong codes
-            await _db.SaveChangesAsync(ct);
+            await SaveChangesWithTenantSessionAsync(ct);
             return new LoginResult(false, "Too many attempts. Please log in again.", null, null, null);
         }
 
@@ -334,7 +354,7 @@ public class AuthService
         if (!codeValid)
         {
             challenge.AttemptCount++;
-            await _db.SaveChangesAsync(ct);
+            await SaveChangesWithTenantSessionAsync(ct);
             return new LoginResult(false, genericError, null, null, null);
         }
 
@@ -343,7 +363,7 @@ public class AuthService
             return new LoginResult(false, genericError, null, null, null);
 
         challenge.ConsumedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        await SaveChangesWithTenantSessionAsync(ct);
 
         return await IssueTokensForCompletedLoginAsync(user, deviceInfo ?? challenge.DeviceInfo, ipAddress ?? challenge.CreatedIp, ct);
     }
@@ -413,9 +433,9 @@ public class AuthService
         existing.RevokedAt = DateTimeOffset.UtcNow;
         existing.ReplacedByTokenId = newRawToken.TokenId;
 
-        var (accessToken, expiresAt) = IssueAccessToken(user);
+        var (accessToken, expiresAt) = await IssueAccessTokenAsync(user, ct);
 
-        await _db.SaveChangesAsync(ct);
+        await SaveChangesWithTenantSessionAsync(ct);
 
         return new RefreshResult(true, null, accessToken, expiresAt, newRawToken.RawToken);
     }
@@ -437,7 +457,7 @@ public class AuthService
         if (existing is not null && existing.RevokedAt is null)
         {
             existing.RevokedAt = DateTimeOffset.UtcNow;
-            await _db.SaveChangesAsync(ct);
+            await SaveChangesWithTenantSessionAsync(ct);
         }
 
         return new SimpleResult(true, null);
@@ -462,7 +482,7 @@ public class AuthService
             return new SimpleResult(false, "Current password is incorrect.");
 
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
-        await _db.SaveChangesAsync(ct);
+        await SaveChangesWithTenantSessionAsync(ct);
 
         await RevokeAllSessionsAsync(userId, ct);
 
@@ -507,7 +527,7 @@ public class AuthService
                 ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(expiryMinutes),
                 CreatedAt = DateTimeOffset.UtcNow
             });
-            await _db.SaveChangesAsync(ct);
+            await SaveChangesWithTenantSessionAsync(ct);
 
             var urlBase = _config["Auth:PasswordResetUrlBase"] ?? "https://app.example.com/reset-password";
             var resetLink = $"{urlBase}?token={Uri.EscapeDataString(rawToken)}";
@@ -544,7 +564,7 @@ public class AuthService
 
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
         resetToken.UsedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        await SaveChangesWithTenantSessionAsync(ct);
 
         await RevokeAllSessionsAsync(user.Id, ct);
 
@@ -595,7 +615,7 @@ public class AuthService
         user.IsEmailVerified = true;
         user.EmailVerifiedAt = DateTimeOffset.UtcNow;
         verificationToken.UsedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        await SaveChangesWithTenantSessionAsync(ct);
 
         return new SimpleResult(true, null);
     }
@@ -614,7 +634,7 @@ public class AuthService
             ExpiresAt = DateTimeOffset.UtcNow.AddHours(expiryHours),
             CreatedAt = DateTimeOffset.UtcNow
         });
-        await _db.SaveChangesAsync(ct);
+        await SaveChangesWithTenantSessionAsync(ct);
 
         var urlBase = _config["Auth:EmailVerificationUrlBase"] ?? "https://app.example.com/verify-email";
         var verifyLink = $"{urlBase}?token={Uri.EscapeDataString(rawToken)}";
@@ -666,7 +686,7 @@ public class AuthService
         if (token.RevokedAt is null)
         {
             token.RevokedAt = DateTimeOffset.UtcNow;
-            await _db.SaveChangesAsync(ct);
+            await SaveChangesWithTenantSessionAsync(ct);
         }
 
         return true;
@@ -719,7 +739,30 @@ public class AuthService
     private static string HashToken(string rawToken) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken)));
 
-    private (string Token, DateTimeOffset ExpiresAt) IssueAccessToken(UserAccount user)
+    private async Task SaveChangesWithTenantSessionAsync(CancellationToken ct)
+    {
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        if (_db.ChangeTracker.HasChanges())
+        {
+            await _interceptor.SetLocalSessionVariablesAsync(_db.Database.GetDbConnection(), ct);
+            _interceptor.SkipPrependForNextCommand();
+            await _db.SaveChangesAsync(ct);
+        }
+        await transaction.CommitAsync(ct);
+    }
+
+    private async Task<(string Token, DateTimeOffset ExpiresAt)> IssueAccessTokenAsync(
+        UserAccount user, CancellationToken ct)
+    {
+        var jobRoles = await _db.Set<UserAccountJobRole>().AsNoTracking()
+            .Where(role => role.UserAccountId == user.Id)
+            .Select(role => role.JobRole)
+            .ToListAsync(ct);
+        return IssueAccessToken(user, jobRoles);
+    }
+
+    private (string Token, DateTimeOffset ExpiresAt) IssueAccessToken(
+        UserAccount user, IReadOnlyCollection<TenantJobRole> jobRoles)
     {
         var signingKey = _config["Jwt:SigningKey"]
             ?? throw new InvalidOperationException("Jwt:SigningKey is not configured.");
@@ -737,6 +780,7 @@ public class AuthService
             new(ClaimTypes.Role, user.Role.ToString()),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
         };
+        claims.AddRange(jobRoles.Select(role => new Claim("job_role", role.ToString())));
 
         // Lets endpoints verify "is this caller actually the staff
         // member they're claiming to act as" — see

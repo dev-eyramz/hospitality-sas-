@@ -150,6 +150,7 @@ public class ApInvoice : IMustHaveTenant
     public Guid? ExpenseAccountId { get; set; }
     public Guid? TaxAccountId { get; set; }
     public Guid? JournalEntryId { get; set; }
+    public Guid? PurchaseOrderId { get; set; }
     public Guid? IdempotencyKey { get; set; }
     public string? RequestHash { get; set; }
     public string? Memo { get; set; }

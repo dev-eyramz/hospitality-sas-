@@ -29,6 +29,7 @@ import {
   type HousekeepingTaskDto,
 } from '../../lib/services';
 import { EmptyState, LoadingSpinner, VenueSelector } from '../../components/shared';
+import { useAuth } from '../../hooks/useAuth';
 
 type HotelTab = 'reservations' | 'rooms' | 'housekeeping' | 'setup' | 'folios' | 'reports';
 
@@ -70,8 +71,23 @@ const tabs: { id: HotelTab; label: string; icon: typeof BedDouble }[] = [
 ];
 
 export function HotelPmsPage() {
+  const { user } = useAuth();
+  const isManager = user?.role === 'Owner' || user?.role === 'Manager';
+  const jobRoles = user?.jobRoles ?? [];
+  const canFrontDesk = isManager || jobRoles.includes('FrontDesk');
+  const canHousekeep = isManager || jobRoles.includes('Housekeeping');
+  const canFinance = isManager || jobRoles.includes('Finance');
+  const housekeepingOnly = !isManager && canHousekeep && !canFrontDesk && !canFinance;
+  const visibleTabs = isManager
+    ? tabs
+    : tabs.filter(({ id }) =>
+      (id === 'reservations' && canFrontDesk)
+      || (id === 'rooms' && (canFrontDesk || canHousekeep))
+      || (id === 'housekeeping' && canHousekeep)
+      || (id === 'folios' && (canFrontDesk || canFinance))
+      || (id === 'reports' && canFinance));
   const [venueId, setVenueId] = useState('');
-  const [tab, setTab] = useState<HotelTab>('reservations');
+  const [tab, setTab] = useState<HotelTab>(housekeepingOnly ? 'housekeeping' : canFinance && !canFrontDesk && !isManager ? 'folios' : 'reservations');
   const [roomTypes, setRoomTypes] = useState<HotelRoomTypeDto[]>([]);
   const [rooms, setRooms] = useState<HotelRoomDto[]>([]);
   const [guests, setGuests] = useState<HotelGuestDto[]>([]);
@@ -171,6 +187,18 @@ export function HotelPmsPage() {
     setLoading(true);
     setError(null);
     try {
+      if (housekeepingOnly) {
+        const [typeRows, roomRows, taskPage] = await Promise.all([
+          hotelPmsApi.roomTypes(venueId),
+          hotelPmsApi.rooms(venueId),
+          hotelPmsApi.housekeeping(venueId),
+        ]);
+        setRoomTypes(typeRows);
+        setRooms(roomRows);
+        setTasks(taskPage.items);
+        return;
+      }
+
       const [typeRows, roomRows, guestPage, reservationPage, taskPage, planRows, codeRows, ruleRows, accountRows, corporateRows, groupRows, customerRows] = await Promise.all([
         hotelPmsApi.roomTypes(venueId),
         hotelPmsApi.rooms(venueId),
@@ -183,13 +211,15 @@ export function HotelPmsPage() {
         financeApi.accounts(venueId),
         hotelPmsApi.corporateAccounts(),
         hotelPmsApi.reservationGroups(venueId),
-        customersApi.list(),
+        canFrontDesk
+          ? customersApi.list({ page: 1, pageSize: 100 })
+          : Promise.resolve({ items: [], page: 1, pageSize: 100, totalCount: 0, totalPages: 0 }),
       ]);
       setRoomTypes(typeRows);
       setRooms(roomRows);
       setGuests(guestPage.items);
       setCorporateAccounts(corporateRows);
-      setCustomers(customerRows);
+      setCustomers(customerRows.items);
       setReservationGroups(groupRows);
       setReservations(reservationPage.items);
       setTasks(taskPage.items);
@@ -258,7 +288,7 @@ export function HotelPmsPage() {
     } finally {
       setLoading(false);
     }
-  }, [venueId]);
+  }, [venueId, housekeepingOnly, canFrontDesk]);
 
   const refreshFolio = useCallback(async () => {
     if (!selectedFolioId) {
@@ -303,7 +333,7 @@ export function HotelPmsPage() {
   }, [selectedFolioId, chargeCodes]);
 
   const loadReportData = useCallback(async () => {
-    if (!venueId || !reportDate) return;
+    if (!canFinance || !venueId || !reportDate) return;
     setError(null);
     try {
       const [occupancy, arrivals, inHouse, revenue, cancellations, housekeeping, audits] = await Promise.all([
@@ -321,7 +351,7 @@ export function HotelPmsPage() {
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'PMS reports could not be loaded.');
     }
-  }, [venueId, reportDate]);
+  }, [canFinance, venueId, reportDate]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { void refreshFolio(); }, [refreshFolio]);
@@ -331,6 +361,7 @@ export function HotelPmsPage() {
   }, [tab, loadReportData]);
 
   useEffect(() => {
+    if (!canFrontDesk) return;
     let active = true;
     void hotelPmsApi.guests(guestSearch)
       .then(page => { if (active) setGuests(page.items); })
@@ -338,7 +369,7 @@ export function HotelPmsPage() {
         if (active) setError(caught instanceof Error ? caught.message : 'Guest profiles could not be searched.');
       });
     return () => { active = false; };
-  }, [guestSearch]);
+  }, [canFrontDesk, guestSearch]);
 
   useEffect(() => {
     const guest = guests.find(item => item.id === profileGuestId);
@@ -350,7 +381,7 @@ export function HotelPmsPage() {
   }, [guests, profileGuestId]);
 
   useEffect(() => {
-    if (!seasonalRateForm.ratePlanId) {
+    if (!canFrontDesk || !seasonalRateForm.ratePlanId) {
       setSeasonalRates([]);
       return;
     }
@@ -361,10 +392,10 @@ export function HotelPmsPage() {
         if (active) setError(caught instanceof Error ? caught.message : 'Seasonal rates could not be loaded.');
       });
     return () => { active = false; };
-  }, [seasonalRateForm.ratePlanId]);
+  }, [canFrontDesk, seasonalRateForm.ratePlanId]);
 
   const refreshAvailability = useCallback(async () => {
-    if (!venueId || !reservationForm.checkIn || !reservationForm.checkOut) return;
+    if (!canFrontDesk || !venueId || !reservationForm.checkIn || !reservationForm.checkOut) return;
     try {
       const rows = await hotelPmsApi.availability({
         venueId,
@@ -384,7 +415,7 @@ export function HotelPmsPage() {
       setAvailableRooms([]);
       setError(caught instanceof Error ? caught.message : 'Room availability could not be loaded.');
     }
-  }, [venueId, reservationForm.checkIn, reservationForm.checkOut, reservationForm.roomTypeId, reservationForm.adults, reservationForm.children, reservationForm.ratePlanId]);
+  }, [canFrontDesk, venueId, reservationForm.checkIn, reservationForm.checkOut, reservationForm.roomTypeId, reservationForm.adults, reservationForm.children, reservationForm.ratePlanId]);
 
   useEffect(() => { void refreshAvailability(); }, [refreshAvailability]);
 
@@ -777,7 +808,7 @@ export function HotelPmsPage() {
       {notice && <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700">{notice}</div>}
 
       <div className="flex flex-wrap gap-2">
-        {tabs.map(({ id, label, icon: Icon }) => (
+        {visibleTabs.map(({ id, label, icon: Icon }) => (
           <button key={id} className={tabsClass(tab === id)} onClick={() => setTab(id)}>
             <Icon size={16} /> {label}
           </button>
@@ -797,15 +828,15 @@ export function HotelPmsPage() {
         <div className="grid gap-6 xl:grid-cols-2">
           <section className="card space-y-4">
             <h3 className="font-semibold text-gray-900">Room types</h3>
-            <div className="grid gap-3 sm:grid-cols-2">
+            {isManager && <div className="grid gap-3 sm:grid-cols-2">
               <input className={inputClass} placeholder="Type name" value={roomTypeForm.name} onChange={event => setRoomTypeForm({ ...roomTypeForm, name: event.target.value })} />
               <input className={inputClass} type="number" min="0" step="0.01" placeholder="Nightly rate" value={roomTypeForm.baseRate} onChange={event => setRoomTypeForm({ ...roomTypeForm, baseRate: event.target.value })} />
               <input className={inputClass} type="number" min="1" placeholder="Capacity" value={roomTypeForm.capacity} onChange={event => setRoomTypeForm({ ...roomTypeForm, capacity: event.target.value })} />
               <input className={inputClass} placeholder="Amenities (comma separated)" value={roomTypeForm.amenities} onChange={event => setRoomTypeForm({ ...roomTypeForm, amenities: event.target.value })} />
-            </div>
-            <button className="btn-primary flex items-center gap-2" onClick={() => void createRoomType()} disabled={saving || !roomTypeForm.name.trim() || roomTypeForm.baseRate === ''}>
-              <Plus size={16} /> Add room type
-            </button>
+              <button className="btn-primary flex items-center gap-2 sm:col-span-2" onClick={() => void createRoomType()} disabled={saving || !roomTypeForm.name.trim() || roomTypeForm.baseRate === ''}>
+                <Plus size={16} /> Add room type
+              </button>
+            </div>}
             <div className="divide-y divide-gray-100">
               {roomTypes.map(type => (
                 <div key={type.id} className="flex justify-between py-3 text-sm">
@@ -824,7 +855,7 @@ export function HotelPmsPage() {
 
           <section className="card space-y-4">
             <h3 className="font-semibold text-gray-900">Rooms</h3>
-            <div className="grid gap-3 sm:grid-cols-2">
+            {isManager && <div className="grid gap-3 sm:grid-cols-2">
               <select className={inputClass} value={roomForm.roomTypeId} onChange={event => setRoomForm({ ...roomForm, roomTypeId: event.target.value })}>
                 <option value="">Select room type</option>
                 {roomTypes.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
@@ -837,27 +868,27 @@ export function HotelPmsPage() {
                 <option value="VacantClean">Vacant clean</option>
                 <option value="OutOfService">Out of service</option>
               </select>
-            </div>
-            <button className="btn-primary flex items-center gap-2" onClick={() => void createRoom()} disabled={saving || !roomForm.roomTypeId || !roomForm.roomNumber.trim()}>
-              <Plus size={16} /> Add room
-            </button>
+              <button className="btn-primary flex items-center gap-2 sm:col-span-2" onClick={() => void createRoom()} disabled={saving || !roomForm.roomTypeId || !roomForm.roomNumber.trim()}>
+                <Plus size={16} /> Add room
+              </button>
+            </div>}
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead><tr className="border-b text-xs uppercase text-gray-500"><th className="py-2">Room</th><th>Type</th><th>Status</th><th>Set status</th></tr></thead>
+                <thead><tr className="border-b text-xs uppercase text-gray-500"><th className="py-2">Room</th><th>Type</th><th>Status</th>{canHousekeep && <th>Set status</th>}</tr></thead>
                 <tbody className="divide-y divide-gray-100">
                   {rooms.map(room => (
                     <tr key={room.id}>
                       <td className="py-3 font-medium">{room.roomNumber}</td><td>{room.roomTypeName}</td><td>{room.status}</td>
-                      <td>
+                      {canHousekeep && <td>
                         {room.status !== 'Occupied' && (
                           <select className="input-field py-1" value={room.status} onChange={event => setRoomStatus(room, event.target.value)}>
                             {['VacantDirty', 'VacantClean', 'OutOfService'].map(status => <option key={status} value={status}>{status}</option>)}
                           </select>
                         )}
-                      </td>
+                      </td>}
                     </tr>
                   ))}
-                  {rooms.length === 0 && <tr><td colSpan={4}><EmptyState title="No rooms configured" description="Add rooms for this venue." /></td></tr>}
+                  {rooms.length === 0 && <tr><td colSpan={canHousekeep ? 4 : 3}><EmptyState title="No rooms configured" description={isManager ? 'Add rooms for this venue.' : 'No rooms are configured for this venue.'} /></td></tr>}
                 </tbody>
               </table>
             </div>
@@ -1096,7 +1127,7 @@ export function HotelPmsPage() {
               />
               <button className="btn-primary md:col-span-2" onClick={() => void saveGuestProfile()} disabled={saving || !profileGuestId}>Save guest profile</button>
             </div>
-            <details className="rounded-lg border border-gray-200 p-3">
+            {isManager && <details className="rounded-lg border border-gray-200 p-3">
               <summary className="cursor-pointer text-sm font-medium">Add corporate account</summary>
               <div className="mt-3 grid gap-3 md:grid-cols-3">
                 <input className={inputClass} placeholder="Account code" value={corporateAccountForm.code} onChange={event => setCorporateAccountForm({ ...corporateAccountForm, code: event.target.value })} />
@@ -1109,20 +1140,20 @@ export function HotelPmsPage() {
                 <button className="btn-primary md:col-span-2" onClick={() => void createCorporateAccount()} disabled={saving || !corporateAccountForm.code.trim() || !corporateAccountForm.name.trim()}>Add corporate account</button>
               </div>
               <div className="mt-4 space-y-2 border-t border-gray-100 pt-3">
-                <p className="text-sm font-medium text-gray-700">Finance customer mappings</p>
+                {isManager && <p className="text-sm font-medium text-gray-700">Finance customer mappings</p>}
                 {corporateAccounts.map(account => (
                   <div key={account.id} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] sm:items-center">
                     <span className="text-sm">{account.code} · {account.name}</span>
-                    <select className={inputClass} aria-label={`Finance customer for ${account.name}`} value={corporateCustomerSelections[account.id] || ''} onChange={event => setCorporateCustomerSelections(current => ({ ...current, [account.id]: event.target.value }))}>
+                    {isManager && <select className={inputClass} aria-label={`Finance customer for ${account.name}`} value={corporateCustomerSelections[account.id] || ''} onChange={event => setCorporateCustomerSelections(current => ({ ...current, [account.id]: event.target.value }))}>
                       <option value="">No Finance customer</option>
                       {customers.map(customer => <option key={customer.id} value={customer.id}>{customer.firstName} {customer.lastName}{customer.email ? ` · ${customer.email}` : ''}</option>)}
-                    </select>
-                    <button className="text-sm text-brand-700 hover:underline" onClick={() => setCorporateFinanceCustomer(account.id)} disabled={saving}>Save mapping</button>
+                    </select>}
+                    {isManager && <button className="text-sm text-brand-700 hover:underline" onClick={() => setCorporateFinanceCustomer(account.id)} disabled={saving}>Save mapping</button>}
                   </div>
                 ))}
                 {corporateAccounts.length === 0 && <p className="text-xs text-gray-500">Create a corporate account to enable city-ledger billing.</p>}
               </div>
-            </details>
+            </details>}
             <details className="rounded-lg border border-gray-200 p-3">
               <summary className="cursor-pointer text-sm font-medium">Create reservation group</summary>
               <div className="mt-3 grid gap-3 md:grid-cols-4">
@@ -1135,7 +1166,7 @@ export function HotelPmsPage() {
                 <button className="btn-primary" onClick={() => void createReservationGroup()} disabled={saving || !reservationGroupForm.code.trim() || !reservationGroupForm.name.trim()}>Add group</button>
               </div>
             </details>
-            <details className="rounded-lg border border-gray-200 p-3">
+            {isManager && <details className="rounded-lg border border-gray-200 p-3">
               <summary className="cursor-pointer text-sm font-medium">Merge duplicate profiles</summary>
               <p className="mt-2 text-xs text-gray-500">The target survives; reservations move to it. Conflicting corporate links or preference values must be resolved first.</p>
               <div className="mt-3 grid gap-3 md:grid-cols-3">
@@ -1149,7 +1180,7 @@ export function HotelPmsPage() {
                 </select>
                 <button className="btn-secondary" onClick={() => void mergeGuestProfiles()} disabled={saving || !mergeForm.sourceGuestId || !mergeForm.targetGuestId || mergeForm.sourceGuestId === mergeForm.targetGuestId}>Merge profiles</button>
               </div>
-            </details>
+            </details>}
           </section>
 
           <section className="card">
@@ -1283,7 +1314,7 @@ export function HotelPmsPage() {
               <h3 className="font-semibold text-gray-900">Housekeeping tasks</h3>
               <p className="mt-1 text-sm text-gray-500">Checked-out stays open a room-turn task automatically.</p>
             </div>
-            <div className="flex gap-2">
+            {isManager && <div className="flex gap-2">
               <select className="input-field" value={taskForm.roomId} onChange={event => setTaskForm({ ...taskForm, roomId: event.target.value })}>
                 <option value="">Select room</option>
                 {rooms.filter(room => room.status !== 'Occupied' && room.status !== 'OutOfService').map(room => <option key={room.id} value={room.id}>{room.roomNumber}</option>)}
@@ -1292,7 +1323,7 @@ export function HotelPmsPage() {
                 {['Low', 'Normal', 'High'].map(priority => <option key={priority}>{priority}</option>)}
               </select>
               <button className="btn-primary flex items-center gap-2" onClick={() => void createHousekeepingTask()} disabled={saving || !taskForm.roomId}><Plus size={16} /> Add task</button>
-            </div>
+            </div>}
           </div>
           <div className="divide-y divide-gray-100">
             {tasks.map(task => {
@@ -1467,7 +1498,7 @@ export function HotelPmsPage() {
                       !folioAssetAccountId || Number(folioPaymentForm.amount) <= 0
                     }>Post payment</button>
                   </div>
-                  <div className="space-y-3 rounded-lg border border-gray-100 p-3">
+                  {canFinance && <div className="space-y-3 rounded-lg border border-gray-100 p-3">
                     <h4 className="font-medium">Refund payment / release deposit</h4>
                     <select className={inputClass} value={refundForm.paymentId} onChange={event => setRefundForm({ ...refundForm, paymentId: event.target.value })}>
                       <option value="">Select payment</option>
@@ -1483,7 +1514,7 @@ export function HotelPmsPage() {
                       saving || folioDetails.folio.status !== 'Open' || !refundForm.paymentId ||
                       !refundForm.reason.trim() || Number(refundForm.amount) <= 0 || !folioAssetAccountId
                     }>Post refund</button>
-                  </div>
+                  </div>}
                 </div>
               </section>
 
@@ -1533,7 +1564,7 @@ export function HotelPmsPage() {
                         <p className="font-medium">{adjustment.actionType} · {adjustment.status} · {adjustment.description}</p>
                         <p className="text-xs text-gray-500">{adjustment.reason}{adjustment.decisionReason ? ` · ${adjustment.decisionReason}` : ''}</p>
                       </div>
-                      {adjustment.status === 'Pending' && (
+                      {canFinance && adjustment.status === 'Pending' && (
                         <div className="flex gap-2">
                           <input className="input-field py-1" aria-label="Decision or rejection reason" placeholder="Decision note / rejection reason" value={adjustmentDecisionReason} onChange={event => setAdjustmentDecisionReason(event.target.value)} />
                           <button className="text-green-700 hover:underline" onClick={() => decideFolioAdjustment(adjustment.id, true)} disabled={saving}>Approve</button>
@@ -1546,7 +1577,7 @@ export function HotelPmsPage() {
                 </div>
               </section>
 
-              <section className="card flex flex-wrap items-end justify-between gap-4">
+              {canFinance && <section className="card flex flex-wrap items-end justify-between gap-4">
                 <div className="space-y-2">
                   <h3 className="font-semibold text-gray-900">Settle and close folio</h3>
                   <p className="text-sm text-gray-500">City-ledger settlement creates a Finance AR invoice without posting revenue twice.</p>
@@ -1563,7 +1594,7 @@ export function HotelPmsPage() {
                     saving || folioDetails.folio.status !== 'Open' || folioDetails.folio.balance !== 0
                   }>Close settled folio</button>
                 </div>
-              </section>
+              </section>}
             </>
           )}
           {!selectedFolioId && <EmptyState title="Select a folio" description="Choose a reservation to view its charges, payments, approvals, and settlement." />}

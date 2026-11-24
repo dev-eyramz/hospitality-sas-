@@ -7,12 +7,15 @@ import { DashboardPage } from './pages/dashboard/DashboardPage';
 import { VenuesPage } from './pages/venues/VenuesPage';
 import { StaffPage } from './pages/staff/StaffPage';
 import { ShiftsPage, ShiftSwapsPage } from './pages/shifts/ShiftsPages';
+import { OperationalShiftsPage } from './pages/shifts/OperationalShiftsPage';
 import { TimeClockPage } from './pages/time-clock/TimeClockPage';
 import { TimeOffPage } from './pages/time-off/TimeOffPage';
 import { InventoryPage } from './pages/inventory/InventoryPage';
+import { InventoryCategoriesPage, MenuCategoriesPage } from './pages/catalog/CategoriesPages';
 import { MenuItemsPage } from './pages/menu/MenuPage';
 import { KitchenPage } from './pages/kitchen/KitchenPage';
 import { OrdersPage } from './pages/orders/OrdersPage';
+import { PromotionsPage } from './pages/promotions/PromotionsPage';
 import { PaymentsPage } from './pages/payments/PaymentsPage';
 import { PayrollPage } from './pages/payroll/PayrollPage';
 import { ReservationsPage } from './pages/reservations/ReservationsPage';
@@ -32,12 +35,16 @@ import MealBookingPage from './pages/meal-booking/MealBookingPage';
 import MealPortalPage from './pages/meal-booking/MealPortalPage';
 import { SecuritySettingsPage } from './pages/settings/SecuritySettingsPage';
 import { NotificationPreferencesPage } from './pages/settings/NotificationPreferencesPage';
+import { UserAccessPage } from './pages/settings/UserAccessPage';
+import { IntegrationsPage } from './pages/settings/IntegrationsPage';
+import { SubscriptionPage } from './pages/settings/SubscriptionPage';
 import { AuditLogsPage } from './pages/audit/AuditLogsPage';
 import { StorefrontRegistrationsPage } from './pages/storefront/StorefrontRegistrationsPage';
 import { StorefrontSettingsPage } from './pages/storefront/StorefrontSettingsPage';
 import { PlatformAdminLayout } from './pages/platform-admin/PlatformAdminLayout';
 import { PlatformAdminLoginPage } from './pages/platform-admin/PlatformAdminLoginPage';
 import { PlatformAdminBillingPage } from './pages/platform-admin/PlatformAdminBillingPage';
+import { PlatformAdminPaymentAccountsPage } from './pages/platform-admin/PlatformAdminPaymentAccountsPage';
 import {
   PlatformAdminDashboardPage,
   PlatformAdminTenantsPage,
@@ -95,6 +102,7 @@ export default function App() {
             <Route path="admins" element={<PlatformAdminAdminsPage />} />
             <Route path="audit-log" element={<PlatformAdminAuditLogPage />} />
             <Route path="payment-gateways" element={<PlatformAdminPaymentGatewaysPage />} />
+            <Route path="payment-accounts" element={<PlatformAdminPaymentAccountsPage />} />
             <Route path="integrations" element={<PlatformAdminIntegrationsPage />} />
             <Route path="billing" element={<PlatformAdminBillingPage />} />
             <Route path="settings" element={<PlatformAdminSettingsPage />} />
@@ -108,14 +116,18 @@ export default function App() {
           <Route path="scheduling">
             <Route index element={<Navigate to="shifts" replace />} />
             <Route path="shifts" element={<ShiftsPage />} />
+            <Route path="templates" element={<OperationalShiftsPage />} />
             <Route path="swaps" element={<ShiftSwapsPage />} />
           </Route>
           <Route path="time-clock" element={<TimeClockPage />} />
           <Route path="time-off" element={<TimeOffPage />} />
           <Route path="inventory" element={<InventoryPage />} />
+          <Route path="inventory/categories" element={<InventoryCategoriesPage />} />
           <Route path="menu" element={<MenuItemsPage />} />
+          <Route path="menu/categories" element={<MenuCategoriesPage />} />
           <Route path="kitchen" element={<KitchenPage />} />
           <Route path="orders" element={<OrdersPage />} />
+          <Route path="promotions" element={<PromotionsPage />} />
           <Route path="payments" element={<PaymentsPage />} />
           <Route path="payroll" element={<PayrollPage />} />
           <Route path="reservations" element={<ReservationsPage />} />
@@ -133,6 +145,9 @@ export default function App() {
           <Route path="meal-booking/*" element={<MealBookingPage />} />
           <Route path="reports" element={<ReportsPage />} />
           <Route path="settings" element={<SettingsPage />} />
+          <Route path="settings/integrations" element={<IntegrationsPage />} />
+          <Route path="settings/billing" element={<SubscriptionPage />} />
+          <Route path="settings/users" element={<UserAccessPage />} />
           <Route path="settings/security" element={<SecuritySettingsPage />} />
           <Route path="settings/notifications" element={<NotificationPreferencesPage />} />
           <Route path="storefront/registrations" element={<StorefrontRegistrationsPage />} />

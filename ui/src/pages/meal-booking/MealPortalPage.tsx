@@ -28,6 +28,17 @@ interface OrderResult {
   totalPrice: number;
 }
 
+interface PortalOrderHistoryItem {
+  id: string;
+  memberName?: string;
+  menuItemName: string;
+  mealDate: string;
+  mealType?: string;
+  status: string;
+  totalPrice: number;
+  quantity?: number;
+}
+
 export default function MealPortalPage() {
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token') || '';
@@ -38,6 +49,9 @@ export default function MealPortalPage() {
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [selections, setSelections] = useState<{ scheduleId: string; menuItemName: string; price: number; preferences: Record<string, any> }[]>([]);
   const [myOrders, setMyOrders] = useState<OrderResult[]>([]);
+  const [orderHistory, setOrderHistory] = useState<PortalOrderHistoryItem[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyLoadedFor, setHistoryLoadedFor] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -85,6 +99,29 @@ export default function MealPortalPage() {
 
   function updatePreference(index: number, key: string, value: any) {
     setSelections(prev => prev.map((s, i) => i === index ? { ...s, preferences: { ...s.preferences, [key]: value } } : s));
+  }
+
+  async function loadMyOrders() {
+    if (!token || !selectedMember) {
+      setError('Select a member to view order history.');
+      return;
+    }
+    setHistoryLoading(true);
+    setError('');
+    try {
+      const res = await fetch(`${API_BASE}/meal-portal/my-orders?token=${encodeURIComponent(token)}&memberId=${encodeURIComponent(selectedMember)}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to load order history');
+      }
+      const data = await res.json();
+      setOrderHistory(Array.isArray(data) ? data : []);
+      setHistoryLoadedFor(selectedMember);
+    } catch (err: any) {
+      setError(err.message || 'Could not load order history.');
+    } finally {
+      setHistoryLoading(false);
+    }
   }
 
   async function handleSubmitOrders() {
@@ -176,13 +213,47 @@ export default function MealPortalPage() {
             {entity.members.length > 1 && (
               <div className="bg-white rounded-lg border p-4">
                 <label className="block text-sm font-medium mb-2">Select your profile</label>
-                <select value={selectedMember} onChange={e => setSelectedMember(e.target.value)}
+                <select value={selectedMember} onChange={e => { setSelectedMember(e.target.value); setOrderHistory([]); setHistoryLoadedFor(''); }}
                   className="w-full border rounded-lg px-3 py-2 text-sm">
                   <option value="">-- Choose --</option>
                   {entity.members.map(m => (
                     <option key={m.id} value={m.id}>{m.firstName} {m.lastName}{m.externalId ? ` (${m.externalId})` : ''}</option>
                   ))}
                 </select>
+              </div>
+            )}
+
+            {selectedMember && (
+              <div className="bg-white rounded-lg border p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-semibold">My Orders</h3>
+                    <p className="text-xs text-gray-500">View previous meal orders for the selected member.</p>
+                  </div>
+                  <button type="button" onClick={loadMyOrders} disabled={historyLoading} className="px-3 py-2 border rounded-lg text-sm hover:bg-gray-50 disabled:opacity-50">
+                    {historyLoading ? 'Loading...' : historyLoadedFor === selectedMember ? 'Refresh Orders' : 'View Orders'}
+                  </button>
+                </div>
+                {historyLoadedFor === selectedMember && (
+                  <div className="mt-3 space-y-2">
+                    {orderHistory.length === 0 ? (
+                      <p className="text-sm text-gray-500">No previous orders found.</p>
+                    ) : (
+                      orderHistory.slice(0, 20).map(order => (
+                        <div key={order.id} className="flex items-center justify-between p-2 bg-gray-50 rounded text-sm">
+                          <div>
+                            <div className="font-medium">{order.menuItemName}{order.quantity && order.quantity > 1 ? ` x${order.quantity}` : ''}</div>
+                            <div className="text-xs text-gray-500">{order.mealDate}{order.mealType ? ` · ${order.mealType}` : ''}</div>
+                          </div>
+                          <div className="text-right">
+                            <div className="font-medium">GHS {Number(order.totalPrice || 0).toFixed(2)}</div>
+                            <div className="text-xs text-gray-500">{order.status}</div>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

@@ -85,18 +85,25 @@ public class ReportingService
         var fromUtc = new DateTimeOffset(dateFrom.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
         var toUtc = new DateTimeOffset(dateTo.ToDateTime(TimeOnly.MaxValue), TimeSpan.Zero);
 
-        var lines = await _db.Set<OrderLineItem>().AsNoTracking()
+        var groupedLines = await _db.Set<OrderLineItem>().AsNoTracking()
             .Join(_db.Set<Order>(), l => l.OrderId, o => o.Id, (l, o) => new { l, o })
             .Where(x => x.o.VenueId == venueId && x.o.Status == OrderStatus.Completed)
             .Where(x => x.o.PaymentStatus != PaymentStatus.Refunded)
             .Where(x => !x.l.IsVoided)
             .Where(x => x.o.PlacedAt >= fromUtc && x.o.PlacedAt <= toUtc)
             .GroupBy(x => x.l.MenuItemNameSnapshot)
-            .Select(g => new ItemSalesLine(g.Key, g.Sum(x => x.l.Quantity), g.Sum(x => x.l.LineTotal)))
-            .OrderByDescending(l => l.Revenue)
+            .Select(g => new
+            {
+                MenuItemName = g.Key,
+                QuantitySold = g.Sum(x => x.l.Quantity),
+                Revenue = g.Sum(x => x.l.LineTotal)
+            })
+            .OrderByDescending(line => line.Revenue)
             .ToListAsync(ct);
 
-        return lines;
+        return groupedLines
+            .Select(line => new ItemSalesLine(line.MenuItemName, line.QuantitySold, line.Revenue))
+            .ToList();
     }
 
     /// <summary>

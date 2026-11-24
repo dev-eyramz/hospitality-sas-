@@ -8,6 +8,16 @@ RUN npm ci
 COPY ui/ .
 RUN npm run build
 
+# ---- Stage 1b: Build customer storefront ----
+FROM node:20-alpine AS storefront-build
+WORKDIR /storefront
+
+COPY storefront/package.json storefront/package-lock.json ./
+RUN npm ci
+
+COPY storefront/ .
+RUN npm run build
+
 # ---- Stage 2: Build backend ----
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
@@ -22,6 +32,7 @@ RUN dotnet restore src/HospitalitySaaS.Api/HospitalitySaaS.Api.csproj
 # Copy everything else and build
 COPY src/ src/
 COPY --from=frontend-build /ui/dist/ src/HospitalitySaaS.Api/wwwroot/
+COPY --from=storefront-build /storefront/dist/ src/HospitalitySaaS.Api/wwwroot/shop/
 WORKDIR /src/src/HospitalitySaaS.Api
 RUN dotnet publish -c Release -o /app/publish --no-restore
 

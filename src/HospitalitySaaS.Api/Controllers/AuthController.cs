@@ -18,8 +18,9 @@ public record ChangePasswordDto(string CurrentPassword, string NewPassword);
 public record ForgotPasswordDto(string Email, string? Subdomain);
 public record ResetPasswordDto(string Token, string NewPassword, string? Subdomain);
 public record VerifyEmailDto(string Token, string? Subdomain);
-public record ChangeRoleDto(UserRole NewRole);
-public record UpdateUserAccountDto(string? Email, UserRole? Role);
+public record ChangeRoleDto(string NewRole);
+public record UpdateUserAccountDto(string? Email, string? Role);
+public record UpdateUserJobRolesDto(IReadOnlyCollection<string> JobRoles);
 
 /// <summary>
 /// [EnableRateLimiting("auth")] on every unauthenticated action below
@@ -36,12 +37,18 @@ public class AuthController : ControllerBase
     private readonly AuthService _authService;
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
+    private readonly TenantSessionCommandInterceptor _sessionInterceptor;
 
-    public AuthController(AuthService authService, AppDbContext db, ITenantContext tenantContext)
+    public AuthController(
+        AuthService authService,
+        AppDbContext db,
+        ITenantContext tenantContext,
+        TenantSessionCommandInterceptor sessionInterceptor)
     {
         _authService = authService;
         _db = db;
         _tenantContext = tenantContext;
+        _sessionInterceptor = sessionInterceptor;
     }
 
     /// <summary>
@@ -270,6 +277,7 @@ public class AuthController : ControllerBase
             return Unauthorized();
 
         var user = await _db.Set<UserAccount>().AsNoTracking()
+            .Include(u => u.JobRoleAssignments)
             .FirstOrDefaultAsync(u => u.Id == userId, ct);
         if (user is null)
             return NotFound();
@@ -283,7 +291,8 @@ public class AuthController : ControllerBase
             user.IsEmailVerified,
             user.StaffMemberId,
             user.LastLoginAt,
-            user.CreatedAt
+            user.CreatedAt,
+            JobRoles = user.JobRoleAssignments.Select(role => role.JobRole.ToString()).OrderBy(role => role).ToArray()
         });
     }
 
@@ -291,7 +300,9 @@ public class AuthController : ControllerBase
     [Authorize(Roles = "Owner")]
     public async Task<IActionResult> ChangeRole(Guid id, [FromBody] ChangeRoleDto dto, CancellationToken ct)
     {
-        var result = await _authService.ChangeRoleAsync(id, dto.NewRole, ct);
+        if (!Enum.TryParse<UserRole>(dto.NewRole, false, out var newRole) || !Enum.IsDefined(newRole))
+            return BadRequest(new { error = "The requested account role is invalid." });
+        var result = await _authService.ChangeRoleAsync(id, newRole, ct);
         return result.Success ? Ok() : NotFound(new { error = result.Error });
     }
 
@@ -300,15 +311,16 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> ListUsers(CancellationToken ct)
     {
         var users = await _db.Set<UserAccount>().AsNoTracking()
+            .Include(user => user.JobRoleAssignments)
             .OrderByDescending(u => u.CreatedAt)
-            .Select(u => new
-            {
-                u.Id, u.Email, Role = u.Role.ToString(), u.IsActive,
-                u.StaffMemberId, u.LastLoginAt, u.CreatedAt
-            })
             .ToListAsync(ct);
 
-        return Ok(users);
+        return Ok(users.Select(u => new
+            {
+                u.Id, u.Email, Role = u.Role.ToString(), u.IsActive,
+                u.StaffMemberId, u.LastLoginAt, u.CreatedAt,
+                JobRoles = u.JobRoleAssignments.Select(role => role.JobRole.ToString()).OrderBy(role => role).ToArray()
+            }));
     }
 
     [HttpGet("users/{id:guid}")]
@@ -316,6 +328,7 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> GetUser(Guid id, CancellationToken ct)
     {
         var user = await _db.Set<UserAccount>().AsNoTracking()
+            .Include(account => account.JobRoleAssignments)
             .FirstOrDefaultAsync(u => u.Id == id, ct);
         if (user is null)
             return NotFound();
@@ -323,7 +336,8 @@ public class AuthController : ControllerBase
         return Ok(new
         {
             user.Id, user.Email, Role = user.Role.ToString(), user.IsActive,
-            user.StaffMemberId, user.LastLoginAt, user.CreatedAt
+            user.StaffMemberId, user.LastLoginAt, user.CreatedAt,
+            JobRoles = user.JobRoleAssignments.Select(role => role.JobRole.ToString()).OrderBy(role => role).ToArray()
         });
     }
 
@@ -338,10 +352,78 @@ public class AuthController : ControllerBase
         if (dto.Email is not null)
             user.Email = dto.Email;
         if (dto.Role is not null)
-            user.Role = dto.Role.Value;
+        {
+            if (!Enum.TryParse<UserRole>(dto.Role, false, out var role) || !Enum.IsDefined(role))
+                return BadRequest(new { error = "The requested account role is invalid." });
+            user.Role = role;
+            if (user.Role == UserRole.Staff &&
+                !await _db.Set<UserAccountJobRole>().AnyAsync(role => role.UserAccountId == id, ct))
+            {
+                _db.Set<UserAccountJobRole>().Add(new UserAccountJobRole
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = user.TenantId,
+                    UserAccountId = user.Id,
+                    JobRole = TenantJobRole.GeneralStaff
+                });
+            }
+        }
 
-        await _db.SaveChangesAsync(ct);
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        await SaveChangesWithTenantSessionAsync(ct);
+        await transaction.CommitAsync(ct);
         return Ok();
+    }
+
+    [HttpPut("users/{id:guid}/job-roles")]
+    [Authorize(Roles = "Owner")]
+    public async Task<IActionResult> UpdateJobRoles(Guid id, [FromBody] UpdateUserJobRolesDto dto, CancellationToken ct)
+    {
+        var user = await _db.Set<UserAccount>().FirstOrDefaultAsync(account => account.Id == id, ct);
+        if (user is null)
+            return NotFound();
+        if (dto.JobRoles is null)
+            return BadRequest(new { error = "Provide a job-role list." });
+
+        var requestedJobRoles = new HashSet<TenantJobRole>();
+        foreach (var roleName in dto.JobRoles)
+        {
+            if (!Enum.TryParse<TenantJobRole>(roleName, false, out var jobRole) || !Enum.IsDefined(jobRole))
+                return BadRequest(new { error = "One or more job roles are invalid." });
+            requestedJobRoles.Add(jobRole);
+        }
+        var jobRoles = requestedJobRoles.ToArray();
+        if (user.Role == UserRole.Staff && jobRoles.Length == 0)
+            return BadRequest(new { error = "Staff accounts must have at least one assigned job role." });
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        await _db.Set<UserAccountJobRole>()
+            .Where(role => role.UserAccountId == id)
+            .ExecuteDeleteAsync(ct);
+        foreach (var jobRole in jobRoles)
+        {
+            _db.Set<UserAccountJobRole>().Add(new UserAccountJobRole
+            {
+                Id = Guid.NewGuid(),
+                TenantId = user.TenantId,
+                UserAccountId = user.Id,
+                JobRole = jobRole
+            });
+        }
+        await SaveChangesWithTenantSessionAsync(ct);
+        await transaction.CommitAsync(ct);
+
+        return Ok(new { jobRoles = jobRoles.Select(role => role.ToString()).OrderBy(role => role).ToArray() });
+    }
+
+    private async Task SaveChangesWithTenantSessionAsync(CancellationToken ct)
+    {
+        if (_db.ChangeTracker.HasChanges())
+        {
+            await _sessionInterceptor.SetLocalSessionVariablesAsync(_db.Database.GetDbConnection(), ct);
+            _sessionInterceptor.SkipPrependForNextCommand();
+        }
+        await _db.SaveChangesAsync(ct);
     }
 
     [HttpDelete("users/{id:guid}")]

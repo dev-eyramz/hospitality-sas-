@@ -1,10 +1,61 @@
 import { useState } from 'react';
 import { DollarSign, ShoppingCart, ChefHat, TrendingUp, TrendingDown, AlertTriangle } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { reportsApi, ordersApi, kitchenApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, VenueSelector } from '../../components/shared';
+import { useAuth } from '../../hooks/useAuth';
+
+const jobWorkspaces: Record<string, { title: string; to: string; description: string }[]> = {
+  GeneralStaff: [
+    { title: 'Open orders', to: '/orders', description: 'Take and progress customer orders.' },
+    { title: 'Time clock', to: '/time-clock', description: 'Clock in, manage breaks, and review your time.' },
+  ],
+  FrontDesk: [
+    { title: 'Hotel front desk', to: '/hotel', description: 'Manage arrivals, deposits, check-ins, and guest folios.' },
+    { title: 'Room readiness', to: '/hotel', description: 'Review room availability and guest arrivals.' },
+  ],
+  Housekeeping: [
+    { title: 'Housekeeping queue', to: '/hotel', description: 'Work room-cleaning tasks and update room status.' },
+  ],
+  Finance: [
+    { title: 'Finance operations', to: '/finance', description: 'Post journals, settle invoices, and reconcile bank activity.' },
+    { title: 'Hotel folios', to: '/hotel', description: 'Review folio balances, settlements, and night audits.' },
+  ],
+  PayrollHr: [
+    { title: 'Payroll operations', to: '/payroll', description: 'Process payroll, payslips, filings, and payment journals.' },
+    { title: 'Staff records', to: '/staff', description: 'Maintain employee and compensation records.' },
+  ],
+  RestaurantOperations: [
+    { title: 'Orders', to: '/orders', description: 'Manage open service orders.' },
+    { title: 'Dining floor', to: '/tables', description: 'Manage tables, reservations, and waitlist activity.' },
+  ],
+  KitchenManager: [
+    { title: 'Kitchen display', to: '/kitchen', description: 'Manage kitchen tickets and station setup.' },
+  ],
+  KitchenStaff: [
+    { title: 'Kitchen ticket queue', to: '/kitchen', description: 'Start, complete, and bump kitchen tickets.' },
+  ],
+  InventoryPurchasing: [
+    { title: 'Inventory', to: '/inventory', description: 'Manage stock levels, counts, and adjustments.' },
+    { title: 'Purchasing', to: '/suppliers', description: 'Manage suppliers and purchasing workflows.' },
+  ],
+  Server: [
+    { title: 'Service orders', to: '/orders', description: 'Take orders and progress service.' },
+    { title: 'Dining floor', to: '/tables', description: 'Review table assignments and service sections.' },
+  ],
+  Host: [
+    { title: 'Reservations', to: '/reservations', description: 'Confirm and seat upcoming reservations.' },
+    { title: 'Waitlist', to: '/waitlist', description: 'Manage guest wait times and seating.' },
+  ],
+  Bartender: [
+    { title: 'Bar orders', to: '/orders', description: 'Prepare and progress bar orders.' },
+  ],
+  Cashier: [
+    { title: 'Payments', to: '/payments', description: 'Take and reconcile customer payments.' },
+  ],
+};
 
 function getDateRange(daysBack: number) {
   const to = new Date();
@@ -14,38 +65,79 @@ function getDateRange(daysBack: number) {
 }
 
 export function DashboardPage() {
+  const { user } = useAuth();
+  const isJobRoleUser = user?.role === 'Staff' && user.jobRoles.length > 0;
   const [venueId, setVenueId] = useState('');
   const navigate = useNavigate();
   const dates = getDateRange(7);
 
   const { data: salesSummary, loading: salesLoading, error: salesError, refresh } = useApi(
     () => reportsApi.salesSummary(venueId, dates.from, dates.to),
-    [venueId]
+    [venueId],
+    !!venueId && !isJobRoleUser
   );
 
   const { data: salesByItem, loading: itemsLoading } = useApi(
     () => reportsApi.salesByItem(venueId, dates.from, dates.to),
-    [venueId]
+    [venueId],
+    !!venueId && !isJobRoleUser
   );
 
   const { data: recentOrders, loading: ordersLoading } = useApi(
     () => ordersApi.list(venueId),
-    [venueId]
+    [venueId],
+    !!venueId && !isJobRoleUser
   );
 
   const { data: lowStock, loading: stockLoading } = useApi(
     () => reportsApi.lowStock(venueId),
-    [venueId]
+    [venueId],
+    !!venueId && !isJobRoleUser
   );
 
   const { data: tickets, loading: ticketsLoading } = useApi(
     () => kitchenApi.listTickets({ venueId: venueId || undefined, activeOnly: true }),
-    [venueId]
+    [venueId],
+    !!venueId && !isJobRoleUser
   );
 
+  if (isJobRoleUser) {
+    const workspaceLinks = [...new Map(
+      user.jobRoles.flatMap(role => jobWorkspaces[role] ?? []).map(item => [item.to + item.title, item]),
+    ).values()];
+    return (
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-xl font-semibold text-gray-900">Your work</h2>
+          <p className="mt-1 text-sm text-gray-600">Daily queues and actions for your assigned responsibilities.</p>
+        </div>
+        {workspaceLinks.length === 0 ? (
+          <div className="card p-6 text-sm text-gray-600">No operational workspace is available for the assigned roles.</div>
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {workspaceLinks.map(item => (
+              <Link key={`${item.to}-${item.title}`} to={item.to} className="card p-5 transition-shadow hover:shadow-md">
+                <h3 className="font-semibold text-gray-900">{item.title}</h3>
+                <p className="mt-2 text-sm text-gray-600">{item.description}</p>
+                <span className="mt-4 inline-block text-sm font-medium text-brand-700">Open workspace</span>
+              </Link>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   const loading = salesLoading || itemsLoading || ordersLoading || stockLoading || ticketsLoading;
-  if (loading) return <LoadingSpinner message="Loading dashboard..." />;
-  if (salesError) return <ErrorBanner error={salesError} onRetry={refresh} />;
+  const venueSelector = (
+    <div className="flex items-center gap-4">
+      <label className="text-sm font-medium text-gray-700">Venue:</label>
+      <VenueSelector onChange={setVenueId} />
+    </div>
+  );
+  if (!venueId) return <div className="space-y-6">{venueSelector}</div>;
+  if (loading) return <div className="space-y-6">{venueSelector}<LoadingSpinner message="Loading dashboard..." /></div>;
+  if (salesError) return <div className="space-y-6">{venueSelector}<ErrorBanner error={salesError} onRetry={refresh} /></div>;
 
   const activeTickets = (tickets ?? []).filter(t => t.status !== 'Bumped' && t.status !== 'Voided');
   const lateTickets = activeTickets.filter(t => t.ageSeverity === 'Late').length;
@@ -69,17 +161,14 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
-      </div>
+      {venueSelector}
 
       {/* Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           icon={<DollarSign />}
           label="Revenue (7 days)"
-          value={salesSummary ? `$${salesSummary.totalRevenue.toLocaleString()}` : '$0'}
+          value={salesSummary ? `$${salesSummary.revenue.toLocaleString()}` : '$0'}
           change={salesSummary ? `${salesSummary.orderCount} orders` : 'No data'}
           up
         />
@@ -87,7 +176,7 @@ export function DashboardPage() {
           icon={<ShoppingCart />}
           label="Avg Order Value"
           value={salesSummary ? `$${salesSummary.averageOrderValue.toFixed(2)}` : '$0'}
-          change={salesSummary ? `$${salesSummary.totalTips.toLocaleString()} tips` : ''}
+          change={salesSummary ? `$${salesSummary.tipsCollected.toLocaleString()} tips` : ''}
           up
         />
         <StatCard
@@ -119,7 +208,7 @@ export function DashboardPage() {
                 <XAxis dataKey="menuItemName" stroke="#94a3b8" fontSize={11} angle={-15} textAnchor="end" height={50} />
                 <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={v => `$${v}`} />
                 <Tooltip formatter={(v: number) => [`$${v.toFixed(2)}`, 'Revenue']} />
-                <Bar dataKey="totalRevenue" fill="#3b82f6" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="revenue" fill="#3b82f6" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           )}

@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import { Plus, Search, Edit2, UserX } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Plus, Search, Edit2, UserX, Eye, DollarSign, RotateCcw, Upload } from 'lucide-react';
 import { Modal } from '../venues/VenuesPage';
-import { staffApi, type StaffMemberDto } from '../../lib/services';
+import { staffApi, type StaffMemberDto, type StaffMemberDetailDto, type CompensationRecord } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState } from '../../components/shared';
 
@@ -26,11 +26,49 @@ export function StaffPage() {
   const [terminateMember, setTerminateMember] = useState<StaffMemberDto | null>(null);
   const [terminateForm, setTerminateForm] = useState({ terminationDate: '', reason: '' });
 
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<StaffMemberDetailDto | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [compHistory, setCompHistory] = useState<CompensationRecord[]>([]);
+  const [compLoading, setCompLoading] = useState(false);
+  const [compError, setCompError] = useState<string | null>(null);
+  const [compForm, setCompForm] = useState({ payType: 'Hourly' as 'Hourly' | 'Salary', hourlyRate: '', annualSalary: '', effectiveFrom: new Date().toISOString().slice(0, 10) });
+  const [rehireDate, setRehireDate] = useState(new Date().toISOString().slice(0, 10));
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [detailSaving, setDetailSaving] = useState(false);
+
   const filtered = (staff ?? []).filter(s => {
     const matchesSearch = `${s.firstName} ${s.lastName} ${s.email ?? ''}`.toLowerCase().includes(search.toLowerCase());
     const matchesStatus = statusFilter === 'all' || s.employmentStatus === statusFilter;
     return matchesSearch && matchesStatus;
   });
+
+  const flash = (msg: string) => { setSuccessMsg(msg); setTimeout(() => setSuccessMsg(null), 3000); };
+
+  const loadDetail = async (id: string) => {
+    setDetailLoading(true); setDetailError(null); setCompError(null);
+    try {
+      const d = await staffApi.get(id);
+      setDetail(d);
+      setCompLoading(true);
+      try {
+        const h = await staffApi.getCompensationHistory(id);
+        setCompHistory(h ?? []);
+      } catch (e) {
+        setCompHistory([]);
+        setCompError(e instanceof Error ? e.message : 'Failed to load compensation history');
+      } finally {
+        setCompLoading(false);
+      }
+    } catch (e) {
+      setDetailError(e instanceof Error ? e.message : 'Failed to load staff details');
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  useEffect(() => { if (detailId) void loadDetail(detailId); else { setDetail(null); setCompHistory([]); setCompError(null); setDetailError(null); } }, [detailId]);
 
   const handleCreate = async () => {
     if (!newStaff.firstName.trim() || !newStaff.lastName.trim()) return;
@@ -47,8 +85,7 @@ export function StaffPage() {
       });
       setShowModal(false);
       setNewStaff({ firstName: '', lastName: '', email: '', employmentType: 'FullTime' });
-      setSuccessMsg('Staff member added');
-      setTimeout(() => setSuccessMsg(null), 3000);
+      flash('Staff member added');
       refresh();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to create staff member');
@@ -69,9 +106,9 @@ export function StaffPage() {
         employmentType: editForm.employmentType,
       });
       setEditMember(null);
-      setSuccessMsg('Staff member updated');
-      setTimeout(() => setSuccessMsg(null), 3000);
+      flash('Staff member updated');
       refresh();
+      if (detailId === editMember.id) await loadDetail(editMember.id);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to update staff member');
     } finally {
@@ -90,13 +127,60 @@ export function StaffPage() {
       });
       setTerminateMember(null);
       setTerminateForm({ terminationDate: '', reason: '' });
-      setSuccessMsg('Staff member terminated');
-      setTimeout(() => setSuccessMsg(null), 3000);
+      flash('Staff member terminated');
       refresh();
+      if (detailId === terminateMember.id) await loadDetail(terminateMember.id);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to terminate staff member');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSetCompensation = async () => {
+    if (!detail) return;
+    setDetailSaving(true); setCompError(null);
+    try {
+      const payload: any = { payType: compForm.payType, effectiveFrom: compForm.effectiveFrom };
+      if (compForm.payType === 'Hourly') payload.hourlyRate = Number(compForm.hourlyRate || 0);
+      else payload.annualSalary = Number(compForm.annualSalary || 0);
+      await staffApi.setCompensation(detail.id, payload);
+      flash('Compensation updated');
+      await loadDetail(detail.id);
+    } catch (e) {
+      setCompError(e instanceof Error ? e.message : 'Failed to set compensation');
+    } finally {
+      setDetailSaving(false);
+    }
+  };
+
+  const handleRehire = async () => {
+    if (!detail) return;
+    setDetailSaving(true); setDetailError(null);
+    try {
+      await staffApi.rehire(detail.id, rehireDate);
+      flash('Staff member rehired');
+      refresh();
+      await loadDetail(detail.id);
+    } catch (e) {
+      setDetailError(e instanceof Error ? e.message : 'Failed to rehire staff member');
+    } finally {
+      setDetailSaving(false);
+    }
+  };
+
+  const handleUploadPhoto = async () => {
+    if (!detail || !photoFile) return;
+    setDetailSaving(true); setDetailError(null);
+    try {
+      await staffApi.uploadPhoto(detail.id, photoFile);
+      setPhotoFile(null);
+      flash('Photo uploaded');
+      await loadDetail(detail.id);
+    } catch (e) {
+      setDetailError(e instanceof Error ? e.message : 'Failed to upload photo');
+    } finally {
+      setDetailSaving(false);
     }
   };
 
@@ -156,7 +240,8 @@ export function StaffPage() {
                   <td className="px-6 py-4 text-sm text-gray-700">{s.employmentType}</td>
                   <td className="px-6 py-4"><span className={`badge ${statusBadge[s.employmentStatus] ?? 'bg-gray-100 text-gray-700'}`}>{s.employmentStatus}</span></td>
                   <td className="px-6 py-4 text-sm text-gray-500">{s.hireDate ? new Date(s.hireDate).toLocaleDateString() : '—'}</td>
-                  <td className="px-6 py-4 flex gap-1">
+                  <td className="px-6 py-4 flex gap-1 flex-wrap">
+                    <button onClick={() => setDetailId(s.id)} className="btn-ghost text-xs py-1.5 flex items-center gap-1"><Eye size={12} /> View</button>
                     <button onClick={() => { setEditMember(s); setEditForm({ firstName: s.firstName, lastName: s.lastName, email: s.email ?? '', employmentType: s.employmentType }); setFormError(null); }} className="btn-ghost text-xs py-1.5 flex items-center gap-1"><Edit2 size={12} /> Edit</button>
                     {s.employmentStatus === 'Active' && (
                       <button onClick={() => { setTerminateMember(s); setTerminateForm({ terminationDate: '', reason: '' }); setFormError(null); }} className="btn-ghost text-xs py-1.5 text-red-600 flex items-center gap-1"><UserX size={12} /> Terminate</button>
@@ -226,6 +311,85 @@ export function StaffPage() {
               <button onClick={() => setTerminateMember(null)} className="btn-secondary">Cancel</button>
               <button onClick={handleTerminate} disabled={saving || !terminateForm.terminationDate || !terminateForm.reason.trim()} className="btn-primary bg-red-600 hover:bg-red-700">{saving ? 'Processing...' : 'Confirm Termination'}</button>
             </div>
+          </div>
+        </Modal>
+      )}
+
+      {detailId && (
+        <Modal onClose={() => setDetailId(null)} title={detail ? `${detail.firstName} ${detail.lastName} — Staff Details` : 'Staff Details'}>
+          <div className="space-y-5">
+            {detailLoading ? <LoadingSpinner message="Loading staff details..." /> : detailError ? <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{detailError}</div> : !detail ? null : (
+              <>
+                <div className="flex items-start gap-4">
+                  <div className="w-16 h-16 rounded-full bg-brand-100 flex items-center justify-center overflow-hidden text-brand-700 font-semibold">
+                    {detail.photoUrl ? <img src={detail.photoUrl} alt="Staff photo" className="w-full h-full object-cover" /> : <>{detail.firstName[0]}{detail.lastName[0]}</>}
+                  </div>
+                  <div className="flex-1 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                    <div><span className="text-gray-500">Status:</span> <span className={`badge ${statusBadge[detail.employmentStatus] ?? 'bg-gray-100 text-gray-700'}`}>{detail.employmentStatus}</span></div>
+                    <div><span className="text-gray-500">Type:</span> {detail.employmentType}</div>
+                    <div><span className="text-gray-500">Email:</span> {detail.email || '—'}</div>
+                    <div><span className="text-gray-500">Phone:</span> {detail.phone || '—'}</div>
+                    <div><span className="text-gray-500">Hire Date:</span> {detail.hireDate || '—'}</div>
+                    <div><span className="text-gray-500">Venue:</span> <span className="font-mono text-xs">{detail.venueId}</span></div>
+                    {detail.terminationDate && <div className="col-span-2"><span className="text-gray-500">Termination:</span> {detail.terminationDate}{detail.terminationReason ? ` — ${detail.terminationReason}` : ''}</div>}
+                    {(detail.addressLine1 || detail.city || detail.region) && <div className="col-span-2"><span className="text-gray-500">Address:</span> {[detail.addressLine1, detail.addressLine2, detail.city, detail.region, detail.postalCode].filter(Boolean).join(', ')}</div>}
+                  </div>
+                </div>
+
+                <div className="border-t pt-4 space-y-3">
+                  <h4 className="font-medium flex items-center gap-2"><Upload size={14} /> Photo</h4>
+                  <div className="flex items-center gap-2">
+                    <input type="file" accept="image/*" onChange={e => setPhotoFile(e.target.files?.[0] || null)} className="text-sm" />
+                    <button onClick={handleUploadPhoto} disabled={!photoFile || detailSaving} className="btn-secondary text-sm">{detailSaving ? 'Uploading...' : 'Upload Photo'}</button>
+                  </div>
+                </div>
+
+                {detail.employmentStatus === 'Terminated' && (
+                  <div className="border-t pt-4 space-y-3">
+                    <h4 className="font-medium flex items-center gap-2"><RotateCcw size={14} /> Rehire</h4>
+                    <div className="flex items-end gap-2">
+                      <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Rehire Date</label><input type="date" value={rehireDate} onChange={e => setRehireDate(e.target.value)} className="input-field" /></div>
+                      <button onClick={handleRehire} disabled={detailSaving || !rehireDate} className="btn-primary">{detailSaving ? 'Processing...' : 'Rehire'}</button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="border-t pt-4 space-y-3">
+                  <h4 className="font-medium flex items-center gap-2"><DollarSign size={14} /> Compensation</h4>
+                  {compError && <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800">{compError} (Compensation actions/history may be restricted to Owners.)</div>}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Pay Type</label><select value={compForm.payType} onChange={e => setCompForm({ ...compForm, payType: e.target.value as 'Hourly' | 'Salary' })} className="input-field"><option value="Hourly">Hourly</option><option value="Salary">Salary</option></select></div>
+                    <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Effective From</label><input type="date" value={compForm.effectiveFrom} onChange={e => setCompForm({ ...compForm, effectiveFrom: e.target.value })} className="input-field" /></div>
+                    {compForm.payType === 'Hourly' ? (
+                      <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Hourly Rate</label><input type="number" min="0" step="0.01" value={compForm.hourlyRate} onChange={e => setCompForm({ ...compForm, hourlyRate: e.target.value })} className="input-field" /></div>
+                    ) : (
+                      <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Annual Salary</label><input type="number" min="0" step="0.01" value={compForm.annualSalary} onChange={e => setCompForm({ ...compForm, annualSalary: e.target.value })} className="input-field" /></div>
+                    )}
+                    <div className="flex items-end"><button onClick={handleSetCompensation} disabled={detailSaving || !compForm.effectiveFrom} className="btn-primary">Set Compensation</button></div>
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-gray-700 mb-2">Compensation History</p>
+                    {compLoading ? <LoadingSpinner message="Loading compensation..." /> : compHistory.length === 0 ? <p className="text-sm text-gray-500">No compensation records available.</p> : (
+                      <div className="overflow-x-auto border rounded-lg">
+                        <table className="w-full text-sm">
+                          <thead><tr className="border-b bg-gray-50 text-left text-gray-500"><th className="px-3 py-2">Type</th><th className="px-3 py-2">Rate/Salary</th><th className="px-3 py-2">From</th><th className="px-3 py-2">To</th></tr></thead>
+                          <tbody>
+                            {compHistory.map(c => (
+                              <tr key={c.id} className="border-b border-gray-100 last:border-b-0">
+                                <td className="px-3 py-2">{c.payType}</td>
+                                <td className="px-3 py-2">{c.payType === 'Hourly' ? (c.hourlyRate != null ? `GHS ${c.hourlyRate}` : '—') : (c.annualSalary != null ? `GHS ${c.annualSalary}` : '—')}</td>
+                                <td className="px-3 py-2">{c.effectiveFrom}</td>
+                                <td className="px-3 py-2">{c.effectiveTo || 'Current'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </Modal>
       )}

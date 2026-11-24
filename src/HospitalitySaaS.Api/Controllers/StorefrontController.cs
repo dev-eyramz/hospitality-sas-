@@ -135,9 +135,15 @@ public class StorefrontBrowseController : ControllerBase
         var query = _db.MenuItems.AsNoTracking().Where(m => m.IsActive && m.IsAvailable);
         if (venueId is not null) query = query.Where(m => m.VenueId == venueId);
 
-        var items = await query
-            .OrderBy(m => m.Category).ThenBy(m => m.Name)
-            .Select(m => new StorefrontMenuItemDto(m.Id, m.Name, m.Description, m.Category, m.Price, m.PhotoUrl, m.VenueId))
+        var items = await (
+            from item in query
+            join category in _db.MenuCategories.AsNoTracking()
+                on item.MenuCategoryId equals (Guid?)category.Id into itemCategories
+            from category in itemCategories.DefaultIfEmpty()
+            orderby category.Name ?? item.Category, item.Name
+            select new StorefrontMenuItemDto(
+                item.Id, item.Name, item.Description, category != null ? category.Name : item.Category,
+                item.Price, item.PhotoUrl, item.VenueId))
             .ToListAsync(ct);
 
         return Ok(items);

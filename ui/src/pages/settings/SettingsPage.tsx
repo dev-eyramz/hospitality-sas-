@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Settings, Percent, Save, Plus } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Settings, Percent, Plus, Plug, Receipt } from 'lucide-react';
 import { taxRatesApi, type TaxRateDto } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, VenueSelector } from '../../components/shared';
@@ -92,14 +93,18 @@ export function SettingsPage() {
       <div className="card p-6">
         <div className="flex items-center gap-3 mb-6">
           <div className="w-10 h-10 bg-brand-50 rounded-lg flex items-center justify-center"><Settings size={20} className="text-brand-600" /></div>
-          <div><h3 className="text-lg font-semibold">General Settings</h3><p className="text-sm text-gray-500">Venue and tenant configuration</p></div>
+          <div><h3 className="text-lg font-semibold">More business settings</h3><p className="text-sm text-gray-500">Manage integrations and tenant billing from their dedicated workspaces.</p></div>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Default Currency</label><select className="input-field"><option>USD ($)</option><option>EUR</option><option>GBP</option></select></div>
-          <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Timezone</label><select className="input-field"><option>America/New_York</option><option>America/Chicago</option><option>America/Los_Angeles</option></select></div>
-          <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Pay Period</label><select className="input-field"><option>Biweekly</option><option>Weekly</option><option>Semi-monthly</option></select></div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Link to="/settings/integrations" className="rounded-lg border border-gray-200 p-4 transition-colors hover:border-brand-300 hover:bg-brand-50">
+            <div className="flex items-center gap-2 font-semibold text-gray-900"><Plug size={18} className="text-brand-600" /> Integrations &amp; operations</div>
+            <p className="mt-2 text-sm text-gray-600">API keys, webhooks, notification templates, and payment-provider balances.</p>
+          </Link>
+          <Link to="/settings/billing" className="rounded-lg border border-gray-200 p-4 transition-colors hover:border-brand-300 hover:bg-brand-50">
+            <div className="flex items-center gap-2 font-semibold text-gray-900"><Receipt size={18} className="text-brand-600" /> Subscription &amp; billing</div>
+            <p className="mt-2 text-sm text-gray-600">Compare plans, manage subscription payment, and review invoices.</p>
+          </Link>
         </div>
-        <button className="btn-primary mt-4"><Save size={16} className="mr-2" /> Save Settings</button>
       </div>
     </div>
   );

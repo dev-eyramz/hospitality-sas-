@@ -18,6 +18,11 @@ Cash-basis invoices recognize revenue/expense and tax proportionally as
 settlements are received or paid. Each invoice records its accounting basis so
 later settings changes do not change its accounting treatment.
 
+An AP invoice may be linked to one fully received purchase order. The supplier,
+venue, base currency, and subtotal must match the order, and the linked invoice
+debits the configured inventory asset account. Partial PO receipts are not
+supported.
+
 A settlement supplies both the amount applied in invoice currency and the
 amount received or paid in bank-account currency. The approved rates for the
 transaction date must convert both amounts to the same base-currency amount.
@@ -44,7 +49,8 @@ statement's closing balance. Completion requires every imported statement
 transaction and every posted GL movement for the mapped account during the
 statement period to be matched, with opening balance plus net movement equal
 to closing balance. Matched transactions and completed reconciliations are
-immutable.
+immutable. New settlements, journal postings, and reversals that would change a
+bank account's ledger balance inside a completed statement period are rejected.
 
 ## Transaction currency and limitations
 

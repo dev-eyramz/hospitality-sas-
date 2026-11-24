@@ -184,9 +184,9 @@ export interface TaxRate {
 }
 
 export interface SalesSummary {
-  totalRevenue: number;
-  totalTax: number;
-  totalTips: number;
+  revenue: number;
+  taxCollected: number;
+  tipsCollected: number;
   orderCount: number;
   averageOrderValue: number;
 }
@@ -194,12 +194,12 @@ export interface SalesSummary {
 export interface SalesByItem {
   menuItemName: string;
   quantitySold: number;
-  totalRevenue: number;
+  revenue: number;
 }
 
 export interface LaborCost {
-  totalLaborCost: number;
-  totalRevenue: number;
+  laborCost: number;
+  revenue: number;
   laborCostPercentage: number;
 }
 
@@ -213,6 +213,7 @@ export interface LowStockItem {
 export interface User {
   email: string;
   role: 'Owner' | 'Manager' | 'Staff';
+  jobRoles: string[];
   tenantId: string;
   staffMemberId: string | null;
 }

@@ -1,0 +1,98 @@
+using HospitalitySaaS.Domain.Entities;
+
+namespace HospitalitySaaS.Application.Auth;
+
+public static class TenantJobRolePermissions
+{
+    public static bool CanJobRoleSatisfyRoleRequirement(IReadOnlyCollection<string> allowedRoles) =>
+        allowedRoles.Contains(nameof(UserRole.Manager), StringComparer.Ordinal);
+
+    public static bool IsManagerAllowed(string controller, string action, string method) =>
+        !string.IsNullOrEmpty(controller)
+        && !IsController(controller, "Finance")
+        && !IsController(controller, "Payroll");
+
+    public static bool IsAllowed(TenantJobRole role, string controller, string action, string method)
+    {
+        var isRead = string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase);
+        if (IsController(controller, "Auth") && IsAnyAction(action, "Me", "Logout", "ChangePassword")
+            || IsController(controller, "Mfa")
+            || IsController(controller, "Notifications")
+            || IsController(controller, "OAuth")
+            || IsController(controller, "Venues") && isRead
+            || IsController(controller, "TimeClock") && IsAnyAction(action, "ClockIn", "ClockOut", "BreakStart", "BreakEnd", "List")
+            || IsController(controller, "TimeOff") && IsAnyAction(action, "Submit", "List", "Cancel"))
+            return true;
+
+        return role switch
+        {
+            TenantJobRole.GeneralStaff =>
+                IsController(controller, "Dashboard")
+                || IsController(controller, "MenuItems") && isRead
+                || IsController(controller, "Orders") && IsAnyAction(action, "Place", "Get", "List", "SetTip", "UpdateStatus"),
+            TenantJobRole.FrontDesk =>
+                IsController(controller, "Finance") && action == "ListAccounts" && isRead
+                || IsController(controller, "Customers") && IsAnyAction(action, "List", "Get") && isRead
+                || IsController(controller, "HotelPms") && (
+                    IsAnyAction(action, "ListRoomTypes", "ListRatePlans", "ListSeasonalRates", "ListChargeCodes",
+                        "ListChargeRules", "ListRooms", "Availability", "ListGuests", "GetGuest", "ListCorporateAccounts",
+                        "ListReservationGroups", "ListReservations", "GetReservation", "ListHousekeepingTasks",
+                        "ListFolioWindows", "GetFolio") && isRead
+                    || IsAnyAction(action, "CreateGuest", "UpdateGuestProfile", "CreateReservationGroup",
+                        "CreateReservation", "ModifyReservation", "MoveReservationRoom", "CheckIn", "CollectDeposit",
+                        "CreateFolioWindow", "PostFolioCharge", "CollectFolioPayment", "ApplyDeposit",
+                        "RequestFolioAdjustment", "CheckOut", "Cancel", "NoShow")),
+            TenantJobRole.Housekeeping =>
+                IsController(controller, "HotelPms") && IsAnyAction(action, "ListRoomTypes", "ListRooms", "ChangeRoomStatus",
+                    "ListHousekeepingTasks", "ChangeHousekeepingStatus", "HousekeepingProductivityReport"),
+            TenantJobRole.Finance =>
+                IsController(controller, "Finance")
+                || IsController(controller, "HotelPms") && (isRead || IsAnyAction(action, "ListFolioWindows", "GetFolio",
+                    "CollectFolioPayment", "ApplyDeposit", "RefundFolioPayment", "RequestFolioAdjustment",
+                    "DecideFolioAdjustment", "SettleFolioToCityLedger", "CloseFolio", "TransferFolioCharge",
+                    "RevenueByChargeCodeReport", "ListNightAudits", "CloseNightAudit")),
+            TenantJobRole.PayrollHr =>
+                IsController(controller, "Payroll") || IsController(controller, "StaffMembers"),
+            TenantJobRole.RestaurantOperations =>
+                IsController(controller, "Orders") || IsController(controller, "Payments")
+                    && IsAnyAction(action, "List", "Get", "Initiate", "Refund", "RefundSplit", "Update")
+                || IsController(controller, "DiningTables") || IsController(controller, "DiningSections")
+                || IsController(controller, "Reservations") || IsController(controller, "Waitlist")
+                || IsController(controller, "MenuItems") || IsController(controller, "MenuCategories")
+                || IsController(controller, "Promotions") || IsController(controller, "Customers")
+                || IsController(controller, "GiftCards") || IsController(controller, "Loyalty"),
+            TenantJobRole.KitchenManager => IsController(controller, "Kitchen"),
+            TenantJobRole.KitchenStaff =>
+                IsController(controller, "Kitchen") && IsAnyAction(action, "ListStations", "GetStation",
+                    "ListTickets", "GetTicket", "UpdateTicketStatus"),
+            TenantJobRole.InventoryPurchasing =>
+                IsController(controller, "Inventory") || IsController(controller, "InventoryCounts")
+                || IsController(controller, "InventoryCategories") || IsController(controller, "Suppliers")
+                || IsController(controller, "Deliveries"),
+            TenantJobRole.Server =>
+                IsController(controller, "Orders") && IsAnyAction(action, "Place", "Get", "List", "SetTip", "UpdateStatus")
+                || IsController(controller, "Payments") && IsAnyAction(action, "List", "Get", "Initiate")
+                || IsController(controller, "DiningTables") && (isRead || IsAnyAction(action, "AssignSection")),
+            TenantJobRole.Host =>
+                IsController(controller, "Reservations") || IsController(controller, "Waitlist")
+                || IsController(controller, "DiningTables") && isRead
+                || IsController(controller, "DiningSections") && isRead,
+            TenantJobRole.Bartender =>
+                IsController(controller, "Orders") && IsAnyAction(action, "Place", "Get", "List", "SetTip", "UpdateStatus")
+                || IsController(controller, "MenuItems") && isRead
+                || IsController(controller, "Payments") && IsAnyAction(action, "Initiate"),
+            TenantJobRole.Cashier =>
+                IsController(controller, "Payments") && IsAnyAction(action, "List", "Get", "Initiate")
+                || IsController(controller, "Orders")
+                    && IsAnyAction(action, "Get", "List", "SetTip", "UpdateStatus")
+                || IsController(controller, "GiftCards"),
+            _ => false
+        };
+    }
+
+    private static bool IsController(string actual, string expected) =>
+        string.Equals(actual, expected, StringComparison.Ordinal);
+
+    private static bool IsAnyAction(string actual, params string[] expected) =>
+        expected.Contains(actual, StringComparer.Ordinal);
+}

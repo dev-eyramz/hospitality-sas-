@@ -14,7 +14,7 @@ interface UseApiState<T> {
  * Usage:
  *   const { data, loading, error, refresh } = useApi(() => venuesApi.list());
  */
-export function useApi<T>(fetcher: () => Promise<T>, deps: unknown[] = []) {
+export function useApi<T>(fetcher: () => Promise<T>, deps: unknown[] = [], enabled = true) {
   const [state, setState] = useState<UseApiState<T>>({
     data: null,
     loading: true,
@@ -33,8 +33,12 @@ export function useApi<T>(fetcher: () => Promise<T>, deps: unknown[] = []) {
   }, deps);
 
   useEffect(() => {
-    execute();
-  }, [execute]);
+    if (enabled) {
+      execute();
+    } else {
+      setState({ data: null, loading: false, error: null });
+    }
+  }, [execute, enabled]);
 
   return { ...state, refresh: execute };
 }

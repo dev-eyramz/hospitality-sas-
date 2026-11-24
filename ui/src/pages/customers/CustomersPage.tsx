@@ -11,7 +11,7 @@ export function CustomersPage() {
   const [search, setSearch] = useState('');
   const [activeSearch, setActiveSearch] = useState('');
   const { data: customers, loading, error, refresh } = useApi(
-    () => customersApi.list(activeSearch ? { search: activeSearch } : undefined),
+    () => customersApi.list({ ...(activeSearch ? { search: activeSearch } : {}), page: 1, pageSize: 100 }),
     [activeSearch]
   );
 
@@ -52,7 +52,7 @@ export function CustomersPage() {
   if (loading) return <LoadingSpinner message="Loading customers..." />;
   if (error) return <ErrorBanner error={error} onRetry={refresh} />;
 
-  const allCustomers = customers ?? [];
+  const allCustomers = customers?.items ?? [];
 
   return (
     <div className="space-y-6">

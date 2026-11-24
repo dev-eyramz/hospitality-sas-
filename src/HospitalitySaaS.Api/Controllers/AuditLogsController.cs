@@ -60,6 +60,26 @@ public class AuditLogsController : ControllerBase
             })
             .ToPagedResultAsync(page, ct);
 
-        return Ok(result);
+        return Ok(new
+        {
+            Items = result.Items.Select(item => new
+            {
+                item.Id,
+                item.TableName,
+                item.RowId,
+                item.Operation,
+                item.ActorUserId,
+                ActorIp = item.ActorIp?.ToString(),
+                item.OldData,
+                item.NewData,
+                item.CorrelationId,
+                item.RequestId,
+                item.OccurredAt
+            }),
+            result.Page,
+            result.PageSize,
+            result.TotalCount,
+            result.TotalPages
+        });
     }
 }

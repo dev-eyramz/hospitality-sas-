@@ -11,7 +11,7 @@ import type {
 // ─── Auth ──────────────────────────────────────────────────────────
 export const authApi = {
   me: () =>
-    api.get<{ id: string; email: string; role: string; isActive: boolean; staffMemberId: string | null; lastLoginAt: string | null; createdAt: string }>('/auth/me'),
+    api.get<{ id: string; email: string; role: string; jobRoles: string[]; isActive: boolean; staffMemberId: string | null; lastLoginAt: string | null; createdAt: string }>('/auth/me'),
 
   login: (email: string, password: string) =>
     api.post<{ token: string; expiresAt: string }>('/auth/login', { email, password }),
@@ -23,13 +23,16 @@ export const authApi = {
     api.post<void>(`/auth/users/${userId}/role`, { newRole }),
 
   listUsers: () =>
-    api.get<{ id: string; email: string; role: string; isActive: boolean; staffMemberId: string | null; lastLoginAt: string | null; createdAt: string }[]>('/auth/users'),
+    api.get<{ id: string; email: string; role: string; jobRoles: string[]; isActive: boolean; staffMemberId: string | null; lastLoginAt: string | null; createdAt: string }[]>('/auth/users'),
 
   getUser: (id: string) =>
-    api.get<{ id: string; email: string; role: string; isActive: boolean; staffMemberId: string | null; lastLoginAt: string | null; createdAt: string }>(`/auth/users/${id}`),
+    api.get<{ id: string; email: string; role: string; jobRoles: string[]; isActive: boolean; staffMemberId: string | null; lastLoginAt: string | null; createdAt: string }>(`/auth/users/${id}`),
 
   updateUser: (id: string, data: { email?: string; role?: string }) =>
     api.put<void>(`/auth/users/${id}`, data),
+
+  updateJobRoles: (id: string, jobRoles: string[]) =>
+    api.put<{ jobRoles: string[] }>(`/auth/users/${id}/job-roles`, { jobRoles }),
 
   deactivateUser: (id: string) =>
     api.delete<void>(`/auth/users/${id}`),
@@ -68,7 +71,7 @@ export const auditLogsApi = {
     page?: number;
     pageSize?: number;
   }) =>
-    api.get<PagedResponse<AuditLogEntryDto>>('/audit-logs', stripUndefined(params)),
+    api.getPaged<PagedResponse<AuditLogEntryDto>>('/audit-logs', stripUndefined(params)),
 };
 
 // ─── Venues ────────────────────────────────────────────────────────
@@ -113,6 +116,19 @@ export interface StaffMemberDto {
   id: string; firstName: string; lastName: string; email: string | null;
   employmentStatus: string; employmentType: string; hireDate: string | null;
 }
+export interface StaffMemberDetailDto extends StaffMemberDto {
+  venueId: string;
+  staffRoleId: string;
+  phone?: string | null;
+  addressLine1?: string | null;
+  addressLine2?: string | null;
+  city?: string | null;
+  region?: string | null;
+  postalCode?: string | null;
+  photoUrl?: string | null;
+  terminationDate?: string | null;
+  terminationReason?: string | null;
+}
 export interface CreateStaffMemberRequest {
   venueId: string; staffRoleId: string; firstName: string; lastName: string;
   email?: string; employmentType: string; hireDate?: string;
@@ -127,19 +143,43 @@ export const staffApi = {
     api.get<StaffMemberDto[]>('/staff-members', stripUndefined(params)),
 
   get: (id: string) =>
-    api.get<StaffMemberDto>(`/staff-members/${id}`),
+    api.get<StaffMemberDetailDto>(`/staff-members/${id}`),
 
   create: (data: CreateStaffMemberRequest) =>
     api.post<{ id: string }>('/staff-members', data),
 
-  update: (id: string, data: { firstName?: string; lastName?: string; email?: string; employmentType?: string; hireDate?: string }) =>
+  update: (id: string, data: { firstName?: string; lastName?: string; email?: string; employmentType?: string; hireDate?: string; phone?: string; addressLine1?: string; addressLine2?: string; city?: string; region?: string; postalCode?: string }) =>
     api.put<StaffMemberDto>(`/staff-members/${id}`, data),
+
+  search: (q: string) =>
+    api.get<{ id: string; firstName: string; lastName: string; email: string | null }[]>('/staff-members/search', { q }),
 
   setCompensation: (id: string, data: SetCompensationRequest) =>
     api.post<void>(`/staff-members/${id}/compensation`, data),
 
   terminate: (id: string, data: TerminateRequest) =>
     api.post<void>(`/staff-members/${id}/terminate`, data),
+
+  rehire: (id: string, rehireDate: string) =>
+    api.post<void>(`/staff-members/${id}/rehire`, { rehireDate }),
+
+  uploadPhoto: async (id: string, file: File) => {
+    const token = localStorage.getItem('auth_token');
+    const tenantSubdomain = localStorage.getItem('tenant_subdomain');
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    if (tenantSubdomain && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+      headers['X-Tenant-ID'] = tenantSubdomain;
+    }
+    const form = new FormData();
+    form.append('file', file);
+    const res = await fetch(`/api/v1/staff-members/${id}/photo`, { method: 'POST', headers, body: form });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || err.message || `Upload failed: ${res.status}`);
+    }
+    return res.json() as Promise<{ photoUrl?: string }>;
+  },
 
   getCompensationHistory: (id: string) =>
     api.get<CompensationRecord[]>(`/staff-members/${id}/compensation`),
@@ -172,6 +212,30 @@ export const shiftAssignmentsApi = {
     api.delete<void>(`/shift-assignments/${id}`),
 };
 
+export interface OperationalShiftDto {
+  id: string;
+  venueId: string;
+  label: string;
+  startsAt: string;
+  endsAt: string;
+  requiredHeadcount: number;
+  assignedCount: number;
+}
+
+export const operationalShiftsApi = {
+  list: (params: { venueId: string; from?: string; to?: string; page?: number; pageSize?: number }) =>
+    api.get<OperationalShiftDto[]>('/operational-shifts', stripUndefined(params)),
+
+  create: (data: { venueId: string; label: string; startsAt: string; endsAt: string; requiredHeadcount: number }) =>
+    api.post<{ id: string }>('/operational-shifts', data),
+
+  update: (id: string, data: { label?: string; startsAt?: string; endsAt?: string; requiredHeadcount?: number }) =>
+    api.put<void>(`/operational-shifts/${id}`, data),
+
+  delete: (id: string) =>
+    api.delete<void>(`/operational-shifts/${id}`),
+};
+
 // ─── Shift Swaps ───────────────────────────────────────────────────
 export const shiftSwapsApi = {
   list: (params?: { requestingStaffId?: string; status?: string }) =>
@@ -183,8 +247,8 @@ export const shiftSwapsApi = {
   initiate: (shiftAssignmentId: string, requestingStaffId: string, targetStaffId?: string) =>
     api.post<{ id: string }>('/shift-swaps', { shiftAssignmentId, requestingStaffId, targetStaffId }),
 
-  peerAccept: (swapId: string, _acceptingStaffId: string) =>
-    api.post<{ id: string }>(`/shift-swaps/${swapId}/peer-accept`, null),
+  peerAccept: (swapId: string, acceptingStaffId: string) =>
+    api.post<{ id: string }>(`/shift-swaps/${swapId}/peer-accept?acceptingStaffId=${encodeURIComponent(acceptingStaffId)}`, null),
 
   approve: (swapId: string, managerId: string, notes?: string) =>
     api.post<{ id: string }>(`/shift-swaps/${swapId}/approve`, { managerId, notes }),
@@ -213,17 +277,26 @@ export const timeClockApi = {
   clockOut: (staffMemberId: string, latitude: number, longitude: number) =>
     api.post<{ id: string }>('/time-clock/clock-out', { staffMemberId, latitude, longitude }),
 
-  listEntries: (params?: { staffMemberId?: string; venueId?: string; openOnly?: boolean }) =>
-    api.get<{ id: string; staffMemberId: string; venueId: string; shiftAssignmentId: string | null; clockInTime: string; clockOutTime: string | null; isGeofenceVerified: boolean }[]>('/time-clock/entries', stripUndefined(params)),
+  breakStart: (staffMemberId: string) =>
+    api.post<void>('/time-clock/break-start', { staffMemberId }),
+
+  breakEnd: (staffMemberId: string) =>
+    api.post<void>('/time-clock/break-end', { staffMemberId }),
+
+  approveEntries: (venueId: string, from: string, to: string) =>
+    api.post<{ approvedCount: number }>('/time-clock/approve', { venueId, from, to }),
+
+  listEntries: (params?: { staffMemberId?: string; venueId?: string; openOnly?: boolean; from?: string; to?: string }) =>
+    api.get<{ id: string; staffMemberId: string; venueId: string; shiftAssignmentId: string | null; clockInTime: string; clockOutTime: string | null; breakStartTime: string | null; breakEndTime: string | null; isGeofenceVerified: boolean; correctedByStaffId: string | null; correctionReason: string | null; approvedByStaffId: string | null; approvedAt: string | null }[]>('/time-clock', stripUndefined(params)),
 
   getEntry: (id: string) =>
-    api.get<{ id: string; staffMemberId: string; venueId: string; shiftAssignmentId: string | null; clockInTime: string; clockOutTime: string | null; clockInLat: number; clockInLong: number; isGeofenceVerified: boolean; createdAt: string }>(`/time-clock/entries/${id}`),
+    api.get<{ id: string; staffMemberId: string; venueId: string; shiftAssignmentId: string | null; clockInTime: string; clockOutTime: string | null; breakStartTime: string | null; breakEndTime: string | null; clockInLat: number; clockInLong: number; isGeofenceVerified: boolean; correctedByStaffId: string | null; correctionReason: string | null; correctedAt: string | null; approvedByStaffId: string | null; approvedAt: string | null; createdAt: string }>(`/time-clock/${id}`),
 
   updateEntry: (id: string, data: { clockInTime?: string; clockOutTime?: string; isGeofenceVerified?: boolean }) =>
-    api.put<void>(`/time-clock/entries/${id}`, data),
+    api.put<void>(`/time-clock/${id}`, data),
 
   deleteEntry: (id: string) =>
-    api.delete<void>(`/time-clock/entries/${id}`),
+    api.delete<void>(`/time-clock/${id}`),
 };
 
 // ─── Time Off ──────────────────────────────────────────────────────
@@ -246,6 +319,9 @@ export const timeOffApi = {
   update: (id: string, data: { startsAt?: string; endsAt?: string; reason?: string }) =>
     api.put<void>(`/time-off/${id}`, data),
 
+  cancel: (id: string) =>
+    api.post<void>(`/time-off/${id}/cancel`),
+
   delete: (id: string) =>
     api.delete<void>(`/time-off/${id}`),
 };
@@ -253,10 +329,18 @@ export const timeOffApi = {
 // ─── Inventory ─────────────────────────────────────────────────────
 export interface InventoryItemDto {
   id: string; name: string; unit: string; currentQuantity: number; reorderThreshold: number;
+  inventoryCategoryId: string | null;
 }
 export interface CreateInventoryItemRequest {
-  venueId: string; name: string; unit: string; reorderThreshold: number;
+  venueId: string; name: string; unit: string; reorderThreshold: number; inventoryCategoryId?: string;
 }
+export interface InventoryCategoryDto { id: string; venueId: string; name: string; }
+export const inventoryCategoriesApi = {
+  list: (venueId: string) => api.get<InventoryCategoryDto[]>('/inventory-categories', { venueId }),
+  create: (venueId: string, name: string) => api.post<{ id: string }>('/inventory-categories', { venueId, name }),
+  update: (id: string, name: string) => api.put<void>(`/inventory-categories/${id}`, { name }),
+  delete: (id: string) => api.delete<void>(`/inventory-categories/${id}`),
+};
 export interface InventoryCountDto {
   id: string; venueId: string; status: string; notes: string | null;
   createdAt: string; completedAt: string | null;
@@ -270,8 +354,8 @@ export interface InventoryCountDetailDto extends InventoryCountDto {
 }
 
 export const inventoryApi = {
-  list: (params?: { venueId?: string; lowStockOnly?: boolean }) =>
-    api.get<InventoryItemDto[]>('/inventory-items', stripUndefined(params)),
+  list: (params?: { venueId?: string; lowStockOnly?: boolean; page?: number; pageSize?: number }) =>
+    api.getPaged<PagedResponse<InventoryItemDto>>('/inventory-items', stripUndefined(params)),
 
   get: (id: string) =>
     api.get<InventoryItemDto>(`/inventory-items/${id}`),
@@ -279,7 +363,7 @@ export const inventoryApi = {
   create: (data: CreateInventoryItemRequest) =>
     api.post<{ id: string }>('/inventory-items', data),
 
-  update: (id: string, data: { name?: string; reorderThreshold?: number }) =>
+  update: (id: string, data: { name?: string; reorderThreshold?: number; inventoryCategoryId?: string; clearInventoryCategory?: boolean }) =>
     api.put<InventoryItemDto>(`/inventory-items/${id}`, data),
 
   deactivate: (id: string) =>
@@ -290,6 +374,9 @@ export const inventoryApi = {
 
   adjustStock: (id: string, movementType: string, quantityDelta: number, notes?: string) =>
     api.post<void>(`/inventory-items/${id}/adjust`, { movementType, quantityDelta, notes }),
+
+  recordWaste: (id: string, quantity: number, reason: string) =>
+    api.post<void>(`/inventory-items/${id}/waste`, { quantity, reason }),
 
   listCounts: (venueId: string) =>
     api.get<InventoryCountDto[]>('/inventory-counts', { venueId }),
@@ -310,12 +397,22 @@ export const inventoryApi = {
 // ─── Menu Items ────────────────────────────────────────────────────
 export interface MenuItemDto {
   id: string; name: string; category: string | null; price: number;
-  isAvailable: boolean; kitchenStationId: string | null;
+  isAvailable: boolean; kitchenStationId: string | null; menuCategoryId: string | null;
 }
 export interface CreateMenuItemRequest {
   venueId: string; name: string; description?: string; category?: string;
-  price: number; kitchenStationId?: string;
+  price: number; kitchenStationId?: string; menuCategoryId?: string;
 }
+
+export interface MenuCategoryDto { id: string; venueId: string; name: string; displayOrder: number; }
+export const menuCategoriesApi = {
+  list: (venueId: string) => api.get<MenuCategoryDto[]>('/menu-categories', { venueId }),
+  create: (venueId: string, name: string, displayOrder: number) =>
+    api.post<{ id: string }>('/menu-categories', { venueId, name, displayOrder }),
+  update: (id: string, data: { name?: string; displayOrder?: number }) =>
+    api.put<void>(`/menu-categories/${id}`, data),
+  delete: (id: string) => api.delete<void>(`/menu-categories/${id}`),
+};
 
 export const menuItemsApi = {
   list: (params?: { venueId?: string }) =>
@@ -327,7 +424,7 @@ export const menuItemsApi = {
   create: (data: CreateMenuItemRequest) =>
     api.post<void>('/menu-items', data),
 
-  update: (id: string, data: { name?: string; description?: string; category?: string; price?: number; kitchenStationId?: string }) =>
+  update: (id: string, data: { name?: string; description?: string; category?: string; price?: number; kitchenStationId?: string; menuCategoryId?: string; clearMenuCategory?: boolean }) =>
     api.put<MenuItemDto>(`/menu-items/${id}`, data),
 
   deactivate: (id: string) =>
@@ -376,8 +473,8 @@ export const kitchenApi = {
   updateTicketStatus: (ticketId: string, newStatus: string) =>
     api.post<void>(`/kitchen/tickets/${ticketId}/status`, { newStatus }),
 
-  voidTicket: (ticketId: string) =>
-    api.post<void>(`/kitchen/tickets/${ticketId}/void`),
+  voidTicket: (ticketId: string, reason: string) =>
+    api.post<void>(`/kitchen/tickets/${ticketId}/void`, { reason }),
 };
 
 // ─── Orders ────────────────────────────────────────────────────────
@@ -388,8 +485,22 @@ export interface OrderSummary {
 export interface OrderDetail {
   id: string; orderNumber: string; fulfillmentType: string; channel: string;
   status: string; subtotal: number; tax: number; tipAmount: number;
+  discountAmount: number; discountReason: string | null;
   total: number; paymentStatus: string; placedAt: string;
-  lines: { menuItemNameSnapshot: string; quantity: number; unitPrice: number; lineTotal: number; notes: string | null }[];
+  lines: {
+    id: string; menuItemNameSnapshot: string; quantity: number; unitPrice: number;
+    lineTotal: number; taxAmount: number; isVoided: boolean; voidReason: string | null; notes: string | null;
+  }[];
+}
+export interface OrderSplitDto {
+  id: string;
+  label: string;
+  subtotal: number;
+  tax: number;
+  tipAmount: number;
+  total: number;
+  paymentStatus: string;
+  createdAt: string;
 }
 export interface PlaceOrderRequest {
   venueId: string; fulfillmentType: string; channel: string;
@@ -418,11 +529,67 @@ export const ordersApi = {
   cancel: (id: string, reason: string) =>
     api.post<void>(`/orders/${id}/cancel`, { reason }),
 
-  update: (id: string, data: { customerName?: string; customerPhone?: string; diningTableId?: string; servedByStaffMemberId?: string; deliveryAddress?: { street: string; city?: string; region?: string; postalCode?: string; country?: string; notes?: string } }) =>
+  update: (id: string, data: { customerName?: string; customerPhone?: string; diningTableId?: string; servedByStaffMemberId?: string; notes?: string; deliveryAddress?: { street: string; city?: string; region?: string; postalCode?: string; country?: string; notes?: string } }) =>
     api.put<void>(`/orders/${id}`, data),
+
+  addLine: (id: string, menuItemId: string, quantity: number, notes?: string) =>
+    api.post<void>(`/orders/${id}/lines`, { menuItemId, quantity, notes: notes || undefined }),
+
+  voidLine: (id: string, lineId: string, reason: string) =>
+    api.post<void>(`/orders/${id}/lines/${lineId}/void`, { reason }),
+
+  applyDiscount: (id: string, amount: number, reason: string) =>
+    api.post<void>(`/orders/${id}/discount`, { amount, reason }),
+
+  comp: (id: string, compedByStaffId: string, reason: string) =>
+    api.post<void>(`/orders/${id}/comp`, { compedByStaffId, reason }),
+
+  getReceipt: (id: string) =>
+    api.get<{ id: string; orderNumber: string; orderDate?: string; placedAt: string; customerName: string | null; lines: { menuItemNameSnapshot: string; quantity: number; unitPrice: number; lineTotal: number }[]; subtotal: number; tax: number; discountAmount: number; tipAmount: number; total: number; paymentStatus: string }>(`/orders/${id}/receipt`),
+
+  listSplits: (orderId: string) =>
+    api.get<OrderSplitDto[]>(`/orders/${orderId}/splits`),
+
+  createEvenSplits: (orderId: string, count: number) =>
+    api.post<{ splitIds: string[] }>(`/orders/${orderId}/splits/even`, { count }),
+
+  createItemizedSplits: (orderId: string, splits: {
+    label: string;
+    lineAllocations: { orderLineItemId: string; quantity: number }[];
+  }[]) =>
+    api.post<{ splitIds: string[] }>(`/orders/${orderId}/splits/itemized`, { splits }),
 
   delete: (id: string) =>
     api.delete<void>(`/orders/${id}`),
+};
+
+// ─── Promotions ────────────────────────────────────────────────────
+export interface PromotionDto {
+  id: string;
+  venueId: string;
+  code: string;
+  description: string | null;
+  discountType: 'Percent' | 'Fixed';
+  discountValue: number;
+  isActive: boolean;
+  startsAt: string | null;
+  endsAt: string | null;
+  maxRedemptions: number | null;
+  redemptionCount: number;
+}
+
+export const promotionsApi = {
+  list: (venueId: string) => api.get<PromotionDto[]>('/promotions', { venueId }),
+  create: (data: {
+    venueId: string; code: string; description?: string; discountType: 0 | 1;
+    discountValue: number; startsAt?: string; endsAt?: string; maxRedemptions?: number;
+  }) => api.post<{ id: string }>('/promotions', data),
+  update: (id: string, data: {
+    description?: string; isActive?: boolean; startsAt?: string; endsAt?: string; maxRedemptions?: number;
+  }) => api.put<void>(`/promotions/${id}`, data),
+  delete: (id: string) => api.delete<void>(`/promotions/${id}`),
+  redeem: (orderId: string, code: string) =>
+    api.post<{ discountAmount: number }>(`/promotions/redeem?orderId=${encodeURIComponent(orderId)}`, { code }),
 };
 
 // ─── Payments ──────────────────────────────────────────────────────
@@ -621,6 +788,18 @@ export const payrollApi = {
 };
 
 // ─── Reports ───────────────────────────────────────────────────────
+export interface PnlReport {
+  revenue: number; taxCollected: number; tipsCollected: number;
+  laborCost: number; operatingMargin: number; operatingMarginPercentage: number;
+}
+export interface HourlySalesPoint { hour: number; revenue: number; orderCount: number; }
+export interface StaffPerformanceLine { staffMemberId: string; staffName: string; ordersServed: number; revenueGenerated: number; tipsCollected: number; }
+export interface KitchenPerformanceReport { averagePrepMinutes: number; ticketsCompleted: number; slaBreaches: number; slaMinutes: number; }
+export interface CustomerReport { totalCustomers: number; repeatCustomers: number; averageLifetimeValue: number; }
+export interface ComparisonReport { current: SalesSummary; previous: SalesSummary; revenueChangePercent: number; orderCountChangePercent: number; averageOrderValueChangePercent: number; }
+export interface CustomerLtvLine { customerId: string; customerName: string; lifetimeValue: number; visitCount: number; }
+export interface InventoryValuationReport { venueId: string; totalValue: number; itemCount: number; }
+
 export const reportsApi = {
   salesSummary: (venueId: string, from: string, to: string) =>
     api.get<SalesSummary>('/reports/sales-summary', { venueId, from, to }),
@@ -633,6 +812,33 @@ export const reportsApi = {
 
   lowStock: (venueId: string) =>
     api.get<{ count: number; items: LowStockItem[] }>('/reports/low-stock', { venueId }),
+
+  pnl: (venueId: string, from: string, to: string) =>
+    api.get<PnlReport>('/reports/pnl', { venueId, from, to }),
+
+  salesHourly: (venueId: string, from: string, to: string) =>
+    api.get<HourlySalesPoint[]>('/reports/sales-hourly', { venueId, from, to }),
+
+  staffPerformance: (venueId: string, from: string, to: string) =>
+    api.get<StaffPerformanceLine[]>('/reports/staff-performance', { venueId, from, to }),
+
+  kitchen: (venueId: string, from: string, to: string, slaMinutes = 15) =>
+    api.get<KitchenPerformanceReport>('/reports/kitchen', { venueId, from, to, slaMinutes: String(slaMinutes) }),
+
+  customers: () =>
+    api.get<CustomerReport>('/reports/customers'),
+
+  comparison: (venueId: string, from: string, to: string) =>
+    api.get<ComparisonReport>('/reports/comparison', { venueId, from, to }),
+
+  customerLtv: (top = 20) =>
+    api.get<CustomerLtvLine[]>('/reports/customer-ltv', { top: String(top) }),
+
+  inventoryValuation: (venueId: string) =>
+    api.get<InventoryValuationReport>('/reports/inventory-valuation', { venueId }),
+
+  exportCsv: (reportType: string, venueId: string, from: string, to: string) =>
+    api.getBlob(`/reports/${reportType}/export?${new URLSearchParams({ format: 'csv', venueId, from, to }).toString()}`),
 
   createSavedReport: (data: { name: string; reportType: string; venueId?: string; configuration?: string }) =>
     api.post<{ id: string }>('/reports/saved-reports', data),
@@ -712,8 +918,16 @@ export const waitlistApi = {
     api.delete<void>(`/waitlist/${id}`),
 };
 
-// ─── Dining Tables ─────────────────────────────────────────────────
-export interface DiningTableDto { id: string; label: string; seatCapacity: number; status: string; }
+// ─── Dining Tables & Sections ──────────────────────────────────────
+export interface DiningTableDto {
+  id: string; label: string; seatCapacity: number; status: string;
+  sectionId?: string | null; posX?: number | null; posY?: number | null;
+}
+export interface DiningSectionDto { id: string; venueId: string; name: string; }
+export interface ServerSectionAssignmentDto {
+  id: string; diningSectionId: string; sectionName: string;
+  staffMemberId: string; staffName: string; assignedDate: string;
+}
 
 export const diningTablesApi = {
   list: (venueId: string) =>
@@ -722,17 +936,34 @@ export const diningTablesApi = {
   get: (id: string) =>
     api.get<DiningTableDto>(`/dining-tables/${id}`),
 
-  create: (venueId: string, label: string, seatCapacity: number) =>
-    api.post<{ id: string }>('/dining-tables', { venueId, label, seatCapacity }),
+  create: (data: { venueId: string; label: string; seatCapacity: number; sectionId?: string | null; posX?: number; posY?: number }) =>
+    api.post<{ id: string }>('/dining-tables', data),
 
-  update: (id: string, data: { label?: string; seatCapacity?: number }) =>
-    api.put<DiningTableDto>(`/dining-tables/${id}`, data),
+  update: (id: string, data: { label?: string; seatCapacity?: number; sectionId?: string | null; posX?: number; posY?: number }) =>
+    api.put<void>(`/dining-tables/${id}`, data),
 
-  updateStatus: (id: string, newStatus: string) =>
-    api.patch<void>(`/dining-tables/${id}/status`, { newStatus }),
+  updateStatus: (id: string, status: string) =>
+    api.post<void>(`/dining-tables/${id}/status`, { status }),
 
   delete: (id: string) =>
     api.delete<void>(`/dining-tables/${id}`),
+
+  combine: (venueId: string, diningTableIds: string[]) =>
+    api.post<{ id: string; combinedCapacity: number }>('/dining-tables/combine', { venueId, diningTableIds }),
+
+  releaseCombination: (combinationId: string) =>
+    api.post<void>(`/dining-tables/combinations/${combinationId}/release`),
+};
+
+export const diningSectionsApi = {
+  list: (venueId: string) => api.get<DiningSectionDto[]>('/dining-tables/sections', { venueId }),
+  create: (venueId: string, name: string) => api.post<{ id: string }>('/dining-tables/sections', { venueId, name }),
+  update: (id: string, name: string) => api.put<void>(`/dining-tables/sections/${id}`, { name }),
+  delete: (id: string) => api.delete<void>(`/dining-tables/sections/${id}`),
+  assignServer: (sectionId: string, staffMemberId: string, assignedDate: string) =>
+    api.post<void>(`/dining-tables/sections/${sectionId}/assignments`, { staffMemberId, assignedDate }),
+  listAssignments: (venueId: string, date: string) =>
+    api.get<ServerSectionAssignmentDto[]>('/dining-tables/sections/assignments', { venueId, date }),
 };
 
 // ─── Tax Rates ─────────────────────────────────────────────────────
@@ -780,8 +1011,8 @@ export interface CustomerDetailDto extends CustomerDto {
 }
 
 export const customersApi = {
-  list: (params?: { search?: string; tag?: string }) =>
-    api.get<CustomerDto[]>('/customers', stripUndefined(params)),
+  list: (params?: { search?: string; tag?: string; page?: number; pageSize?: number }) =>
+    api.getPaged<PagedResponse<CustomerDto>>('/customers', stripUndefined(params)),
 
   get: (id: string) =>
     api.get<CustomerDetailDto>(`/customers/${id}`),
@@ -881,8 +1112,8 @@ export interface PurchaseOrderDetailDto extends PurchaseOrderDto {
 }
 
 export const suppliersApi = {
-  listSuppliers: (activeOnly = true) =>
-    api.get<SupplierDto[]>('/suppliers', { activeOnly: String(activeOnly) }),
+  listSuppliers: (activeOnly = true, params?: { page?: number; pageSize?: number }) =>
+    api.getPaged<PagedResponse<SupplierDto>>('/suppliers', stripUndefined({ activeOnly, ...params })),
 
   getSupplier: (id: string) =>
     api.get<SupplierDto>(`/suppliers/${id}`),
@@ -890,8 +1121,8 @@ export const suppliersApi = {
   createSupplier: (data: { name: string; contactName?: string; email?: string; phone?: string; address?: string; notes?: string }) =>
     api.post<{ id: string }>('/suppliers', data),
 
-  listPurchaseOrders: (params?: { venueId?: string; supplierId?: string; status?: string }) =>
-    api.get<PurchaseOrderDto[]>('/suppliers/purchase-orders', stripUndefined(params)),
+  listPurchaseOrders: (params?: { venueId?: string; supplierId?: string; status?: string; page?: number; pageSize?: number }) =>
+    api.getPaged<PagedResponse<PurchaseOrderDto>>('/suppliers/purchase-orders', stripUndefined(params)),
 
   getPurchaseOrder: (id: string) =>
     api.get<PurchaseOrderDetailDto>(`/suppliers/purchase-orders/${id}`),
@@ -984,6 +1215,157 @@ export const notificationTemplatesApi = {
     api.delete<void>(`/notification-templates?templateKey=${encodeURIComponent(templateKey)}&channel=${channel}&locale=${locale}`),
   preview: (id: string, sampleData: Record<string, string>) =>
     api.post<{ subject: string | null; body: string }>(`/notification-templates/${id}/preview`, { sampleData }),
+  sendTest: (id: string, sampleData: Record<string, string>, recipient?: string) =>
+    api.post<{ channel: string; recipient: string; delivered: boolean; warnings?: string[]; message?: string }>(`/notification-templates/${id}/send-test`, { sampleData, recipient }),
+};
+
+// ─── Tenant integrations and billing ──────────────────────────────
+export interface ApiKeyDto {
+  id: string;
+  name: string;
+  role: string;
+  isActive: boolean;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  createdAt: string;
+}
+
+export const apiKeysApi = {
+  list: () => api.get<ApiKeyDto[]>('/api-keys'),
+  create: (data: { name: string; role: 'Owner' | 'Manager' | 'Staff'; expiresAt: string | null }) =>
+    api.post<{ id: string; name: string; role: string; expiresAt: string | null; key: string }>('/api-keys', data),
+  revoke: (id: string) => api.post<void>(`/api-keys/${id}/revoke`),
+  delete: (id: string) => api.delete<void>(`/api-keys/${id}`),
+};
+
+export interface WebhookSubscriptionDto {
+  id: string;
+  url: string;
+  eventTypes: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WebhookDeliveryAttemptDto {
+  id: string;
+  outboxEventId: string;
+  eventType: string;
+  success: boolean;
+  responseStatusCode: number | null;
+  error: string | null;
+  attemptedAt: string;
+}
+
+export const webhooksApi = {
+  list: () => api.get<WebhookSubscriptionDto[]>('/webhooks'),
+  create: (data: { url: string; eventTypes: string }) =>
+    api.post<WebhookSubscriptionDto & { secret: string }>('/webhooks', data),
+  update: (id: string, data: { url?: string; eventTypes?: string; isActive?: boolean }) =>
+    api.put<void>(`/webhooks/${id}`, data),
+  delete: (id: string) => api.delete<void>(`/webhooks/${id}`),
+  deliveries: (id: string, page = 1, pageSize = 20) =>
+    api.getPaged<PagedResponse<WebhookDeliveryAttemptDto>>(`/webhooks/${id}/deliveries`, {
+      page: String(page),
+      pageSize: String(pageSize),
+    }),
+};
+
+export interface TenantPaymentAccountDto {
+  id: string;
+  tenantId: string;
+  provider: string;
+  collectionAccountId: string | null;
+  collectionBalance: number;
+  collectionCurrency: string;
+  payoutAccountId: string | null;
+  payoutBalance: number;
+  payoutCurrency: string;
+  lastSyncedAt: string | null;
+}
+
+export interface TenantPaymentTransferDto {
+  id: string;
+  amount: number;
+  currency: string;
+  fromAccountType: string;
+  toAccountType: string;
+  providerReference: string | null;
+  status: string;
+  failureReason: string | null;
+  initiatedBy: string;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export const tenantPaymentAccountsApi = {
+  get: () => api.get<TenantPaymentAccountDto>('/payment-accounts'),
+  sync: () => api.post<TenantPaymentAccountDto>('/payment-accounts/sync'),
+  transfer: (data: { amount: number; fromAccountType: string; toAccountType: string }) =>
+    api.post<TenantPaymentTransferDto>('/payment-accounts/transfer', data),
+  transfers: (limit = 50) =>
+    api.get<TenantPaymentTransferDto[]>('/payment-accounts/transfers', { limit: String(limit) }),
+};
+
+export interface SubscriptionPlanDto {
+  id: string;
+  planKey: string;
+  displayName: string;
+  description: string | null;
+  monthlyPrice: number;
+  annualPrice: number | null;
+  currency: string;
+  maxVenues: number | null;
+  maxStaff: number | null;
+}
+
+export interface TenantSubscriptionDto {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  subdomain: string;
+  planKey: string;
+  planName: string;
+  status: string;
+  billingCycle: string;
+  amount: number;
+  currency: string;
+  currentPeriodStart: string;
+  currentPeriodEnd: string;
+  cancelledAt: string | null;
+  lastPaymentAt: string | null;
+  tenantPaymentMethod: string | null;
+  tenantPaymentPhone: string | null;
+  createdAt: string;
+}
+
+export interface SubscriptionInvoiceDto {
+  id: string;
+  subscriptionId: string;
+  tenantId: string;
+  amount: number;
+  currency: string;
+  status: string;
+  paymentReference: string | null;
+  paymentMethod: string | null;
+  failureReason: string | null;
+  dueDate: string;
+  paidAt: string | null;
+  createdAt: string;
+}
+
+export const tenantSubscriptionApi = {
+  plans: () => api.get<SubscriptionPlanDto[]>('/subscription/plans'),
+  get: () => api.get<TenantSubscriptionDto>('/subscription'),
+  invoices: () => api.get<SubscriptionInvoiceDto[]>('/subscription/invoices'),
+  subscribe: (data: {
+    tenantId: string;
+    planId: string;
+    billingCycle: 'monthly' | 'annual';
+    paymentMethod: string;
+    paymentPhone: string | null;
+    paymentNetwork: string | null;
+  }) => api.post<{ message: string; subscriptionId: string; status: string }>('/subscription', data),
 };
 
 // ─── Finance ──────────────────────────────────────────────────────
@@ -1052,6 +1434,7 @@ export interface FinanceInvoiceDto {
   id: string;
   customerId?: string;
   supplierId?: string;
+  purchaseOrderId?: string | null;
   venueId: string | null;
   invoiceNumber: string | null;
   currencyCode: string;
@@ -1193,7 +1576,7 @@ export const financeApi = {
   reopenPeriod: (id: string, reason: string) =>
     api.post<{ id: string }>('/finance/periods/' + id + '/reopen', { reason }),
   journals: (params?: { from?: string; to?: string; venueId?: string; status?: string; page?: number; pageSize?: number }) =>
-    api.get<FinanceJournalPage>('/finance/journals', stripUndefined(params)),
+    api.getPaged<FinanceJournalPage>('/finance/journals', stripUndefined(params)),
   journal: (id: string) => api.get<FinanceJournalDetail>(`/finance/journals/${id}`),
   createJournalDraft: (data: {
     idempotencyKey: string;
@@ -1228,7 +1611,7 @@ export const financeApi = {
     idempotencyKey: string; supplierId: string; venueId: string | null; invoiceNumber: string;
     currencyCode: string; invoiceDate: string; subtotal: number; tax: number;
     payableAccountId: string | null; expenseAccountId: string; taxAccountId: string | null;
-    dueDate: string | null; memo: string | null;
+    dueDate: string | null; memo: string | null; purchaseOrderId?: string | null;
   }) => api.post<{ id: string; alreadyApplied?: boolean }>('/finance/ap/invoices', data),
   payApInvoice: (id: string, data: {
     idempotencyKey: string; bankAccountId: string; invoiceAmount: number; amount: number; transactionDate: string;
@@ -1430,7 +1813,7 @@ export const hotelPmsApi = {
     adults: number; children: number; ratePlanId?: string;
   }) => api.get<HotelRoomAvailabilityDto[]>('/hotel/availability', stripUndefined(params)),
   guests: (search?: string) =>
-    api.get<PagedResponse<HotelGuestDto>>('/hotel/guests', stripUndefined({ search, page: 1, pageSize: 100 })),
+    api.getPaged<PagedResponse<HotelGuestDto>>('/hotel/guests', stripUndefined({ search, page: 1, pageSize: 100 })),
   corporateAccounts: () => api.get<HotelCorporateAccountDto[]>('/hotel/corporate-accounts'),
   createCorporateAccount: (data: { code: string; name: string; billingEmail?: string; customerId?: string }) =>
     api.post<{ id: string }>('/hotel/corporate-accounts', data),
@@ -1452,7 +1835,7 @@ export const hotelPmsApi = {
     identityDocumentLast4?: string; nationality?: string;
   }) => api.post<{ id: string }>('/hotel/guests', data),
   reservations: (venueId: string, params?: { from?: string; to?: string; status?: string }) =>
-    api.get<PagedResponse<HotelReservationDto>>(
+    api.getPaged<PagedResponse<HotelReservationDto>>(
       '/hotel/reservations', stripUndefined({ venueId, page: 1, pageSize: 100, ...params }),
     ),
   folioDetails: (id: string) => api.get<HotelFolioDetailsDto>(`/hotel/folios/${id}`),
@@ -1498,7 +1881,7 @@ export const hotelPmsApi = {
   cancelReservation: (id: string) => api.post<void>(`/hotel/reservations/${id}/cancel`),
   markNoShow: (id: string) => api.post<void>(`/hotel/reservations/${id}/no-show`),
   housekeeping: (venueId: string) =>
-    api.get<PagedResponse<HousekeepingTaskDto>>(
+    api.getPaged<PagedResponse<HousekeepingTaskDto>>(
       '/hotel/housekeeping', stripUndefined({ venueId, page: 1, pageSize: 100 }),
     ),
   createHousekeepingTask: (data: {

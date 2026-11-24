@@ -16,19 +16,21 @@ export function SuppliersPage() {
 
   // Suppliers
   const { data: suppliers, loading: suppliersLoading, refresh: refreshSuppliers } = useApi(
-    () => suppliersApi.listSuppliers(),
+    () => suppliersApi.listSuppliers(true, { page: 1, pageSize: 100 }),
     []
   );
 
   // Purchase Orders
   const { data: orders, loading: ordersLoading, refresh: refreshOrders } = useApi(
-    () => suppliersApi.listPurchaseOrders(venueId ? { venueId } : undefined),
+    () => suppliersApi.listPurchaseOrders({ ...(venueId ? { venueId } : {}), page: 1, pageSize: 100 }),
     [venueId]
   );
 
   // Inventory items (for PO lines)
   const { data: inventoryItems } = useApi(
-    () => venueId ? inventoryApi.list({ venueId }) : Promise.resolve([]),
+    () => venueId
+      ? inventoryApi.list({ venueId, page: 1, pageSize: 100 })
+      : Promise.resolve({ items: [], page: 1, pageSize: 100, totalCount: 0, totalPages: 0 }),
     [venueId]
   );
 
@@ -135,9 +137,9 @@ export function SuppliersPage() {
     setPoLines(poLines.map((l, i) => i === idx ? { ...l, [field]: value } : l));
   };
 
-  const allSuppliers = suppliers ?? [];
-  const allOrders = orders ?? [];
-  const allItems = inventoryItems ?? [];
+  const allSuppliers = suppliers?.items ?? [];
+  const allOrders = orders?.items ?? [];
+  const allItems = inventoryItems?.items ?? [];
 
   return (
     <div className="space-y-6">

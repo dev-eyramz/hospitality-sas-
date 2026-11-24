@@ -4,7 +4,7 @@ import {
   Clock, CalendarOff, Package, UtensilsCrossed, ChefHat, ShoppingCart,
   CreditCard, Wallet, CalendarCheck, UsersRound, Armchair, BarChart3,
   Settings, ClipboardList, LogOut, ChevronDown, X, Menu, Timer, ShieldCheck,
-  UserCircle, Award, Gift, Truck, Percent, Soup, Bell, BookOpen, UserCheck, Store, BedDouble
+  UserCircle, Award, Gift, Truck, Percent, Soup, Bell, BookOpen, UserCheck, Store, BedDouble, ExternalLink, Plug, Receipt, Tag, Layers, BadgePercent
 } from 'lucide-react';
 import { useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
@@ -15,44 +15,53 @@ interface NavItem {
   label: string;
   icon: React.ReactNode;
   roles?: string[];
+  jobRoles?: string[];
   children?: { to: string; label: string }[];
 }
 
 const navItems: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: <LayoutDashboard size={20} /> },
-  { to: '/venues', label: 'Venues', icon: <Building2 size={20} /> },
-  { to: '/staff', label: 'Staff', icon: <Users size={20} /> },
+  { to: '/venues', label: 'Venues', icon: <Building2 size={20} />, roles: ['Owner', 'Manager'] },
+  { to: '/staff', label: 'Staff', icon: <Users size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['PayrollHr'] },
+  { to: '/settings/users', label: 'User Access', icon: <UserCheck size={20} />, roles: ['Owner'] },
   {
     to: '/scheduling', label: 'Scheduling', icon: <CalendarClock size={20} />,
+    roles: ['Owner', 'Manager'],
     children: [
       { to: '/scheduling/shifts', label: 'Shift Assignments' },
+      { to: '/scheduling/templates', label: 'Shift Templates' },
       { to: '/scheduling/swaps', label: 'Shift Swaps' },
     ],
   },
   { to: '/time-clock', label: 'Time Clock', icon: <Clock size={20} /> },
   { to: '/time-off', label: 'Time Off', icon: <CalendarOff size={20} /> },
-  { to: '/inventory', label: 'Inventory', icon: <Package size={20} /> },
-  { to: '/menu', label: 'Menu Items', icon: <UtensilsCrossed size={20} /> },
-  { to: '/kitchen', label: 'Kitchen', icon: <ChefHat size={20} /> },
-  { to: '/orders', label: 'Orders', icon: <ShoppingCart size={20} /> },
-  { to: '/payments', label: 'Payments', icon: <CreditCard size={20} /> },
-  { to: '/payroll', label: 'Payroll', icon: <Wallet size={20} />, roles: ['Owner'] },
-  { to: '/tables', label: 'Dining Tables', icon: <Armchair size={20} /> },
-  { to: '/reservations', label: 'Reservations', icon: <CalendarCheck size={20} /> },
-  { to: '/waitlist', label: 'Waitlist', icon: <UsersRound size={20} /> },
-  { to: '/customers', label: 'Customers', icon: <UserCircle size={20} /> },
-  { to: '/loyalty', label: 'Loyalty', icon: <Award size={20} /> },
-  { to: '/gift-cards', label: 'Gift Cards', icon: <Gift size={20} /> },
-  { to: '/deliveries', label: 'Deliveries', icon: <Truck size={20} /> },
-  { to: '/suppliers', label: 'Suppliers', icon: <Package size={20} /> },
-  { to: '/hotel', label: 'Hotel PMS', icon: <BedDouble size={20} />, roles: ['Owner', 'Manager'] },
-  { to: '/finance', label: 'Finance', icon: <BookOpen size={20} />, roles: ['Owner', 'Manager'] },
+  { to: '/inventory', label: 'Inventory', icon: <Package size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'] },
+  { to: '/inventory/categories', label: 'Inventory Categories', icon: <Layers size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'] },
+  { to: '/menu', label: 'Menu Items', icon: <UtensilsCrossed size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'] },
+  { to: '/menu/categories', label: 'Menu Categories', icon: <Tag size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'] },
+  { to: '/kitchen', label: 'Kitchen', icon: <ChefHat size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['KitchenManager', 'KitchenStaff'] },
+  { to: '/orders', label: 'Orders', icon: <ShoppingCart size={20} />, jobRoles: ['GeneralStaff', 'RestaurantOperations', 'Server', 'Bartender', 'Cashier'] },
+  { to: '/promotions', label: 'Promotions', icon: <BadgePercent size={20} />, roles: ['Owner', 'Manager'] },
+  { to: '/payments', label: 'Payments', icon: <CreditCard size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Server', 'Cashier'] },
+  { to: '/payroll', label: 'Payroll', icon: <Wallet size={20} />, roles: ['Owner'], jobRoles: ['PayrollHr'] },
+  { to: '/tables', label: 'Dining Tables', icon: <Armchair size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Server', 'Host'] },
+  { to: '/reservations', label: 'Reservations', icon: <CalendarCheck size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Host'] },
+  { to: '/waitlist', label: 'Waitlist', icon: <UsersRound size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Host'] },
+  { to: '/customers', label: 'Customers', icon: <UserCircle size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'] },
+  { to: '/loyalty', label: 'Loyalty', icon: <Award size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'] },
+  { to: '/gift-cards', label: 'Gift Cards', icon: <Gift size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Cashier'] },
+  { to: '/deliveries', label: 'Deliveries', icon: <Truck size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'] },
+  { to: '/suppliers', label: 'Suppliers', icon: <Package size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'] },
+  { to: '/hotel', label: 'Hotel PMS', icon: <BedDouble size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['FrontDesk', 'Housekeeping', 'Finance'] },
+  { to: '/finance', label: 'Finance', icon: <BookOpen size={20} />, roles: ['Owner'], jobRoles: ['Finance'] },
   { to: '/audit-log', label: 'Audit Log', icon: <ClipboardList size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/tax-rates', label: 'Tax Rates', icon: <Percent size={20} />, roles: ['Owner', 'Manager'] },
-  { to: '/meal-booking', label: 'Meal Booking', icon: <Soup size={20} /> },
+  { to: '/meal-booking', label: 'Meal Booking', icon: <Soup size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/storefront/registrations', label: 'Storefront Signups', icon: <UserCheck size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/storefront/settings', label: 'Storefront Settings', icon: <Store size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/reports', label: 'Reports', icon: <BarChart3 size={20} />, roles: ['Owner', 'Manager'] },
+  { to: '/settings/integrations', label: 'Integrations', icon: <Plug size={20} />, roles: ['Owner', 'Manager'] },
+  { to: '/settings/billing', label: 'Subscription & Billing', icon: <Receipt size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/settings', label: 'Settings', icon: <Settings size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/settings/security', label: 'Security', icon: <ShieldCheck size={20} /> },
   { to: '/settings/notifications', label: 'Notifications', icon: <Bell size={20} /> },
@@ -71,7 +80,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
   const isActive = (to: string) => {
     if (to === '/') return location.pathname === '/';
-    return location.pathname.startsWith(to);
+    if (to === '/meal-booking') return location.pathname.startsWith(to);
+    return location.pathname === to;
   };
 
   const isGroupActive = (item: NavItem) => {
@@ -82,8 +92,11 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   };
 
   const filteredItems = navItems.filter(item => {
-    if (!item.roles) return true;
-    return user && item.roles.includes(user.role);
+    if (!item.roles && !item.jobRoles) return true;
+    return !!user && (
+      (!!item.roles && item.roles.includes(user.role))
+      || (!!item.jobRoles && item.jobRoles.some(role => user.jobRoles.includes(role)))
+    );
   });
 
   return (
@@ -198,6 +211,10 @@ export function Header({ onMenuToggle }: { onMenuToggle: () => void }) {
           <Timer size={14} className="text-gray-500" />
           <span className="text-sm text-gray-600">{new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
         </div>
+        <a href="/swagger" target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-sm text-gray-600 hover:text-brand-600" aria-label="Open API documentation">
+          <ExternalLink size={16} />
+          <span className="hidden sm:inline">API docs</span>
+        </a>
         <NotificationBell />
         <div className="flex items-center gap-2">
           <div className="w-8 h-8 bg-brand-100 rounded-full flex items-center justify-center">

@@ -98,14 +98,17 @@ tenant parameter anywhere in `CustomerAccountService` to get wrong.
   approve, reject)
 - `Program.cs` — `CustomerAccountService` registered
 
-### Frontend — new `storefront/` app (separate from `ui/`)
+### Frontend — separate `storefront/` app, deployed at `/shop/`
 Deliberately a second Vite app, not new routes bolted onto `ui/`:
-`ui/` is the tenant staff/admin management system (different users,
-different auth, different deploy target — its own subdomain-agnostic
-admin surface); `storefront/` is what actually gets served at
-`{subdomain}.hospitality-sas.com`. Mirrors `ui/`'s conventions
-(Tailwind config/tokens, TS config, API-client shape) so it doesn't
-feel like a different codebase, but is a fully separate deployable.
+`ui/` is the tenant staff/admin management system (different users and
+auth); `storefront/` is the customer-facing app served at
+`{subdomain}.hospitality-sas.com/shop/`. The Docker image builds both
+frontends, copies the customer bundle under `wwwroot/shop`, and routes
+`/shop/*` browser navigations to that app's entrypoint while retaining
+the staff UI at `/`. Tenant owners can open the customer experience
+from Storefront Settings. Mirrors `ui/`'s conventions
+(Tailwind config/tokens, TS config) while keeping its own customer
+auth client and independent Vite build.
 - `package.json`, `vite.config.ts` (port 5174, own `/api` proxy),
   `tailwind.config.js`/`postcss.config.js`/`tsconfig.json` (copied
   from `ui/` as-is)
@@ -127,8 +130,9 @@ feel like a different codebase, but is a fully separate deployable.
 - `src/pages/auth/LoginPage.tsx` — login, with a forced
   `ForcedPasswordChange` screen when the API reports
   `mustChangePassword`
-- `src/pages/BrowsePage.tsx` — shell only (header + auth state); menu
-  content is an open item, see below
+- `src/pages/BrowsePage.tsx` — public menu, customer cart, checkout,
+  order placement, settings-aware ordering state, and recurring-order
+  template creation
 - `src/App.tsx`/`main.tsx`/`index.css` — routing (`/`, `/register`,
   `/login`) and entrypoint
 

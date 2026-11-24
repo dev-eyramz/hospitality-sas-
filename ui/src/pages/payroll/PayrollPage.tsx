@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { DollarSign, FileText, Eye, Ban } from 'lucide-react';
+import { DollarSign, FileText, Eye, Ban, Trash2 } from 'lucide-react';
 import { payrollApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState } from '../../components/shared';
@@ -97,6 +97,22 @@ export function PayrollPage() {
     setProcessing(id);
     try { await payrollApi.markPaid(id, paidOn); setPaymentRunId(null); setSuccessMsg('Marked as paid'); setTimeout(() => setSuccessMsg(null), 3000); refresh(); } catch (err) { setFormError(err instanceof Error ? err.message : 'Failed'); }
     finally { setProcessing(null); }
+  };
+
+  const handleDeleteRun = async (id: string) => {
+    if (!confirm('Delete this draft payroll run? This cannot be undone.')) return;
+    setProcessing(id);
+    try {
+      await payrollApi.deleteRun(id);
+      if (detailRunId === id) setDetailRunId(null);
+      setSuccessMsg('Draft payroll run deleted');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to delete payroll run');
+    } finally {
+      setProcessing(null);
+    }
   };
 
   const handlePayslipDownload = async (id: string, staffName: string) => {
@@ -226,6 +242,7 @@ export function PayrollPage() {
                     <>
                       <button onClick={() => handleFinalize(run.id)} disabled={processing === run.id} className="btn-primary text-sm">{processing === run.id ? '...' : 'Finalize'}</button>
                       <button onClick={() => handleVoid(run.id)} disabled={processing === run.id || run.journalEntryId != null} className="btn-ghost text-sm py-1.5 text-red-600 flex items-center gap-1"><Ban size={12} /> Void</button>
+                      <button onClick={() => handleDeleteRun(run.id)} disabled={processing === run.id || run.journalEntryId != null} className="btn-ghost text-sm py-1.5 text-red-600 flex items-center gap-1"><Trash2 size={12} /> Delete</button>
                     </>
                   )}
                   {run.status === 'Finalized' && (

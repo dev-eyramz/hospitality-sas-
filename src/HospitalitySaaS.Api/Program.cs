@@ -30,6 +30,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi.Models;
 using Npgsql.EntityFrameworkCore;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
@@ -277,11 +278,15 @@ try
     // large means most controllers now require a Bearer token that the
     // earlier rounds' curl examples in the README don't send — see the
     // README's auth section for the updated getting-started flow.
+    builder.Services.AddScoped<IAuthorizationHandler, TenantJobRoleAuthorizationHandler>();
     builder.Services.AddAuthorization(options =>
     {
-        options.FallbackPolicy = new AuthorizationPolicyBuilder()
+        var tenantAccessPolicy = new AuthorizationPolicyBuilder()
             .RequireAuthenticatedUser()
+            .AddRequirements(new TenantJobRolePermissionRequirement())
             .Build();
+        options.DefaultPolicy = tenantAccessPolicy;
+        options.FallbackPolicy = tenantAccessPolicy;
 
         // Gates the platform-owner back office (PlatformAdminTenantsController).
         // Claim-based, not Roles-based, because "PlatformAdmin" is not a
@@ -604,7 +609,29 @@ try
 
     builder.Services.AddControllers();
     builder.Services.AddEndpointsApiExplorer();
-    builder.Services.AddSwaggerGen();
+    builder.Services.AddSwaggerGen(options =>
+    {
+        options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+        {
+            Name = "Authorization",
+            Type = SecuritySchemeType.Http,
+            Scheme = "bearer",
+            BearerFormat = "JWT",
+            In = ParameterLocation.Header,
+            Description = "Enter a tenant or platform-admin JWT."
+        });
+        options.AddSecurityRequirement(new OpenApiSecurityRequirement
+        {
+            [new OpenApiSecurityScheme
+            {
+                Reference = new OpenApiReference
+                {
+                    Type = ReferenceType.SecurityScheme,
+                    Id = "Bearer"
+                }
+            }] = Array.Empty<string>()
+        });
+    });
 
     var app = builder.Build();
 
@@ -716,7 +743,9 @@ try
             && !path.StartsWithSegments("/metrics");
 
         if (isSpaNavigation)
-            context.Request.Path = "/index.html";
+            context.Request.Path = path.StartsWithSegments("/shop")
+                ? "/shop/index.html"
+                : "/index.html";
 
         await next();
     });

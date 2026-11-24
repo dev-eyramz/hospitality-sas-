@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Award, Plus, UserPlus, TrendingUp, Gift } from 'lucide-react';
+import { Award, Plus, UserPlus, TrendingUp, Gift, History } from 'lucide-react';
 import { loyaltyApi, type LoyaltyProgramDto } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
@@ -8,15 +8,22 @@ import { Modal } from '../venues/VenuesPage';
 export function LoyaltyPage() {
   const [venueId, setVenueId] = useState('');
   const [selectedProgram, setSelectedProgram] = useState<LoyaltyProgramDto | null>(null);
+  const [txAccountId, setTxAccountId] = useState<string | null>(null);
 
   const { data: programs, loading, error, refresh } = useApi(
     () => loyaltyApi.listPrograms(venueId),
-    [venueId]
+    [venueId],
+    !!venueId
   );
 
   const { data: accounts, loading: accountsLoading } = useApi(
     () => selectedProgram ? loyaltyApi.listAccounts(selectedProgram.id) : Promise.resolve([]),
     [selectedProgram?.id]
+  );
+  const { data: transactions, loading: txLoading, error: txError, refresh: refreshTx } = useApi(
+    () => txAccountId ? loyaltyApi.listTransactions(txAccountId) : Promise.resolve([]),
+    [txAccountId],
+    !!txAccountId
   );
 
   const [showCreateProgram, setShowCreateProgram] = useState(false);
@@ -91,18 +98,23 @@ export function LoyaltyPage() {
     }
   };
 
-  if (loading) return <LoadingSpinner message="Loading loyalty programs..." />;
-  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
+  const venueSelector = (
+    <div className="flex items-center gap-4">
+      <label className="text-sm font-medium text-gray-700">Venue:</label>
+      <VenueSelector onChange={setVenueId} />
+    </div>
+  );
+
+  if (!venueId) return <div className="space-y-6">{venueSelector}</div>;
+  if (loading) return <div className="space-y-6">{venueSelector}<LoadingSpinner message="Loading loyalty programs..." /></div>;
+  if (error) return <div className="space-y-6">{venueSelector}<ErrorBanner error={error} onRetry={refresh} /></div>;
 
   const allPrograms = programs ?? [];
   const allAccounts = accounts ?? [];
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
-      </div>
+      {venueSelector}
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
       {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
@@ -187,11 +199,43 @@ export function LoyaltyPage() {
                         <button onClick={() => handleRedeemPoints(a.id)} className="text-xs bg-amber-50 text-amber-700 px-2 py-1 rounded hover:bg-amber-100">
                           <Gift size={12} className="inline mr-1" /> Redeem
                         </button>
+                        <button onClick={() => setTxAccountId(txAccountId === a.id ? null : a.id)} className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded hover:bg-blue-100">
+                          <History size={12} className="inline mr-1" /> Transactions
+                        </button>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {txAccountId && (
+            <div className="mt-6 border-t border-gray-100 pt-4">
+              <div className="flex items-center justify-between mb-3">
+                <h4 className="font-semibold text-gray-900">Loyalty Transactions</h4>
+                <button onClick={() => refreshTx()} className="btn-ghost text-xs py-1.5">Refresh</button>
+              </div>
+              {txLoading ? <LoadingSpinner message="Loading transactions..." /> : txError ? <ErrorBanner error={txError} onRetry={refreshTx} /> : (transactions ?? []).length === 0 ? (
+                <p className="text-sm text-gray-500">No transactions recorded for this account.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead><tr className="border-b text-left text-gray-500"><th className="pb-2">Date</th><th className="pb-2">Type</th><th className="pb-2">Points</th><th className="pb-2">Order</th><th className="pb-2">Notes</th></tr></thead>
+                    <tbody>
+                      {(transactions ?? []).map(tx => (
+                        <tr key={tx.id} className="border-b border-gray-100">
+                          <td className="py-2 text-gray-600">{new Date(tx.createdAt).toLocaleString()}</td>
+                          <td className="py-2">{tx.type}</td>
+                          <td className={`py-2 font-medium ${tx.points >= 0 ? 'text-green-700' : 'text-amber-700'}`}>{tx.points > 0 ? '+' : ''}{tx.points}</td>
+                          <td className="py-2 text-gray-600">{tx.referenceOrderId ? tx.referenceOrderId.slice(0, 8) : '—'}</td>
+                          <td className="py-2 text-gray-600">{tx.notes || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </div>

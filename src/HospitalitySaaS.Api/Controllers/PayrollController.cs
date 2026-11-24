@@ -66,13 +66,12 @@ public record UpdatePayrollAccountMappingDto(
     Guid PaymentAssetAccountId);
 
 /// <summary>
-/// Every action here is Owner-only. Payroll involves real money and
-/// compensation data — a step above the Owner/Manager split used
-/// elsewhere in this API.
+/// Payroll access is governed by the tenant job-role policy so assigned
+/// Payroll/HR staff can perform payroll workflows.
 /// </summary>
 [ApiController]
 [Route("api/v1/payroll")]
-[Authorize(Roles = "Owner")]
+[Authorize]
 public class PayrollController : ControllerBase
 {
     private readonly PayrollService _payrollService;
