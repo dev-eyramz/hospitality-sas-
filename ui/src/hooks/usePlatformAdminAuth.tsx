@@ -30,10 +30,10 @@ export function PlatformAdminAuthProvider({ children }: { children: ReactNode })
 
   useEffect(() => {
     if (token) {
-      api.setToken(token);
+      api.setPlatformAdminToken(token);
       try { setAdmin(decodeAdminJwt(token)); } catch { setAdmin(null); }
     } else {
-      api.setToken(null);
+      api.setPlatformAdminToken(null);
       setAdmin(null);
     }
   }, [token]);
@@ -42,18 +42,19 @@ export function PlatformAdminAuthProvider({ children }: { children: ReactNode })
     api.setOnTokenExpired(() => {
       setToken(null);
       setAdmin(null);
-    });
-    return () => api.setOnTokenExpired(null);
+    }, 'platformAdmin');
+    return () => api.setOnTokenExpired(null, 'platformAdmin');
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
-    const res = await api.post<{ token: string; expiresAt: string }>('/platform-admin/auth/login', { email, password });
+    const res = await api.postUnauthenticated<{ token: string; expiresAt: string }>('/platform-admin/auth/login', { email, password });
     localStorage.setItem('platform_admin_token', res.token);
     setToken(res.token);
   }, []);
 
   const logout = useCallback(() => {
     setToken(null);
+    api.setPlatformAdminToken(null);
     localStorage.removeItem('platform_admin_token');
   }, []);
 

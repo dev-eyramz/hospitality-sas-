@@ -1,0 +1,12 @@
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Domain/bin/Release/net10.0/HospitalitySaaS.Domain.deps.json
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Domain/bin/Release/net10.0/HospitalitySaaS.Domain.dll
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Domain/bin/Release/net10.0/HospitalitySaaS.Domain.pdb
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Domain/obj/Release/net10.0/HospitalitySaaS.Domain.GeneratedMSBuildEditorConfig.editorconfig
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Domain/obj/Release/net10.0/HospitalitySaaS.Domain.AssemblyInfoInputs.cache
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Domain/obj/Release/net10.0/HospitalitySaaS.Domain.AssemblyInfo.cs
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Domain/obj/Release/net10.0/HospitalitySaaS.Domain.csproj.CoreCompileInputs.cache
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Domain/obj/Release/net10.0/HospitalitySaaS.Domain.sourcelink.json
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Domain/obj/Release/net10.0/HospitalitySaaS.Domain.dll
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Domain/obj/Release/net10.0/refint/HospitalitySaaS.Domain.dll
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Domain/obj/Release/net10.0/HospitalitySaaS.Domain.pdb
+/Users/derrickbansah/Downloads/hospitality-sas /src/HospitalitySaaS.Domain/obj/Release/net10.0/ref/HospitalitySaaS.Domain.dll

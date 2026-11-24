@@ -1,13 +1,12 @@
 const API_BASE = '/api/v1';
 
 type TokenExpiredCallback = () => void;
+type AuthTokenType = 'tenant' | 'platformAdmin';
 
 class ApiClient {
-  private token: string | null = null;
-  private onTokenExpired: TokenExpiredCallback | null = null;
+  private readonly onTokenExpired: Partial<Record<AuthTokenType, TokenExpiredCallback>> = {};
 
   setToken(token: string | null) {
-    this.token = token;
     if (token) {
       localStorage.setItem('auth_token', token);
     } else {
@@ -15,24 +14,61 @@ class ApiClient {
     }
   }
 
-  getToken(): string | null {
-    if (!this.token) {
-      this.token = localStorage.getItem('auth_token');
+  setPlatformAdminToken(token: string | null) {
+    if (token) {
+      localStorage.setItem('platform_admin_token', token);
+    } else {
+      localStorage.removeItem('platform_admin_token');
     }
-    return this.token;
   }
 
-  setOnTokenExpired(cb: TokenExpiredCallback | null) {
-    this.onTokenExpired = cb;
+  getToken(type: AuthTokenType = 'tenant'): string | null {
+    return localStorage.getItem(type === 'platformAdmin' ? 'platform_admin_token' : 'auth_token');
+  }
+
+  setOnTokenExpired(cb: TokenExpiredCallback | null, type: AuthTokenType = 'tenant') {
+    if (cb) this.onTokenExpired[type] = cb;
+    else delete this.onTokenExpired[type];
+  }
+
+  private getAuthTokenType(path: string): AuthTokenType {
+    return path.startsWith('/platform-admin/') ? 'platformAdmin' : 'tenant';
+  }
+
+  private isPublicAuthRequest(path: string): boolean {
+    return [
+      '/auth/register',
+      '/auth/login',
+      '/auth/refresh',
+      '/auth/logout',
+      '/auth/forgot-password',
+      '/auth/reset-password',
+      '/auth/verify-email',
+      '/auth/resend-verification',
+      '/auth/oauth/',
+      '/auth/mfa/verify-login',
+    ].some((route) => path.startsWith(route));
+  }
+
+  private getTenantHeader(path: string): Record<string, string> {
+    const hostname = window.location.hostname;
+    const isLocalhost = hostname === 'localhost' || hostname === '127.0.0.1';
+    const subdomain = isLocalhost ? localStorage.getItem('tenant_subdomain') : null;
+    return subdomain && !path.startsWith('/platform-admin/')
+      ? { 'X-Tenant-ID': subdomain }
+      : {};
   }
 
   private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
+    const tokenType = this.getAuthTokenType(path);
+    const publicAuthRequest = this.isPublicAuthRequest(path);
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
+      ...this.getTenantHeader(path),
       ...(options.headers as Record<string, string>),
     };
 
-    const token = this.getToken();
+    const token = publicAuthRequest ? null : this.getToken(tokenType);
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
@@ -44,8 +80,9 @@ class ApiClient {
 
     // Auto-logout on 401 (token expired or invalid)
     if (response.status === 401) {
-      this.setToken(null);
-      this.onTokenExpired?.();
+      if (tokenType === 'platformAdmin') this.setPlatformAdminToken(null);
+      else this.setToken(null);
+      this.onTokenExpired[tokenType]?.();
       throw new Error('Session expired. Please log in again.');
     }
 
@@ -67,13 +104,15 @@ class ApiClient {
   }
 
   async getBlob(path: string): Promise<Blob> {
-    const headers: Record<string, string> = {};
-    const token = this.getToken();
+    const tokenType = this.getAuthTokenType(path);
+    const headers: Record<string, string> = this.getTenantHeader(path);
+    const token = this.getToken(tokenType);
     if (token) headers.Authorization = `Bearer ${token}`;
     const response = await fetch(`${API_BASE}${path}`, { headers });
     if (response.status === 401) {
-      this.setToken(null);
-      this.onTokenExpired?.();
+      if (tokenType === 'platformAdmin') this.setPlatformAdminToken(null);
+      else this.setToken(null);
+      this.onTokenExpired[tokenType]?.();
       throw new Error('Session expired. Please log in again.');
     }
     if (!response.ok) {
@@ -87,6 +126,21 @@ class ApiClient {
     return this.request<T>(path, {
       method: 'POST',
       body: body ? JSON.stringify(body) : undefined,
+    });
+  }
+
+  postUnauthenticated<T>(path: string, body?: unknown) {
+    const headers = { 'Content-Type': 'application/json' };
+    return fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    }).then(async (response) => {
+      const payload = await response.json().catch(() => ({ message: response.statusText }));
+      if (!response.ok) {
+        throw new Error(payload.error || payload.message || `HTTP ${response.status}`);
+      }
+      return payload as T;
     });
   }
 

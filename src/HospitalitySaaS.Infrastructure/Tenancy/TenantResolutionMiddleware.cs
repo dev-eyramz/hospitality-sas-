@@ -136,6 +136,7 @@ public class TenantResolutionMiddleware
 
     private static bool IsTenantExemptPath(PathString path) =>
         path.StartsWithSegments("/health") ||
+        path.StartsWithSegments("/favicon.ico") ||
         path.StartsWithSegments("/api/signup") ||
         path.StartsWithSegments("/api/v1/payments/webhook") ||
         // Auth endpoints resolve tenant from the request body (subdomain field)

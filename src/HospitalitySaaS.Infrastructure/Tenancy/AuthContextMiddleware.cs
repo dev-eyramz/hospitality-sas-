@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Serilog.Context;
@@ -50,6 +51,12 @@ public class AuthContextMiddleware
 
     public async Task InvokeAsync(HttpContext context, ITenantContext tenantContext, IRequestAuditContext auditContext)
     {
+        if (context.GetEndpoint()?.Metadata.GetMetadata<IAllowAnonymous>() is not null)
+        {
+            await _next(context);
+            return;
+        }
+
         if (context.User.Identity?.IsAuthenticated == true)
         {
             // Platform-admin tokens (see PlatformAdminAuthService) carry

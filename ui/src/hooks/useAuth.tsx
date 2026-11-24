@@ -61,8 +61,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     api.setOnTokenExpired(() => {
       setToken(null);
       setUser(null);
-    });
-    return () => api.setOnTokenExpired(null);
+    }, 'tenant');
+    return () => api.setOnTokenExpired(null, 'tenant');
   }, []);
 
   const login = useCallback(async (email: string, password: string, subdomain: string) => {
