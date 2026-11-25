@@ -36,6 +36,12 @@ export function CustomerAuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    // Keep React session state in sync when the API client can no longer refresh.
+    api.setOnTokenExpired(() => setSession(null));
+    return () => api.setOnTokenExpired(null);
+  }, []);
+
+  useEffect(() => {
     loadMe();
   }, [loadMe]);
 

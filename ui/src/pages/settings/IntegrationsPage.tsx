@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useState, type FormEvent } from 'react';
 import { apiKeysApi, notificationTemplatesApi, tenantPaymentAccountsApi, webhooksApi } from '../../lib/services';
 import type {
@@ -99,7 +100,7 @@ function ApiKeysPanel() {
   };
 
   const revoke = async (key: ApiKeyDto) => {
-    if (!window.confirm(`Revoke "${key.name}"? Applications using it will lose access immediately.`)) return;
+    if (!await confirmAction(`Revoke "${key.name}"? Applications using it will lose access immediately.`)) return;
     setBusy(true);
     setActionError('');
     try {
@@ -188,6 +189,7 @@ function WebhooksPanel() {
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState('');
   const [deliveryPageNumber, setDeliveryPageNumber] = useState(1);
+  const [expandedDeliveryId, setExpandedDeliveryId] = useState('');
   const [busyId, setBusyId] = useState('');
   const [actionError, setActionError] = useState('');
   const [message, setMessage] = useState('');
@@ -234,7 +236,7 @@ function WebhooksPanel() {
   };
 
   const deleteWebhook = async (webhook: WebhookSubscriptionDto) => {
-    if (!window.confirm(`Delete the webhook for ${webhook.url}? Delivery history will also be removed.`)) return;
+    if (!await confirmAction(`Delete the webhook for ${webhook.url}? Delivery history will also be removed.`)) return;
     setBusyId(webhook.id);
     setActionError('');
     try {
@@ -304,18 +306,34 @@ function WebhooksPanel() {
           <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4"><h3 className="font-semibold">Recent delivery attempts</h3><button type="button" className="text-sm text-brand-700 hover:underline" onClick={refreshDeliveries}>Refresh</button></div>
           {deliveriesLoading ? <LoadingSpinner message="Loading delivery history..." /> : deliveriesError ? <ErrorBanner error={deliveriesError} onRetry={refreshDeliveries} /> : !deliveryPage?.items.length ? <p className="p-5 text-sm text-gray-500">No delivery attempts recorded.</p> : (
             <>
+              <p className="px-5 pt-4 text-xs text-gray-500">Inspection-only: request/response snapshots are redacted and truncated. Signatures are never stored. Replay is not enabled.</p>
               <div className="overflow-x-auto">
                 <table className="min-w-full text-left text-sm">
-                  <thead className="bg-gray-50 text-xs uppercase text-gray-500"><tr><th className="px-5 py-3">Event</th><th className="px-5 py-3">Result</th><th className="px-5 py-3">HTTP</th><th className="px-5 py-3">Error</th><th className="px-5 py-3">Attempted</th></tr></thead>
+                  <thead className="bg-gray-50 text-xs uppercase text-gray-500"><tr><th className="px-5 py-3">Event</th><th className="px-5 py-3">Result</th><th className="px-5 py-3">HTTP</th><th className="px-5 py-3">Duration</th><th className="px-5 py-3">Attempted</th><th className="px-5 py-3">Inspect</th></tr></thead>
                   <tbody className="divide-y divide-gray-100">
                     {deliveryPage.items.map((attempt: WebhookDeliveryAttemptDto) => (
-                      <tr key={attempt.id}>
-                        <td className="px-5 py-3 font-mono text-xs">{attempt.eventType}</td>
-                        <td className="px-5 py-3">{attempt.success ? 'Delivered' : 'Failed'}</td>
-                        <td className="px-5 py-3">{attempt.responseStatusCode ?? '—'}</td>
-                        <td className="max-w-sm truncate px-5 py-3 text-red-700" title={attempt.error ?? ''}>{attempt.error || '—'}</td>
-                        <td className="px-5 py-3">{formatDate(attempt.attemptedAt)}</td>
-                      </tr>
+                      <>
+                        <tr key={attempt.id}>
+                          <td className="px-5 py-3 font-mono text-xs">{attempt.eventType}</td>
+                          <td className="px-5 py-3">{attempt.success ? 'Delivered' : 'Failed'}</td>
+                          <td className="px-5 py-3">{attempt.responseStatusCode ?? '—'}</td>
+                          <td className="px-5 py-3">{attempt.durationMs != null ? `${attempt.durationMs} ms` : '—'}</td>
+                          <td className="px-5 py-3">{formatDate(attempt.attemptedAt)}</td>
+                          <td className="px-5 py-3"><button type="button" className="text-sm text-brand-700 hover:underline" onClick={() => setExpandedDeliveryId(expandedDeliveryId === attempt.id ? '' : attempt.id)}>{expandedDeliveryId === attempt.id ? 'Hide' : 'Inspect'}</button></td>
+                        </tr>
+                        {expandedDeliveryId === attempt.id && (
+                          <tr key={`${attempt.id}-detail`}>
+                            <td colSpan={6} className="bg-gray-50 px-5 py-4">
+                              <div className="grid gap-3 md:grid-cols-2">
+                                <div><p className="text-xs font-semibold uppercase text-gray-500">Error</p><pre className="mt-1 whitespace-pre-wrap break-all rounded bg-white p-3 text-xs text-red-700">{attempt.error || '—'}</pre></div>
+                                <div><p className="text-xs font-semibold uppercase text-gray-500">Request headers (redacted)</p><pre className="mt-1 whitespace-pre-wrap break-all rounded bg-white p-3 text-xs">{attempt.requestHeadersJson || '—'}</pre></div>
+                                <div><p className="text-xs font-semibold uppercase text-gray-500">Request body snapshot</p><pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-white p-3 text-xs">{attempt.requestBodySnippet || '—'}</pre></div>
+                                <div><p className="text-xs font-semibold uppercase text-gray-500">Response body snippet</p><pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-white p-3 text-xs">{attempt.responseBodySnippet || '—'}</pre></div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </>
                     ))}
                   </tbody>
                 </table>
@@ -477,7 +495,7 @@ function NotificationTemplatesPanel() {
 
   const removeOverride = async () => {
     if (!selected || !selected.isTenantOverride) return;
-    if (!window.confirm(`Remove the tenant override for ${selected.templateKey}? The platform default will be used.`)) return;
+    if (!await confirmAction(`Remove the tenant override for ${selected.templateKey}? The platform default will be used.`)) return;
     setBusy(true);
     setActionError('');
     try {
@@ -501,7 +519,10 @@ function NotificationTemplatesPanel() {
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(360px,0.9fr)]">
       <section className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
-          <div><h3 className="font-semibold">Effective templates</h3><p className="text-xs text-gray-500">Tenant overrides supersede platform defaults.</p></div>
+          <div>
+            <h3 className="font-semibold">Effective templates</h3>
+            <p className="text-xs text-gray-500">Tenant overrides supersede platform defaults. Owner/Manager can preview, send test, version, and override templates; platform defaults remain read-only.</p>
+          </div>
           <button type="button" className={secondaryButtonClass} onClick={startNew}>New override</button>
         </div>
         {!templates?.length ? <p className="p-5 text-sm text-gray-500">No templates are available.</p> : (
@@ -563,15 +584,12 @@ function NotificationTemplatesPanel() {
               />
               <span className="mt-1 block text-xs text-gray-500">
                 {selected.channel === 'Email'
-                  ? 'Required for email tests.'
+                  ? 'Required: recipient email address. Uses the configured tenant email sender.'
                   : selected.channel === 'Push'
-                    ? 'Optional user ID; leave blank to send to your active device tokens.'
-                    : 'Optional user ID; leave blank to create an in-app notification for you.'}
+                    ? 'Push recipient must be a valid user ID in this tenant; leave blank to target your own active device tokens.'
+                    : 'In-app recipient must be a valid user ID in this tenant; leave blank to create the notification for yourself.'}
               </span>
             </label>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className={secondaryButtonClass} disabled={busy} onClick={sendTest}>Send test</button>
-            </div>
           </div>
         )}
         {preview && <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-4"><h4 className="font-semibold text-blue-900">Rendered preview</h4>{preview.subject && <p className="mt-2 text-sm font-medium">{preview.subject}</p>}<p className="mt-2 whitespace-pre-wrap text-sm">{preview.body}</p></div>}
@@ -619,7 +637,7 @@ function PaymentAccountsPanel() {
       setActionError('Enter an amount greater than zero.');
       return;
     }
-    if (!window.confirm(`Transfer GHS ${value.toFixed(2)} from Collection to Payout? This submits a real provider transfer.`)) return;
+    if (!await confirmAction(`Transfer GHS ${value.toFixed(2)} from Collection to Payout? This submits a real provider transfer.`)) return;
     setBusy(true);
     setActionError('');
     setMessage('');
@@ -650,6 +668,7 @@ function PaymentAccountsPanel() {
     <section className="space-y-5">
       <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
         Balance sync contacts the configured payment provider. Transfers move real funds between provider accounts; confirm each transfer before submitting it.
+        Provider/gateway credentials and platform payment configuration are managed by Platform Admins only.
       </div>
       {message && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">{message}</p>}
       {actionError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{actionError}</p>}

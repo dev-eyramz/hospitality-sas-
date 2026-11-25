@@ -132,7 +132,7 @@ export function DashboardPage() {
   const venueSelector = (
     <div className="flex items-center gap-4">
       <label className="text-sm font-medium text-gray-700">Venue:</label>
-      <VenueSelector onChange={setVenueId} />
+      <VenueSelector value={venueId} onChange={setVenueId} />
     </div>
   );
   if (!venueId) return <div className="space-y-6">{venueSelector}</div>;
@@ -255,9 +255,9 @@ export function DashboardPage() {
           ) : (
             <div className="divide-y divide-gray-100">
               {orders.map(order => (
-                <div key={order.id} className="p-4 flex items-center justify-between hover:bg-gray-50 transition-colors">
+                <div key={order.id} className="p-4 flex flex-wrap items-center justify-between gap-2 hover:bg-gray-50 transition-colors">
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                       <span className="font-medium text-gray-900">#{order.orderNumber}</span>
                       <span className={`badge ${statusColors[order.status] ?? 'bg-gray-100 text-gray-700'}`}>{order.status}</span>
                       <span className="text-sm text-gray-500">{order.fulfillmentType}</span>

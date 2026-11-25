@@ -26,7 +26,16 @@ public sealed record CreateRoomTypeRequest(
     string Name,
     decimal BaseRate,
     int Capacity,
-    IReadOnlyList<string>? Amenities = null);
+    IReadOnlyList<string>? Amenities = null,
+    int OverbookingLimitPercent = 0);
+
+public sealed record UpdateRoomTypeRequest(
+    string Name,
+    decimal BaseRate,
+    int Capacity,
+    bool IsActive,
+    IReadOnlyList<string>? Amenities = null,
+    int OverbookingLimitPercent = 0);
 
 public sealed record CreateHotelRoomRequest(
     Guid IdempotencyKey,
@@ -41,13 +50,14 @@ public sealed record CreateHotelReservationRequest(
     Guid IdempotencyKey,
     Guid VenueId,
     Guid GuestId,
-    Guid RoomId,
+    Guid? RoomId,
     DateOnly CheckIn,
     DateOnly CheckOut,
     int Adults,
     int Children,
     Guid? RatePlanId = null,
-    Guid? ReservationGroupId = null);
+    Guid? ReservationGroupId = null,
+    Guid? RoomTypeId = null);
 
 public sealed record ModifyHotelReservationRequest(
     DateOnly CheckIn,
@@ -78,7 +88,11 @@ public sealed record HotelRoomAvailability(
     string CurrencyCode,
     int Capacity,
     Guid? RatePlanId = null,
-    decimal? StayTotal = null);
+    decimal? StayTotal = null,
+    Guid? RoomTypeId = null,
+    bool IsOverbookedSlot = false,
+    int? OverbookedCount = null,
+    int? OverbookingLimit = null);
 
 public sealed record HotelNightlyRateSnapshot(DateOnly BusinessDate, decimal Amount);
 public sealed record HotelReservationRateSnapshot(
@@ -192,8 +206,9 @@ public sealed class HotelPmsService
             request.BaseRate < 0 ||
             request.BaseRate > 9_999_999_999.99m ||
             decimal.Round(request.BaseRate, 2) != request.BaseRate ||
+            request.OverbookingLimitPercent is < 0 or > 100 ||
             !TryNormalizeList(request.Amenities, out var amenities))
-            return Invalid("Room type name, capacity, rate, or idempotency key is invalid.");
+            return Invalid("Room type name, capacity, rate, overbooking limit, or idempotency key is invalid.");
         if (!await VenueExistsAsync(request.VenueId, ct))
             return Failure("Venue not found in this tenant.", notFound: true);
 
@@ -208,7 +223,8 @@ public sealed class HotelPmsService
             request.BaseRate,
             request.Capacity,
             Amenities = amenities,
-            CurrencyCode = settings.BaseCurrencyCode
+            CurrencyCode = settings.BaseCurrencyCode,
+            request.OverbookingLimitPercent
         }));
         var existing = await _db.RoomTypes.AsNoTracking()
             .FirstOrDefaultAsync(type => type.IdempotencyKey == request.IdempotencyKey, ct);
@@ -229,6 +245,7 @@ public sealed class HotelPmsService
             BaseRate = request.BaseRate,
             CurrencyCode = settings.BaseCurrencyCode,
             Capacity = request.Capacity,
+            OverbookingLimitPercent = request.OverbookingLimitPercent,
             AmenitiesJson = JsonSerializer.Serialize(amenities),
             IsActive = true,
             IdempotencyKey = request.IdempotencyKey,
@@ -245,6 +262,44 @@ public sealed class HotelPmsService
             _db.Entry(roomType).State = EntityState.Detached;
             return await ResolveRoomTypeDuplicateAsync(request.IdempotencyKey, hash, ct);
         }
+    }
+
+    public async Task<HotelPmsOperationResult> UpdateRoomTypeAsync(
+        Guid roomTypeId,
+        UpdateRoomTypeRequest request,
+        CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid)
+            return Failure("No tenant resolved for this request.");
+        if (string.IsNullOrWhiteSpace(request.Name) ||
+            request.Name.Trim().Length > 120 ||
+            request.Capacity is < 1 or > 100 ||
+            request.BaseRate < 0 ||
+            request.BaseRate > 9_999_999_999.99m ||
+            decimal.Round(request.BaseRate, 2) != request.BaseRate ||
+            request.OverbookingLimitPercent is < 0 or > 100 ||
+            !TryNormalizeList(request.Amenities, out var amenities))
+            return Invalid("Room type name, capacity, rate, or overbooking limit is invalid.");
+
+        var roomType = await _db.RoomTypes.FirstOrDefaultAsync(type => type.Id == roomTypeId, ct);
+        if (roomType is null)
+            return Failure("Room type not found in this tenant.", notFound: true);
+
+        var name = request.Name.Trim();
+        if (await _db.RoomTypes.AnyAsync(type =>
+                type.Id != roomTypeId &&
+                type.VenueId == roomType.VenueId &&
+                type.Name.ToLower() == name.ToLower(), ct))
+            return Conflict("A room type with this name already exists at the venue.");
+
+        roomType.Name = name;
+        roomType.BaseRate = request.BaseRate;
+        roomType.Capacity = request.Capacity;
+        roomType.IsActive = request.IsActive;
+        roomType.OverbookingLimitPercent = request.OverbookingLimitPercent;
+        roomType.AmenitiesJson = JsonSerializer.Serialize(amenities);
+        await _db.SaveChangesAsync(ct);
+        return Success(roomType.Id, alreadyApplied: false);
     }
 
     public async Task<HotelPmsOperationResult> CreateRoomAsync(
@@ -343,20 +398,36 @@ public sealed class HotelPmsService
                 throw new KeyNotFoundException("Active rate plan not found for the venue and requested stay dates.");
         }
 
-        var rooms = await (
+        var roomTypes = await _db.RoomTypes.AsNoTracking()
+            .Where(type => type.VenueId == venueId &&
+                           type.IsActive &&
+                           type.Capacity >= adults + children &&
+                           (roomTypeId == null || type.Id == roomTypeId))
+            .Select(type => new
+            {
+                type.Id,
+                type.Name,
+                type.BaseRate,
+                type.CurrencyCode,
+                type.Capacity,
+                type.OverbookingLimitPercent
+            })
+            .ToListAsync(ct);
+        if (roomTypes.Count == 0)
+            return [];
+
+        var roomTypeIds = roomTypes.Select(type => type.Id).ToList();
+        var inventoryRooms = await (
                 from room in _db.HotelRooms.AsNoTracking()
                 join type in _db.RoomTypes.AsNoTracking() on room.RoomTypeId equals type.Id
                 where room.VenueId == venueId &&
                       room.Status != "OutOfService" &&
-                      room.Status != "Reserved" &&
-                      type.IsActive &&
-                      type.Capacity >= adults + children &&
-                      (roomTypeId == null || type.Id == roomTypeId)
-                orderby type.Name, room.RoomNumber
+                      roomTypeIds.Contains(room.RoomTypeId)
                 select new
                 {
                     room.Id,
                     room.RoomNumber,
+                    room.Status,
                     RoomTypeId = type.Id,
                     type.Name,
                     type.BaseRate,
@@ -364,54 +435,138 @@ public sealed class HotelPmsService
                     type.Capacity
                 })
             .ToListAsync(ct);
-        if (rooms.Count == 0)
-            return [];
 
-        var roomIds = rooms.Select(room => room.Id).ToList();
-        var bookedRoomIds = await _db.HotelReservations.AsNoTracking()
+        var physicalInventoryByRoomType = inventoryRooms
+            .GroupBy(room => room.RoomTypeId)
+            .ToDictionary(group => group.Key, group => group.Count());
+        var roomTypeByRoomId = inventoryRooms.ToDictionary(room => room.Id, room => room.RoomTypeId);
+        var inventoryRoomIds = inventoryRooms.Select(room => room.Id).ToList();
+
+        var overlappingReservations = await _db.HotelReservations.AsNoTracking()
             .Where(reservation =>
-                reservation.RoomId != null &&
-                roomIds.Contains(reservation.RoomId.Value) &&
+                reservation.VenueId == venueId &&
                 (reservation.Status == "Reserved" || reservation.Status == "CheckedIn") &&
                 reservation.CheckIn < checkOut &&
-                reservation.CheckOut > checkIn)
-            .Select(reservation => reservation.RoomId!.Value)
-            .Distinct()
+                reservation.CheckOut > checkIn &&
+                (
+                    (reservation.RoomId != null && inventoryRoomIds.Contains(reservation.RoomId.Value)) ||
+                    (reservation.RoomId == null && reservation.RoomTypeId != null && roomTypeIds.Contains(reservation.RoomTypeId.Value))
+                ))
+            .Select(reservation => new { reservation.RoomId, reservation.RoomTypeId })
             .ToListAsync(ct);
-        var booked = bookedRoomIds.ToHashSet();
-        var availableRooms = rooms.Where(room => !booked.Contains(room.Id)).ToList();
-        if (ratePlan is null)
-            return availableRooms.Select(room => new HotelRoomAvailability(
-                room.Id, room.RoomNumber, room.Name, room.BaseRate, room.CurrencyCode, room.Capacity))
-                .ToList();
 
-        var roomTypeIds = availableRooms.Select(room => room.RoomTypeId).Distinct().ToList();
-        var rates = await _db.HotelSeasonalRates.AsNoTracking()
-            .Where(rate => rate.RatePlanId == ratePlan.Id && roomTypeIds.Contains(rate.RoomTypeId) &&
-                           rate.EffectiveFrom < checkOut && rate.EffectiveTo >= checkIn)
-            .OrderBy(rate => rate.EffectiveFrom)
-            .ToListAsync(ct);
+        var bookedRoomIds = overlappingReservations
+            .Where(reservation => reservation.RoomId is not null)
+            .Select(reservation => reservation.RoomId!.Value)
+            .ToHashSet();
+
+        // Count overlapping active reservations per room type, including unassigned overbooked reservations.
+        var bookedCountByRoomType = roomTypes.ToDictionary(type => type.Id, _ => 0);
+        foreach (var reservation in overlappingReservations)
+        {
+            Guid? bookedRoomTypeId = reservation.RoomTypeId;
+            if (bookedRoomTypeId is null && reservation.RoomId is not null &&
+                roomTypeByRoomId.TryGetValue(reservation.RoomId.Value, out var inferredTypeId))
+                bookedRoomTypeId = inferredTypeId;
+            if (bookedRoomTypeId is not null && bookedCountByRoomType.ContainsKey(bookedRoomTypeId.Value))
+                bookedCountByRoomType[bookedRoomTypeId.Value]++;
+        }
+
+        var availableRooms = inventoryRooms
+            .Where(room => room.Status != "Reserved" && !bookedRoomIds.Contains(room.Id))
+            .OrderBy(room => room.Name)
+            .ThenBy(room => room.RoomNumber)
+            .ToList();
+        var available = new List<HotelRoomAvailability>();
         var nights = checkOut.DayNumber - checkIn.DayNumber;
-        var currencyDecimals = await GetCurrencyDecimalPlacesAsync(ratePlan.CurrencyCode, ct);
-        return availableRooms
-            .Select(room =>
+        var currencyDecimals = ratePlan is null
+            ? 2
+            : await GetCurrencyDecimalPlacesAsync(ratePlan.CurrencyCode, ct);
+
+        Dictionary<Guid, List<HotelSeasonalRate>> ratesByRoomType = new();
+        if (ratePlan is not null)
+        {
+            var rates = await _db.HotelSeasonalRates.AsNoTracking()
+                .Where(rate => rate.RatePlanId == ratePlan.Id && roomTypeIds.Contains(rate.RoomTypeId) &&
+                               rate.EffectiveFrom < checkOut && rate.EffectiveTo >= checkIn)
+                .OrderBy(rate => rate.EffectiveFrom)
+                .ToListAsync(ct);
+            ratesByRoomType = rates.GroupBy(rate => rate.RoomTypeId).ToDictionary(group => group.Key, group => group.ToList());
+        }
+
+        foreach (var room in availableRooms)
+        {
+            if (ratePlan is null)
             {
-                var matchingRates = rates.Where(rate => rate.RoomTypeId == room.RoomTypeId);
+                available.Add(new HotelRoomAvailability(
+                    room.Id, room.RoomNumber, room.Name, room.BaseRate, room.CurrencyCode, room.Capacity,
+                    RoomTypeId: room.RoomTypeId));
+                continue;
+            }
+            var matchingRates = ratesByRoomType.GetValueOrDefault(room.RoomTypeId, []);
+            var nightlyRates = GetNightlyRates(checkIn, nights, matchingRates);
+            if (nightlyRates is null)
+                continue;
+            available.Add(new HotelRoomAvailability(
+                room.Id,
+                room.RoomNumber,
+                room.Name,
+                Math.Round(nightlyRates.Sum(rate => rate.Amount) / nights, currencyDecimals, MidpointRounding.AwayFromZero),
+                room.CurrencyCode,
+                room.Capacity,
+                ratePlan.Id,
+                Math.Round(nightlyRates.Sum(rate => rate.Amount), currencyDecimals, MidpointRounding.AwayFromZero),
+                room.RoomTypeId));
+        }
+
+        // Add virtual overbooking slots per room type when policy allows and physical rooms are exhausted.
+        foreach (var type in roomTypes)
+        {
+            var physicalInventory = physicalInventoryByRoomType.GetValueOrDefault(type.Id, 0);
+            var overbookAllowance = (int)Math.Floor(physicalInventory * (Math.Clamp(type.OverbookingLimitPercent, 0, 100) / 100m));
+            if (overbookAllowance <= 0)
+                continue;
+            var bookedCount = bookedCountByRoomType.GetValueOrDefault(type.Id, 0);
+            var remainingSellable = Math.Max(0, physicalInventory + overbookAllowance - bookedCount);
+            var physicalAvailableCount = availableRooms.Count(room => room.RoomTypeId == type.Id);
+            var virtualSlots = Math.Max(0, remainingSellable - physicalAvailableCount);
+            if (virtualSlots <= 0)
+                continue;
+
+            decimal nightlyRate = type.BaseRate;
+            decimal? stayTotal = null;
+            if (ratePlan is not null)
+            {
+                var matchingRates = ratesByRoomType.GetValueOrDefault(type.Id, []);
                 var nightlyRates = GetNightlyRates(checkIn, nights, matchingRates);
-                return nightlyRates is null
-                    ? null
-                    : new HotelRoomAvailability(
-                        room.Id,
-                        room.RoomNumber,
-                        room.Name,
-                        Math.Round(nightlyRates.Sum(rate => rate.Amount) / nights, currencyDecimals, MidpointRounding.AwayFromZero),
-                        room.CurrencyCode,
-                        room.Capacity,
-                        ratePlan.Id,
-                        Math.Round(nightlyRates.Sum(rate => rate.Amount), currencyDecimals, MidpointRounding.AwayFromZero));
-            })
-            .Where(availability => availability is not null)
-            .Select(availability => availability!)
+                if (nightlyRates is null)
+                    continue;
+                nightlyRate = Math.Round(nightlyRates.Sum(rate => rate.Amount) / nights, currencyDecimals, MidpointRounding.AwayFromZero);
+                stayTotal = Math.Round(nightlyRates.Sum(rate => rate.Amount), currencyDecimals, MidpointRounding.AwayFromZero);
+            }
+
+            for (var i = 0; i < virtualSlots; i++)
+            {
+                available.Add(new HotelRoomAvailability(
+                    Guid.Empty,
+                    "UNASSIGNED-OVERBOOK",
+                    type.Name,
+                    nightlyRate,
+                    ratePlan?.CurrencyCode ?? type.CurrencyCode,
+                    type.Capacity,
+                    ratePlan?.Id,
+                    stayTotal,
+                    type.Id,
+                    true,
+                    Math.Max(0, bookedCount - physicalInventory),
+                    overbookAllowance));
+            }
+        }
+
+        return available
+            .OrderBy(item => item.RoomTypeName)
+            .ThenBy(item => item.IsOverbookedSlot)
+            .ThenBy(item => item.RoomNumber)
             .ToList();
     }
 
@@ -424,7 +579,9 @@ public sealed class HotelPmsService
         if (!IsValidIdempotencyKey(request.IdempotencyKey) ||
             request.VenueId == Guid.Empty ||
             request.GuestId == Guid.Empty ||
+            (request.RoomId is null && request.RoomTypeId is null) ||
             request.RoomId == Guid.Empty ||
+            request.RoomTypeId == Guid.Empty ||
             request.CheckOut <= request.CheckIn ||
             request.Adults < 1 ||
             request.Children < 0)
@@ -435,6 +592,7 @@ public sealed class HotelPmsService
             request.VenueId,
             request.GuestId,
             request.RoomId,
+            request.RoomTypeId,
             request.CheckIn,
             request.CheckOut,
             request.Adults,
@@ -450,21 +608,48 @@ public sealed class HotelPmsService
                 : Conflict("This idempotency key was already used with different reservation details.");
 
         await using var transaction = await _db.Database.BeginTransactionAsync(ct);
-        var room = await _db.HotelRooms
-            .FromSqlInterpolated($"SELECT * FROM rooms WHERE id = {request.RoomId} FOR UPDATE")
-            .FirstOrDefaultAsync(ct);
-        if (room is null)
-            return Failure("Room not found in this tenant.", notFound: true);
-        var concurrentDuplicate = await _db.HotelReservations.AsNoTracking()
-            .FirstOrDefaultAsync(reservation => reservation.IdempotencyKey == request.IdempotencyKey, ct);
-        if (concurrentDuplicate is not null)
-            return concurrentDuplicate.RequestHash == hash
-                ? Success(concurrentDuplicate.Id, alreadyApplied: true)
-                : Conflict("This idempotency key was already used with different reservation details.");
-        if (room.VenueId != request.VenueId || room.Status is "OutOfService" or "Reserved")
-            return Conflict("Room is not bookable for this venue.");
-        var roomType = await _db.RoomTypes.AsNoTracking()
-            .FirstOrDefaultAsync(type => type.Id == room.RoomTypeId && type.IsActive, ct);
+        HotelRoom? room = null;
+        RoomType? roomType = null;
+        Guid resolvedRoomTypeId;
+
+        if (request.RoomId is Guid requestedRoomId)
+        {
+            room = await _db.HotelRooms
+                .FromSqlInterpolated($"SELECT * FROM rooms WHERE id = {requestedRoomId} FOR UPDATE")
+                .FirstOrDefaultAsync(ct);
+            if (room is null)
+                return Failure("Room not found in this tenant.", notFound: true);
+            var concurrentDuplicate = await _db.HotelReservations.AsNoTracking()
+                .FirstOrDefaultAsync(reservation => reservation.IdempotencyKey == request.IdempotencyKey, ct);
+            if (concurrentDuplicate is not null)
+                return concurrentDuplicate.RequestHash == hash
+                    ? Success(concurrentDuplicate.Id, alreadyApplied: true)
+                    : Conflict("This idempotency key was already used with different reservation details.");
+            if (room.VenueId != request.VenueId || room.Status is "OutOfService" or "Reserved")
+                return Conflict("Room is not bookable for this venue.");
+            if (request.RoomTypeId is Guid requestedRoomTypeId && requestedRoomTypeId != room.RoomTypeId)
+                return Conflict("Selected room does not belong to the requested room type.");
+            resolvedRoomTypeId = room.RoomTypeId;
+            roomType = await _db.RoomTypes.AsNoTracking()
+                .FirstOrDefaultAsync(type => type.Id == resolvedRoomTypeId && type.IsActive, ct);
+        }
+        else
+        {
+            resolvedRoomTypeId = request.RoomTypeId!.Value;
+            // Lock room type row to serialize overbooking capacity checks for unassigned reservations.
+            roomType = await _db.RoomTypes
+                .FromSqlInterpolated($"SELECT * FROM room_types WHERE id = {resolvedRoomTypeId} FOR UPDATE")
+                .FirstOrDefaultAsync(ct);
+            var concurrentDuplicate = await _db.HotelReservations.AsNoTracking()
+                .FirstOrDefaultAsync(reservation => reservation.IdempotencyKey == request.IdempotencyKey, ct);
+            if (concurrentDuplicate is not null)
+                return concurrentDuplicate.RequestHash == hash
+                    ? Success(concurrentDuplicate.Id, alreadyApplied: true)
+                    : Conflict("This idempotency key was already used with different reservation details.");
+            if (roomType is null || !roomType.IsActive || roomType.VenueId != request.VenueId)
+                return Failure("Active room type not found at this venue.", notFound: true);
+        }
+
         if (roomType is null)
             return Conflict("Room type is not active.");
         if (request.Adults + request.Children > roomType.Capacity)
@@ -481,13 +666,46 @@ public sealed class HotelPmsService
             return Failure("Finance settings were not initialized for this tenant.");
         if (roomType.CurrencyCode != financeSettings.BaseCurrencyCode)
             return Conflict("Room type rate currency must match the tenant's configured base currency.");
-        var overlapping = await _db.HotelReservations.AnyAsync(reservation =>
-            reservation.RoomId == room.Id &&
-            (reservation.Status == "Reserved" || reservation.Status == "CheckedIn") &&
-            reservation.CheckIn < request.CheckOut &&
-            reservation.CheckOut > request.CheckIn, ct);
-        if (overlapping)
-            return Conflict("Room is already reserved for part of these stay dates.");
+
+        if (room is not null)
+        {
+            var overlapping = await _db.HotelReservations.AnyAsync(reservation =>
+                reservation.RoomId == room.Id &&
+                (reservation.Status == "Reserved" || reservation.Status == "CheckedIn") &&
+                reservation.CheckIn < request.CheckOut &&
+                reservation.CheckOut > request.CheckIn, ct);
+            if (overlapping)
+                return Conflict("Room is already reserved for part of these stay dates.");
+        }
+        else
+        {
+            var physicalInventory = await _db.HotelRooms.AsNoTracking()
+                .CountAsync(item => item.VenueId == request.VenueId &&
+                                    item.RoomTypeId == resolvedRoomTypeId &&
+                                    item.Status != "OutOfService", ct);
+            var overbookAllowance = (int)Math.Floor(physicalInventory * (Math.Clamp(roomType.OverbookingLimitPercent, 0, 100) / 100m));
+            if (overbookAllowance <= 0)
+                return Conflict("No rooms are available for these stay dates and overbooking is not enabled for this room type.");
+
+            var inventoryRoomIds = await _db.HotelRooms.AsNoTracking()
+                .Where(item => item.VenueId == request.VenueId &&
+                               item.RoomTypeId == resolvedRoomTypeId &&
+                               item.Status != "OutOfService")
+                .Select(item => item.Id)
+                .ToListAsync(ct);
+            var overlappingCount = await _db.HotelReservations.AsNoTracking()
+                .CountAsync(reservation =>
+                    reservation.VenueId == request.VenueId &&
+                    (reservation.Status == "Reserved" || reservation.Status == "CheckedIn") &&
+                    reservation.CheckIn < request.CheckOut &&
+                    reservation.CheckOut > request.CheckIn &&
+                    (
+                        (reservation.RoomId != null && inventoryRoomIds.Contains(reservation.RoomId.Value)) ||
+                        (reservation.RoomId == null && reservation.RoomTypeId == resolvedRoomTypeId)
+                    ), ct);
+            if (overlappingCount >= physicalInventory + overbookAllowance)
+                return Conflict("Room type is fully booked, including configured overbooking capacity, for these stay dates.");
+        }
 
         var nights = request.CheckOut.DayNumber - request.CheckIn.DayNumber;
         List<HotelNightlyRateSnapshot>? nightlyRates;
@@ -537,7 +755,8 @@ public sealed class HotelPmsService
             VenueId = request.VenueId,
             GuestId = request.GuestId,
             ReservationGroupId = request.ReservationGroupId,
-            RoomId = room.Id,
+            RoomId = room?.Id,
+            RoomTypeId = resolvedRoomTypeId,
             Status = "Reserved",
             CheckIn = request.CheckIn,
             CheckOut = request.CheckOut,
@@ -614,29 +833,76 @@ public sealed class HotelPmsService
             .FirstOrDefaultAsync(ct);
         if (reservation is null)
             return Failure("Reservation not found.", notFound: true);
-        if (reservation.Status != "Reserved" || reservation.RoomId is not Guid roomId)
-            return Conflict("Only a pre-arrival reservation with an assigned room can be modified.");
+        if (reservation.Status != "Reserved")
+            return Conflict("Only a pre-arrival reservation can be modified.");
 
-        var room = await _db.HotelRooms
-            .FromSqlInterpolated($"SELECT * FROM rooms WHERE id = {roomId} FOR UPDATE")
-            .FirstOrDefaultAsync(ct);
-        var roomType = room is null
-            ? null
-            : await _db.RoomTypes.AsNoTracking()
-                .FirstOrDefaultAsync(type => type.Id == room.RoomTypeId && type.IsActive, ct);
-        if (room is null || roomType is null)
-            return Conflict("Reservation room or room type is no longer available.");
+        RoomType? roomType = null;
+        HotelRoom? room = null;
+        if (reservation.RoomId is Guid roomId)
+        {
+            room = await _db.HotelRooms
+                .FromSqlInterpolated($"SELECT * FROM rooms WHERE id = {roomId} FOR UPDATE")
+                .FirstOrDefaultAsync(ct);
+            roomType = room is null
+                ? null
+                : await _db.RoomTypes.AsNoTracking()
+                    .FirstOrDefaultAsync(type => type.Id == room.RoomTypeId && type.IsActive, ct);
+            if (room is null || roomType is null)
+                return Conflict("Reservation room or room type is no longer available.");
+        }
+        else
+        {
+            if (reservation.RoomTypeId is not Guid roomTypeId)
+                return Conflict("Unassigned reservation is missing room type information and cannot be modified.");
+            roomType = await _db.RoomTypes
+                .FromSqlInterpolated($"SELECT * FROM room_types WHERE id = {roomTypeId} FOR UPDATE")
+                .FirstOrDefaultAsync(ct);
+            if (roomType is null || !roomType.IsActive || roomType.VenueId != reservation.VenueId)
+                return Conflict("Reservation room type is no longer available.");
+        }
+
         if (reservation.DepositCollectedAmount > 0)
             return Conflict("Reconcile or refund the existing deposit before modifying this reservation.");
         if (request.Adults + request.Children > roomType.Capacity)
             return Invalid("Guest count exceeds this room type's capacity.");
-        if (await _db.HotelReservations.AnyAsync(item =>
-                item.Id != reservation.Id &&
-                item.RoomId == room.Id &&
-                (item.Status == "Reserved" || item.Status == "CheckedIn") &&
-                item.CheckIn < request.CheckOut &&
-                item.CheckOut > request.CheckIn, ct))
-            return Conflict("Room is already reserved for part of these stay dates.");
+
+        if (room is not null)
+        {
+            if (await _db.HotelReservations.AnyAsync(item =>
+                    item.Id != reservation.Id &&
+                    item.RoomId == room.Id &&
+                    (item.Status == "Reserved" || item.Status == "CheckedIn") &&
+                    item.CheckIn < request.CheckOut &&
+                    item.CheckOut > request.CheckIn, ct))
+                return Conflict("Room is already reserved for part of these stay dates.");
+        }
+        else
+        {
+            var physicalInventory = await _db.HotelRooms.AsNoTracking()
+                .CountAsync(item => item.VenueId == reservation.VenueId &&
+                                    item.RoomTypeId == roomType.Id &&
+                                    item.Status != "OutOfService", ct);
+            var overbookAllowance = (int)Math.Floor(physicalInventory * (Math.Clamp(roomType.OverbookingLimitPercent, 0, 100) / 100m));
+            var inventoryRoomIds = await _db.HotelRooms.AsNoTracking()
+                .Where(item => item.VenueId == reservation.VenueId &&
+                               item.RoomTypeId == roomType.Id &&
+                               item.Status != "OutOfService")
+                .Select(item => item.Id)
+                .ToListAsync(ct);
+            var overlappingCount = await _db.HotelReservations.AsNoTracking()
+                .CountAsync(item =>
+                    item.Id != reservation.Id &&
+                    item.VenueId == reservation.VenueId &&
+                    (item.Status == "Reserved" || item.Status == "CheckedIn") &&
+                    item.CheckIn < request.CheckOut &&
+                    item.CheckOut > request.CheckIn &&
+                    (
+                        (item.RoomId != null && inventoryRoomIds.Contains(item.RoomId.Value)) ||
+                        (item.RoomId == null && item.RoomTypeId == roomType.Id)
+                    ), ct);
+            if (overlappingCount >= physicalInventory + overbookAllowance)
+                return Conflict("Room type is fully booked, including configured overbooking capacity, for these stay dates.");
+        }
 
         var nights = request.CheckOut.DayNumber - request.CheckIn.DayNumber;
         List<HotelNightlyRateSnapshot>? nightlyRates;
@@ -713,37 +979,54 @@ public sealed class HotelPmsService
             .FirstOrDefaultAsync(ct);
         if (reservation is null)
             return Failure("Reservation not found.", notFound: true);
-        if (reservation.Status is not ("Reserved" or "CheckedIn") ||
-            reservation.RoomId is not Guid sourceRoomId)
-            return Conflict("Only an active assigned reservation can be moved.");
+        if (reservation.Status is not ("Reserved" or "CheckedIn"))
+            return Conflict("Only an active reservation can be moved or assigned a room.");
+
+        var targetRoom = await _db.HotelRooms
+            .FromSqlInterpolated($"SELECT * FROM rooms WHERE id = {targetRoomId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
+        if (targetRoom is null || targetRoom.VenueId != reservation.VenueId)
+            return Conflict("Destination room must belong to this reservation's venue.");
+        if (targetRoom.Status == "OutOfService")
+            return Conflict("Destination room is out of service.");
+
+        var targetOverlapping = await _db.HotelReservations.AnyAsync(item =>
+            item.Id != reservation.Id &&
+            item.RoomId == targetRoom.Id &&
+            (item.Status == "Reserved" || item.Status == "CheckedIn") &&
+            item.CheckIn < reservation.CheckOut &&
+            item.CheckOut > reservation.CheckIn, ct);
+        if (targetOverlapping)
+            return Conflict("Destination room is already reserved for part of this stay.");
+
+        if (reservation.RoomId is not Guid sourceRoomId)
+        {
+            // Assign a physical room to an unassigned overbooked reservation.
+            if (reservation.Status != "Reserved")
+                return Conflict("Only a reserved unassigned reservation can be assigned a room.");
+            if (reservation.RoomTypeId is not Guid reservationRoomTypeId)
+                return Conflict("Unassigned reservation is missing room type information.");
+            if (targetRoom.RoomTypeId != reservationRoomTypeId)
+                return Conflict("Destination room must match the reservation room type.");
+
+            reservation.RoomId = targetRoom.Id;
+            reservation.RoomTypeId = targetRoom.RoomTypeId;
+            reservation.UpdatedAt = DateTimeOffset.UtcNow;
+            await _db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            return Success(reservation.Id);
+        }
+
         if (sourceRoomId == targetRoomId)
             return Success(reservation.Id, alreadyApplied: true);
 
-        var rooms = new Dictionary<Guid, HotelRoom>();
-        foreach (var roomId in new[] { sourceRoomId, targetRoomId }.Order())
-        {
-            var room = await _db.HotelRooms
-                .FromSqlInterpolated($"SELECT * FROM rooms WHERE id = {roomId} FOR UPDATE")
-                .FirstOrDefaultAsync(ct);
-            if (room is not null)
-                rooms.Add(roomId, room);
-        }
-        if (!rooms.TryGetValue(sourceRoomId, out var sourceRoom) ||
-            !rooms.TryGetValue(targetRoomId, out var targetRoom) ||
-            sourceRoom.VenueId != reservation.VenueId ||
-            targetRoom.VenueId != reservation.VenueId)
-            return Conflict("Source and destination rooms must belong to this reservation's venue.");
+        var sourceRoom = await _db.HotelRooms
+            .FromSqlInterpolated($"SELECT * FROM rooms WHERE id = {sourceRoomId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
+        if (sourceRoom is null || sourceRoom.VenueId != reservation.VenueId)
+            return Conflict("Source room must belong to this reservation's venue.");
         if (sourceRoom.RoomTypeId != targetRoom.RoomTypeId)
             return Conflict("Room moves must stay within the same room type; modify the reservation rate before changing room type.");
-        if (targetRoom.Status == "OutOfService")
-            return Conflict("Destination room is out of service.");
-        if (await _db.HotelReservations.AnyAsync(item =>
-                item.Id != reservation.Id &&
-                item.RoomId == targetRoom.Id &&
-                (item.Status == "Reserved" || item.Status == "CheckedIn") &&
-                item.CheckIn < reservation.CheckOut &&
-                item.CheckOut > reservation.CheckIn, ct))
-            return Conflict("Destination room is already reserved for part of this stay.");
 
         if (reservation.Status == "CheckedIn")
         {
@@ -770,6 +1053,7 @@ public sealed class HotelPmsService
         }
 
         reservation.RoomId = targetRoom.Id;
+        reservation.RoomTypeId = targetRoom.RoomTypeId;
         reservation.UpdatedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
@@ -786,8 +1070,10 @@ public sealed class HotelPmsService
             return Failure("Reservation not found.", notFound: true);
         if (reservation.Status == "CheckedIn")
             return Success(reservation.Id, alreadyApplied: true);
-        if (reservation.Status != "Reserved" || reservation.RoomId is not Guid roomId)
+        if (reservation.Status != "Reserved")
             return Conflict("Only a reserved room reservation can be checked in.");
+        if (reservation.RoomId is not Guid roomId)
+            return Conflict("Assign a physical room to this reservation before check-in. Overbooked reservations cannot be checked in while unassigned.");
 
         var room = await _db.HotelRooms
             .FromSqlInterpolated($"SELECT * FROM rooms WHERE id = {roomId} FOR UPDATE")

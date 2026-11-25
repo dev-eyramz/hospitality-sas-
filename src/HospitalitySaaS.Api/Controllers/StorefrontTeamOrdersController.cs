@@ -3,6 +3,7 @@ using System.Security.Claims;
 using HospitalitySaaS.Application.Storefront;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -22,6 +23,7 @@ public record TeamMealOrderDto(
 [ApiController]
 [Authorize(Roles = "Customer")]
 [Route("api/v1/storefront/team")]
+[RequireModuleEntitlement("storefront_online_ordering")]
 public class StorefrontTeamOrdersController : ControllerBase
 {
     private readonly TeamOrderService _service;

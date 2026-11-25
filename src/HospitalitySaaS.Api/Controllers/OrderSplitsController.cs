@@ -1,5 +1,6 @@
 using HospitalitySaaS.Application.Ordering;
 using Microsoft.AspNetCore.Mvc;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -10,6 +11,7 @@ public record CreateItemizedSplitDto(List<ItemizedSplitDto> Splits);
 
 [ApiController]
 [Route("api/v1/orders/{orderId:guid}/splits")]
+[RequireModuleEntitlement("pos_orders")]
 public class OrderSplitsController : ControllerBase
 {
     private readonly OrderSplitService _service;

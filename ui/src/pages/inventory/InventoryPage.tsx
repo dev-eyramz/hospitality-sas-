@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useEffect, useState } from 'react';
 import { Plus, Search, AlertTriangle, Package, Edit2, Trash2, History, ClipboardList, CheckCircle } from 'lucide-react';
 import { Modal } from '../venues/VenuesPage';
@@ -214,7 +215,7 @@ export function InventoryPage() {
   };
 
   const handleDeactivate = async (item: InventoryItemDto) => {
-    if (!confirm(`Deactivate "${item.name}"? It will be removed from active inventory.`)) return;
+    if (!await confirmAction(`Deactivate "${item.name}"? It will be removed from active inventory.`)) return;
     try {
       await inventoryApi.deactivate(item.id);
       setSuccessMsg('Item deactivated');
@@ -225,18 +226,19 @@ export function InventoryPage() {
     }
   };
 
-  if (loading) return <LoadingSpinner message="Loading inventory..." />;
-  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
-
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-3 sm:gap-4">
         <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
+        <VenueSelector value={venueId} onChange={setVenueId} />
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
       {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+
+      {loading ? <LoadingSpinner message="Loading inventory..." />
+        : error ? <ErrorBanner error={error} onRetry={refresh} />
+        : <>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="stat-card"><p className="text-sm text-gray-500 mb-1">Total Items</p><p className="text-2xl font-bold">{inventoryItems.length}</p></div>
@@ -245,8 +247,8 @@ export function InventoryPage() {
       </div>
 
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div className="flex items-center gap-3 flex-1">
-          <div className="relative flex-1 max-w-sm">
+        <div className="flex w-full flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:flex-1">
+          <div className="relative w-full max-w-sm flex-1">
             <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search inventory..." className="input-field pl-10" />
           </div>
@@ -255,7 +257,7 @@ export function InventoryPage() {
             Low stock only
           </label>
         </div>
-        <button onClick={() => setShowModal(true)} className="btn-primary"><Plus size={18} className="mr-2" /> Add Item</button>
+        <button onClick={() => setShowModal(true)} className="btn-primary self-stretch sm:self-auto"><Plus size={18} className="mr-2" /> Add Item</button>
       </div>
 
       {filtered.length === 0 ? (
@@ -453,21 +455,23 @@ export function InventoryPage() {
             {movLoading ? <LoadingSpinner message="Loading movements..." /> : (movements ?? []).length === 0 ? (
               <EmptyState title="No movements yet" description="Stock movements will appear after adjustments" />
             ) : (
-              <div className="max-h-80 overflow-y-auto">
+              <div className="max-h-96 overflow-y-auto">
                 <table className="w-full">
                   <thead><tr className="border-b border-gray-200 bg-gray-50">
                     <th className="text-left text-xs font-medium text-gray-500 uppercase px-4 py-2">Type</th>
                     <th className="text-left text-xs font-medium text-gray-500 uppercase px-4 py-2">Delta</th>
+                    <th className="text-left text-xs font-medium text-gray-500 uppercase px-4 py-2">Reference</th>
                     <th className="text-left text-xs font-medium text-gray-500 uppercase px-4 py-2">Notes</th>
                     <th className="text-left text-xs font-medium text-gray-500 uppercase px-4 py-2">Date</th>
                   </tr></thead>
                   <tbody className="divide-y divide-gray-100">
                     {(movements ?? []).map(m => (
-                      <tr key={m.id}>
+                      <tr key={m.id} className="align-top">
                         <td className="px-4 py-2 text-sm"><span className="badge bg-gray-100 text-gray-700">{m.movementType}</span></td>
-                        <td className="px-4 py-2 text-sm font-medium">{m.quantityDelta > 0 ? '+' : ''}{m.quantityDelta}</td>
-                        <td className="px-4 py-2 text-sm text-gray-500">{m.notes || '—'}</td>
-                        <td className="px-4 py-2 text-sm text-gray-500">{new Date(m.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
+                        <td className={`px-4 py-2 text-sm font-medium ${m.quantityDelta > 0 ? 'text-green-700' : m.quantityDelta < 0 ? 'text-red-700' : 'text-gray-700'}`}>{m.quantityDelta > 0 ? '+' : ''}{m.quantityDelta}</td>
+                        <td className="px-4 py-2 text-sm text-gray-500">{m.referenceOrderId ? <span className="font-mono text-xs">Order {m.referenceOrderId.slice(0, 8)}</span> : '—'}</td>
+                        <td className="px-4 py-2 text-sm text-gray-500 whitespace-pre-wrap">{m.notes || '—'}</td>
+                        <td className="px-4 py-2 text-sm text-gray-500 whitespace-nowrap">{new Date(m.createdAt).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -493,6 +497,7 @@ export function InventoryPage() {
           </div>
         </Modal>
       )}
+      </>}
     </div>
   );
 }

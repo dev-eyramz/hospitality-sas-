@@ -92,7 +92,7 @@ export function TeamOrderPage() {
           : (
             <div className="space-y-2">
               {items.map((i) => (
-                <div key={i.menuItemId ?? i.name} className="border rounded-xl p-4 flex items-center justify-between gap-3">
+                <div key={i.menuItemId ?? i.name} className="border rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <p className="font-medium">{i.name}</p>
                     {i.description && <p className="text-xs text-gray-500">{i.description}</p>}

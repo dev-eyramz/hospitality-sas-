@@ -5,6 +5,7 @@ using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -17,6 +18,7 @@ public record RedeemGiftCardDto(string Code, decimal Amount, Guid? OrderId);
 
 [ApiController]
 [Route("api/v1/gift-cards")]
+[RequireModuleEntitlement("crm_loyalty_giftcards")]
 public class GiftCardsController : ControllerBase
 {
     private readonly AppDbContext _db;

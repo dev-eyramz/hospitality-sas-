@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Truck, MapPin, UserCheck, Clock, CheckCircle, XCircle } from 'lucide-react';
+import { Truck, MapPin, UserCheck, Clock, CheckCircle, XCircle, Plus, Eye } from 'lucide-react';
 import { deliveriesApi, type DeliveryDto } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
+import { Modal } from '../venues/VenuesPage';
 
 const statusBadge: Record<string, { bg: string; icon: React.ReactNode }> = {
   Pending: { bg: 'bg-gray-100 text-gray-700', icon: <Clock size={12} /> },
@@ -33,6 +34,45 @@ export function DeliveriesPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [showCreate, setShowCreate] = useState(false);
+  const [createForm, setCreateForm] = useState({ orderId: '', deliveryAddress: '' });
+  const [detail, setDetail] = useState<DeliveryDto | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  const handleCreate = async () => {
+    if (!venueId || !createForm.orderId.trim()) return;
+    setActionLoading(true);
+    setFormError(null);
+    try {
+      await deliveriesApi.create({
+        orderId: createForm.orderId.trim(),
+        venueId,
+        deliveryAddress: createForm.deliveryAddress.trim() || undefined,
+      });
+      setShowCreate(false);
+      setCreateForm({ orderId: '', deliveryAddress: '' });
+      setMsg('Delivery created');
+      setTimeout(() => setMsg(null), 3000);
+      refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to create delivery');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const openDetail = async (id: string) => {
+    setDetailLoading(true);
+    setFormError(null);
+    try {
+      const d = await deliveriesApi.get(id);
+      setDetail(d);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to load delivery details');
+    } finally {
+      setDetailLoading(false);
+    }
+  };
 
   const handleAssignDriver = async () => {
     if (!assignModal || !driverId) return;
@@ -67,23 +107,26 @@ export function DeliveriesPage() {
     }
   };
 
-  if (loading) return <LoadingSpinner message="Loading deliveries..." />;
-  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
-
   const allDeliveries = deliveries ?? [];
   const active = allDeliveries.filter(d => d.status !== 'Delivered' && d.status !== 'Failed');
   const delivered = allDeliveries.filter(d => d.status === 'Delivered').length;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div className="flex items-center gap-4">
+          <label className="text-sm font-medium text-gray-700">Venue:</label>
+          <VenueSelector value={venueId} onChange={setVenueId} />
+        </div>
+        {venueId && <button onClick={() => { setFormError(null); setShowCreate(true); }} className="btn-primary flex items-center gap-2"><Plus size={16} /> New Delivery</button>}
       </div>
 
       {msg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{msg}</div>}
       {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
+      {loading ? <LoadingSpinner message="Loading deliveries..." />
+        : error ? <ErrorBanner error={error} onRetry={refresh} />
+        : <>
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <div className="card p-4"><p className="text-sm text-gray-500">Total</p><p className="text-2xl font-bold">{allDeliveries.length}</p></div>
         <div className="card p-4"><p className="text-sm text-gray-500">Active</p><p className="text-2xl font-bold text-amber-600">{active.length}</p></div>
@@ -129,6 +172,7 @@ export function DeliveriesPage() {
                   </span>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
+                  <button onClick={() => void openDetail(d.id)} className="text-xs bg-gray-50 text-gray-700 px-3 py-1.5 rounded hover:bg-gray-100 flex items-center gap-1"><Eye size={12} /> Details</button>
                   {d.status === 'Pending' && (
                     <button onClick={() => setAssignModal(d)} className="text-xs bg-blue-50 text-blue-700 px-3 py-1.5 rounded hover:bg-blue-100">
                       Assign Driver
@@ -141,15 +185,49 @@ export function DeliveriesPage() {
                     </button>
                   ))}
                 </div>
-                <div className="mt-2 flex gap-4 text-xs text-gray-400">
-                  {d.assignedAt && <span>Assigned: {new Date(d.assignedAt).toLocaleTimeString()}</span>}
-                  {d.departedAt && <span>Departed: {new Date(d.departedAt).toLocaleTimeString()}</span>}
-                  {d.deliveredAt && <span>Delivered: {new Date(d.deliveredAt).toLocaleTimeString()}</span>}
+                <div className="mt-2 flex gap-4 text-xs text-gray-400 flex-wrap">
+                  {d.assignedAt && <span>Assigned: {new Date(d.assignedAt).toLocaleString()}</span>}
+                  {d.departedAt && <span>Departed: {new Date(d.departedAt).toLocaleString()}</span>}
+                  {d.deliveredAt && <span>Delivered: {new Date(d.deliveredAt).toLocaleString()}</span>}
+                  {d.driverNotes && <span>Notes: {d.driverNotes}</span>}
                 </div>
               </div>
             );
           })}
         </div>
+      )}
+      </>}
+
+      {showCreate && (
+        <Modal onClose={() => setShowCreate(false)} title="New Delivery">
+          <div className="space-y-4">
+            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Order ID *</label><input value={createForm.orderId} onChange={e => setCreateForm({ ...createForm, orderId: e.target.value })} className="input-field" placeholder="Order ID to deliver" /></div>
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Delivery Address</label><input value={createForm.deliveryAddress} onChange={e => setCreateForm({ ...createForm, deliveryAddress: e.target.value })} className="input-field" placeholder="Street, city, notes..." /></div>
+            <div className="flex justify-end gap-3 pt-2">
+              <button onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
+              <button onClick={handleCreate} disabled={actionLoading || !createForm.orderId.trim()} className="btn-primary">{actionLoading ? 'Creating...' : 'Create Delivery'}</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {(detail || detailLoading) && (
+        <Modal onClose={() => { if (!detailLoading) setDetail(null); }} title="Delivery Details">
+          {detailLoading ? <LoadingSpinner message="Loading delivery..." /> : detail && (
+            <div className="space-y-2 text-sm">
+              <p><span className="font-medium text-gray-700">Order:</span> #{detail.orderNumber} ({detail.orderId})</p>
+              <p><span className="font-medium text-gray-700">Status:</span> {detail.status}</p>
+              <p><span className="font-medium text-gray-700">Address:</span> {detail.deliveryAddress || '—'}</p>
+              <p><span className="font-medium text-gray-700">Driver:</span> {detail.driverName || detail.assignedDriverId || '—'}</p>
+              <p><span className="font-medium text-gray-700">Assigned:</span> {detail.assignedAt ? new Date(detail.assignedAt).toLocaleString() : '—'}</p>
+              <p><span className="font-medium text-gray-700">Departed:</span> {detail.departedAt ? new Date(detail.departedAt).toLocaleString() : '—'}</p>
+              <p><span className="font-medium text-gray-700">Delivered:</span> {detail.deliveredAt ? new Date(detail.deliveredAt).toLocaleString() : '—'}</p>
+              <p><span className="font-medium text-gray-700">Notes:</span> {detail.driverNotes || '—'}</p>
+              <div className="flex justify-end pt-3"><button onClick={() => setDetail(null)} className="btn-secondary">Close</button></div>
+            </div>
+          )}
+        </Modal>
       )}
 
       {/* Assign Driver Modal */}

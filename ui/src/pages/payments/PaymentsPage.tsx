@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useState } from 'react';
 import { Eye } from 'lucide-react';
 import { paymentsApi } from '../../lib/services';
@@ -30,7 +31,7 @@ export function PaymentsPage() {
   const [statusFilter, setStatusFilter] = useState('all');
 
   const handleRefund = async (orderId: string) => {
-    if (!confirm('Are you sure you want to refund this payment?')) return;
+    if (!await confirmAction('Are you sure you want to refund this payment?')) return;
     setProcessing(orderId);
     setFormError(null);
     try {

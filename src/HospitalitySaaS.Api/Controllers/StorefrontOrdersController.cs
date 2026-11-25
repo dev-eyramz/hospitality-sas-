@@ -5,6 +5,7 @@ using HospitalitySaaS.Application.Storefront;
 using HospitalitySaaS.Domain.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -38,6 +39,7 @@ public record StorefrontRecurringTemplateDto(
 [ApiController]
 [Authorize(Roles = "Customer")]
 [Route("api/v1/storefront/orders")]
+[RequireModuleEntitlement("storefront_online_ordering")]
 public sealed class StorefrontOrdersController : ControllerBase
 {
     private readonly CustomerOrderService _service;

@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useState } from 'react';
 import { Plus, Percent, Trash2 } from 'lucide-react';
 import { taxRatesApi, type TaxRateDto } from '../../lib/services';
@@ -36,7 +37,7 @@ export function TaxRatesPage() {
   };
 
   const handleDeactivate = async (rate: TaxRateDto) => {
-    if (!confirm(`Deactivate this ${rate.category || 'default'} tax rate (${rate.ratePercentage}%)?`)) return;
+    if (!await confirmAction(`Deactivate this ${rate.category || 'default'} tax rate (${rate.ratePercentage}%)?`)) return;
     try {
       await taxRatesApi.deactivate(rate.id);
       setSuccessMsg('Tax rate deactivated');
@@ -47,9 +48,6 @@ export function TaxRatesPage() {
     }
   };
 
-  if (loading) return <LoadingSpinner message="Loading tax rates..." />;
-  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
-
   const allRates = rates ?? [];
   const activeRates = allRates.filter(r => r.isActive);
   const inactiveRates = allRates.filter(r => !r.isActive);
@@ -58,12 +56,15 @@ export function TaxRatesPage() {
     <div className="space-y-6">
       <div className="flex items-center gap-4">
         <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
+        <VenueSelector value={venueId} onChange={setVenueId} />
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
       {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
+      {loading ? <LoadingSpinner message="Loading tax rates..." />
+        : error ? <ErrorBanner error={error} onRetry={refresh} />
+        : <>
       <div className="flex justify-between items-center">
         <div>
           <h3 className="text-lg font-semibold">Tax Rates</h3>
@@ -110,6 +111,7 @@ export function TaxRatesPage() {
           </div>
         </div>
       )}
+      </>}
 
       {showModal && (
         <Modal onClose={() => setShowModal(false)} title="Add Tax Rate">

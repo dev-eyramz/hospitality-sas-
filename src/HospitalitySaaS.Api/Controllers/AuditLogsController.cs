@@ -5,12 +5,14 @@ using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/audit-logs")]
 [Authorize(Roles = "Owner,Manager")]
+[RequireModuleEntitlement("audit_compliance_logs")]
 public class AuditLogsController : ControllerBase
 {
     private readonly AppDbContext _db;

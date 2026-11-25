@@ -199,6 +199,44 @@ public class SupplierService
 
         po.Status = PurchaseOrderStatus.Received;
         po.ReceivedAt = DateTimeOffset.UtcNow;
+
+        var financeSettings = await _db.TenantFinanceSettings.AsNoTracking()
+            .FirstOrDefaultAsync(ct);
+        if (string.Equals(financeSettings?.PurchaseOrderReceiveFinanceMode, "AutoDraftAp", StringComparison.OrdinalIgnoreCase))
+        {
+            var existingLinkedAp = await _db.ApInvoices.AsNoTracking()
+                .AnyAsync(invoice => invoice.PurchaseOrderId == purchaseOrderId, ct);
+            if (!existingLinkedAp)
+            {
+                var baseCurrency = financeSettings?.BaseCurrencyCode;
+                if (!string.IsNullOrWhiteSpace(baseCurrency))
+                {
+                    _db.ApInvoices.Add(new ApInvoice
+                    {
+                        Id = Guid.NewGuid(),
+                        TenantId = _tenantContext.TenantId.Value,
+                        VenueId = po.VenueId,
+                        SupplierId = po.SupplierId,
+                        InvoiceNumber = $"PO-{po.Id:N}".ToUpperInvariant()[..20],
+                        CurrencyCode = baseCurrency,
+                        Subtotal = po.TotalCost,
+                        Tax = 0m,
+                        Total = po.TotalCost,
+                        Balance = po.TotalCost,
+                        DueDate = DateOnly.FromDateTime(po.ExpectedDeliveryDate.UtcDateTime),
+                        Status = "Draft",
+                        IssuedAt = DateTimeOffset.UtcNow,
+                        InvoiceDate = DateOnly.FromDateTime(DateTimeOffset.UtcNow.UtcDateTime),
+                        AccountingBasis = financeSettings?.AccountingBasis,
+                        BaseTotal = po.TotalCost,
+                        BaseBalance = po.TotalCost,
+                        PurchaseOrderId = purchaseOrderId,
+                        Memo = "Auto-created draft AP from PO receive. Review, assign accounts, and post through Finance workflow."
+                    });
+                }
+            }
+        }
+
         await _db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return new SupplierOperationResult(true, null, purchaseOrderId);

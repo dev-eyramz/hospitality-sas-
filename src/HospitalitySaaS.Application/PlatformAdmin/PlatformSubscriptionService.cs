@@ -12,7 +12,7 @@ namespace HospitalitySaaS.Application.PlatformAdmin;
 public record SubscriptionPlanDto(
     Guid Id, string PlanKey, string DisplayName, string? Description,
     decimal MonthlyPrice, decimal? AnnualPrice, string Currency,
-    int? MaxVenues, int? MaxStaff);
+    int? MaxVenues, int? MaxStaff, IReadOnlyList<string>? ModuleKeys = null);
 
 public record TenantSubscriptionDto(
     Guid Id, Guid TenantId, string TenantName, string Subdomain,
@@ -32,7 +32,9 @@ public record SubscriptionInvoiceDto(
 
 public record PlatformBillingConfigDto(
     Guid Id, string Provider, string ApiUsername, string MerchantCode,
-    string? WebhookUrl, bool IsActive, DateTimeOffset UpdatedAt);
+    string? WebhookUrl, bool IsActive,
+    bool StrictModuleEntitlementEnforcement, string EntitlementUiMode, string UsageBillingMode, bool PublicStorefrontBypass,
+    DateTimeOffset UpdatedAt);
 
 // Requests
 public record CreateSubscriptionRequest(
@@ -40,7 +42,19 @@ public record CreateSubscriptionRequest(
     string PaymentMethod, string? PaymentPhone, string? PaymentNetwork);
 
 public record UpdatePlatformBillingConfigRequest(
-    string ApiUsername, string ApiPassword, string MerchantCode, string? WebhookUrl);
+    string ApiUsername, string ApiPassword, string MerchantCode, string? WebhookUrl,
+    bool? StrictModuleEntitlementEnforcement = null, string? EntitlementUiMode = null, string? UsageBillingMode = null, bool? PublicStorefrontBypass = null);
+
+public record CreateSubscriptionPlanRequest(
+    string PlanKey,
+    string DisplayName,
+    string? Description,
+    decimal MonthlyPrice,
+    decimal? AnnualPrice,
+    string? Currency,
+    int? MaxVenues,
+    int? MaxStaff,
+    int? SortOrder);
 
 /// <summary>
 /// Service for managing platform subscription billing. Handles plan
@@ -52,29 +66,88 @@ public class PlatformSubscriptionService
     private readonly AppDbContext _db;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<PlatformSubscriptionService> _logger;
+    private readonly PlatformModuleBillingService? _moduleBillingService;
 
     public PlatformSubscriptionService(
         AppDbContext db,
         IHttpClientFactory httpClientFactory,
-        ILogger<PlatformSubscriptionService> logger)
+        ILogger<PlatformSubscriptionService> logger,
+        PlatformModuleBillingService? moduleBillingService = null)
     {
         _db = db;
         _httpClientFactory = httpClientFactory;
         _logger = logger;
+        _moduleBillingService = moduleBillingService;
     }
 
     // ── Plans ──────────────────────────────────────────────────────
 
     public async Task<List<SubscriptionPlanDto>> ListPlansAsync(CancellationToken ct)
     {
-        return await _db.PlatformSubscriptionPlans
+        var plans = await _db.PlatformSubscriptionPlans
             .Where(p => p.IsActive)
             .OrderBy(p => p.SortOrder)
-            .Select(p => new SubscriptionPlanDto(
-                p.Id, p.PlanKey, p.DisplayName, p.Description,
-                p.MonthlyPrice, p.AnnualPrice, p.Currency,
-                p.MaxVenues, p.MaxStaff))
             .ToListAsync(ct);
+        var planIds = plans.Select(p => p.Id).ToList();
+        var entitlements = await _db.PlatformPlanModuleEntitlements
+            .Where(e => planIds.Contains(e.PlanId))
+            .Join(_db.PlatformModules, e => e.ModuleId, m => m.Id, (e, m) => new { e.PlanId, m.ModuleKey })
+            .ToListAsync(ct);
+        var keysByPlan = entitlements.GroupBy(e => e.PlanId)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(x => x.ModuleKey).Distinct().OrderBy(x => x).ToList());
+        return plans.Select(p => new SubscriptionPlanDto(
+            p.Id, p.PlanKey, p.DisplayName, p.Description,
+            p.MonthlyPrice, p.AnnualPrice, p.Currency,
+            p.MaxVenues, p.MaxStaff,
+            keysByPlan.TryGetValue(p.Id, out var keys) ? keys : Array.Empty<string>())).ToList();
+    }
+
+    public async Task<(bool Success, string? Error, SubscriptionPlanDto? Plan)> CreatePlanAsync(
+        CreateSubscriptionPlanRequest request, CancellationToken ct)
+    {
+        var planKey = request.PlanKey?.Trim().ToLowerInvariant();
+        var displayName = request.DisplayName?.Trim();
+        if (string.IsNullOrWhiteSpace(planKey))
+            return (false, "Plan key is required.", null);
+        if (string.IsNullOrWhiteSpace(displayName))
+            return (false, "Display name is required.", null);
+        if (request.MonthlyPrice < 0)
+            return (false, "Monthly price must be zero or greater.", null);
+        if (request.AnnualPrice is < 0)
+            return (false, "Annual price must be zero or greater.", null);
+        if (request.MaxVenues is < 1)
+            return (false, "Max venues must be at least 1.", null);
+        if (request.MaxStaff is < 1)
+            return (false, "Max staff must be at least 1.", null);
+
+        var exists = await _db.PlatformSubscriptionPlans
+            .AnyAsync(p => p.PlanKey == planKey, ct);
+        if (exists)
+            return (false, "A plan with this key already exists.", null);
+
+        var now = DateTimeOffset.UtcNow;
+        var plan = new PlatformSubscriptionPlan
+        {
+            PlanKey = planKey,
+            DisplayName = displayName,
+            Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
+            MonthlyPrice = request.MonthlyPrice,
+            AnnualPrice = request.AnnualPrice,
+            Currency = string.IsNullOrWhiteSpace(request.Currency) ? "GHS" : request.Currency.Trim().ToUpperInvariant(),
+            MaxVenues = request.MaxVenues,
+            MaxStaff = request.MaxStaff,
+            IsActive = true,
+            SortOrder = request.SortOrder ?? 0,
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+        _db.PlatformSubscriptionPlans.Add(plan);
+        await _db.SaveChangesAsync(ct);
+
+        return (true, null, new SubscriptionPlanDto(
+            plan.Id, plan.PlanKey, plan.DisplayName, plan.Description,
+            plan.MonthlyPrice, plan.AnnualPrice, plan.Currency,
+            plan.MaxVenues, plan.MaxStaff, Array.Empty<string>()));
     }
 
     // ── Tenant Subscriptions ───────────────────────────────────────
@@ -186,6 +259,7 @@ public class PlatformSubscriptionService
         };
         _db.PlatformSubscriptionInvoices.Add(invoice);
         await _db.SaveChangesAsync(ct);
+        await TryAddInvoiceLinesAsync(invoice, subscription, ct);
 
         // Attempt payment via Eganow
         var (paymentSuccess, reference, error) = await ChargeSubscriptionAsync(
@@ -257,6 +331,7 @@ public class PlatformSubscriptionService
         };
         _db.PlatformSubscriptionInvoices.Add(invoice);
         await _db.SaveChangesAsync(ct);
+        await TryAddInvoiceLinesAsync(invoice, subscription, ct);
 
         var (paymentSuccess, reference, error) = await ChargeSubscriptionAsync(
             billingConfig, subscription, invoice, ct);
@@ -327,6 +402,7 @@ public class PlatformSubscriptionService
         return new PlatformBillingConfigDto(
             config.Id, config.Provider, config.ApiUsername,
             config.MerchantCode, config.WebhookUrl, config.IsActive,
+            config.StrictModuleEntitlementEnforcement, config.EntitlementUiMode, config.UsageBillingMode, config.PublicStorefrontBypass,
             config.UpdatedAt);
     }
 
@@ -336,12 +412,18 @@ public class PlatformSubscriptionService
         var existing = await _db.PlatformBillingConfigs
             .FirstOrDefaultAsync(c => c.ConfigKey == "eganow_platform", ct);
 
+        static string NormalizeUiMode(string? mode) => string.Equals(mode, "lock", StringComparison.OrdinalIgnoreCase) ? "lock" : "hide";
+        static string NormalizeUsageMode(string? mode) => string.Equals(mode, "bill_overage", StringComparison.OrdinalIgnoreCase) ? "tracked_only" : "tracked_only"; // bill_overage reserved; not charged in this pass
         if (existing is not null)
         {
             existing.ApiUsername = request.ApiUsername;
             existing.ApiPassword = request.ApiPassword;
             existing.MerchantCode = request.MerchantCode;
             existing.WebhookUrl = request.WebhookUrl;
+            if (request.StrictModuleEntitlementEnforcement.HasValue) existing.StrictModuleEntitlementEnforcement = request.StrictModuleEntitlementEnforcement.Value;
+            if (!string.IsNullOrWhiteSpace(request.EntitlementUiMode)) existing.EntitlementUiMode = NormalizeUiMode(request.EntitlementUiMode);
+            if (!string.IsNullOrWhiteSpace(request.UsageBillingMode)) existing.UsageBillingMode = NormalizeUsageMode(request.UsageBillingMode);
+            if (request.PublicStorefrontBypass.HasValue) existing.PublicStorefrontBypass = request.PublicStorefrontBypass.Value;
             existing.UpdatedAt = DateTimeOffset.UtcNow;
         }
         else
@@ -355,6 +437,10 @@ public class PlatformSubscriptionService
                 MerchantCode = request.MerchantCode,
                 WebhookUrl = request.WebhookUrl,
                 IsActive = true,
+                StrictModuleEntitlementEnforcement = request.StrictModuleEntitlementEnforcement ?? false,
+                EntitlementUiMode = NormalizeUiMode(request.EntitlementUiMode),
+                UsageBillingMode = NormalizeUsageMode(request.UsageBillingMode),
+                PublicStorefrontBypass = request.PublicStorefrontBypass ?? true,
                 CreatedAt = DateTimeOffset.UtcNow,
                 UpdatedAt = DateTimeOffset.UtcNow
             };
@@ -362,6 +448,7 @@ public class PlatformSubscriptionService
         }
 
         await _db.SaveChangesAsync(ct);
+        PlatformModuleBillingService.InvalidateEntitlementCache();
         return (true, null);
     }
 
@@ -438,6 +525,22 @@ public class PlatformSubscriptionService
     }
 
     // ── Private Helpers ────────────────────────────────────────────
+
+    private async Task TryAddInvoiceLinesAsync(PlatformSubscriptionInvoice invoice, TenantSubscription subscription, CancellationToken ct)
+    {
+        if (_moduleBillingService == null) return;
+        try
+        {
+            var lines = await _moduleBillingService.BuildInvoiceLinesAsync(invoice, subscription, ct);
+            if (lines.Count == 0) return;
+            _db.PlatformSubscriptionInvoiceLines.AddRange(lines);
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to build invoice lines for invoice {InvoiceId}", invoice.Id);
+        }
+    }
 
     private async Task<(bool Success, string? Reference, string? Error)> ChargeSubscriptionAsync(
         PlatformBillingConfig billingConfig,

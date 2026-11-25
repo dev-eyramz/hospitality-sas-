@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -78,6 +79,7 @@ public record StorefrontMenuItemDto(Guid Id, string Name, string? Description, s
 [ApiController]
 [Route("api/v1/storefront")]
 [AllowAnonymous]
+[RequireModuleEntitlement("storefront_online_ordering")]
 public class StorefrontBrowseController : ControllerBase
 {
     private readonly AppDbContext _db;
@@ -168,6 +170,7 @@ public class StorefrontBrowseController : ControllerBase
 /// </summary>
 [ApiController]
 [Route("api/v1/storefront/auth")]
+[RequireModuleEntitlement("storefront_online_ordering")]
 public class StorefrontAuthController : ControllerBase
 {
     private readonly CustomerAccountService _service;
@@ -264,6 +267,7 @@ public class StorefrontAuthController : ControllerBase
 [ApiController]
 [Route("api/v1/storefront/registrations")]
 [Authorize(Roles = "Owner,Manager")]
+[RequireModuleEntitlement("storefront_online_ordering")]
 public class StorefrontRegistrationsController : ControllerBase
 {
     private readonly CustomerAccountService _service;

@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useState, type FormEvent } from 'react';
 import { api } from '../../lib/api';
 import type { TenantSummary } from '../../lib/platformAdminTypes';
@@ -84,7 +85,7 @@ export function PlatformAdminPaymentAccountsPage() {
       return;
     }
     const tenantName = tenantNames.get(selected.tenantId) ?? selected.tenantId;
-    if (!window.confirm(`Transfer GHS ${value.toFixed(2)} for ${tenantName} from collection to payout? This submits a real provider transfer.`)) return;
+    if (!await confirmAction(`Transfer GHS ${value.toFixed(2)} for ${tenantName} from collection to payout? This submits a real provider transfer.`)) return;
     setBusy(true);
     setActionError('');
     setMessage('');

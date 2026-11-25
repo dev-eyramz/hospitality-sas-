@@ -5,6 +5,7 @@ using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -16,6 +17,7 @@ public record CombineTablesDto(Guid VenueId, List<Guid> DiningTableIds);
 
 [ApiController]
 [Route("api/v1/dining-tables")]
+[RequireModuleEntitlement("tables_reservations")]
 public class DiningTablesController : ControllerBase
 {
     private readonly AppDbContext _db;

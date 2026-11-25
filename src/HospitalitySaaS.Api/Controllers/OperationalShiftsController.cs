@@ -5,6 +5,7 @@ using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -22,6 +23,7 @@ public record UpdateOperationalShiftDto(string? Label, DateTimeOffset? StartsAt,
 /// </summary>
 [ApiController]
 [Route("api/v1/operational-shifts")]
+[RequireModuleEntitlement("time_scheduling_attendance")]
 public class OperationalShiftsController : ControllerBase
 {
     private readonly AppDbContext _db;

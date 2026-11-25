@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useState } from 'react';
 import { Plus, Search, UtensilsCrossed, Edit2, Trash2 } from 'lucide-react';
 import { Modal } from '../venues/VenuesPage';
@@ -88,7 +89,7 @@ export function MenuItemsPage() {
   };
 
   const handleDeactivate = async (item: MenuItemDto) => {
-    if (!confirm(`Remove "${item.name}" from the menu? It will be deactivated.`)) return;
+    if (!await confirmAction(`Remove "${item.name}" from the menu? It will be deactivated.`)) return;
     try {
       await menuItemsApi.deactivate(item.id);
       setSuccessMsg('Menu item deactivated');
@@ -99,19 +100,19 @@ export function MenuItemsPage() {
     }
   };
 
-  if (loading) return <LoadingSpinner message="Loading menu..." />;
-  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
-
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
         <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
+        <VenueSelector value={venueId} onChange={setVenueId} />
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
       {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
+      {loading ? <LoadingSpinner message="Loading menu..." />
+        : error ? <ErrorBanner error={error} onRetry={refresh} />
+        : <>
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div className="flex items-center gap-3 flex-1">
           <div className="relative flex-1 max-w-sm">
@@ -152,6 +153,7 @@ export function MenuItemsPage() {
           ))}
         </div>
       )}
+      </>}
 
       {showModal && (
         <Modal onClose={() => setShowModal(false)} title="Add Menu Item">

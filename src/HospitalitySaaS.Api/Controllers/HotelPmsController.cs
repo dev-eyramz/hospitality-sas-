@@ -6,6 +6,7 @@ using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -34,7 +35,16 @@ public sealed record CreateRoomTypeDto(
     string Name,
     decimal BaseRate,
     int Capacity,
-    IReadOnlyList<string>? Amenities = null);
+    IReadOnlyList<string>? Amenities = null,
+    int OverbookingLimitPercent = 0);
+
+public sealed record UpdateRoomTypeDto(
+    string Name,
+    decimal BaseRate,
+    int Capacity,
+    bool IsActive,
+    IReadOnlyList<string>? Amenities = null,
+    int OverbookingLimitPercent = 0);
 
 public sealed record CreateHotelRoomDto(
     Guid IdempotencyKey,
@@ -49,13 +59,14 @@ public sealed record CreateHotelReservationDto(
     Guid IdempotencyKey,
     Guid VenueId,
     Guid GuestId,
-    Guid RoomId,
+    Guid? RoomId,
     DateOnly CheckIn,
     DateOnly CheckOut,
     int Adults,
     int Children,
     Guid? RatePlanId = null,
-    Guid? ReservationGroupId = null);
+    Guid? ReservationGroupId = null,
+    Guid? RoomTypeId = null);
 
 public sealed record CreateHotelReservationGroupDto(
     Guid IdempotencyKey,
@@ -89,6 +100,12 @@ public sealed record CreateHotelRatePlanDto(
     string? DepositPolicyJson = null);
 public sealed record CreateHotelSeasonalRateDto(
     Guid RatePlanId,
+    Guid RoomTypeId,
+    DateOnly EffectiveFrom,
+    DateOnly EffectiveTo,
+    decimal NightlyRate,
+    int MinimumNights);
+public sealed record UpdateHotelSeasonalRateDto(
     Guid RoomTypeId,
     DateOnly EffectiveFrom,
     DateOnly EffectiveTo,
@@ -159,8 +176,9 @@ public sealed record TransferHotelFolioChargeDto(
 public sealed record CloseHotelNightAuditDto(Guid IdempotencyKey);
 
 [ApiController]
-[Authorize(Roles = "Owner,Manager")]
+[Authorize(Roles = "Owner,Manager,FrontDesk,Housekeeping,Finance")]
 [Route("api/v1/hotel")]
+[RequireModuleEntitlement("hotel_pms")]
 public sealed class HotelPmsController : ControllerBase
 {
     private readonly AppDbContext _db;
@@ -206,6 +224,7 @@ public sealed class HotelPmsController : ControllerBase
                 type.BaseRate,
                 type.CurrencyCode,
                 type.Capacity,
+                type.OverbookingLimitPercent,
                 type.AmenitiesJson,
                 type.IsActive
             })
@@ -213,6 +232,7 @@ public sealed class HotelPmsController : ControllerBase
         return Ok(roomTypes);
     }
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpPost("room-types")]
     public async Task<IActionResult> CreateRoomType(
         [FromBody] CreateRoomTypeDto dto,
@@ -220,10 +240,21 @@ public sealed class HotelPmsController : ControllerBase
     {
         var result = await _service.CreateRoomTypeAsync(
             new CreateRoomTypeRequest(
-                dto.IdempotencyKey, dto.VenueId, dto.Name, dto.BaseRate, dto.Capacity, dto.Amenities),
+                dto.IdempotencyKey, dto.VenueId, dto.Name, dto.BaseRate, dto.Capacity, dto.Amenities, dto.OverbookingLimitPercent),
             ct);
         return OperationResult(result);
     }
+
+    [Authorize(Roles = "Owner,Manager")]
+    [HttpPut("room-types/{id:guid}")]
+    public async Task<IActionResult> UpdateRoomType(
+        Guid id,
+        [FromBody] UpdateRoomTypeDto dto,
+        CancellationToken ct) =>
+        OperationResult(await _service.UpdateRoomTypeAsync(
+            id,
+            new UpdateRoomTypeRequest(dto.Name, dto.BaseRate, dto.Capacity, dto.IsActive, dto.Amenities, dto.OverbookingLimitPercent),
+            ct));
 
     [HttpGet("rate-plans")]
     public async Task<IActionResult> ListRatePlans(Guid venueId, CancellationToken ct)
@@ -248,6 +279,7 @@ public sealed class HotelPmsController : ControllerBase
         return Ok(plans);
     }
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpPost("rate-plans")]
     public async Task<IActionResult> CreateRatePlan(
         [FromBody] CreateHotelRatePlanDto dto,
@@ -282,6 +314,7 @@ public sealed class HotelPmsController : ControllerBase
         return Ok(rates);
     }
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpPost("seasonal-rates")]
     public async Task<IActionResult> CreateSeasonalRate(
         [FromBody] CreateHotelSeasonalRateDto dto,
@@ -291,6 +324,24 @@ public sealed class HotelPmsController : ControllerBase
                 dto.RatePlanId, dto.RoomTypeId, dto.EffectiveFrom, dto.EffectiveTo,
                 dto.NightlyRate, dto.MinimumNights),
             ct));
+
+    [Authorize(Roles = "Owner,Manager")]
+    [HttpPut("seasonal-rates/{id:guid}")]
+    public async Task<IActionResult> UpdateSeasonalRate(
+        Guid id,
+        [FromBody] UpdateHotelSeasonalRateDto dto,
+        CancellationToken ct) =>
+        OperationResult(await _propertySetupService.UpdateSeasonalRateAsync(
+            id,
+            new UpdateHotelSeasonalRateRequest(
+                dto.RoomTypeId, dto.EffectiveFrom, dto.EffectiveTo,
+                dto.NightlyRate, dto.MinimumNights),
+            ct));
+
+    [Authorize(Roles = "Owner,Manager")]
+    [HttpDelete("seasonal-rates/{id:guid}")]
+    public async Task<IActionResult> DeleteSeasonalRate(Guid id, CancellationToken ct) =>
+        OperationResult(await _propertySetupService.DeleteSeasonalRateAsync(id, ct));
 
     [HttpGet("charge-codes")]
     public async Task<IActionResult> ListChargeCodes(Guid venueId, CancellationToken ct)
@@ -318,6 +369,7 @@ public sealed class HotelPmsController : ControllerBase
         return Ok(chargeCodes);
     }
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpPost("charge-codes")]
     public async Task<IActionResult> CreateChargeCode(
         [FromBody] CreateHotelChargeCodeDto dto,
@@ -355,6 +407,7 @@ public sealed class HotelPmsController : ControllerBase
         return Ok(rules);
     }
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpPost("charge-rules")]
     public async Task<IActionResult> CreateChargeRule(
         [FromBody] CreateHotelChargeRuleDto dto,
@@ -389,6 +442,7 @@ public sealed class HotelPmsController : ControllerBase
         return Ok(rooms);
     }
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpPost("rooms")]
     public async Task<IActionResult> CreateRoom(
         [FromBody] CreateHotelRoomDto dto,
@@ -551,6 +605,7 @@ public sealed class HotelPmsController : ControllerBase
         return Ok(accounts);
     }
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpPost("corporate-accounts")]
     public async Task<IActionResult> CreateCorporateAccount(
         [FromBody] CreateHotelCorporateAccountDto dto,
@@ -558,6 +613,7 @@ public sealed class HotelPmsController : ControllerBase
         OperationResult(await _guestProfileService.CreateCorporateAccountAsync(
             new CreateHotelCorporateAccountRequest(dto.Code, dto.Name, dto.BillingEmail, dto.CustomerId), ct));
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpPut("corporate-accounts/{id:guid}/finance-customer")]
     public async Task<IActionResult> SetCorporateFinanceCustomer(
         Guid id,
@@ -655,6 +711,11 @@ public sealed class HotelPmsController : ControllerBase
                     .Select(guest => guest.LastName)
                     .FirstOrDefault(),
                 reservation.RoomId,
+                reservation.RoomTypeId,
+                RoomTypeName = _db.RoomTypes
+                    .Where(type => type.Id == (reservation.RoomTypeId ?? _db.HotelRooms.Where(room => room.Id == reservation.RoomId).Select(room => (Guid?)room.RoomTypeId).FirstOrDefault()))
+                    .Select(type => type.Name)
+                    .FirstOrDefault(),
                 RoomNumber = _db.HotelRooms
                     .Where(room => room.Id == reservation.RoomId)
                     .Select(room => room.RoomNumber)
@@ -700,7 +761,8 @@ public sealed class HotelPmsController : ControllerBase
                 dto.Adults,
                 dto.Children,
                 dto.RatePlanId,
-                dto.ReservationGroupId),
+                dto.ReservationGroupId,
+                dto.RoomTypeId),
             ct);
         if (!result.Success)
             return OperationResult(result);
@@ -740,6 +802,7 @@ public sealed class HotelPmsController : ControllerBase
                 item.VenueId,
                 item.GuestId,
                 item.RoomId,
+                item.RoomTypeId,
                 item.Status,
                 item.CheckIn,
                 item.CheckOut,
@@ -915,6 +978,7 @@ public sealed class HotelPmsController : ControllerBase
             new TransferHotelFolioChargeRequest(
                 chargeId, dto.ToWindowId, dto.IdempotencyKey, dto.Reason), ct));
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpGet("reports/occupancy")]
     public async Task<IActionResult> OccupancyReport(
         [FromQuery] Guid venueId,
@@ -927,6 +991,7 @@ public sealed class HotelPmsController : ControllerBase
         return Ok(await _reportService.GetOccupancyAsync(venueId, from, to, ct));
     }
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpGet("reports/arrivals-departures")]
     public async Task<IActionResult> ArrivalsAndDeparturesReport(
         [FromQuery] Guid venueId,
@@ -934,6 +999,7 @@ public sealed class HotelPmsController : ControllerBase
         CancellationToken ct) =>
         Ok(await _reportService.GetArrivalsAndDeparturesAsync(venueId, businessDate, ct));
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpGet("reports/in-house")]
     public async Task<IActionResult> InHouseReport(
         [FromQuery] Guid venueId,
@@ -941,6 +1007,7 @@ public sealed class HotelPmsController : ControllerBase
         CancellationToken ct) =>
         Ok(await _reportService.GetInHouseAsync(venueId, businessDate, ct));
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpGet("reports/revenue-by-charge-code")]
     public async Task<IActionResult> RevenueByChargeCodeReport(
         [FromQuery] Guid venueId,
@@ -953,6 +1020,7 @@ public sealed class HotelPmsController : ControllerBase
         return Ok(await _reportService.GetRevenueByChargeCodeAsync(venueId, from, to, ct));
     }
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpGet("reports/cancellations-no-shows")]
     public async Task<IActionResult> CancellationAndNoShowReport(
         [FromQuery] Guid venueId,
@@ -972,6 +1040,7 @@ public sealed class HotelPmsController : ControllerBase
         }
     }
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpGet("reports/housekeeping-productivity")]
     public async Task<IActionResult> HousekeepingProductivityReport(
         [FromQuery] Guid venueId,
@@ -991,6 +1060,7 @@ public sealed class HotelPmsController : ControllerBase
         }
     }
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpGet("reports/flash")]
     public async Task<IActionResult> ManagerFlashReport(
         [FromQuery] Guid venueId,
@@ -1031,6 +1101,7 @@ public sealed class HotelPmsController : ControllerBase
             .ToListAsync(ct));
     }
 
+    [Authorize(Roles = "Owner,Manager")]
     [HttpPost("night-audits/close")]
     public async Task<IActionResult> CloseNightAudit(
         [FromQuery] Guid venueId,

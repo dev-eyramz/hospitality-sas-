@@ -4,6 +4,7 @@ using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -13,6 +14,7 @@ public record UpdateDeliveryStatusDto(string Status, string? DriverNotes);
 
 [ApiController]
 [Route("api/v1/deliveries")]
+[RequireModuleEntitlement("delivery_fulfillment")]
 public class DeliveriesController : ControllerBase
 {
     private readonly AppDbContext _db;

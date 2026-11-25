@@ -7,6 +7,7 @@ using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -14,6 +15,7 @@ public record UpdatePaymentDto(decimal? Amount, string? Currency);
 
 [ApiController]
 [Route("api/v1/payments")]
+[RequireModuleEntitlement("pos_orders")]
 public class PaymentsController : ControllerBase
 {
     private readonly PaymentService _service;

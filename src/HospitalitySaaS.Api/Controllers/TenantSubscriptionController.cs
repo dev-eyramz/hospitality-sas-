@@ -85,6 +85,39 @@ public class TenantSubscriptionController : ControllerBase
         var invoices = await service.ListInvoicesAsync(tenantContext.TenantId.Value, ct);
         return Ok(invoices);
     }
+
+    /// <summary>Get effective module entitlements for the current tenant.</summary>
+    [HttpGet("entitlements")]
+    public async Task<ActionResult> GetMyEntitlements(
+        [FromServices] PlatformModuleBillingService service,
+        [FromServices] ITenantContext tenantContext,
+        CancellationToken ct)
+    {
+        if (tenantContext.TenantId is null)
+            return Unauthorized(new { error = "Tenant context required" });
+        var eval = await service.EvaluateTenantEntitlementsAsync(tenantContext.TenantId.Value, ct);
+        var effective = await service.GetEffectiveEntitlementsAsync(tenantContext.TenantId.Value, ct);
+        return Ok(new { eval.TenantId, eval.PlanKey, eval.SubscriptionStatus, eval.LegacyAllowAll, eval.EntitlementUiMode, eval.StrictEnforcement, eval.UsageBillingMode, eval.PublicStorefrontBypass, entitlements = effective });
+    }
+
+    /// <summary>List active module catalog for tenant-facing billing UI.</summary>
+    [HttpGet("modules")]
+    public async Task<ActionResult<List<PlatformModuleDto>>> ListModules(
+        [FromServices] PlatformModuleBillingService service, CancellationToken ct)
+        => Ok((await service.ListModulesAsync(ct)).Where(m => m.IsActive).ToList());
+
+    /// <summary>Get current tenant usage summary for the requested/current period.</summary>
+    [HttpGet("usage")]
+    public async Task<ActionResult<List<TenantUsageSummaryDto>>> GetMyUsage(
+        [FromQuery] DateTimeOffset? periodStart, [FromQuery] DateTimeOffset? periodEnd,
+        [FromServices] PlatformModuleBillingService service,
+        [FromServices] ITenantContext tenantContext,
+        CancellationToken ct)
+    {
+        if (tenantContext.TenantId is null)
+            return Unauthorized(new { error = "Tenant context required" });
+        return Ok(await service.GetUsageSummaryAsync(tenantContext.TenantId.Value, periodStart, periodEnd, ct));
+    }
 }
 
 /// <summary>

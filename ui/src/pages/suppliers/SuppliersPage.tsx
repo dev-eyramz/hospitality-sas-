@@ -101,8 +101,8 @@ export function SuppliersPage() {
   const handleReceive = async (id: string) => {
     try {
       await suppliersApi.receivePurchaseOrder(id);
-      setSuccessMsg('Purchase order received — inventory updated');
-      setTimeout(() => setSuccessMsg(null), 3000);
+      setSuccessMsg('Purchase order received — inventory updated. Create/link the supplier AP invoice in Finance > Workflows when required for accounting/settlement.');
+      setTimeout(() => setSuccessMsg(null), 6000);
       refreshOrders();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to receive order');
@@ -145,7 +145,7 @@ export function SuppliersPage() {
     <div className="space-y-6">
       <div className="flex items-center gap-4">
         <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
+        <VenueSelector value={venueId} onChange={setVenueId} />
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
@@ -217,21 +217,28 @@ export function SuppliersPage() {
                       <td className="py-3">${po.totalCost.toFixed(2)}</td>
                       <td className="py-3">{new Date(po.expectedDeliveryDate).toLocaleDateString()}</td>
                       <td className="py-3">{po.receivedAt ? new Date(po.receivedAt).toLocaleDateString() : '—'}</td>
-                      <td className="py-3 flex gap-2">
-                        {po.status === 'Draft' && (
-                          <button onClick={() => handleSubmit(po.id)} className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded hover:bg-blue-100">
-                            <Send size={12} className="inline mr-1" /> Submit
-                          </button>
-                        )}
-                        {po.status === 'Submitted' && (
-                          <button onClick={() => handleReceive(po.id)} className="text-xs bg-green-50 text-green-700 px-2 py-1 rounded hover:bg-green-100">
-                            <CheckCircle size={12} className="inline mr-1" /> Receive
-                          </button>
-                        )}
-                        {(po.status === 'Draft' || po.status === 'Submitted') && (
-                          <button onClick={() => handleCancel(po.id)} className="text-xs bg-red-50 text-red-700 px-2 py-1 rounded hover:bg-red-100">
-                            <XCircle size={12} className="inline mr-1" /> Cancel
-                          </button>
+                      <td className="py-3">
+                        <div className="flex flex-wrap gap-2">
+                          {po.status === 'Draft' && (
+                            <button onClick={() => handleSubmit(po.id)} className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded hover:bg-blue-100">
+                              <Send size={12} className="inline mr-1" /> Submit
+                            </button>
+                          )}
+                          {po.status === 'Submitted' && (
+                            <button onClick={() => handleReceive(po.id)} className="text-xs bg-green-50 text-green-700 px-2 py-1 rounded hover:bg-green-100">
+                              <CheckCircle size={12} className="inline mr-1" /> Receive
+                            </button>
+                          )}
+                          {(po.status === 'Draft' || po.status === 'Submitted') && (
+                            <button onClick={() => handleCancel(po.id)} className="text-xs bg-red-50 text-red-700 px-2 py-1 rounded hover:bg-red-100">
+                              <XCircle size={12} className="inline mr-1" /> Cancel
+                            </button>
+                          )}
+                        </div>
+                        {po.status === 'Received' && (
+                          <p className="text-xs text-gray-500 mt-1">
+                            Inventory received. <a href="/finance" className="text-blue-600 hover:underline">Finance &gt; Workflows</a> can create/link supplier AP invoices for received POs.
+                          </p>
                         )}
                       </td>
                     </tr>

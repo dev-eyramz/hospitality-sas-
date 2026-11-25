@@ -6,6 +6,7 @@ using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -16,6 +17,7 @@ public record UpdateSwapDto(Guid? TargetStaffId);
 
 [ApiController]
 [Route("api/v1/shift-swaps")]
+[RequireModuleEntitlement("time_scheduling_attendance")]
 public class ShiftSwapsController : ControllerBase
 {
     private readonly ShiftSwapService _service;

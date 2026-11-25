@@ -6,6 +6,7 @@ using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -17,6 +18,7 @@ public record UpdateInventoryItemDto(string? Name, StockUnit? Unit, decimal? Reo
 
 [ApiController]
 [Route("api/v1/inventory-items")]
+[RequireModuleEntitlement("inventory_stock")]
 public class InventoryController : ControllerBase
 {
     private readonly AppDbContext _db;

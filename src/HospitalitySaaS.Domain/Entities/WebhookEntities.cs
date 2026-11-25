@@ -33,4 +33,8 @@ public class WebhookDeliveryAttempt : IMustHaveTenant
     public int? ResponseStatusCode { get; set; }
     public string? Error { get; set; }
     public DateTimeOffset AttemptedAt { get; set; }
+    public string? RequestHeadersJson { get; set; }
+    public string? RequestBodySnippet { get; set; }
+    public string? ResponseBodySnippet { get; set; }
+    public int? DurationMs { get; set; }
 }

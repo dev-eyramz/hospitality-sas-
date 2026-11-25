@@ -2,6 +2,81 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  color-scheme: light;
+  --shop-bg: #f7f8fa;
+  --shop-surface: #ffffff;
+  --shop-text: #182230;
+  --shop-muted: #637083;
+  --shop-border: #e3e8ef;
+}
+
+@layer base {
+  html { min-width: 320px; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
+  body { min-height: 100vh; background: var(--shop-bg); color: var(--shop-text); font-size: 15px; line-height: 1.5; }
+  button, input, select, textarea { font: inherit; }
+  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid rgb(37 99 235 / 35%); outline-offset: 2px; }
+}
+
+#root { min-height: 100vh; }
+h1, h2, h3 { letter-spacing: -.025em; }
+.rounded-lg { border-radius: .75rem; }
+.rounded-xl { border-radius: 1rem; }
+.rounded-2xl { border-radius: 1.25rem; }
+.btn-primary:hover, .btn-secondary:hover { transform: translateY(-1px); }
+input:not([type="checkbox"]):not([type="radio"]), select, textarea { border-radius: .75rem; border-color: var(--shop-border); }
+input:not([type="checkbox"]):not([type="radio"]), textarea { min-height: 42px; }
+.fixed.bottom-0 { padding-bottom: calc(.75rem + env(safe-area-inset-bottom)); }
+.shop-theme-control { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 9px; border: 1px solid var(--shop-border); border-radius: 11px; color: var(--shop-muted); background: var(--shop-surface); }
+.shop-theme-control select { max-width: 76px; border: 0; outline: 0; background: transparent; color: inherit; font-size: 12px; font-weight: 600; }
+.menu-card { background: var(--shop-surface); box-shadow: 0 1px 2px rgb(20 30 50 / 4%), 0 5px 18px rgb(20 30 50 / 3%); transition: transform .18s ease, box-shadow .18s ease; }
+.menu-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgb(20 30 50 / 9%); }
+.max-w-sm.mx-auto, .max-w-md.mx-auto, .max-w-lg.mx-auto { margin-top: clamp(1.25rem, 7vh, 4rem); padding: clamp(1.25rem, 4vw, 2rem); border: 1px solid var(--shop-border); border-radius: 1.5rem; background: var(--shop-surface); box-shadow: 0 12px 38px rgb(20 30 50 / 7%); }
+button.bg-brand-600.text-white { min-height: 42px; border-radius: .75rem; box-shadow: 0 2px 6px rgb(37 99 235 / 18%); transition: transform .16s ease, box-shadow .16s ease, background-color .16s ease; }
+button.bg-brand-600.text-white:hover { transform: translateY(-1px); box-shadow: 0 5px 12px rgb(37 99 235 / 24%); }
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --shop-bg: #0c1220;
+  --shop-surface: #141d2d;
+  --shop-text: #e8edf5;
+  --shop-muted: #aab7ca;
+  --shop-border: #2a374b;
+}
+[data-theme="dark"] .bg-white { background-color: var(--shop-surface) !important; }
+[data-theme="dark"] .bg-gray-50 { background-color: #101827 !important; }
+[data-theme="dark"] .bg-gray-100 { background-color: #202b3d !important; }
+[data-theme="dark"] .bg-gray-200 { background-color: #2a374b !important; }
+[data-theme="dark"] .text-gray-900, [data-theme="dark"] .text-gray-800 { color: #e8edf5 !important; }
+[data-theme="dark"] .text-gray-700 { color: #c7d1df !important; }
+[data-theme="dark"] .text-gray-600, [data-theme="dark"] .text-gray-500 { color: #aab7ca !important; }
+[data-theme="dark"] .text-gray-400 { color: #8392a8 !important; }
+[data-theme="dark"] .border, [data-theme="dark"] .border-gray-100, [data-theme="dark"] .border-gray-200, [data-theme="dark"] .border-gray-300 { border-color: var(--shop-border) !important; }
+[data-theme="dark"] .bg-brand-50 { background-color: #17263d !important; }
+[data-theme="dark"] .text-brand-700, [data-theme="dark"] .text-brand-800 { color: #93c5fd !important; }
+[data-theme="dark"] .bg-green-50 { background-color: #102b24 !important; }
+[data-theme="dark"] .bg-red-50 { background-color: #351c25 !important; }
+[data-theme="dark"] .bg-amber-50 { background-color: #33291b !important; }
+[data-theme="dark"] .bg-green-100 { background-color: #17362d !important; }
+[data-theme="dark"] .bg-red-100 { background-color: #40232c !important; }
+[data-theme="dark"] .bg-amber-100, [data-theme="dark"] .bg-yellow-100 { background-color: #3a301d !important; }
+[data-theme="dark"] .bg-blue-100 { background-color: #1d3452 !important; }
+[data-theme="dark"] .bg-purple-50, [data-theme="dark"] .bg-indigo-50, [data-theme="dark"] .bg-indigo-100 { background-color: #252343 !important; }
+[data-theme="dark"] .text-green-800, [data-theme="dark"] .text-green-700 { color: #6ee7b7 !important; }
+[data-theme="dark"] .text-green-600 { color: #34d399 !important; }
+[data-theme="dark"] .text-red-800, [data-theme="dark"] .text-red-700, [data-theme="dark"] .text-red-600 { color: #fda4af !important; }
+[data-theme="dark"] .text-amber-600, [data-theme="dark"] .text-yellow-600 { color: #fbbf24 !important; }
+[data-theme="dark"] .text-amber-800, [data-theme="dark"] .text-amber-700 { color: #fcd34d !important; }
+[data-theme="dark"] .text-blue-800, [data-theme="dark"] .text-blue-700, [data-theme="dark"] .text-indigo-800,
+[data-theme="dark"] .text-indigo-700, [data-theme="dark"] .text-purple-800, [data-theme="dark"] .text-purple-700 { color: #b7c4ff !important; }
+[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]), [data-theme="dark"] select, [data-theme="dark"] textarea { color: var(--shop-text); background-color: var(--shop-surface); border-color: var(--shop-border); }
+[data-theme="dark"] .shop-theme-control select { background: transparent; border-color: transparent; }
+[data-theme="dark"] .max-w-sm.mx-auto, [data-theme="dark"] .max-w-md.mx-auto, [data-theme="dark"] .max-w-lg.mx-auto { border-color: var(--shop-border); }
+[data-theme="dark"] input::placeholder, [data-theme="dark"] textarea::placeholder { color: #8190a5; }
+[data-theme="dark"] option { color: var(--shop-text); background: var(--shop-surface); }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
 /* Default brand palette; overridden per tenant at runtime (see lib/theme.ts). */
 :root {
   --brand-50: 239 246 255;

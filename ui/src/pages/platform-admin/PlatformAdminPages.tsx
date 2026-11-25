@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useState, useEffect } from 'react';
 import { api } from '../../lib/api';
 import type { TenantSummary, TenantDetail, TenantUsage, FeatureFlag, IntegrationConfig } from '../../lib/platformAdminTypes';
@@ -303,7 +304,7 @@ export function PlatformAdminAdminsPage() {
   useEffect(() => { load(); }, []);
 
   const deactivate = async (id: string) => {
-    if (!confirm('Deactivate this admin?')) return;
+    if (!await confirmAction('Deactivate this admin?')) return;
     await api.post(`/platform-admin/admins/${id}/deactivate`);
     load();
   };
@@ -508,7 +509,7 @@ export function PlatformAdminPaymentGatewaysPage() {
   };
 
   const handleDelete = async (configId: string) => {
-    if (!confirm('Delete this gateway configuration?')) return;
+    if (!await confirmAction('Delete this gateway configuration?')) return;
     try {
       await api.delete(`/platform-admin/tenants/${selectedTenantId}/payment-gateways/${configId}`);
       loadConfigs();
@@ -730,7 +731,7 @@ export function PlatformAdminIntegrationsPage() {
   };
 
   const handleDelete = async (configId: string) => {
-    if (!confirm('Delete this integration configuration?')) return;
+    if (!await confirmAction('Delete this integration configuration?')) return;
     try {
       await api.delete(`/platform-admin/tenants/${selectedTenantId}/integrations/${configId}`);
       loadConfigs();

@@ -94,6 +94,15 @@ public class AppDbContext : DbContext
     public DbSet<TenantSubscription> TenantSubscriptions => Set<TenantSubscription>();
     public DbSet<PlatformSubscriptionInvoice> PlatformSubscriptionInvoices => Set<PlatformSubscriptionInvoice>();
     public DbSet<PlatformBillingConfig> PlatformBillingConfigs => Set<PlatformBillingConfig>();
+    public DbSet<PlatformModule> PlatformModules => Set<PlatformModule>();
+    public DbSet<PlatformBundle> PlatformBundles => Set<PlatformBundle>();
+    public DbSet<PlatformBundleModule> PlatformBundleModules => Set<PlatformBundleModule>();
+    public DbSet<PlatformPlanModuleEntitlement> PlatformPlanModuleEntitlements => Set<PlatformPlanModuleEntitlement>();
+    public DbSet<TenantModuleSubscription> TenantModuleSubscriptions => Set<TenantModuleSubscription>();
+    public DbSet<PlatformUsageMeterDefinition> PlatformUsageMeterDefinitions => Set<PlatformUsageMeterDefinition>();
+    public DbSet<TenantUsageRecord> TenantUsageRecords => Set<TenantUsageRecord>();
+    public DbSet<TenantUsagePeriodAggregate> TenantUsagePeriodAggregates => Set<TenantUsagePeriodAggregate>();
+    public DbSet<PlatformSubscriptionInvoiceLine> PlatformSubscriptionInvoiceLines => Set<PlatformSubscriptionInvoiceLine>();
     public DbSet<TenantPaymentAccount> TenantPaymentAccounts => Set<TenantPaymentAccount>();
     public DbSet<TenantAccountTransfer> TenantAccountTransfers => Set<TenantAccountTransfer>();
     // Meal booking entities
@@ -400,6 +409,9 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<HotelReservation>()
             .HasOne<HotelRoom>().WithMany().HasForeignKey(reservation => reservation.RoomId)
             .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelReservation>()
+            .HasOne<RoomType>().WithMany().HasForeignKey(reservation => reservation.RoomTypeId)
+            .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<HotelRoom>()
             .HasOne<RoomType>().WithMany().HasForeignKey(room => room.RoomTypeId)
             .OnDelete(DeleteBehavior.Restrict);
@@ -620,6 +632,10 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.MerchantCode).HasColumnName("merchant_code");
         modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.WebhookUrl).HasColumnName("webhook_url");
         modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.IsActive).HasColumnName("is_active");
+        modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.StrictModuleEntitlementEnforcement).HasColumnName("strict_module_entitlement_enforcement");
+        modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.EntitlementUiMode).HasColumnName("entitlement_ui_mode");
+        modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.UsageBillingMode).HasColumnName("usage_billing_mode");
+        modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.PublicStorefrontBypass).HasColumnName("public_storefront_bypass");
         modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.CreatedAt).HasColumnName("created_at");
         modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
 
@@ -655,6 +671,115 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.CreatedAt).HasColumnName("created_at");
         modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.CompletedAt).HasColumnName("completed_at");
         modelBuilder.Entity<TenantAccountTransfer>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
+        // Platform module billing catalog
+        modelBuilder.Entity<PlatformModule>().ToTable("platform_modules");
+        modelBuilder.Entity<PlatformModule>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<PlatformModule>().Property(e => e.ModuleKey).HasColumnName("module_key");
+        modelBuilder.Entity<PlatformModule>().Property(e => e.DisplayName).HasColumnName("display_name");
+        modelBuilder.Entity<PlatformModule>().Property(e => e.Description).HasColumnName("description");
+        modelBuilder.Entity<PlatformModule>().Property(e => e.Category).HasColumnName("category");
+        modelBuilder.Entity<PlatformModule>().Property(e => e.IsAddon).HasColumnName("is_addon");
+        modelBuilder.Entity<PlatformModule>().Property(e => e.DefaultMonthlyPrice).HasColumnName("default_monthly_price");
+        modelBuilder.Entity<PlatformModule>().Property(e => e.DefaultAnnualPrice).HasColumnName("default_annual_price");
+        modelBuilder.Entity<PlatformModule>().Property(e => e.Currency).HasColumnName("currency");
+        modelBuilder.Entity<PlatformModule>().Property(e => e.UsageUnit).HasColumnName("usage_unit");
+        modelBuilder.Entity<PlatformModule>().Property(e => e.IsActive).HasColumnName("is_active");
+        modelBuilder.Entity<PlatformModule>().Property(e => e.SortOrder).HasColumnName("sort_order");
+        modelBuilder.Entity<PlatformModule>().Property(e => e.Metadata).HasColumnName("metadata").HasColumnType("jsonb");
+        modelBuilder.Entity<PlatformModule>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<PlatformModule>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
+        modelBuilder.Entity<PlatformBundle>().ToTable("platform_bundles");
+        modelBuilder.Entity<PlatformBundle>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<PlatformBundle>().Property(e => e.BundleKey).HasColumnName("bundle_key");
+        modelBuilder.Entity<PlatformBundle>().Property(e => e.DisplayName).HasColumnName("display_name");
+        modelBuilder.Entity<PlatformBundle>().Property(e => e.Description).HasColumnName("description");
+        modelBuilder.Entity<PlatformBundle>().Property(e => e.IsActive).HasColumnName("is_active");
+        modelBuilder.Entity<PlatformBundle>().Property(e => e.SortOrder).HasColumnName("sort_order");
+        modelBuilder.Entity<PlatformBundle>().Property(e => e.Metadata).HasColumnName("metadata").HasColumnType("jsonb");
+        modelBuilder.Entity<PlatformBundle>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<PlatformBundle>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
+        modelBuilder.Entity<PlatformBundleModule>().ToTable("platform_bundle_modules");
+        modelBuilder.Entity<PlatformBundleModule>().HasKey(e => new { e.BundleId, e.ModuleId });
+        modelBuilder.Entity<PlatformBundleModule>().Property(e => e.BundleId).HasColumnName("bundle_id");
+        modelBuilder.Entity<PlatformBundleModule>().Property(e => e.ModuleId).HasColumnName("module_id");
+        modelBuilder.Entity<PlatformBundleModule>().Property(e => e.IncludedByDefault).HasColumnName("included_by_default");
+        modelBuilder.Entity<PlatformBundleModule>().Property(e => e.CreatedAt).HasColumnName("created_at");
+
+        modelBuilder.Entity<PlatformPlanModuleEntitlement>().ToTable("platform_plan_module_entitlements");
+        modelBuilder.Entity<PlatformPlanModuleEntitlement>().HasKey(e => new { e.PlanId, e.ModuleId });
+        modelBuilder.Entity<PlatformPlanModuleEntitlement>().Property(e => e.PlanId).HasColumnName("plan_id");
+        modelBuilder.Entity<PlatformPlanModuleEntitlement>().Property(e => e.ModuleId).HasColumnName("module_id");
+        modelBuilder.Entity<PlatformPlanModuleEntitlement>().Property(e => e.EntitlementSource).HasColumnName("entitlement_source");
+        modelBuilder.Entity<PlatformPlanModuleEntitlement>().Property(e => e.CreatedAt).HasColumnName("created_at");
+
+        modelBuilder.Entity<TenantModuleSubscription>().ToTable("tenant_module_subscriptions");
+        modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.ModuleId).HasColumnName("module_id");
+        modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.Status).HasColumnName("status");
+        modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.Source).HasColumnName("source");
+        modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.BillingCycle).HasColumnName("billing_cycle");
+        modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.Amount).HasColumnName("amount");
+        modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.Currency).HasColumnName("currency");
+        modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.StartsAt).HasColumnName("starts_at");
+        modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.EndsAt).HasColumnName("ends_at");
+        modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.CancelledAt).HasColumnName("cancelled_at");
+        modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.Metadata).HasColumnName("metadata").HasColumnType("jsonb");
+        modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        modelBuilder.Entity<TenantModuleSubscription>().HasOne(e => e.Module).WithMany().HasForeignKey(e => e.ModuleId);
+
+        modelBuilder.Entity<PlatformUsageMeterDefinition>().ToTable("platform_usage_meter_definitions");
+        modelBuilder.Entity<PlatformUsageMeterDefinition>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<PlatformUsageMeterDefinition>().Property(e => e.MeterKey).HasColumnName("meter_key");
+        modelBuilder.Entity<PlatformUsageMeterDefinition>().Property(e => e.DisplayName).HasColumnName("display_name");
+        modelBuilder.Entity<PlatformUsageMeterDefinition>().Property(e => e.ModuleKey).HasColumnName("module_key");
+        modelBuilder.Entity<PlatformUsageMeterDefinition>().Property(e => e.Unit).HasColumnName("unit");
+        modelBuilder.Entity<PlatformUsageMeterDefinition>().Property(e => e.Aggregation).HasColumnName("aggregation");
+        modelBuilder.Entity<PlatformUsageMeterDefinition>().Property(e => e.IsActive).HasColumnName("is_active");
+        modelBuilder.Entity<PlatformUsageMeterDefinition>().Property(e => e.Metadata).HasColumnName("metadata").HasColumnType("jsonb");
+        modelBuilder.Entity<PlatformUsageMeterDefinition>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<PlatformUsageMeterDefinition>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
+        modelBuilder.Entity<TenantUsageRecord>().ToTable("tenant_usage_records");
+        modelBuilder.Entity<TenantUsageRecord>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<TenantUsageRecord>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<TenantUsageRecord>().Property(e => e.MeterKey).HasColumnName("meter_key");
+        modelBuilder.Entity<TenantUsageRecord>().Property(e => e.Quantity).HasColumnName("quantity");
+        modelBuilder.Entity<TenantUsageRecord>().Property(e => e.OccurredAt).HasColumnName("occurred_at");
+        modelBuilder.Entity<TenantUsageRecord>().Property(e => e.PeriodStart).HasColumnName("period_start");
+        modelBuilder.Entity<TenantUsageRecord>().Property(e => e.PeriodEnd).HasColumnName("period_end");
+        modelBuilder.Entity<TenantUsageRecord>().Property(e => e.SourceType).HasColumnName("source_type");
+        modelBuilder.Entity<TenantUsageRecord>().Property(e => e.SourceId).HasColumnName("source_id");
+        modelBuilder.Entity<TenantUsageRecord>().Property(e => e.Metadata).HasColumnName("metadata").HasColumnType("jsonb");
+        modelBuilder.Entity<TenantUsageRecord>().Property(e => e.CreatedAt).HasColumnName("created_at");
+
+        modelBuilder.Entity<TenantUsagePeriodAggregate>().ToTable("tenant_usage_period_aggregates");
+        modelBuilder.Entity<TenantUsagePeriodAggregate>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<TenantUsagePeriodAggregate>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<TenantUsagePeriodAggregate>().Property(e => e.MeterKey).HasColumnName("meter_key");
+        modelBuilder.Entity<TenantUsagePeriodAggregate>().Property(e => e.PeriodStart).HasColumnName("period_start");
+        modelBuilder.Entity<TenantUsagePeriodAggregate>().Property(e => e.PeriodEnd).HasColumnName("period_end");
+        modelBuilder.Entity<TenantUsagePeriodAggregate>().Property(e => e.Quantity).HasColumnName("quantity");
+        modelBuilder.Entity<TenantUsagePeriodAggregate>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
+        modelBuilder.Entity<PlatformSubscriptionInvoiceLine>().ToTable("platform_subscription_invoice_lines");
+        modelBuilder.Entity<PlatformSubscriptionInvoiceLine>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<PlatformSubscriptionInvoiceLine>().Property(e => e.InvoiceId).HasColumnName("invoice_id");
+        modelBuilder.Entity<PlatformSubscriptionInvoiceLine>().Property(e => e.LineType).HasColumnName("line_type");
+        modelBuilder.Entity<PlatformSubscriptionInvoiceLine>().Property(e => e.ModuleKey).HasColumnName("module_key");
+        modelBuilder.Entity<PlatformSubscriptionInvoiceLine>().Property(e => e.MeterKey).HasColumnName("meter_key");
+        modelBuilder.Entity<PlatformSubscriptionInvoiceLine>().Property(e => e.Description).HasColumnName("description");
+        modelBuilder.Entity<PlatformSubscriptionInvoiceLine>().Property(e => e.Quantity).HasColumnName("quantity");
+        modelBuilder.Entity<PlatformSubscriptionInvoiceLine>().Property(e => e.UnitAmount).HasColumnName("unit_amount");
+        modelBuilder.Entity<PlatformSubscriptionInvoiceLine>().Property(e => e.Amount).HasColumnName("amount");
+        modelBuilder.Entity<PlatformSubscriptionInvoiceLine>().Property(e => e.Currency).HasColumnName("currency");
+        modelBuilder.Entity<PlatformSubscriptionInvoiceLine>().Property(e => e.IsBillable).HasColumnName("is_billable");
+        modelBuilder.Entity<PlatformSubscriptionInvoiceLine>().Property(e => e.Metadata).HasColumnName("metadata").HasColumnType("jsonb");
+        modelBuilder.Entity<PlatformSubscriptionInvoiceLine>().Property(e => e.CreatedAt).HasColumnName("created_at");
 
         // Payout config fields on TenantPaymentGatewayConfig
         modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.PayoutApiUsername).HasColumnName("payout_api_username");

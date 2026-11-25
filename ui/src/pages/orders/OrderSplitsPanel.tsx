@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useState } from 'react';
 import { ordersApi } from '../../lib/services';
 import type { OrderDetail, OrderSplitDto } from '../../lib/services';
@@ -47,7 +48,7 @@ export function OrderSplitsPanel({ order }: { order: OrderDetail }) {
       setActionError('A paid or refunded check exists. Its split plan cannot be replaced.');
       return;
     }
-    if (splits?.length && !window.confirm('Replace the existing unpaid split plan?')) return;
+    if (splits?.length && !await confirmAction('Replace the existing unpaid split plan?')) return;
 
     setBusy(true);
     setActionError('');

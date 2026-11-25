@@ -17,6 +17,7 @@ public class TenantFinanceSettings : IMustHaveTenant
     public short FiscalYearStartDay { get; set; } = 1;
     public Guid? RealizedFxGainAccountId { get; set; }
     public Guid? RealizedFxLossAccountId { get; set; }
+    public string PurchaseOrderReceiveFinanceMode { get; set; } = "Manual";
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }
@@ -252,6 +253,11 @@ public class RoomType : IMustHaveTenant
     public decimal BaseRate { get; set; }
     public string CurrencyCode { get; set; } = "USD";
     public int Capacity { get; set; }
+    /// <summary>
+    /// Percentage of physical room inventory that can be sold beyond capacity (0-100).
+    /// Overbooked reservations are created unassigned and must be assigned a room before check-in.
+    /// </summary>
+    public int OverbookingLimitPercent { get; set; }
     public string AmenitiesJson { get; set; } = "[]";
     public bool IsActive { get; set; } = true;
     public Guid? IdempotencyKey { get; set; }
@@ -326,6 +332,10 @@ public class HotelReservation : IMustHaveTenant
     public Guid GuestId { get; set; }
     public Guid? ReservationGroupId { get; set; }
     public Guid? RoomId { get; set; }
+    /// <summary>
+    /// Captures the reserved room type, including unassigned overbooked reservations.
+    /// </summary>
+    public Guid? RoomTypeId { get; set; }
     public string Status { get; set; } = "Reserved";
     public DateOnly CheckIn { get; set; }
     public DateOnly CheckOut { get; set; }

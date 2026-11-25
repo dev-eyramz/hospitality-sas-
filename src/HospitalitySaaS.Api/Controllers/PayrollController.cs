@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -72,6 +73,7 @@ public record UpdatePayrollAccountMappingDto(
 [ApiController]
 [Route("api/v1/payroll")]
 [Authorize]
+[RequireModuleEntitlement("payroll_compliance")]
 public class PayrollController : ControllerBase
 {
     private readonly PayrollService _payrollService;

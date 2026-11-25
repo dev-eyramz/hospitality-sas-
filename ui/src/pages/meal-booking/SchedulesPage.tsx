@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Plus, Calendar, Edit2, Trash2, Send, X } from 'lucide-react';
@@ -21,7 +22,7 @@ export function SchedulesPage() {
   }
 
   async function handleDelete(id: string) {
-    if (!confirm('Delete this schedule?')) return;
+    if (!await confirmAction('Delete this schedule?')) return;
     try {
       await api.delete(`/meal-booking/schedules/${id}`);
       setSchedules(prev => prev.filter(s => s.id !== id));

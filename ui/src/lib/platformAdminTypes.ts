@@ -96,7 +96,26 @@ export interface SubscriptionPlan {
   currency: string;
   maxVenues: number | null;
   maxStaff: number | null;
+  moduleKeys?: string[];
 }
+
+export interface PlatformModuleCatalogItem {
+  id: string; moduleKey: string; displayName: string; description: string | null;
+  category: string; isAddon: boolean; defaultMonthlyPrice: number | null; defaultAnnualPrice: number | null;
+  currency: string; usageUnit: string | null; isActive: boolean; sortOrder: number;
+}
+export interface PlatformBundleCatalogItem {
+  id: string; bundleKey: string; displayName: string; description: string | null; moduleKeys: string[];
+}
+export interface TenantModuleSubscriptionItem {
+  id: string; tenantId: string; moduleId: string; moduleKey: string; moduleName: string;
+  status: string; billingCycle: string; monthlyPrice: number | null; annualPrice: number | null; currency: string; notes: string | null;
+}
+export interface TenantEntitlementsResult {
+  tenantId: string; planKey: string | null; subscriptionStatus: string | null; legacyAllowAll: boolean;
+  entitlements: { moduleKey: string; displayName: string; category: string; isAddon: boolean; source: string; status: string }[];
+}
+export interface TenantUsageSummaryItem { meterKey: string; displayName: string; unit: string; aggregation: string; moduleKey: string | null; quantity: number; periodStart: string; periodEnd: string; }
 
 export interface TenantSubscription {
   id: string;
@@ -140,5 +159,9 @@ export interface PlatformBillingConfig {
   merchantCode: string;
   webhookUrl: string | null;
   isActive: boolean;
+  strictModuleEntitlementEnforcement: boolean;
+  entitlementUiMode: 'hide' | 'lock';
+  usageBillingMode: 'tracked_only' | 'bill_overage';
+  publicStorefrontBypass: boolean;
   updatedAt: string;
 }

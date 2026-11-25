@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useState } from 'react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -97,7 +98,7 @@ function CategoriesPage({ kind }: { kind: CategoryKind }) {
 
   const remove = async (category: Category) => {
     const kindLabel = kind === 'menu' ? 'menu' : 'inventory';
-    if (!window.confirm(`Delete "${category.name}"? Items using this ${kindLabel} category will become uncategorized.`)) return;
+    if (!await confirmAction(`Delete "${category.name}"? Items using this ${kindLabel} category will become uncategorized.`)) return;
     setErrorMessage('');
     setSuccess('');
     try {
@@ -108,9 +109,6 @@ function CategoriesPage({ kind }: { kind: CategoryKind }) {
       setErrorMessage(err instanceof Error ? err.message : 'Could not delete category.');
     }
   };
-
-  if (loading) return <LoadingSpinner message={`Loading ${title.toLowerCase()}...`} />;
-  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
 
   return (
     <div className="space-y-6">
@@ -123,11 +121,14 @@ function CategoriesPage({ kind }: { kind: CategoryKind }) {
       </div>
       <div className="flex items-center gap-4">
         <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
+        <VenueSelector value={venueId} onChange={setVenueId} />
       </div>
       {success && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-700">{success}</p>}
       {errorMessage && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{errorMessage}</p>}
 
+      {loading ? <LoadingSpinner message={`Loading ${title.toLowerCase()}...`} />
+        : error ? <ErrorBanner error={error} onRetry={refresh} />
+        : <>
       {canManage && venueId && (
         <form className="flex flex-wrap items-end gap-3 rounded-xl border border-gray-200 bg-white p-4" onSubmit={event => { event.preventDefault(); void create(); }}>
           <label className="min-w-56 flex-1 text-sm font-medium text-gray-700">
@@ -164,6 +165,7 @@ function CategoriesPage({ kind }: { kind: CategoryKind }) {
           ))}
         </div>
       )}
+      </>}
 
       {editing && (
         <Modal onClose={() => setEditing(null)} title={`Edit ${kind === 'inventory' ? 'Inventory' : 'Menu'} Category`}>

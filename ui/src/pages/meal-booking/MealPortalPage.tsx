@@ -39,6 +39,38 @@ interface PortalOrderHistoryItem {
   quantity?: number;
 }
 
+interface MemberPreferences {
+  isVegetarian: boolean;
+  isVegan: boolean;
+  isHalal: boolean;
+  saltLevel: string;
+  pepperLevel: string;
+  noOnions: boolean;
+  noGarlic: boolean;
+  noDairy: boolean;
+  noGluten: boolean;
+  noNuts: boolean;
+  extraPortion: boolean;
+  allergies: string | null;
+  notes: string | null;
+}
+
+const defaultPreferences: MemberPreferences = {
+  isVegetarian: false,
+  isVegan: false,
+  isHalal: false,
+  saltLevel: 'Normal',
+  pepperLevel: 'Normal',
+  noOnions: false,
+  noGarlic: false,
+  noDairy: false,
+  noGluten: false,
+  noNuts: false,
+  extraPortion: false,
+  allergies: '',
+  notes: '',
+};
+
 export default function MealPortalPage() {
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token') || '';
@@ -55,6 +87,10 @@ export default function MealPortalPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [prefsForm, setPrefsForm] = useState<MemberPreferences>(defaultPreferences);
+  const [prefsLoading, setPrefsLoading] = useState(false);
+  const [prefsSaving, setPrefsSaving] = useState(false);
+  const [prefsMsg, setPrefsMsg] = useState('');
 
   // Step 1: Validate token
   useEffect(() => {
@@ -100,6 +136,99 @@ export default function MealPortalPage() {
   function updatePreference(index: number, key: string, value: any) {
     setSelections(prev => prev.map((s, i) => i === index ? { ...s, preferences: { ...s.preferences, [key]: value } } : s));
   }
+
+  async function loadSavedPreferences(memberId = selectedMember) {
+    if (!token || !memberId) return;
+    setPrefsLoading(true);
+    setPrefsMsg('');
+    try {
+      const res = await fetch(`${API_BASE}/meal-portal/preferences?token=${encodeURIComponent(token)}&memberId=${encodeURIComponent(memberId)}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to load preferences');
+      }
+      const data = await res.json();
+      if (data) {
+        setPrefsForm({
+          isVegetarian: !!data.isVegetarian,
+          isVegan: !!data.isVegan,
+          isHalal: !!data.isHalal,
+          saltLevel: data.saltLevel || 'Normal',
+          pepperLevel: data.pepperLevel || 'Normal',
+          noOnions: !!data.noOnions,
+          noGarlic: !!data.noGarlic,
+          noDairy: !!data.noDairy,
+          noGluten: !!data.noGluten,
+          noNuts: !!data.noNuts,
+          extraPortion: !!data.extraPortion,
+          allergies: data.allergies ?? '',
+          notes: data.notes ?? '',
+        });
+      } else {
+        setPrefsForm(defaultPreferences);
+      }
+    } catch (err: any) {
+      setPrefsMsg(err.message || 'Could not load saved preferences.');
+    } finally {
+      setPrefsLoading(false);
+    }
+  }
+
+  async function saveSavedPreferences() {
+    if (!token || !selectedMember) return;
+    setPrefsSaving(true);
+    setPrefsMsg('');
+    try {
+      const res = await fetch(`${API_BASE}/meal-portal/preferences`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token,
+          memberId: selectedMember,
+          ...prefsForm,
+          allergies: prefsForm.allergies || null,
+          notes: prefsForm.notes || null,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to save preferences');
+      }
+      const data = await res.json();
+      if (data) {
+        setPrefsForm({
+          isVegetarian: !!data.isVegetarian,
+          isVegan: !!data.isVegan,
+          isHalal: !!data.isHalal,
+          saltLevel: data.saltLevel || 'Normal',
+          pepperLevel: data.pepperLevel || 'Normal',
+          noOnions: !!data.noOnions,
+          noGarlic: !!data.noGarlic,
+          noDairy: !!data.noDairy,
+          noGluten: !!data.noGluten,
+          noNuts: !!data.noNuts,
+          extraPortion: !!data.extraPortion,
+          allergies: data.allergies ?? '',
+          notes: data.notes ?? '',
+        });
+      }
+      setPrefsMsg('Saved preferences updated.');
+    } catch (err: any) {
+      setPrefsMsg(err.message || 'Could not save preferences.');
+    } finally {
+      setPrefsSaving(false);
+    }
+  }
+
+  useEffect(() => {
+    if (token && selectedMember && step === 'select') {
+      void loadSavedPreferences(selectedMember);
+    } else if (!selectedMember) {
+      setPrefsForm(defaultPreferences);
+      setPrefsMsg('');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, selectedMember, step]);
 
   async function loadMyOrders() {
     if (!token || !selectedMember) {
@@ -220,6 +349,68 @@ export default function MealPortalPage() {
                     <option key={m.id} value={m.id}>{m.firstName} {m.lastName}{m.externalId ? ` (${m.externalId})` : ''}</option>
                   ))}
                 </select>
+              </div>
+            )}
+
+            {selectedMember && (
+              <div className="bg-white rounded-lg border p-4">
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <div>
+                    <h3 className="font-semibold">Saved Dietary Preferences</h3>
+                    <p className="text-xs text-gray-500">Manage preferences saved to your profile for future orders.</p>
+                  </div>
+                  <button type="button" onClick={() => void loadSavedPreferences(selectedMember)} disabled={prefsLoading} className="px-3 py-2 border rounded-lg text-sm hover:bg-gray-50 disabled:opacity-50">
+                    {prefsLoading ? 'Loading...' : 'Refresh'}
+                  </button>
+                </div>
+                {prefsMsg && <p className={`text-xs mb-3 ${prefsMsg.includes('Could not') || prefsMsg.includes('Failed') ? 'text-red-600' : 'text-green-700'}`}>{prefsMsg}</p>}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-sm">
+                  {([
+                    ['isVegetarian', 'Vegetarian'],
+                    ['isVegan', 'Vegan'],
+                    ['isHalal', 'Halal'],
+                    ['noOnions', 'No onions'],
+                    ['noGarlic', 'No garlic'],
+                    ['noDairy', 'No dairy'],
+                    ['noGluten', 'No gluten'],
+                    ['noNuts', 'No nuts'],
+                    ['extraPortion', 'Extra portion'],
+                  ] as [keyof MemberPreferences, string][]).map(([key, label]) => (
+                    <label key={key} className="flex items-center gap-2">
+                      <input type="checkbox" checked={!!prefsForm[key]} onChange={e => setPrefsForm(f => ({ ...f, [key]: e.target.checked }))} className="rounded" />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">Salt level</label>
+                    <select value={prefsForm.saltLevel} onChange={e => setPrefsForm(f => ({ ...f, saltLevel: e.target.value }))} className="w-full border rounded-lg px-3 py-2 text-sm">
+                      <option value="None">None</option><option value="Low">Low</option><option value="Normal">Normal</option><option value="High">High</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">Pepper level</label>
+                    <select value={prefsForm.pepperLevel} onChange={e => setPrefsForm(f => ({ ...f, pepperLevel: e.target.value }))} className="w-full border rounded-lg px-3 py-2 text-sm">
+                      <option value="None">None</option><option value="Low">Low</option><option value="Normal">Normal</option><option value="High">High</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">Allergies</label>
+                    <input value={prefsForm.allergies || ''} onChange={e => setPrefsForm(f => ({ ...f, allergies: e.target.value }))} className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="e.g. peanuts, shellfish" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">Notes</label>
+                    <input value={prefsForm.notes || ''} onChange={e => setPrefsForm(f => ({ ...f, notes: e.target.value }))} className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="Additional notes" />
+                  </div>
+                </div>
+                <div className="mt-3 flex justify-end">
+                  <button type="button" onClick={() => void saveSavedPreferences()} disabled={prefsSaving || prefsLoading} className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50">
+                    {prefsSaving ? 'Saving...' : 'Save Preferences'}
+                  </button>
+                </div>
               </div>
             )}
 

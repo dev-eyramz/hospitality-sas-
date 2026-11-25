@@ -4,6 +4,7 @@ using HospitalitySaaS.Application.Staff;
 using HospitalitySaaS.Domain.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -12,6 +13,7 @@ public record ReviewTimeOffDto(Guid ReviewerStaffId, bool Approve, string? Notes
 
 [ApiController]
 [Route("api/v1/time-off")]
+[RequireModuleEntitlement("time_scheduling_attendance")]
 public class TimeOffController : ControllerBase
 {
     private readonly TimeOffService _service;

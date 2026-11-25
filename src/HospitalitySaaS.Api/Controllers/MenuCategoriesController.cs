@@ -4,6 +4,7 @@ using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -19,6 +20,7 @@ public record UpdateMenuCategoryDto(string? Name, int? DisplayOrder);
 /// </summary>
 [ApiController]
 [Route("api/v1/menu-categories")]
+[RequireModuleEntitlement("menu_catalog")]
 public class MenuCategoriesController : ControllerBase
 {
     private readonly AppDbContext _db;

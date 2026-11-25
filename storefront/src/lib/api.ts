@@ -12,6 +12,8 @@ type TokenExpiredCallback = () => void;
 class StorefrontApiClient {
   private token: string | null = null;
   private onTokenExpired: TokenExpiredCallback | null = null;
+  // Single-flight refresh so concurrent 401s don't race/rotate-refresh incorrectly.
+  private refreshPromise: Promise<boolean> | null = null;
 
   setToken(token: string | null) {
     this.token = token;
@@ -51,7 +53,44 @@ class StorefrontApiClient {
     ].some((route) => path.startsWith(route));
   }
 
-  async request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  private clearSession() {
+    this.setToken(null);
+    this.setRefreshToken(null);
+  }
+
+  // Attempts a silent token refresh using the stored refresh token.
+  // Returns true when new tokens were stored and the caller may retry once.
+  private async tryRefreshToken(): Promise<boolean> {
+    if (this.refreshPromise) return this.refreshPromise;
+
+    this.refreshPromise = (async () => {
+      const refreshToken = this.getRefreshToken();
+      if (!refreshToken) return false;
+      try {
+        const response = await fetch(`${API_BASE}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken }),
+        });
+        if (!response.ok) return false;
+        const data = await response.json().catch(() => null) as
+          { token?: string; refreshToken?: string } | null;
+        if (!data?.token) return false;
+        this.setToken(data.token);
+        // Refresh endpoint may rotate the refresh token; persist when provided.
+        if (data.refreshToken) this.setRefreshToken(data.refreshToken);
+        return true;
+      } catch {
+        return false;
+      } finally {
+        this.refreshPromise = null;
+      }
+    })();
+
+    return this.refreshPromise;
+  }
+
+  async request<T>(path: string, options: RequestInit = {}, _retry = false): Promise<T> {
     // Multipart bodies need the browser to set the boundary itself.
     const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
     const headers: Record<string, string> = {
@@ -66,8 +105,11 @@ class StorefrontApiClient {
     const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
 
     if (response.status === 401 && !publicAuthRequest) {
-      this.setToken(null);
-      this.setRefreshToken(null);
+      // Access token may be expired: try a single transparent refresh+retry.
+      if (!_retry && await this.tryRefreshToken()) {
+        return this.request<T>(path, options, true);
+      }
+      this.clearSession();
       this.onTokenExpired?.();
       throw new Error('Session expired. Please log in again.');
     }

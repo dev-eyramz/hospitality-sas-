@@ -464,6 +464,9 @@ export const kitchenApi = {
   deactivateStation: (id: string) =>
     api.delete<void>(`/kitchen/stations/${id}`),
 
+  reorderStations: (orderedStationIds: string[]) =>
+    api.put<void>('/kitchen/stations/reorder', { orderedStationIds }),
+
   listTickets: (params?: { stationId?: string; venueId?: string; activeOnly?: boolean }) =>
     api.get<KitchenTicketDto[]>('/kitchen/tickets', stripUndefined(params)),
 
@@ -748,6 +751,9 @@ export const payrollApi = {
   listFilingBatches: () =>
     api.get<PayrollFilingBatch[]>('/payroll/filings'),
 
+  getFiling: (id: string) =>
+    api.get<PayrollFilingBatch & { details?: unknown[]; submissionReference?: string | null }>(`/payroll/filings/${id}`),
+
   createFilingBatch: (filing: {
     jurisdictionId: string; filingType: string; periodStart: string; periodEnd: string;
   }) =>
@@ -837,8 +843,8 @@ export const reportsApi = {
   inventoryValuation: (venueId: string) =>
     api.get<InventoryValuationReport>('/reports/inventory-valuation', { venueId }),
 
-  exportCsv: (reportType: string, venueId: string, from: string, to: string) =>
-    api.getBlob(`/reports/${reportType}/export?${new URLSearchParams({ format: 'csv', venueId, from, to }).toString()}`),
+  export: (reportType: string, format: 'csv' | 'xlsx' | 'pdf' = 'csv', params: Record<string, string | number | undefined> = {}) =>
+    api.getBlob(`/reports/${reportType}/export?${new URLSearchParams(stripUndefined({ format, ...params }) as Record<string, string>).toString()}`),
 
   createSavedReport: (data: { name: string; reportType: string; venueId?: string; configuration?: string }) =>
     api.post<{ id: string }>('/reports/saved-reports', data),
@@ -867,12 +873,21 @@ export interface CreateReservationRequest {
   partySize: number; reservationTime: string; notes?: string;
 }
 
+export interface ReservationAvailabilitySlot {
+  slotTime: string;
+  remainingCapacity: number;
+  fitsRequestedParty: boolean;
+}
+
 export const reservationsApi = {
   list: (venueId: string, params?: { date?: string; status?: string }) =>
     api.get<ReservationDto[]>('/reservations', stripUndefined({ venueId, ...params })),
 
   get: (id: string) =>
     api.get<ReservationDto & { createdAt: string; seatedAt: string | null; completedAt: string | null; cancelledAt: string | null }>(`/reservations/${id}`),
+
+  availability: (params: { venueId: string; date: string; partySize: number; windowStart?: string; windowEnd?: string; durationMinutes?: number }) =>
+    api.get<ReservationAvailabilitySlot[]>('/reservations/availability', stripUndefined(params)),
 
   create: (data: CreateReservationRequest) =>
     api.post<{ id: string }>('/reservations', data),
@@ -971,13 +986,13 @@ export interface TaxRateDto { id: string; category: string | null; ratePercentag
 
 export const taxRatesApi = {
   list: (venueId: string) =>
-    api.get<TaxRateDto[]>('/tax-rates', { venueId }),
+    api.get<TaxRateDto[]>('/tax-rates', venueId ? { venueId } : undefined),
 
   get: (id: string) =>
     api.get<TaxRateDto>(`/tax-rates/${id}`),
 
-  set: (_venueId: string, category: string | null, ratePercentage: number) =>
-    api.post<void>('/tax-rates', { category, ratePercentage }),
+  set: (venueId: string, category: string | null, ratePercentage: number) =>
+    api.post<void>(`/tax-rates?${new URLSearchParams({ venueId }).toString()}`, { category, ratePercentage }),
 
   deactivate: (id: string) =>
     api.delete<void>(`/tax-rates/${id}`),
@@ -1255,6 +1270,10 @@ export interface WebhookDeliveryAttemptDto {
   responseStatusCode: number | null;
   error: string | null;
   attemptedAt: string;
+  requestHeadersJson?: string | null;
+  requestBodySnippet?: string | null;
+  responseBodySnippet?: string | null;
+  durationMs?: number | null;
 }
 
 export const webhooksApi = {
@@ -1317,6 +1336,7 @@ export interface SubscriptionPlanDto {
   currency: string;
   maxVenues: number | null;
   maxStaff: number | null;
+  moduleKeys?: string[];
 }
 
 export interface TenantSubscriptionDto {
@@ -1354,10 +1374,25 @@ export interface SubscriptionInvoiceDto {
   createdAt: string;
 }
 
+export interface PlatformModuleDto {
+  id: string; moduleKey: string; displayName: string; description: string | null;
+  category: string; isAddon: boolean; defaultMonthlyPrice: number | null; defaultAnnualPrice: number | null;
+  currency: string; usageUnit: string | null; isActive: boolean; sortOrder: number;
+}
+export interface TenantEntitlementDto { moduleKey: string; displayName: string; category: string; isAddon: boolean; source: string; status: string; }
+export interface TenantEntitlementsResponse { tenantId: string; planKey: string | null; subscriptionStatus: string | null; legacyAllowAll: boolean; entitlementUiMode?: 'hide' | 'lock'; strictEnforcement?: boolean; usageBillingMode?: 'tracked_only' | 'bill_overage'; publicStorefrontBypass?: boolean; entitlements: TenantEntitlementDto[]; }
+export interface TenantUsageSummaryDto { meterKey: string; displayName: string; unit: string; aggregation: string; moduleKey: string | null; quantity: number; periodStart: string; periodEnd: string; }
+
 export const tenantSubscriptionApi = {
   plans: () => api.get<SubscriptionPlanDto[]>('/subscription/plans'),
   get: () => api.get<TenantSubscriptionDto>('/subscription'),
   invoices: () => api.get<SubscriptionInvoiceDto[]>('/subscription/invoices'),
+  entitlements: () => api.get<TenantEntitlementsResponse>('/subscription/entitlements'),
+  modules: () => api.get<PlatformModuleDto[]>('/subscription/modules'),
+  usage: (periodStart?: string, periodEnd?: string) => api.get<TenantUsageSummaryDto[]>('/subscription/usage', {
+    ...(periodStart ? { periodStart } : {}),
+    ...(periodEnd ? { periodEnd } : {}),
+  }),
   subscribe: (data: {
     tenantId: string;
     planId: string;
@@ -1450,6 +1485,11 @@ export interface FinanceInvoiceDto {
   status: string;
   dueDate: string | null;
   journalEntryId: string | null;
+  payableAccountId?: string | null;
+  expenseAccountId?: string | null;
+  taxAccountId?: string | null;
+  receivableAccountId?: string | null;
+  revenueAccountId?: string | null;
   receipts?: {
     id: string;
     amount: number;
@@ -1522,6 +1562,7 @@ export interface FinanceSettingsDto {
   fiscalYearStartDay: number;
   realizedFxGainAccountId: string | null;
   realizedFxLossAccountId: string | null;
+  purchaseOrderReceiveFinanceMode?: 'Manual' | 'AutoDraftAp';
 }
 
 export interface FinanceExchangeRateDto {
@@ -1613,6 +1654,13 @@ export const financeApi = {
     payableAccountId: string | null; expenseAccountId: string; taxAccountId: string | null;
     dueDate: string | null; memo: string | null; purchaseOrderId?: string | null;
   }) => api.post<{ id: string; alreadyApplied?: boolean }>('/finance/ap/invoices', data),
+  updateDraftApInvoice: (id: string, data: {
+    supplierId: string; venueId: string | null; invoiceNumber: string;
+    currencyCode: string; invoiceDate: string; subtotal: number; tax: number;
+    payableAccountId: string | null; expenseAccountId: string; taxAccountId: string | null;
+    dueDate: string | null; memo: string | null; purchaseOrderId?: string | null;
+  }) => api.put<{ id: string }>(`/finance/ap/invoices/${id}/draft`, data),
+  postDraftApInvoice: (id: string) => api.post<{ id: string }>(`/finance/ap/invoices/${id}/post`, {}),
   payApInvoice: (id: string, data: {
     idempotencyKey: string; bankAccountId: string; invoiceAmount: number; amount: number; transactionDate: string;
     paymentMethod: string | null; reference: string | null;
@@ -1649,6 +1697,7 @@ export const financeApi = {
 export interface HotelRoomTypeDto {
   id: string; venueId: string; name: string; baseRate: number;
   currencyCode: string; capacity: number; amenitiesJson: string; isActive: boolean;
+  overbookingLimitPercent?: number;
 }
 export interface HotelRoomDto {
   id: string; venueId: string; roomTypeId: string; roomTypeName: string;
@@ -1669,12 +1718,14 @@ export interface HotelReservationGroupDto {
   organizerGuestId: string | null; organizerName: string | null; reservationCount: number;
 }
 export interface HotelRoomAvailabilityDto {
-  roomId: string; roomNumber: string; roomTypeName: string;
+  roomId: string; roomNumber: string; roomTypeName: string; roomTypeId?: string | null;
   nightlyRate: number; currencyCode: string; capacity: number; ratePlanId?: string | null; stayTotal?: number | null;
+  isOverbookedSlot?: boolean; overbookedCount?: number; overbookingLimit?: number;
 }
 export interface HotelReservationDto {
   id: string; venueId: string; guestId: string; guestFirstName?: string | null;
-  guestLastName?: string | null; roomId: string | null; roomNumber?: string | null;
+  guestLastName?: string | null; roomId: string | null; roomTypeId?: string | null;
+  roomTypeName?: string | null; roomNumber?: string | null;
   status: string; checkIn: string; checkOut: string; adults: number; children: number;
   currencyCode: string; roomRate: number; balance: number; createdAt: string;
   ratePlanId?: string | null; reservationGroupId?: string | null; rateSnapshotJson?: string | null;
@@ -1775,8 +1826,11 @@ export const hotelPmsApi = {
   roomTypes: (venueId: string) =>
     api.get<HotelRoomTypeDto[]>('/hotel/room-types', { venueId }),
   createRoomType: (data: {
-    idempotencyKey: string; venueId: string; name: string; baseRate: number; capacity: number; amenities?: string[];
+    idempotencyKey: string; venueId: string; name: string; baseRate: number; capacity: number; amenities?: string[]; overbookingLimitPercent?: number;
   }) => api.post<{ id: string }>('/hotel/room-types', data),
+  updateRoomType: (id: string, data: {
+    name: string; baseRate: number; capacity: number; isActive: boolean; amenities?: string[]; overbookingLimitPercent?: number;
+  }) => api.put<void>(`/hotel/room-types/${id}`, data),
   ratePlans: (venueId: string) => api.get<HotelRatePlanDto[]>('/hotel/rate-plans', { venueId }),
   createRatePlan: (data: {
     venueId: string; code: string; name: string; effectiveFrom: string;
@@ -1788,6 +1842,12 @@ export const hotelPmsApi = {
     ratePlanId: string; roomTypeId: string; effectiveFrom: string; effectiveTo: string;
     nightlyRate: number; minimumNights: number;
   }) => api.post<{ id: string }>('/hotel/seasonal-rates', data),
+  updateSeasonalRate: (id: string, data: {
+    roomTypeId: string; effectiveFrom: string; effectiveTo: string;
+    nightlyRate: number; minimumNights: number;
+  }) => api.put<void>(`/hotel/seasonal-rates/${id}`, data),
+  deleteSeasonalRate: (id: string) =>
+    api.delete<void>(`/hotel/seasonal-rates/${id}`),
   chargeCodes: (venueId: string) => api.get<HotelChargeCodeDto[]>('/hotel/charge-codes', { venueId }),
   createChargeCode: (data: {
     venueId: string; glAccountId: string; code: string; name: string;
@@ -1843,10 +1903,12 @@ export const hotelPmsApi = {
     api.get<{ id: string; folioId: string; windowNumber: number; name: string; status: string; balance: number }[]>(
       `/hotel/folios/${id}/windows`,
     ),
+  createFolioWindow: (folioId: string, name: string) =>
+    api.post<{ id: string }>(`/hotel/folios/${folioId}/windows`, { name }),
   createReservation: (data: {
-    idempotencyKey: string; venueId: string; guestId: string; roomId: string;
+    idempotencyKey: string; venueId: string; guestId: string; roomId?: string | null;
     checkIn: string; checkOut: string; adults: number; children: number;
-    ratePlanId?: string; reservationGroupId?: string;
+    ratePlanId?: string; reservationGroupId?: string; roomTypeId?: string | null;
   }) => api.post<{ id: string; alreadyApplied: boolean }>('/hotel/reservations', data),
   modifyReservation: (id: string, data: {
     checkIn: string; checkOut: string; adults: number; children: number; ratePlanId?: string;
@@ -1860,6 +1922,13 @@ export const hotelPmsApi = {
   }) => api.post<{ id: string; alreadyApplied: boolean }>(`/hotel/reservations/${id}/deposit`, data),
   applyDeposit: (folioId: string, data: { paymentId: string; idempotencyKey: string; amount: number }) =>
     api.post<{ id: string; alreadyApplied: boolean }>(`/hotel/folios/${folioId}/deposit-applications`, data),
+  postFolioCharge: (folioId: string, data: {
+    folioWindowId?: string; chargeCodeId?: string; idempotencyKey: string;
+    description: string; amount: number; businessDate?: string; adjustmentReason?: string;
+  }) => api.post<{ id: string; alreadyApplied: boolean }>(`/hotel/folios/${folioId}/charges`, data),
+  transferFolioCharge: (chargeId: string, data: {
+    toWindowId: string; idempotencyKey: string; reason: string;
+  }) => api.post<{ id: string; alreadyApplied: boolean }>(`/hotel/folio-charges/${chargeId}/transfer`, data),
   collectFolioPayment: (folioId: string, data: {
     folioWindowId: string; idempotencyKey: string; amount: number;
     assetAccountId: string; paymentMethod: string;

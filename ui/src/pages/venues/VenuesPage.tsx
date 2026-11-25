@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { confirmAction } from '../../components/shared';
+import { useEffect, useRef, useState } from 'react';
 import { Plus, Search, Building2, MapPin, Edit2, Trash2 } from 'lucide-react';
 import { venuesApi, type VenueDto } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
@@ -68,7 +69,7 @@ export function VenuesPage() {
   };
 
   const handleDelete = async (venue: VenueDto) => {
-    if (!confirm(`Delete venue "${venue.name}"? This action cannot be undone.`)) return;
+    if (!await confirmAction(`Delete venue "${venue.name}"? This action cannot be undone.`)) return;
     try {
       await venuesApi.delete(venue.id);
       setSuccessMsg('Venue deleted');
@@ -194,11 +195,50 @@ export function VenuesPage() {
 }
 
 export function Modal({ children, onClose, title }: { children: React.ReactNode; onClose: () => void; title: string }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const focusable = () => dialog?.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    focusable()?.[0]?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const items = focusable();
+      if (!items?.length) { event.preventDefault(); dialog?.focus(); return; }
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      if (event.shiftKey && (document.activeElement === first || !dialog?.contains(document.activeElement))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog?.contains(document.activeElement))) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+      previouslyFocused?.focus();
+    };
+  }, []);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <div className="relative bg-white rounded-xl shadow-xl w-full max-w-lg mx-4 p-6 max-h-[90vh] overflow-y-auto">
-        <h2 className="text-xl font-semibold mb-4">{title}</h2>
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
+      <button type="button" className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={onClose} aria-label="Close dialog" />
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="app-dialog-title" tabIndex={-1} className="relative max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl sm:mx-4 sm:max-w-lg sm:rounded-2xl sm:p-6">
+        <h2 id="app-dialog-title" className="mb-4 text-xl font-semibold">{title}</h2>
         {children}
       </div>
     </div>

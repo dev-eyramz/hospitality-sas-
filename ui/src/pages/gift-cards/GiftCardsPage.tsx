@@ -1,6 +1,7 @@
+import { confirmAction } from '../../components/shared';
 import { useState } from 'react';
-import { CreditCard, Plus } from 'lucide-react';
-import { giftCardsApi } from '../../lib/services';
+import { CreditCard, Plus, Eye } from 'lucide-react';
+import { giftCardsApi, type GiftCardDetailDto } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
@@ -23,6 +24,8 @@ export function GiftCardsPage() {
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [detail, setDetail] = useState<GiftCardDetailDto | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
 
   const handleCreate = async () => {
     if (!venueId || !form.amount) return;
@@ -69,7 +72,7 @@ export function GiftCardsPage() {
   };
 
   const handleVoid = async (id: string) => {
-    if (!confirm('Are you sure you want to void this gift card?')) return;
+    if (!await confirmAction('Are you sure you want to void this gift card?')) return;
     try {
       await giftCardsApi.void(id);
       setSuccessMsg('Gift card voided');
@@ -80,8 +83,17 @@ export function GiftCardsPage() {
     }
   };
 
-  if (loading) return <LoadingSpinner message="Loading gift cards..." />;
-  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
+  const openDetail = async (id: string) => {
+    setDetailLoading(true);
+    setFormError(null);
+    try {
+      setDetail(await giftCardsApi.get(id));
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to load gift card details');
+    } finally {
+      setDetailLoading(false);
+    }
+  };
 
   const allCards = cards ?? [];
   const totalBalance = allCards.reduce((s, c) => s + c.currentBalance, 0);
@@ -90,12 +102,15 @@ export function GiftCardsPage() {
     <div className="space-y-6">
       <div className="flex items-center gap-4">
         <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
+        <VenueSelector value={venueId} onChange={setVenueId} />
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
       {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
+      {loading ? <LoadingSpinner message="Loading gift cards..." />
+        : error ? <ErrorBanner error={error} onRetry={refresh} />
+        : <>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="card p-4"><p className="text-sm text-gray-500">Total Cards</p><p className="text-2xl font-bold">{allCards.length}</p></div>
         <div className="card p-4"><p className="text-sm text-gray-500">Active</p><p className="text-2xl font-bold text-green-600">{allCards.filter(c => c.status === 'Active').length}</p></div>
@@ -128,7 +143,8 @@ export function GiftCardsPage() {
                   <td className="py-3 font-semibold">${c.currentBalance.toFixed(2)}</td>
                   <td className="py-3"><span className={`text-xs px-2 py-1 rounded-full ${statusBadge[c.status] || 'bg-gray-100'}`}>{c.status}</span></td>
                   <td className="py-3">{c.recipientName || '—'}</td>
-                  <td className="py-3">
+                  <td className="py-3 flex gap-2 items-center">
+                    <button onClick={() => void openDetail(c.id)} className="text-xs text-gray-600 hover:text-gray-900 flex items-center gap-1"><Eye size={12} /> Details</button>
                     {c.status === 'Active' && (
                       <button onClick={() => handleVoid(c.id)} className="text-xs text-red-600 hover:text-red-800">Void</button>
                     )}
@@ -139,6 +155,7 @@ export function GiftCardsPage() {
           </table>
         </div>
       )}
+      </>}
 
       {showCreate && (
         <Modal title="Issue Gift Card" onClose={() => setShowCreate(false)}>
@@ -177,6 +194,43 @@ export function GiftCardsPage() {
               <button onClick={handleRedeem} disabled={creating} className="btn-primary">{creating ? 'Redeeming...' : 'Redeem'}</button>
             </div>
           </div>
+        </Modal>
+      )}
+
+      {(detail || detailLoading) && (
+        <Modal title="Gift Card Details" onClose={() => { if (!detailLoading) setDetail(null); }}>
+          {detailLoading ? <LoadingSpinner message="Loading gift card..." /> : detail && (
+            <div className="space-y-3 text-sm">
+              <div className="space-y-1">
+                <p><span className="font-medium text-gray-700">Code:</span> <span className="font-mono">{detail.code}</span></p>
+                <p><span className="font-medium text-gray-700">Status:</span> <span className={`text-xs px-2 py-0.5 rounded-full ${statusBadge[detail.status] || 'bg-gray-100'}`}>{detail.status}</span></p>
+                <p><span className="font-medium text-gray-700">Original amount:</span> ${detail.originalAmount.toFixed(2)}</p>
+                <p><span className="font-medium text-gray-700">Current balance:</span> ${detail.currentBalance.toFixed(2)}</p>
+                <p><span className="font-medium text-gray-700">Recipient:</span> {detail.recipientName || '—'} {detail.recipientEmail ? `(${detail.recipientEmail})` : ''}</p>
+                <p><span className="font-medium text-gray-700">Purchaser:</span> {detail.purchaserName || '—'} {detail.purchaserEmail ? `(${detail.purchaserEmail})` : ''}</p>
+                {detail.message && <p><span className="font-medium text-gray-700">Message:</span> {detail.message}</p>}
+                {detail.expiresAt && <p><span className="font-medium text-gray-700">Expires:</span> {new Date(detail.expiresAt).toLocaleString()}</p>}
+                <p><span className="font-medium text-gray-700">Created:</span> {new Date(detail.createdAt).toLocaleString()}</p>
+              </div>
+              <div>
+                <p className="font-medium text-gray-700 mb-1">Transactions</p>
+                {detail.transactions?.length ? (
+                  <div className="space-y-1 max-h-48 overflow-auto border rounded p-2">
+                    {detail.transactions.map(tx => (
+                      <div key={tx.id} className="flex justify-between gap-3 text-xs border-b border-gray-100 pb-1 last:border-0 last:pb-0">
+                        <div>
+                          <span className="font-medium">{tx.type}</span> ${tx.amount.toFixed(2)} → ${tx.balanceAfter.toFixed(2)}
+                          {tx.notes && <span className="text-gray-500"> · {tx.notes}</span>}
+                        </div>
+                        <span className="text-gray-500 whitespace-nowrap">{new Date(tx.createdAt).toLocaleString()}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : <p className="text-xs text-gray-500">No transactions recorded.</p>}
+              </div>
+              <div className="flex justify-end pt-1"><button onClick={() => setDetail(null)} className="btn-secondary">Close</button></div>
+            </div>
+          )}
         </Modal>
       )}
     </div>

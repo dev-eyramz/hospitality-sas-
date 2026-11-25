@@ -2,6 +2,7 @@ using HospitalitySaaS.Application.MealBooking;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -12,6 +13,7 @@ namespace HospitalitySaaS.Api.Controllers;
 [ApiController]
 [Route("api/v1/meal-booking/entities")]
 [Authorize]
+[RequireModuleEntitlement("corporate_meal_portal")]
 public class ContractEntitiesController : ControllerBase
 {
     private readonly ContractEntityService _service;

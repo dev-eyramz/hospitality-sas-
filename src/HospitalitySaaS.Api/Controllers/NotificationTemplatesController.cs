@@ -9,6 +9,7 @@ using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -25,6 +26,7 @@ public record SendTestTemplateRequest(Dictionary<string, string> SampleData, str
 [ApiController]
 [Route("api/v1/notification-templates")]
 [Authorize(Roles = "Owner,Manager")]
+[RequireModuleEntitlement("notifications_templates")]
 public class NotificationTemplatesController : ControllerBase
 {
     private readonly NotificationTemplateService _templates;

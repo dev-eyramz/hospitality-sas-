@@ -4,6 +4,7 @@ using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -13,6 +14,7 @@ public record SeatReservationDto(Guid DiningTableId);
 
 [ApiController]
 [Route("api/v1/reservations")]
+[RequireModuleEntitlement("tables_reservations")]
 public class ReservationsController : ControllerBase
 {
     private readonly ReservationService _service;

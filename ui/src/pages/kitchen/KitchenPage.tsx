@@ -1,5 +1,6 @@
+import { confirmAction, promptAction } from '../../components/shared';
 import { useState } from 'react';
-import { Clock, CheckCircle, Play, SkipForward, XCircle, Plus, Settings } from 'lucide-react';
+import { Clock, CheckCircle, Play, SkipForward, XCircle, Plus, Settings, Eye } from 'lucide-react';
 import { kitchenApi, type KitchenTicketDto, type KitchenStationDto } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
@@ -33,7 +34,7 @@ export function KitchenPage() {
   const venueSelector = (
     <div className="flex items-center gap-4">
       <label className="text-sm font-medium text-gray-700">Venue:</label>
-      <VenueSelector onChange={setVenueId} />
+      <VenueSelector value={venueId} onChange={setVenueId} />
     </div>
   );
 
@@ -45,6 +46,7 @@ export function KitchenPage() {
   const [editStation, setEditStation] = useState<KitchenStationDto | null>(null);
   const [editStationForm, setEditStationForm] = useState({ name: '', displayOrder: '' });
   const [showManageStations, setShowManageStations] = useState(false);
+  const [detailTicket, setDetailTicket] = useState<KitchenTicketDto | null>(null);
 
   const handleStatusChange = async (ticket: KitchenTicketDto) => {
     const next = nextStatus[ticket.status];
@@ -56,7 +58,7 @@ export function KitchenPage() {
   };
 
   const handleVoidTicket = async (ticket: KitchenTicketDto) => {
-    const reason = window.prompt(`Void ticket #${ticket.orderNumber}? Enter a reason:`);
+    const reason = await promptAction(`Void ticket #${ticket.orderNumber}? Enter a reason:`);
     if (reason === null) return;
     const trimmed = reason.trim();
     if (!trimmed) {
@@ -110,7 +112,7 @@ export function KitchenPage() {
   };
 
   const handleDeactivateStation = async (station: KitchenStationDto) => {
-    if (!confirm(`Deactivate station "${station.name}"?`)) return;
+    if (!await confirmAction(`Deactivate station "${station.name}"?`)) return;
     try {
       await kitchenApi.deactivateStation(station.id);
       setSuccessMsg('Station deactivated');
@@ -118,6 +120,25 @@ export function KitchenPage() {
       refreshStations();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to deactivate station');
+    }
+  };
+
+  const handleMoveStation = async (stationId: string, direction: 'up' | 'down') => {
+    const ordered = [...(stations ?? [])].sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
+    const index = ordered.findIndex(s => s.id === stationId);
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (index < 0 || targetIndex < 0 || targetIndex >= ordered.length) return;
+    const swapped = [...ordered];
+    const [moved] = swapped.splice(index, 1);
+    if (!moved) return;
+    swapped.splice(targetIndex, 0, moved);
+    try {
+      await kitchenApi.reorderStations(swapped.map(s => s.id));
+      setSuccessMsg('Station order updated');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      refreshStations();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to reorder stations');
     }
   };
 
@@ -174,6 +195,8 @@ export function KitchenPage() {
                   <td className="px-6 py-3 font-medium text-sm">{s.name}</td>
                   <td className="px-6 py-3 text-sm text-gray-600">{s.displayOrder}</td>
                   <td className="px-6 py-3 flex gap-1 justify-end">
+                    <button onClick={() => void handleMoveStation(s.id, 'up')} className="btn-ghost text-xs py-1" disabled={allStations[0]?.id === s.id}>Up</button>
+                    <button onClick={() => void handleMoveStation(s.id, 'down')} className="btn-ghost text-xs py-1" disabled={allStations[allStations.length - 1]?.id === s.id}>Down</button>
                     <button onClick={() => { setEditStation(s); setEditStationForm({ name: s.name, displayOrder: String(s.displayOrder) }); setFormError(null); }} className="btn-ghost text-xs py-1">Edit</button>
                     <button onClick={() => handleDeactivateStation(s)} className="btn-ghost text-xs py-1 text-red-600">Deactivate</button>
                   </td>
@@ -222,6 +245,9 @@ export function KitchenPage() {
                     {nextStatus[ticket.status]!.icon} {nextStatus[ticket.status]!.label}
                   </button>
                 )}
+                <button onClick={() => setDetailTicket(ticket)} className="btn-ghost text-xs py-2 flex items-center gap-1">
+                  <Eye size={14} /> Details
+                </button>
                 {canManageKitchen && ticket.status !== 'Bumped' && (
                   <button onClick={() => handleVoidTicket(ticket)} className="btn-ghost text-xs py-2 text-red-600 flex items-center gap-1">
                     <XCircle size={14} /> Void
@@ -251,6 +277,33 @@ export function KitchenPage() {
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Station Name</label><input value={editStationForm.name} onChange={e => setEditStationForm({ ...editStationForm, name: e.target.value })} className="input-field" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Display Order</label><input type="number" min={1} value={editStationForm.displayOrder} onChange={e => setEditStationForm({ ...editStationForm, displayOrder: e.target.value })} className="input-field" /></div>
             <div className="flex justify-end gap-3 pt-2"><button onClick={() => setEditStation(null)} className="btn-secondary">Cancel</button><button onClick={handleEditStation} disabled={creating} className="btn-primary">{creating ? 'Saving...' : 'Save Changes'}</button></div>
+          </div>
+        </Modal>
+      )}
+
+      {detailTicket && (
+        <Modal onClose={() => setDetailTicket(null)} title={`Ticket #${detailTicket.orderNumber}`}>
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div><p className="text-gray-500">Status</p><p className="font-medium">{detailTicket.status}</p></div>
+              <div><p className="text-gray-500">Age</p><p className="font-medium">{formatElapsed(detailTicket.elapsedSeconds)} ({detailTicket.ageSeverity})</p></div>
+              <div><p className="text-gray-500">Fired at</p><p className="font-medium">{new Date(detailTicket.firedAt).toLocaleString()}</p></div>
+              <div><p className="text-gray-500">Order</p><p className="font-medium font-mono text-xs">{detailTicket.orderId}</p></div>
+            </div>
+            <div>
+              <p className="text-sm font-medium text-gray-700 mb-2">Lines</p>
+              <div className="space-y-2">
+                {detailTicket.lines.map((line, i) => (
+                  <div key={i} className="flex items-start justify-between border border-gray-100 rounded-lg p-2">
+                    <div>
+                      <p className="text-sm font-medium text-gray-900">{line.menuItemName}</p>
+                      {line.notes && <p className="text-xs text-amber-600 italic">{line.notes}</p>}
+                    </div>
+                    <span className="bg-gray-100 text-gray-700 text-xs font-bold px-2 py-0.5 rounded">{line.quantity}x</span>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </Modal>
       )}

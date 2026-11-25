@@ -412,6 +412,15 @@ export function FinancePage() {
                 <label className="text-sm">Realized FX gain account<select className="input-field mt-1" value={settingsForm.realizedFxGainAccountId ?? ''} disabled={user?.role !== 'Owner'} onChange={event => setSettingsForm(form => form ? { ...form, realizedFxGainAccountId: event.target.value || null } : form)}><option value="">Not configured</option>{tenantAccounts.filter(account => account.accountType === 'Revenue').map(account => <option key={account.id} value={account.id}>{account.code} — {account.name}</option>)}</select></label>
                 <label className="text-sm">Realized FX loss account<select className="input-field mt-1" value={settingsForm.realizedFxLossAccountId ?? ''} disabled={user?.role !== 'Owner'} onChange={event => setSettingsForm(form => form ? { ...form, realizedFxLossAccountId: event.target.value || null } : form)}><option value="">Not configured</option>{tenantAccounts.filter(account => account.accountType === 'Expense').map(account => <option key={account.id} value={account.id}>{account.code} — {account.name}</option>)}</select></label>
               </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                <label className="text-sm">PO receive → finance behavior
+                  <select className="input-field mt-1" value={settingsForm.purchaseOrderReceiveFinanceMode ?? 'Manual'} disabled={user?.role !== 'Owner'} onChange={event => setSettingsForm(form => form ? { ...form, purchaseOrderReceiveFinanceMode: event.target.value as 'Manual' | 'AutoDraftAp' } : form)}>
+                    <option value="Manual">Manual only (no automatic AP posting)</option>
+                    <option value="AutoDraftAp">Auto-create draft AP invoice on PO receive</option>
+                  </select>
+                  <span className="mt-1 block text-xs text-gray-500">Controls receiving/inventory/procurement to finance linkage. Draft AP invoices are created for review; no automatic journal posting.</span>
+                </label>
+              </div>
               {user?.role === 'Owner' && <button className="btn-primary" disabled={saving} onClick={saveSettings}>Save settings</button>}
             </div>
           )}

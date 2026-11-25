@@ -217,6 +217,10 @@ public class PlatformBillingConfig
     public string MerchantCode { get; set; } = string.Empty;
     public string? WebhookUrl { get; set; }
     public bool IsActive { get; set; } = true;
+    public bool StrictModuleEntitlementEnforcement { get; set; } = false;
+    public string EntitlementUiMode { get; set; } = "hide"; // hide | lock
+    public string UsageBillingMode { get; set; } = "tracked_only"; // tracked_only | bill_overage
+    public bool PublicStorefrontBypass { get; set; } = true;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }
@@ -273,4 +277,141 @@ public class TenantAccountTransfer
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// Billable platform module/catalog item. Stable module keys are used for
+/// entitlement enforcement and reporting.
+/// </summary>
+public class PlatformModule
+{
+    public Guid Id { get; set; }
+    public string ModuleKey { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public string Category { get; set; } = "core";
+    public bool IsAddon { get; set; } = true;
+    public decimal? DefaultMonthlyPrice { get; set; }
+    public decimal? DefaultAnnualPrice { get; set; }
+    public string Currency { get; set; } = "GHS";
+    public string? UsageUnit { get; set; }
+    public bool IsActive { get; set; } = true;
+    public int SortOrder { get; set; }
+    public string Metadata { get; set; } = "{}";
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>Vertical sales bundle template.</summary>
+public class PlatformBundle
+{
+    public Guid Id { get; set; }
+    public string BundleKey { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public bool IsActive { get; set; } = true;
+    public int SortOrder { get; set; }
+    public string Metadata { get; set; } = "{}";
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>Module included in a bundle template.</summary>
+public class PlatformBundleModule
+{
+    public Guid BundleId { get; set; }
+    public Guid ModuleId { get; set; }
+    public bool IncludedByDefault { get; set; } = true;
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>Module entitlement included by a base subscription plan.</summary>
+public class PlatformPlanModuleEntitlement
+{
+    public Guid PlanId { get; set; }
+    public Guid ModuleId { get; set; }
+    public string EntitlementSource { get; set; } = "included";
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>Tenant-specific module add-on/explicit entitlement record.</summary>
+public class TenantModuleSubscription
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid ModuleId { get; set; }
+    public string Status { get; set; } = "active";
+    public string Source { get; set; } = "addon";
+    public string? BillingCycle { get; set; }
+    public decimal Amount { get; set; }
+    public string Currency { get; set; } = "GHS";
+    public DateTimeOffset StartsAt { get; set; }
+    public DateTimeOffset? EndsAt { get; set; }
+    public DateTimeOffset? CancelledAt { get; set; }
+    public string Metadata { get; set; } = "{}";
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+
+    public PlatformModule? Module { get; set; }
+}
+
+/// <summary>Usage meter definition (tracked/reported; not auto-charged in this pass).</summary>
+public class PlatformUsageMeterDefinition
+{
+    public Guid Id { get; set; }
+    public string MeterKey { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string? ModuleKey { get; set; }
+    public string Unit { get; set; } = string.Empty;
+    public string Aggregation { get; set; } = "sum";
+    public bool IsActive { get; set; } = true;
+    public string Metadata { get; set; } = "{}";
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>Raw usage record for reporting/aggregation.</summary>
+public class TenantUsageRecord
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public string MeterKey { get; set; } = string.Empty;
+    public decimal Quantity { get; set; }
+    public DateTimeOffset OccurredAt { get; set; }
+    public DateTimeOffset? PeriodStart { get; set; }
+    public DateTimeOffset? PeriodEnd { get; set; }
+    public string? SourceType { get; set; }
+    public string? SourceId { get; set; }
+    public string Metadata { get; set; } = "{}";
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>Aggregated usage per tenant/meter/period for fast reporting.</summary>
+public class TenantUsagePeriodAggregate
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public string MeterKey { get; set; } = string.Empty;
+    public DateTimeOffset PeriodStart { get; set; }
+    public DateTimeOffset PeriodEnd { get; set; }
+    public decimal Quantity { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>Invoice line item for base/add-on/usage reporting lines.</summary>
+public class PlatformSubscriptionInvoiceLine
+{
+    public Guid Id { get; set; }
+    public Guid InvoiceId { get; set; }
+    public string LineType { get; set; } = "base_plan";
+    public string? ModuleKey { get; set; }
+    public string? MeterKey { get; set; }
+    public string Description { get; set; } = string.Empty;
+    public decimal Quantity { get; set; } = 1;
+    public decimal UnitAmount { get; set; }
+    public decimal Amount { get; set; }
+    public string Currency { get; set; } = "GHS";
+    public bool IsBillable { get; set; } = true;
+    public string Metadata { get; set; } = "{}";
+    public DateTimeOffset CreatedAt { get; set; }
 }

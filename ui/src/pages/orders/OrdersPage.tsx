@@ -1,3 +1,4 @@
+import { confirmAction, promptAction } from '../../components/shared';
 import { useState } from 'react';
 import { Plus, Search, X, Minus } from 'lucide-react';
 import { ordersApi, menuItemsApi, promotionsApi, staffApi } from '../../lib/services';
@@ -111,7 +112,7 @@ export function OrdersPage() {
   };
 
   const handleCancelOrder = async (orderId: string) => {
-    const reason = prompt('Reason for cancellation:');
+    const reason = await promptAction('Reason for cancellation:');
     if (!reason) return;
     setActionLoading(true);
     try {
@@ -202,7 +203,7 @@ export function OrdersPage() {
   const handleComp = async () => {
     if (!orderDetail) return;
     if (!compStaffId || !compReason.trim()) { setFormError('Select staff member and enter comp reason'); return; }
-    if (!confirm('Comp this order? This applies a 100% discount and records the comp reason.')) return;
+    if (!await confirmAction('Comp this order? This applies a 100% discount and records the comp reason.')) return;
     setActionLoading(true); setFormError(null);
     try {
       await ordersApi.comp(orderDetail.id, compStaffId, compReason.trim());
@@ -259,32 +260,32 @@ export function OrdersPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-3 sm:gap-4">
         <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
+        <VenueSelector value={venueId} onChange={setVenueId} />
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
       {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:grid-cols-3 sm:gap-4">
         <div className="stat-card"><p className="text-sm text-gray-500">Active Orders</p><p className="text-2xl font-bold mt-1">{activeCount}</p></div>
         <div className="stat-card"><p className="text-sm text-gray-500">Total Revenue</p><p className="text-2xl font-bold mt-1">${totalRevenue.toFixed(2)}</p></div>
         <div className="stat-card"><p className="text-sm text-gray-500">Total Orders</p><p className="text-2xl font-bold mt-1">{filtered.length}</p></div>
       </div>
 
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div className="flex items-center gap-3 flex-1">
-          <div className="relative flex-1 max-w-sm">
+        <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center sm:flex-1">
+          <div className="relative w-full max-w-sm flex-1">
             <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search orders..." className="input-field pl-10" />
           </div>
-          <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="input-field w-auto">
+          <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="input-field w-full sm:w-auto">
             <option value="">All Status</option>
             <option>Placed</option><option>Confirmed</option><option>Preparing</option><option>Ready</option><option>OutForDelivery</option><option>Completed</option><option>Cancelled</option>
           </select>
         </div>
-        <button onClick={() => setShowCreate(true)} className="btn-primary"><Plus size={18} className="mr-2" /> New Order</button>
+        <button onClick={() => setShowCreate(true)} className="btn-primary self-stretch sm:self-auto"><Plus size={18} className="mr-2" /> New Order</button>
       </div>
 
       {filtered.length === 0 ? (

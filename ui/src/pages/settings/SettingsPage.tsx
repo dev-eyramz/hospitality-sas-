@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Settings, Percent, Plus, Plug, Receipt } from 'lucide-react';
+import { Settings, Percent, Plus, Plug, Receipt, Sun, Moon, Monitor } from 'lucide-react';
 import { taxRatesApi, type TaxRateDto } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, VenueSelector } from '../../components/shared';
+import { useTheme, type ThemePreference } from '../../hooks/useTheme';
 
 export function SettingsPage() {
+  const { preference, setPreference } = useTheme();
   const [venueId, setVenueId] = useState('');
   const { data: taxRates, loading, error, refresh } = useApi(
     () => taxRatesApi.list(venueId),
@@ -40,14 +42,15 @@ export function SettingsPage() {
     setNewRate('');
   };
 
-  if (loading) return <LoadingSpinner message="Loading settings..." />;
-  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
+  if (loading) return <div className="space-y-6"><ThemePreferenceCard preference={preference} onChange={setPreference} /><LoadingSpinner message="Loading settings..." /></div>;
+  if (error) return <div className="space-y-6"><ThemePreferenceCard preference={preference} onChange={setPreference} /><ErrorBanner error={error} onRetry={refresh} /></div>;
 
   return (
     <div className="space-y-6">
+      <ThemePreferenceCard preference={preference} onChange={setPreference} />
       <div className="flex items-center gap-4">
         <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
+        <VenueSelector value={venueId} onChange={setVenueId} />
       </div>
 
       {saveMessage && (
@@ -107,6 +110,35 @@ export function SettingsPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+function ThemePreferenceCard({ preference, onChange }: { preference: ThemePreference; onChange: (value: ThemePreference) => void }) {
+  const options: { value: ThemePreference; label: string; detail: string; icon: typeof Sun }[] = [
+    { value: 'light', label: 'Light', detail: 'Bright and clear', icon: Sun },
+    { value: 'dark', label: 'Dark', detail: 'Comfortable in low light', icon: Moon },
+    { value: 'system', label: 'System', detail: 'Follow your device', icon: Monitor },
+  ];
+  return (
+    <section className="card flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6" aria-labelledby="appearance-title">
+      <div className="flex items-start gap-3">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600"><Sun size={19} /></div>
+        <div>
+          <h2 id="appearance-title" className="font-semibold text-gray-900">Appearance</h2>
+          <p className="mt-1 text-sm text-gray-500">Choose how HospitalityOS looks on this device.</p>
+        </div>
+      </div>
+      <div className="grid w-full grid-cols-3 gap-2 sm:w-auto" role="group" aria-label="Theme preference">
+        {options.map(({ value, label, detail, icon: Icon }) => (
+          <button key={value} type="button" aria-pressed={preference === value} onClick={() => onChange(value)}
+            className={`flex min-w-0 flex-col items-center gap-1 rounded-xl border px-3 py-2.5 text-center transition-colors ${preference === value ? 'border-brand-400 bg-brand-50 text-brand-700 ring-1 ring-brand-300' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:bg-gray-50'}`}>
+            <Icon size={17} aria-hidden="true" />
+            <span className="text-xs font-semibold">{label}</span>
+            <span className="hidden text-[10px] leading-tight sm:block">{detail}</span>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 

@@ -31,7 +31,7 @@ export function TimeClockPage() {
   const venueSelector = (
     <div className="flex items-center gap-4">
       <label className="text-sm font-medium text-gray-700">Venue:</label>
-      <VenueSelector onChange={setVenueId} />
+      <VenueSelector value={venueId} onChange={setVenueId} />
     </div>
   );
 

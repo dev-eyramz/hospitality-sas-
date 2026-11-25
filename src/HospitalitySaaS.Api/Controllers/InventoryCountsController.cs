@@ -4,6 +4,7 @@ using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -16,6 +17,7 @@ public record RecordCountLineDto(decimal CountedQuantity);
 [ApiController]
 [Route("api/v1/inventory-counts")]
 [Authorize(Roles = "Owner,Manager")]
+[RequireModuleEntitlement("inventory_stock")]
 public class InventoryCountsController : ControllerBase
 {
     private readonly AppDbContext _db;

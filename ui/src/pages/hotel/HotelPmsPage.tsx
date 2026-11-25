@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { BarChart3, BedDouble, CalendarCheck, ClipboardCheck, Plus, ReceiptText, RefreshCw, Settings2 } from 'lucide-react';
 import {
@@ -134,6 +135,10 @@ export function HotelPmsPage() {
     folioWindowId: '', chargeCodeId: '', chargeId: '', amount: '', description: '', reason: '',
   });
   const [adjustmentDecisionReason, setAdjustmentDecisionReason] = useState('');
+  const [postChargeForm, setPostChargeForm] = useState({
+    folioWindowId: '', chargeCodeId: '', amount: '', description: '', businessDate: localDate(), adjustmentReason: '',
+  });
+  const [transferChargeForm, setTransferChargeForm] = useState<Record<string, { toWindowId: string; reason: string }>>({});
   const [cityLedgerDueDate, setCityLedgerDueDate] = useState(dateOffset(30));
   const [reportDate, setReportDate] = useState(localDate());
   const [reportData, setReportData] = useState<{
@@ -144,11 +149,13 @@ export function HotelPmsPage() {
     cancellations: HotelCancellationReportDto;
     housekeeping: HotelHousekeepingProductivityDto[];
     audit: HotelNightAuditDto | null;
+    audits: HotelNightAuditDto[];
     flash: HotelFlashReportDto | null;
   } | null>(null);
   const [corporateCustomerSelections, setCorporateCustomerSelections] = useState<Record<string, string>>({});
 
-  const [roomTypeForm, setRoomTypeForm] = useState({ name: '', baseRate: '', capacity: '2', amenities: '' });
+  const [roomTypeForm, setRoomTypeForm] = useState({ name: '', baseRate: '', capacity: '2', amenities: '', overbookingLimitPercent: '0' });
+  const [editingRoomTypeId, setEditingRoomTypeId] = useState<string | null>(null);
   const [roomForm, setRoomForm] = useState({
     roomTypeId: '', roomNumber: '', floor: '', initialStatus: 'VacantDirty', features: '',
   });
@@ -163,6 +170,8 @@ export function HotelPmsPage() {
     ratePlanId: '', roomTypeId: '', effectiveFrom: localDate(), effectiveTo: dateOffset(30),
     nightlyRate: '', minimumNights: '1',
   });
+  const [editingSeasonalRateId, setEditingSeasonalRateId] = useState<string | null>(null);
+  const [folioWindowForm, setFolioWindowForm] = useState({ name: '' });
   const [chargeCodeForm, setChargeCodeForm] = useState({
     glAccountId: '', code: '', name: '', category: 'RoomRevenue',
     isTaxable: false, requiresApprovalForAdjustment: true,
@@ -345,9 +354,9 @@ export function HotelPmsPage() {
         hotelPmsApi.housekeepingProductivityReport(venueId, reportDate, reportDate),
         hotelPmsApi.nightAudits(venueId, reportDate, reportDate),
       ]);
-      const audit = audits.find(item => item.businessDate === reportDate && item.status === 'Closed') || null;
-      const flash = audit ? await hotelPmsApi.flashReport(venueId, reportDate) : null;
-      setReportData({ occupancy, arrivals, inHouse, revenue, cancellations, housekeeping, audit, flash });
+      const audit = audits.find(item => item.businessDate === reportDate && item.status === 'Closed') || audits[0] || null;
+      const flash = audit?.status === 'Closed' ? await hotelPmsApi.flashReport(venueId, reportDate).catch(() => null) : null;
+      setReportData({ occupancy, arrivals, inHouse, revenue, cancellations, housekeeping, audit, audits, flash });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'PMS reports could not be loaded.');
     }
@@ -445,8 +454,38 @@ export function HotelPmsPage() {
       baseRate: Number(roomTypeForm.baseRate),
       capacity: Number(roomTypeForm.capacity),
       amenities: roomTypeForm.amenities.split(',').map(value => value.trim()).filter(Boolean),
+      overbookingLimitPercent: Math.max(0, Math.min(100, Number(roomTypeForm.overbookingLimitPercent) || 0)),
     }), 'Room type created.');
-    if (success) setRoomTypeForm({ name: '', baseRate: '', capacity: '2', amenities: '' });
+    if (success) setRoomTypeForm({ name: '', baseRate: '', capacity: '2', amenities: '', overbookingLimitPercent: '0' });
+  };
+
+  const startEditRoomType = (type: HotelRoomTypeDto) => {
+    setEditingRoomTypeId(type.id);
+    setRoomTypeForm({
+      name: type.name,
+      baseRate: String(type.baseRate),
+      capacity: String(type.capacity),
+      amenities: displayStringList(type.amenitiesJson),
+      overbookingLimitPercent: String(type.overbookingLimitPercent ?? 0),
+    });
+  };
+
+  const saveRoomType = async () => {
+    if (!editingRoomTypeId) return createRoomType();
+    const current = roomTypes.find(type => type.id === editingRoomTypeId);
+    if (!current) return;
+    const success = await runAction(() => hotelPmsApi.updateRoomType(editingRoomTypeId, {
+      name: roomTypeForm.name,
+      baseRate: Number(roomTypeForm.baseRate),
+      capacity: Number(roomTypeForm.capacity),
+      isActive: current.isActive,
+      amenities: roomTypeForm.amenities.split(',').map(value => value.trim()).filter(Boolean),
+      overbookingLimitPercent: Math.max(0, Math.min(100, Number(roomTypeForm.overbookingLimitPercent) || 0)),
+    }), 'Room type updated.');
+    if (success) {
+      setEditingRoomTypeId(null);
+      setRoomTypeForm({ name: '', baseRate: '', capacity: '2', amenities: '', overbookingLimitPercent: '0' });
+    }
   };
 
   const createRoom = async () => {
@@ -507,16 +546,54 @@ export function HotelPmsPage() {
     }));
   };
 
-  const createSeasonalRate = async () => {
-    const success = await runAction(() => hotelPmsApi.createSeasonalRate({
-      ratePlanId: seasonalRateForm.ratePlanId,
+  const saveSeasonalRate = async () => {
+    const payload = {
       roomTypeId: seasonalRateForm.roomTypeId,
       effectiveFrom: seasonalRateForm.effectiveFrom,
       effectiveTo: seasonalRateForm.effectiveTo,
       nightlyRate: Number(seasonalRateForm.nightlyRate),
       minimumNights: Number(seasonalRateForm.minimumNights),
-    }), 'Seasonal rate created.');
-    if (success) setSeasonalRateForm(current => ({ ...current, nightlyRate: '' }));
+    };
+    const success = await runAction(
+      () => editingSeasonalRateId
+        ? hotelPmsApi.updateSeasonalRate(editingSeasonalRateId, payload)
+        : hotelPmsApi.createSeasonalRate({ ratePlanId: seasonalRateForm.ratePlanId, ...payload }),
+      editingSeasonalRateId ? 'Seasonal rate updated.' : 'Seasonal rate created.',
+    );
+    if (success) {
+      setEditingSeasonalRateId(null);
+      setSeasonalRateForm(current => ({ ...current, nightlyRate: '' }));
+    }
+  };
+
+  const beginSeasonalRateEdit = (rate: HotelSeasonalRateDto) => {
+    setEditingSeasonalRateId(rate.id);
+    setSeasonalRateForm({
+      ratePlanId: rate.ratePlanId,
+      roomTypeId: rate.roomTypeId,
+      effectiveFrom: rate.effectiveFrom,
+      effectiveTo: rate.effectiveTo,
+      nightlyRate: String(rate.nightlyRate),
+      minimumNights: String(rate.minimumNights),
+    });
+  };
+
+  const deleteSeasonalRate = (rate: HotelSeasonalRateDto) => {
+    if (!await confirmAction(`Delete seasonal rate for ${rate.roomTypeName} (${rate.effectiveFrom} – ${rate.effectiveTo})?`)) return;
+    void runAction(() => hotelPmsApi.deleteSeasonalRate(rate.id), 'Seasonal rate deleted.').then(success => {
+      if (success && editingSeasonalRateId === rate.id) {
+        setEditingSeasonalRateId(null);
+        setSeasonalRateForm(current => ({ ...current, nightlyRate: '' }));
+      }
+    });
+  };
+
+  const createFolioWindow = () => {
+    if (!selectedFolioId || !folioWindowForm.name.trim()) return;
+    void runFolioAction(
+      () => hotelPmsApi.createFolioWindow(selectedFolioId, folioWindowForm.name.trim()),
+      'Folio window created.',
+    ).then(success => { if (success) setFolioWindowForm({ name: '' }); });
   };
 
   const createChargeCode = async () => {
@@ -560,19 +637,23 @@ export function HotelPmsPage() {
   };
 
   const createReservation = async () => {
-    if (!venueId || !reservationForm.guestId || !reservationForm.roomId) return;
+    const selectedRoom = availableRooms.find(room => room.roomId === reservationForm.roomId);
+    const isOverbookSlot = selectedRoom?.isOverbookedSlot || reservationForm.roomId === '00000000-0000-0000-0000-000000000000';
+    if (!venueId || !reservationForm.guestId || (!reservationForm.roomId && !reservationForm.roomTypeId)) return;
+    if (!isOverbookSlot && !reservationForm.roomId) return;
     const success = await runAction(() => hotelPmsApi.createReservation({
       idempotencyKey: newIdempotencyKey(),
       venueId,
       guestId: reservationForm.guestId,
-      roomId: reservationForm.roomId,
+      roomId: isOverbookSlot ? undefined : reservationForm.roomId,
+      roomTypeId: isOverbookSlot ? (selectedRoom?.roomTypeId || reservationForm.roomTypeId || undefined) : (reservationForm.roomTypeId || undefined),
       checkIn: reservationForm.checkIn,
       checkOut: reservationForm.checkOut,
       adults: Number(reservationForm.adults),
       children: Number(reservationForm.children),
       ratePlanId: reservationForm.ratePlanId || undefined,
       reservationGroupId: reservationForm.reservationGroupId || undefined,
-    }), 'Reservation created.');
+    }), isOverbookSlot ? 'Overbooked reservation created (unassigned). Assign a room before check-in.' : 'Reservation created.');
     if (success) {
       setReservationForm(current => ({ ...current, roomId: '' }));
       setAvailableRooms([]);
@@ -604,7 +685,8 @@ export function HotelPmsPage() {
 
   const moveReservationRoom = (reservation: HotelReservationDto) => {
     if (!moveRoomId) return;
-    void runAction(() => hotelPmsApi.moveReservationRoom(reservation.id, moveRoomId), 'Guest moved to the selected room.');
+    const isAssign = !reservation.roomId;
+    void runAction(() => hotelPmsApi.moveReservationRoom(reservation.id, moveRoomId), isAssign ? 'Room assigned to overbooked reservation.' : 'Guest moved to the selected room.');
   };
 
   const collectReservationDeposit = (reservation: HotelReservationDto) => {
@@ -678,6 +760,33 @@ export function HotelPmsPage() {
       ),
       approve ? 'Folio adjustment approved and posted.' : 'Folio adjustment rejected.',
     );
+  };
+
+  const postFolioCharge = () => {
+    if (!selectedFolioId || !postChargeForm.description.trim() || Number(postChargeForm.amount) <= 0) return;
+    void runFolioAction(() => hotelPmsApi.postFolioCharge(selectedFolioId, {
+      folioWindowId: postChargeForm.folioWindowId || undefined,
+      chargeCodeId: postChargeForm.chargeCodeId || undefined,
+      idempotencyKey: newIdempotencyKey(),
+      description: postChargeForm.description.trim(),
+      amount: Number(postChargeForm.amount),
+      businessDate: postChargeForm.businessDate || undefined,
+      adjustmentReason: postChargeForm.adjustmentReason.trim() || undefined,
+    }), 'Folio charge posted.').then(success => {
+      if (success) setPostChargeForm(current => ({ ...current, amount: '', description: '', adjustmentReason: '' }));
+    });
+  };
+
+  const transferFolioCharge = (chargeId: string) => {
+    const form = transferChargeForm[chargeId];
+    if (!form?.toWindowId || !form.reason.trim()) return;
+    void runFolioAction(() => hotelPmsApi.transferFolioCharge(chargeId, {
+      toWindowId: form.toWindowId,
+      idempotencyKey: newIdempotencyKey(),
+      reason: form.reason.trim(),
+    }), 'Folio charge transferred.').then(success => {
+      if (success) setTransferChargeForm(current => ({ ...current, [chargeId]: { toWindowId: '', reason: '' } }));
+    });
   };
 
   const settleFolioToCityLedger = () => {
@@ -801,11 +910,24 @@ export function HotelPmsPage() {
           <h2 className="text-2xl font-bold text-gray-900">Hotel PMS</h2>
           <p className="mt-1 text-sm text-gray-500">Manage rooms, guest stays, and housekeeping.</p>
         </div>
-        <VenueSelector onChange={setVenueId} />
+        <VenueSelector value={venueId} onChange={setVenueId} />
       </div>
 
-      {error && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
-      {notice && <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700">{notice}</div>}
+      {error && (
+        <div role="alert" className="flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-red-800">Error</p>
+            <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-red-700">{error}</p>
+          </div>
+          <button type="button" onClick={() => setError(null)} className="shrink-0 rounded px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-100" aria-label="Dismiss error">Dismiss</button>
+        </div>
+      )}
+      {notice && (
+        <div role="status" className="flex items-start justify-between gap-3 rounded-lg border border-green-200 bg-green-50 p-3">
+          <p className="min-w-0 whitespace-pre-wrap break-words text-sm text-green-700">{notice}</p>
+          <button type="button" onClick={() => setNotice(null)} className="shrink-0 rounded px-2 py-1 text-xs font-medium text-green-700 hover:bg-green-100" aria-label="Dismiss message">Dismiss</button>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-2">
         {visibleTabs.map(({ id, label, icon: Icon }) => (
@@ -832,21 +954,29 @@ export function HotelPmsPage() {
               <input className={inputClass} placeholder="Type name" value={roomTypeForm.name} onChange={event => setRoomTypeForm({ ...roomTypeForm, name: event.target.value })} />
               <input className={inputClass} type="number" min="0" step="0.01" placeholder="Nightly rate" value={roomTypeForm.baseRate} onChange={event => setRoomTypeForm({ ...roomTypeForm, baseRate: event.target.value })} />
               <input className={inputClass} type="number" min="1" placeholder="Capacity" value={roomTypeForm.capacity} onChange={event => setRoomTypeForm({ ...roomTypeForm, capacity: event.target.value })} />
-              <input className={inputClass} placeholder="Amenities (comma separated)" value={roomTypeForm.amenities} onChange={event => setRoomTypeForm({ ...roomTypeForm, amenities: event.target.value })} />
-              <button className="btn-primary flex items-center gap-2 sm:col-span-2" onClick={() => void createRoomType()} disabled={saving || !roomTypeForm.name.trim() || roomTypeForm.baseRate === ''}>
-                <Plus size={16} /> Add room type
-              </button>
+              <input className={inputClass} type="number" min="0" max="100" placeholder="Overbooking %" value={roomTypeForm.overbookingLimitPercent} onChange={event => setRoomTypeForm({ ...roomTypeForm, overbookingLimitPercent: event.target.value })} />
+              <input className={`${inputClass} sm:col-span-2`} placeholder="Amenities (comma separated)" value={roomTypeForm.amenities} onChange={event => setRoomTypeForm({ ...roomTypeForm, amenities: event.target.value })} />
+              <div className="flex gap-2 sm:col-span-2">
+                <button className="btn-primary flex items-center gap-2" onClick={() => void saveRoomType()} disabled={saving || !roomTypeForm.name.trim() || roomTypeForm.baseRate === ''}>
+                  <Plus size={16} /> {editingRoomTypeId ? 'Save room type' : 'Add room type'}
+                </button>
+                {editingRoomTypeId && <button className="btn-secondary" onClick={() => { setEditingRoomTypeId(null); setRoomTypeForm({ name: '', baseRate: '', capacity: '2', amenities: '', overbookingLimitPercent: '0' }); }}>Cancel</button>}
+              </div>
             </div>}
             <div className="divide-y divide-gray-100">
               {roomTypes.map(type => (
-                <div key={type.id} className="flex justify-between py-3 text-sm">
+                <div key={type.id} className="flex justify-between gap-3 py-3 text-sm">
                   <span>
                     {type.name} · sleeps {type.capacity}
+                    {(type.overbookingLimitPercent ?? 0) > 0 && <span className="ml-2 rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Overbook {type.overbookingLimitPercent}%</span>}
                     {type.amenitiesJson !== '[]' && (
                       <span className="block text-xs text-gray-500">{displayStringList(type.amenitiesJson)}</span>
                     )}
                   </span>
-                  <span className="font-medium">{type.currencyCode} {type.baseRate.toFixed(2)}</span>
+                  <span className="flex items-center gap-3">
+                    <span className="font-medium">{type.currencyCode} {type.baseRate.toFixed(2)}</span>
+                    {isManager && <button className="text-brand-700 hover:underline" onClick={() => startEditRoomType(type)}>Edit</button>}
+                  </span>
                 </div>
               ))}
               {roomTypes.length === 0 && <EmptyState title="No room types yet" description="Create a room type to configure capacity and nightly rate." />}
@@ -952,7 +1082,7 @@ export function HotelPmsPage() {
               <p className="text-xs text-gray-500 md:col-span-4">Leave the amount blank for no deposit. Collect a due deposit from the reservation list; it posts to a liability account until earned.</p>
             </div>
             <div className="grid gap-3 rounded-lg border border-gray-100 p-3 md:grid-cols-3">
-              <select className={inputClass} value={seasonalRateForm.ratePlanId} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, ratePlanId: event.target.value })}>
+              <select className={inputClass} value={seasonalRateForm.ratePlanId} disabled={!!editingSeasonalRateId} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, ratePlanId: event.target.value })}>
                 <option value="">Select rate plan</option>
                 {ratePlans.map(plan => <option key={plan.id} value={plan.id}>{plan.code} · {plan.name}</option>)}
               </select>
@@ -964,16 +1094,28 @@ export function HotelPmsPage() {
               <input className={inputClass} type="date" aria-label="Seasonal rate from" value={seasonalRateForm.effectiveFrom} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, effectiveFrom: event.target.value })} />
               <input className={inputClass} type="date" aria-label="Seasonal rate through" value={seasonalRateForm.effectiveTo} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, effectiveTo: event.target.value })} />
               <input className={inputClass} type="number" min="1" placeholder="Minimum nights" value={seasonalRateForm.minimumNights} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, minimumNights: event.target.value })} />
-              <button className="btn-primary md:col-span-3" onClick={() => void createSeasonalRate()} disabled={saving || !seasonalRateForm.ratePlanId || !seasonalRateForm.roomTypeId || !seasonalRateForm.nightlyRate}>Add seasonal rate</button>
+              <div className="md:col-span-3 flex gap-2">
+                <button className="btn-primary" onClick={() => void saveSeasonalRate()} disabled={saving || !seasonalRateForm.ratePlanId || !seasonalRateForm.roomTypeId || !seasonalRateForm.nightlyRate}>{editingSeasonalRateId ? 'Save seasonal rate' : 'Add seasonal rate'}</button>
+                {editingSeasonalRateId && <button className="btn-secondary" onClick={() => { setEditingSeasonalRateId(null); setSeasonalRateForm(current => ({ ...current, nightlyRate: '' })); }} disabled={saving}>Cancel edit</button>}
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead><tr className="border-b text-xs uppercase text-gray-500"><th className="py-2">Room type</th><th>Effective dates</th><th>Rate/night</th><th>Minimum stay</th></tr></thead>
+                <thead><tr className="border-b text-xs uppercase text-gray-500"><th className="py-2">Room type</th><th>Effective dates</th><th>Rate/night</th><th>Minimum stay</th><th>Actions</th></tr></thead>
                 <tbody className="divide-y divide-gray-100">
                   {seasonalRates.map(rate => (
-                    <tr key={rate.id}><td className="py-2">{rate.roomTypeName}</td><td>{rate.effectiveFrom} – {rate.effectiveTo}</td><td>{rate.currencyCode} {rate.nightlyRate.toFixed(2)}</td><td>{rate.minimumNights} nights</td></tr>
+                    <tr key={rate.id}>
+                      <td className="py-2">{rate.roomTypeName}</td>
+                      <td>{rate.effectiveFrom} – {rate.effectiveTo}</td>
+                      <td>{rate.currencyCode} {rate.nightlyRate.toFixed(2)}</td>
+                      <td>{rate.minimumNights} nights</td>
+                      <td className="space-x-2 whitespace-nowrap">
+                        <button className="text-brand-700 hover:underline" onClick={() => beginSeasonalRateEdit(rate)} disabled={saving}>Edit</button>
+                        <button className="text-red-700 hover:underline" onClick={() => deleteSeasonalRate(rate)} disabled={saving}>Delete</button>
+                      </td>
+                    </tr>
                   ))}
-                  {seasonalRates.length === 0 && <tr><td className="py-3 text-gray-500" colSpan={4}>No seasonal rates for the selected plan.</td></tr>}
+                  {seasonalRates.length === 0 && <tr><td className="py-3 text-gray-500" colSpan={5}>No seasonal rates for the selected plan.</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -1083,13 +1225,14 @@ export function HotelPmsPage() {
               <input className={inputClass} type="number" min="0" value={reservationForm.children} aria-label="Children" onChange={event => setReservationForm({ ...reservationForm, children: event.target.value })} />
               <select className={inputClass} value={reservationForm.roomId} onChange={event => setReservationForm({ ...reservationForm, roomId: event.target.value })}>
                 <option value="">Select available room</option>
-                {availableRooms.map(room => <option key={room.roomId} value={room.roomId}>
-                  {room.roomNumber} · {room.roomTypeName} · {room.currencyCode} {room.nightlyRate.toFixed(2)}/night
+                {availableRooms.map(room => <option key={`${room.roomId}-${room.roomTypeId || room.roomNumber}`} value={room.roomId}>
+                  {room.isOverbookedSlot ? `Overbook (unassigned) · ${room.roomTypeName}` : `${room.roomNumber} · ${room.roomTypeName}`} · {room.currencyCode} {room.nightlyRate.toFixed(2)}/night
                   {room.stayTotal != null ? ` · stay ${room.currencyCode} ${room.stayTotal.toFixed(2)}` : ''} · capacity {room.capacity}
+                  {room.isOverbookedSlot ? ` · ${room.overbookedCount ?? 0}/${room.overbookingLimit ?? 0} overbooked` : ''}
                 </option>)}
               </select>
               <button className="btn-primary flex items-center justify-center gap-2" onClick={() => void createReservation()} disabled={saving || !reservationForm.guestId || !reservationForm.roomId}>
-                <CalendarCheck size={16} /> Create reservation
+                <CalendarCheck size={16} /> {availableRooms.find(room => room.roomId === reservationForm.roomId)?.isOverbookedSlot ? 'Create overbook reservation' : 'Create reservation'}
               </button>
             </div>
             <details className="rounded-lg border border-gray-200 p-3">
@@ -1228,7 +1371,9 @@ export function HotelPmsPage() {
                   {reservations.map(reservation => (
                     <tr key={reservation.id}>
                       <td className="py-3">{reservation.guestFirstName} {reservation.guestLastName}</td>
-                      <td>{reservation.roomNumber || 'Unassigned'}</td>
+                      <td>
+                        {reservation.roomNumber || <span className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Unassigned{reservation.roomTypeName ? ` · ${reservation.roomTypeName}` : ' (overbook)'}</span>}
+                      </td>
                       <td>{reservation.checkIn} – {reservation.checkOut}</td>
                       <td>{reservationGroups.find(group => group.id === reservation.reservationGroupId)?.name || '—'}</td>
                       <td>{reservation.status}</td>
@@ -1257,7 +1402,24 @@ export function HotelPmsPage() {
                           )}
                         {reservation.status === 'Reserved' && <>
                           <button className="text-brand-700 hover:underline" onClick={() => beginReservationEdit(reservation)} disabled={saving}>Edit</button>
-                          <button className="text-brand-700 hover:underline" onClick={() => changeReservation(reservation, 'checkIn')} disabled={saving}>Check in</button>
+                          {!reservation.roomId && (
+                            <>
+                              <select
+                                className="input-field py-1"
+                                aria-label={`Assign room for reservation ${reservation.id}`}
+                                value={moveRoomId}
+                                onChange={event => setMoveRoomId(event.target.value)}
+                              >
+                                <option value="">Assign room…</option>
+                                {rooms.filter(room =>
+                                  room.status === 'VacantClean' &&
+                                  (!reservation.roomTypeId || room.roomTypeId === reservation.roomTypeId))
+                                  .map(room => <option key={room.id} value={room.id}>{room.roomNumber}</option>)}
+                              </select>
+                              <button className="text-brand-700 hover:underline" onClick={() => moveReservationRoom(reservation)} disabled={saving || !moveRoomId}>Assign</button>
+                            </>
+                          )}
+                          <button className="text-brand-700 hover:underline" onClick={() => changeReservation(reservation, 'checkIn')} disabled={saving || !reservation.roomId} title={!reservation.roomId ? 'Assign a room before check-in' : undefined}>Check in</button>
                           <button className="text-red-700 hover:underline" onClick={() => changeReservation(reservation, 'cancel')} disabled={saving}>Cancel</button>
                           <button className="text-gray-600 hover:underline" onClick={() => changeReservation(reservation, 'noShow')} disabled={saving}>No-show</button>
                         </>}
@@ -1271,7 +1433,7 @@ export function HotelPmsPage() {
                             <option value="">Move to room…</option>
                             {rooms.filter(room =>
                               room.status === 'VacantClean' &&
-                              room.roomTypeId === rooms.find(current => current.id === reservation.roomId)?.roomTypeId)
+                              room.roomTypeId === (reservation.roomTypeId || rooms.find(current => current.id === reservation.roomId)?.roomTypeId))
                               .map(room => <option key={room.id} value={room.id}>{room.roomNumber}</option>)}
                           </select>
                           <button className="text-brand-700 hover:underline" onClick={() => moveReservationRoom(reservation)} disabled={saving || !moveRoomId}>Move</button>
@@ -1406,7 +1568,50 @@ export function HotelPmsPage() {
               </section>
 
               <section className="card space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-semibold text-gray-900">Folio windows</h3>
+                    <p className="text-sm text-gray-500">Split charges/payments across named windows for guest or corporate billing.</p>
+                  </div>
+                  {folioDetails.folio.status === 'Open' && (
+                    <div className="flex gap-2">
+                      <input className={inputClass} placeholder="Window name" value={folioWindowForm.name} onChange={event => setFolioWindowForm({ name: event.target.value })} />
+                      <button className="btn-secondary" onClick={createFolioWindow} disabled={saving || !folioWindowForm.name.trim()}>Add window</button>
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {folioWindows.map(window => (
+                    <span key={window.id} className="rounded-full bg-gray-100 px-3 py-1 text-xs text-gray-700">
+                      {window.name} · #{window.windowNumber} · {window.status} · {folioDetails.folio.currencyCode} {window.balance.toFixed(2)}
+                    </span>
+                  ))}
+                  {folioWindows.length === 0 && <p className="text-sm text-gray-500">No folio windows.</p>}
+                </div>
+              </section>
+
+              <section className="card space-y-3">
                 <h3 className="font-semibold text-gray-900">Charges</h3>
+                {folioDetails.folio.status === 'Open' && (
+                  <div className="grid gap-3 rounded-lg border border-gray-100 p-3 md:grid-cols-3">
+                    <h4 className="font-medium md:col-span-3">Post charge</h4>
+                    <select className={inputClass} value={postChargeForm.folioWindowId} onChange={event => setPostChargeForm({ ...postChargeForm, folioWindowId: event.target.value })}>
+                      <option value="">Window (optional/default)</option>
+                      {folioWindows.filter(window => window.status === 'Open').map(window => <option key={window.id} value={window.id}>{window.name}</option>)}
+                    </select>
+                    <select className={inputClass} value={postChargeForm.chargeCodeId} onChange={event => setPostChargeForm({ ...postChargeForm, chargeCodeId: event.target.value })}>
+                      <option value="">Charge code (optional)</option>
+                      {chargeCodes.filter(code => code.isActive).map(code => <option key={code.id} value={code.id}>{code.code} · {code.name}</option>)}
+                    </select>
+                    <input className={inputClass} type="date" value={postChargeForm.businessDate} onChange={event => setPostChargeForm({ ...postChargeForm, businessDate: event.target.value })} />
+                    <input className={inputClass} placeholder="Description" value={postChargeForm.description} onChange={event => setPostChargeForm({ ...postChargeForm, description: event.target.value })} />
+                    <input className={inputClass} type="number" min="0.01" step="0.01" placeholder="Amount" value={postChargeForm.amount} onChange={event => setPostChargeForm({ ...postChargeForm, amount: event.target.value })} />
+                    <input className={inputClass} placeholder="Adjustment reason (optional)" value={postChargeForm.adjustmentReason} onChange={event => setPostChargeForm({ ...postChargeForm, adjustmentReason: event.target.value })} />
+                    <div className="md:col-span-3">
+                      <button className="btn-secondary" onClick={postFolioCharge} disabled={saving || !postChargeForm.description.trim() || Number(postChargeForm.amount) <= 0}>Post charge</button>
+                    </div>
+                  </div>
+                )}
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-sm">
                     <thead><tr className="border-b text-xs uppercase text-gray-500"><th className="py-2">Date</th><th>Description</th><th>Type</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead>
@@ -1418,18 +1623,51 @@ export function HotelPmsPage() {
                           <td>{charge.chargeType}</td>
                           <td>{folioDetails.folio.currencyCode} {charge.amount.toFixed(2)}</td>
                           <td>{charge.voidedAt ? `Voided: ${charge.voidReason}` : 'Posted'}</td>
-                          <td>
+                          <td className="space-y-2">
                             {!charge.voidedAt && folioDetails.folio.status === 'Open' && (
-                              <button
-                                className="text-red-700 hover:underline"
-                                disabled={saving}
-                                onClick={() => setAdjustmentForm(current => ({
-                                  ...current, actionType: 'Void', chargeId: charge.id,
-                                  description: `Void ${charge.description}`, reason: '',
-                                }))}
-                              >
-                                Select for void
-                              </button>
+                              <>
+                                <button
+                                  className="block text-red-700 hover:underline"
+                                  disabled={saving}
+                                  onClick={() => setAdjustmentForm(current => ({
+                                    ...current, actionType: 'Void', chargeId: charge.id,
+                                    description: `Void ${charge.description}`, reason: '',
+                                  }))}
+                                >
+                                  Select for void
+                                </button>
+                                <div className="flex flex-wrap gap-1">
+                                  <select
+                                    className="input-field py-1 text-xs"
+                                    aria-label="Transfer charge to window"
+                                    value={transferChargeForm[charge.id]?.toWindowId ?? ''}
+                                    onChange={event => setTransferChargeForm(current => ({
+                                      ...current,
+                                      [charge.id]: { toWindowId: event.target.value, reason: current[charge.id]?.reason ?? '' },
+                                    }))}
+                                  >
+                                    <option value="">Transfer to...</option>
+                                    {folioWindows.filter(w => w.status === 'Open').map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+                                  </select>
+                                  <input
+                                    className="input-field py-1 text-xs"
+                                    aria-label="Transfer reason"
+                                    placeholder="Reason"
+                                    value={transferChargeForm[charge.id]?.reason ?? ''}
+                                    onChange={event => setTransferChargeForm(current => ({
+                                      ...current,
+                                      [charge.id]: { toWindowId: current[charge.id]?.toWindowId ?? '', reason: event.target.value },
+                                    }))}
+                                  />
+                                  <button
+                                    className="text-xs text-brand-700 hover:underline"
+                                    disabled={saving || !transferChargeForm[charge.id]?.toWindowId || !transferChargeForm[charge.id]?.reason?.trim()}
+                                    onClick={() => transferFolioCharge(charge.id)}
+                                  >
+                                    Transfer
+                                  </button>
+                                </div>
+                              </>
                             )}
                           </td>
                         </tr>
@@ -1613,9 +1851,9 @@ export function HotelPmsPage() {
                 <input className={`${inputClass} mt-1`} type="date" value={reportDate} onChange={event => setReportDate(event.target.value)} />
               </label>
               <button className="btn-secondary" onClick={() => void loadReportData()} disabled={saving}>Refresh reports</button>
-              <button className="btn-primary" onClick={() => void closeNightAudit()} disabled={saving || reportData?.audit?.status === 'Closed'}>
+              {isManager && <button className="btn-primary" onClick={() => void closeNightAudit()} disabled={saving || reportData?.audit?.status === 'Closed'}>
                 {reportData?.audit?.status === 'Closed' ? 'Audit closed' : 'Close business day'}
-              </button>
+              </button>}
             </div>
           </section>
 
@@ -1691,6 +1929,26 @@ export function HotelPmsPage() {
                   <pre className="max-h-96 overflow-auto rounded bg-gray-50 p-3 text-xs">{JSON.stringify(reportData.flash.report, null, 2)}</pre>
                 </section>
               )}
+              <section className="card space-y-3">
+                <h3 className="font-semibold text-gray-900">Night audit history</h3>
+                <p className="text-sm text-gray-500">Recent closed/open audit records for the selected date range context.</p>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead><tr className="border-b text-xs uppercase text-gray-500"><th className="py-2">Business date</th><th>Status</th><th>Closed at</th><th>Journal</th></tr></thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {reportData.audits.map(audit => (
+                        <tr key={audit.id}>
+                          <td className="py-2">{audit.businessDate}</td>
+                          <td>{audit.status}</td>
+                          <td>{audit.closedAt ? new Date(audit.closedAt).toLocaleString() : '—'}</td>
+                          <td className="text-xs text-gray-500">{audit.journalEntryId || '—'}</td>
+                        </tr>
+                      ))}
+                      {reportData.audits.length === 0 && <tr><td className="py-3 text-gray-500" colSpan={4}>No night audits for this period.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
             </>
           )}
         </div>

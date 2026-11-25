@@ -6,6 +6,7 @@ using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -26,6 +27,7 @@ public record RehireStaffMemberDto(DateOnly RehireDate);
 
 [ApiController]
 [Route("api/v1/staff-members")]
+[RequireModuleEntitlement("staff_hr_access")]
 public class StaffMembersController : ControllerBase
 {
     private readonly AppDbContext _db;

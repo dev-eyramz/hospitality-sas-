@@ -3,6 +3,7 @@ using HospitalitySaaS.Application.Notifications;
 using HospitalitySaaS.Domain.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -19,6 +20,7 @@ namespace HospitalitySaaS.Api.Controllers;
 [ApiController]
 [Route("api/v1/notifications")]
 [Authorize]
+[RequireModuleEntitlement("notifications_templates")]
 public class NotificationsController : ControllerBase
 {
     private readonly InAppNotificationService _inbox;

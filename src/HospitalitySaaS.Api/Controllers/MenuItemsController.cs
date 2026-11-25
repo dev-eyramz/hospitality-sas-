@@ -7,6 +7,7 @@ using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -20,6 +21,7 @@ public record BulkPriceUpdateDto(List<BulkPriceUpdateLineDto> Updates);
 
 [ApiController]
 [Route("api/v1/menu-items")]
+[RequireModuleEntitlement("menu_catalog")]
 public class MenuItemsController : ControllerBase
 {
     private readonly AppDbContext _db;

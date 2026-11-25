@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useState } from 'react';
 import { CalendarClock, Pencil, Plus, Trash2 } from 'lucide-react';
 import { operationalShiftsApi, type OperationalShiftDto } from '../../lib/services';
@@ -82,7 +83,7 @@ export function OperationalShiftsPage() {
   };
 
   const remove = async (shift: OperationalShiftDto) => {
-    if (!window.confirm(`Delete "${shift.label}"? Templates with assigned staff cannot be deleted.`)) return;
+    if (!await confirmAction(`Delete "${shift.label}"? Templates with assigned staff cannot be deleted.`)) return;
     setMessage('');
     setFormError('');
     try {
@@ -105,7 +106,7 @@ export function OperationalShiftsPage() {
       </div>
       <div className="flex items-center gap-4">
         <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
+        <VenueSelector value={venueId} onChange={setVenueId} />
       </div>
       {message && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-700">{message}</p>}
       {formError && !editing && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{formError}</p>}

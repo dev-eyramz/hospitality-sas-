@@ -376,6 +376,7 @@ try
     builder.Services.AddScoped<HospitalitySaaS.Application.PlatformAdmin.PlatformAdminPaymentGatewayService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.PlatformAdmin.PlatformAdminIntegrationService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.PlatformAdmin.PlatformSubscriptionService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.PlatformAdmin.PlatformModuleBillingService>();
 
     // --- Payments ---
     // Real Stripe integration when configured; fail closed otherwise.

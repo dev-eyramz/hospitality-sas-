@@ -5,6 +5,7 @@ using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -20,6 +21,7 @@ public record UpdateTaxRateDto(decimal RatePercentage);
 [ApiController]
 [Route("api/v1/tax-rates")]
 [Authorize(Roles = "Owner,Manager")]
+[RequireModuleEntitlement("finance_accounting")]
 public class TaxRatesController : ControllerBase
 {
     private readonly AppDbContext _db;

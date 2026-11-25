@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Plus, Upload, Search, Edit2, Trash2, Save } from 'lucide-react';
@@ -24,7 +25,7 @@ export function EntityMembersPage() {
   }
 
   async function handleDelete(id: string) {
-    if (!confirm('Remove this member?')) return;
+    if (!await confirmAction('Remove this member?')) return;
     try {
       await api.delete(`/meal-booking/entities/${entityId}/members/${id}`);
       setMembers(prev => prev.filter(m => m.id !== id));

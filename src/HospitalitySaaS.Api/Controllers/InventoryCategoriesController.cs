@@ -4,6 +4,7 @@ using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -14,6 +15,7 @@ public record UpdateInventoryCategoryDto(string Name);
 /// <summary>Closes "Category management" for inventory items.</summary>
 [ApiController]
 [Route("api/v1/inventory-categories")]
+[RequireModuleEntitlement("inventory_stock")]
 public class InventoryCategoriesController : ControllerBase
 {
     private readonly AppDbContext _db;

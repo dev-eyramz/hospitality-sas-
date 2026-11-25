@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using HospitalitySaaS.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -81,9 +83,11 @@ public class WebhookOutboxEventSender : IOutboxEventSender
             WebhookSubscriptionId = subscription.Id,
             OutboxEventId = evt.Id,
             EventType = evt.EventType,
-            AttemptedAt = DateTimeOffset.UtcNow
+            AttemptedAt = DateTimeOffset.UtcNow,
+            RequestBodySnippet = Truncate(body, 4000),
         };
 
+        var stopwatch = Stopwatch.StartNew();
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, subscription.Url)
@@ -91,37 +95,50 @@ public class WebhookOutboxEventSender : IOutboxEventSender
                 Content = new StringContent(body, Encoding.UTF8, "application/json")
             };
 
-            // HMAC-SHA256 of the exact raw body, hex-encoded — same
-            // verify-before-trust pattern PaystackPaymentGateway uses
-            // for inbound webhooks, mirrored here for outbound ones so
-            // a tenant's receiving endpoint can confirm this really
-            // came from this platform and the body wasn't tampered
-            // with in transit.
             var signature = Convert.ToHexString(
                 HMACSHA256.HashData(Encoding.UTF8.GetBytes(subscription.Secret), Encoding.UTF8.GetBytes(body)));
             request.Headers.Add("X-Webhook-Signature", signature);
             request.Headers.Add("X-Webhook-Event", evt.EventType);
             request.Headers.Add("X-Webhook-Delivery", evt.Id.ToString());
+            attempt.RequestHeadersJson = JsonSerializer.Serialize(new Dictionary<string, string>
+            {
+                ["Content-Type"] = "application/json; charset=utf-8",
+                ["X-Webhook-Signature"] = "sha256=<redacted>",
+                ["X-Webhook-Event"] = evt.EventType,
+                ["X-Webhook-Delivery"] = evt.Id.ToString(),
+            });
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(10)); // a slow/hanging third-party endpoint must not stall the whole outbox batch
+            cts.CancelAfter(TimeSpan.FromSeconds(10));
 
             var response = await _http.SendAsync(request, cts.Token);
+            stopwatch.Stop();
 
             attempt.Success = response.IsSuccessStatusCode;
             attempt.ResponseStatusCode = (int)response.StatusCode;
+            attempt.DurationMs = (int)Math.Max(0, stopwatch.ElapsedMilliseconds);
+            var responseBody = await response.Content.ReadAsStringAsync(ct);
+            attempt.ResponseBodySnippet = Truncate(responseBody, 4000);
             if (!response.IsSuccessStatusCode)
-                attempt.Error = $"Non-success status code: {(int)response.StatusCode}";
+                attempt.Error = Truncate($"Non-success status code: {(int)response.StatusCode}", 1000);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException)
         {
+            stopwatch.Stop();
             attempt.Success = false;
-            attempt.Error = ex.Message;
+            attempt.DurationMs = (int)Math.Max(0, stopwatch.ElapsedMilliseconds);
+            attempt.Error = Truncate(ex.Message, 1000);
             _logger.LogWarning(ex, "Webhook delivery failed for subscription {SubscriptionId}, event {EventId}",
                 subscription.Id, evt.Id);
         }
 
         _db.WebhookDeliveryAttempts.Add(attempt);
         await _db.SaveChangesAsync(ct);
+    }
+
+    private static string? Truncate(string? value, int maxChars)
+    {
+        if (string.IsNullOrEmpty(value)) return value;
+        return value.Length <= maxChars ? value : value[..maxChars] + "...[truncated]";
     }
 }

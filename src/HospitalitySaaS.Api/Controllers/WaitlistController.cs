@@ -5,6 +5,7 @@ using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -14,6 +15,7 @@ public record UpdateWaitlistDto(int? PartySize, int? QuotedWaitMinutes, string? 
 
 [ApiController]
 [Route("api/v1/waitlist")]
+[RequireModuleEntitlement("tables_reservations")]
 public class WaitlistController : ControllerBase
 {
     private readonly WaitlistService _service;

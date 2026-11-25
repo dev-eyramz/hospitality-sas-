@@ -24,6 +24,13 @@ public sealed record CreateHotelSeasonalRateRequest(
     decimal NightlyRate,
     int MinimumNights);
 
+public sealed record UpdateHotelSeasonalRateRequest(
+    Guid RoomTypeId,
+    DateOnly EffectiveFrom,
+    DateOnly EffectiveTo,
+    decimal NightlyRate,
+    int MinimumNights);
+
 public sealed record CreateHotelChargeCodeRequest(
     Guid VenueId,
     Guid GlAccountId,
@@ -158,6 +165,81 @@ public sealed class HotelPropertySetupService
             return Conflict("Another seasonal rate was added for an overlapping date range. Refresh and retry.");
         }
         return Success(seasonalRate.Id);
+    }
+
+    public async Task<HotelPmsOperationResult> UpdateSeasonalRateAsync(
+        Guid seasonalRateId,
+        UpdateHotelSeasonalRateRequest request,
+        CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid)
+            return Invalid("No tenant resolved for this request.");
+        if (request.EffectiveTo < request.EffectiveFrom ||
+            request.NightlyRate < 0 ||
+            request.MinimumNights is < 1 or > 365 ||
+            decimal.Round(request.NightlyRate, 4) != request.NightlyRate)
+            return Invalid("Seasonal rate dates, nightly rate, or minimum nights are invalid.");
+
+        var seasonalRate = await _db.HotelSeasonalRates
+            .FirstOrDefaultAsync(rate => rate.Id == seasonalRateId, ct);
+        if (seasonalRate is null)
+            return NotFound("Seasonal rate not found.");
+
+        var ratePlan = await _db.HotelRatePlans.AsNoTracking()
+            .FirstOrDefaultAsync(plan => plan.Id == seasonalRate.RatePlanId && plan.IsActive, ct);
+        var roomType = await _db.RoomTypes.AsNoTracking()
+            .FirstOrDefaultAsync(type => type.Id == request.RoomTypeId && type.IsActive, ct);
+        if (ratePlan is null || roomType is null)
+            return NotFound("Active rate plan or room type not found.");
+        if (ratePlan.VenueId != roomType.VenueId ||
+            ratePlan.CurrencyCode != roomType.CurrencyCode ||
+            request.EffectiveFrom < ratePlan.EffectiveFrom ||
+            request.EffectiveTo > (ratePlan.EffectiveTo ?? DateOnly.MaxValue))
+            return Invalid("Rate plan, room type, currency, and rate effective dates must agree.");
+
+        var currencyDecimals = await GetCurrencyDecimalPlacesAsync(ratePlan.CurrencyCode, ct);
+        if (decimal.Round(request.NightlyRate, currencyDecimals) != request.NightlyRate)
+            return Invalid($"Nightly rate must use at most {currencyDecimals} decimal places for {ratePlan.CurrencyCode}.");
+        if (await _db.HotelSeasonalRates.AnyAsync(rate =>
+                rate.Id != seasonalRateId &&
+                rate.RatePlanId == seasonalRate.RatePlanId &&
+                rate.RoomTypeId == request.RoomTypeId &&
+                rate.EffectiveFrom <= request.EffectiveTo &&
+                rate.EffectiveTo >= request.EffectiveFrom, ct))
+            return Conflict("A seasonal rate already covers part of that room type and rate-plan date range.");
+
+        seasonalRate.RoomTypeId = request.RoomTypeId;
+        seasonalRate.EffectiveFrom = request.EffectiveFrom;
+        seasonalRate.EffectiveTo = request.EffectiveTo;
+        seasonalRate.NightlyRate = request.NightlyRate;
+        seasonalRate.MinimumNights = request.MinimumNights;
+
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException exception) when (IsUniqueOrExclusionViolation(exception))
+        {
+            return Conflict("Another seasonal rate was added for an overlapping date range. Refresh and retry.");
+        }
+        return Success(seasonalRate.Id);
+    }
+
+    public async Task<HotelPmsOperationResult> DeleteSeasonalRateAsync(
+        Guid seasonalRateId,
+        CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid)
+            return Invalid("No tenant resolved for this request.");
+
+        var seasonalRate = await _db.HotelSeasonalRates
+            .FirstOrDefaultAsync(rate => rate.Id == seasonalRateId, ct);
+        if (seasonalRate is null)
+            return NotFound("Seasonal rate not found.");
+
+        _db.HotelSeasonalRates.Remove(seasonalRate);
+        await _db.SaveChangesAsync(ct);
+        return Success(seasonalRateId);
     }
 
     public async Task<HotelPmsOperationResult> CreateChargeCodeAsync(

@@ -1,3 +1,4 @@
+import { confirmAction, promptAction } from '../../components/shared';
 import { useEffect, useState } from 'react';
 import { DollarSign, FileText, Eye, Ban, Trash2 } from 'lucide-react';
 import { payrollApi } from '../../lib/services';
@@ -46,6 +47,8 @@ export function PayrollPage() {
     () => detailRunId ? payrollApi.listRunPayslips(detailRunId) : Promise.resolve([]),
     [detailRunId]
   );
+  const { data: filings, refresh: refreshFilings } = useApi(() => payrollApi.listFilingBatches());
+  const [filingSubmitting, setFilingSubmitting] = useState<string | null>(null);
 
   useEffect(() => {
     if (rules) setRulesForm(rules);
@@ -100,7 +103,7 @@ export function PayrollPage() {
   };
 
   const handleDeleteRun = async (id: string) => {
-    if (!confirm('Delete this draft payroll run? This cannot be undone.')) return;
+    if (!await confirmAction('Delete this draft payroll run? This cannot be undone.')) return;
     setProcessing(id);
     try {
       await payrollApi.deleteRun(id);
@@ -134,7 +137,7 @@ export function PayrollPage() {
   };
 
   const handleVoid = async (id: string) => {
-    if (!confirm('Void this payroll run? This cannot be undone.')) return;
+    if (!await confirmAction('Void this payroll run? This cannot be undone.')) return;
     setProcessing(id);
     setFormError(null);
     try {
@@ -146,6 +149,25 @@ export function PayrollPage() {
       setFormError(err instanceof Error ? err.message : 'Failed to void');
     } finally {
       setProcessing(null);
+    }
+  };
+
+  const handleSubmitFiling = async (id: string) => {
+    const submissionReference = await promptAction('Submission reference for this filing?');
+    if (submissionReference === null) return;
+    const trimmed = submissionReference.trim();
+    if (!trimmed) { setFormError('Submission reference is required.'); return; }
+    setFilingSubmitting(id);
+    setFormError(null);
+    try {
+      await payrollApi.submitFilingBatch(id, trimmed);
+      setSuccessMsg('Filing submitted');
+      setTimeout(() => setSuccessMsg(null), 3000);
+      await refreshFilings();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to submit filing');
+    } finally {
+      setFilingSubmitting(null);
     }
   };
 
@@ -300,6 +322,47 @@ export function PayrollPage() {
           </div>
         </Modal>
       )}
+
+      <div className="card p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="font-semibold text-gray-900">Payroll filings</h3>
+            <p className="text-sm text-gray-500">Filing batches from payroll workflows; submit with a provider/reference ID.</p>
+          </div>
+        </div>
+        {(filings ?? []).length === 0 ? (
+          <p className="text-sm text-gray-500">No filing batches yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead><tr className="border-b border-gray-200 bg-gray-50">
+                <th className="text-left text-xs font-medium text-gray-500 uppercase px-4 py-2">Type</th>
+                <th className="text-left text-xs font-medium text-gray-500 uppercase px-4 py-2">Period</th>
+                <th className="text-left text-xs font-medium text-gray-500 uppercase px-4 py-2">Status</th>
+                <th className="text-left text-xs font-medium text-gray-500 uppercase px-4 py-2">Reference</th>
+                <th className="px-4 py-2"></th>
+              </tr></thead>
+              <tbody className="divide-y divide-gray-100">
+                {(filings ?? []).map(filing => (
+                  <tr key={filing.id}>
+                    <td className="px-4 py-2 font-medium">{filing.filingType}</td>
+                    <td className="px-4 py-2 text-gray-600">{filing.periodStart} – {filing.periodEnd}</td>
+                    <td className="px-4 py-2"><span className={`px-2 py-0.5 rounded text-xs font-medium ${statusBadge[filing.status] ?? 'bg-gray-100 text-gray-700'}`}>{filing.status}</span></td>
+                    <td className="px-4 py-2 text-gray-600">{filing.submissionReference || '—'}</td>
+                    <td className="px-4 py-2 text-right">
+                      {filing.status !== 'Submitted' && filing.status !== 'Paid' && (
+                        <button onClick={() => void handleSubmitFiling(filing.id)} disabled={filingSubmitting === filing.id} className="btn-secondary text-xs">
+                          {filingSubmitting === filing.id ? 'Submitting...' : 'Submit'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
       {detailRunId && (
         <Modal onClose={() => setDetailRunId(null)} title="Payroll Run Detail">

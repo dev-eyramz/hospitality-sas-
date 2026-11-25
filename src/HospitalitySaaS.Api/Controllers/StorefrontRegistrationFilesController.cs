@@ -2,6 +2,7 @@ using HospitalitySaaS.Application.Storefront;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -14,6 +15,7 @@ namespace HospitalitySaaS.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/v1/storefront")]
+[RequireModuleEntitlement("storefront_online_ordering")]
 public class StorefrontRegistrationFilesController : ControllerBase
 {
     private readonly RegistrationFileService _service;

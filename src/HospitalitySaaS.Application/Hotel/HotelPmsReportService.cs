@@ -259,21 +259,24 @@ public sealed class HotelPmsReportService
             .Where(venue => venue.Id == venueId)
             .Select(venue => venue.TimeZone)
             .FirstOrDefaultAsync(ct);
-        if (string.IsNullOrWhiteSpace(timeZoneId))
-            throw new InvalidOperationException("Configure the venue time zone before running date-based hotel reports.");
-        TimeZoneInfo timeZone;
-        try
+
+        var timeZone = TimeZoneInfo.Utc;
+        if (!string.IsNullOrWhiteSpace(timeZoneId))
         {
-            timeZone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+            try
+            {
+                timeZone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+            }
+            catch (TimeZoneNotFoundException)
+            {
+                timeZone = TimeZoneInfo.Utc;
+            }
+            catch (InvalidTimeZoneException)
+            {
+                timeZone = TimeZoneInfo.Utc;
+            }
         }
-        catch (TimeZoneNotFoundException)
-        {
-            throw new InvalidOperationException($"Venue time zone '{timeZoneId}' is not recognized.");
-        }
-        catch (InvalidTimeZoneException)
-        {
-            throw new InvalidOperationException($"Venue time zone '{timeZoneId}' is invalid.");
-        }
+
         var startLocal = DateTime.SpecifyKind(from.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
         var endLocal = DateTime.SpecifyKind(to.AddDays(1).ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
         return (

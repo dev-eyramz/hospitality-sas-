@@ -3,6 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useCustomerAuth } from '../hooks/useCustomerAuth';
 import { useStorefrontSettings } from '../hooks/useStorefrontSettings';
 import { api } from '../lib/api';
+import { useTheme } from '../hooks/useTheme';
+import { Monitor, Moon, Sun } from 'lucide-react';
 
 interface TenantInfo {
   id: string;
@@ -42,6 +44,7 @@ interface MenuItem {
  */
 export function BrowsePage() {
   const { session, logout } = useCustomerAuth();
+  const { preference, setPreference } = useTheme();
   const navigate = useNavigate();
   const { settings, error: settingsError } = useStorefrontSettings();
   const [tenant, setTenant] = useState<TenantInfo | null>(null);
@@ -56,6 +59,8 @@ export function BrowsePage() {
   // losing it on a hard refresh is an acceptable trade-off for not
   // building a persistence layer for what's still a v1 checkout flow.
   const [cart, setCart] = useState<Record<string, number>>({});
+  const [fulfillmentType, setFulfillmentType] = useState<'Pickup' | 'Delivery'>('Pickup');
+  const [deliveryAddress, setDeliveryAddress] = useState({ street: '', city: '', region: '', postalCode: '', country: '', notes: '' });
   const [placingOrder, setPlacingOrder] = useState(false);
   const [saveAsRecurring, setSaveAsRecurring] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
@@ -130,17 +135,31 @@ export function BrowsePage() {
       return;
     }
     if (!selectedVenueId || cartLines.length === 0) return;
+    if (fulfillmentType === 'Delivery' && !deliveryAddress.street.trim()) {
+      setOrderError('Street address is required for delivery orders.');
+      return;
+    }
 
     setPlacingOrder(true);
     setOrderError(null);
     try {
       const lines = cartLines.map(([menuItemId, quantity]) => ({ menuItemId, quantity, notes: null }));
+      const address = fulfillmentType === 'Delivery'
+        ? {
+            street: deliveryAddress.street.trim(),
+            city: deliveryAddress.city.trim() || null,
+            region: deliveryAddress.region.trim() || null,
+            postalCode: deliveryAddress.postalCode.trim() || null,
+            country: deliveryAddress.country.trim() || null,
+            notes: deliveryAddress.notes.trim() || null,
+          }
+        : null;
 
       const order = await api.post<{ orderId: string }>('/orders', {
         venueId: selectedVenueId,
-        fulfillmentType: 'Pickup',
+        fulfillmentType,
         lines,
-        deliveryAddress: null,
+        deliveryAddress: address,
       });
 
       let templateWarning: string | null = null;
@@ -149,10 +168,10 @@ export function BrowsePage() {
           await api.post('/orders/templates', {
             venueId: selectedVenueId,
             name: `My usual — ${new Date().toLocaleDateString()}`,
-            fulfillmentType: 'Pickup',
+            fulfillmentType,
             lines,
             activeDays: 'MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY',
-            deliveryAddress: null,
+            deliveryAddress: address,
           });
         } catch (err) {
           templateWarning = err instanceof Error
@@ -182,7 +201,7 @@ export function BrowsePage() {
 
   return (
     <div className="pb-24">
-      <header className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b">
+      <header className="storefront-header flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b">
         <div className="flex items-center gap-3">
           {settings?.logoUrl && <img src={settings.logoUrl} alt="" className="h-9 w-9 rounded-full object-cover" referrerPolicy="no-referrer" />}
           <div>
@@ -190,8 +209,9 @@ export function BrowsePage() {
             {settings?.tagline && <span className="text-xs text-gray-500">{settings.tagline}</span>}
           </div>
         </div>
+        <div className="flex flex-wrap items-center justify-end gap-3 sm:gap-4">
         {session ? (
-          <div className="flex items-center gap-4 text-sm">
+          <div className="flex flex-wrap items-center gap-3 text-sm sm:gap-4">
             {session.entityType === 'Team'
               ? <Link to="/team" className="text-brand-600">My team</Link>
               : <Link to="/orders" className="text-brand-600">My orders</Link>}
@@ -203,6 +223,14 @@ export function BrowsePage() {
             <Link to="/register" className="text-brand-600 font-medium">Register</Link>
           </div>
         )}
+        <label className="shop-theme-control" title="Choose appearance">
+          {preference === 'system' ? <Monitor size={15} aria-hidden="true" /> : preference === 'dark' ? <Moon size={15} aria-hidden="true" /> : <Sun size={15} aria-hidden="true" />}
+          <span className="sr-only">Appearance</span>
+          <select aria-label="Appearance preference" value={preference} onChange={event => setPreference(event.target.value as 'light' | 'dark' | 'system')}>
+            <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+          </select>
+        </label>
+        </div>
       </header>
 
       {venues.length > 1 && (
@@ -258,11 +286,11 @@ export function BrowsePage() {
           Object.entries(grouped).map(([category, items]) => (
             <section key={category} className="mb-8">
               <h2 className="text-base font-semibold text-gray-800 mb-3">{category}</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {items.map((item) => {
                   const qty = cart[item.id] ?? 0;
                   return (
-                    <div key={item.id} className="border rounded-xl p-4 flex flex-col gap-2">
+                    <div key={item.id} className="menu-card border rounded-xl p-4 flex flex-col gap-2">
                       {item.photoUrl && (
                         <img src={item.photoUrl} alt={item.name} className="w-full h-32 object-cover rounded-lg" />
                       )}
@@ -280,7 +308,7 @@ export function BrowsePage() {
                           <>
                             <button
                               onClick={() => adjustQuantity(item.id, -1)}
-                              className="w-7 h-7 rounded-full border text-gray-600"
+                              className="h-11 w-11 rounded-full border text-lg text-gray-600"
                               aria-label={`Remove one ${item.name}`}
                             >
                               −
@@ -290,7 +318,7 @@ export function BrowsePage() {
                         )}
                         <button
                           onClick={() => adjustQuantity(item.id, 1)}
-                          className="w-7 h-7 rounded-full bg-brand-600 text-white"
+                          className="h-11 w-11 rounded-full bg-brand-600 text-lg text-white shadow-sm transition-transform hover:scale-105"
                           aria-label={`Add one ${item.name}`}
                         >
                           +
@@ -306,8 +334,25 @@ export function BrowsePage() {
       </main>
 
       {cartCount > 0 && (
-        <div className="fixed bottom-0 left-0 right-0 border-t bg-white px-4 sm:px-6 py-3 shadow-[0_-2px_8px_rgba(0,0,0,0.06)]">
+        <div className="fixed bottom-0 left-0 right-0 border-t bg-white px-4 sm:px-6 py-3 shadow-[0_-2px_8px_rgba(0,0,0,0.06)] max-h-[55vh] overflow-y-auto">
           <div className="max-w-3xl mx-auto flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="text-sm text-gray-700">Fulfillment:</label>
+              <select value={fulfillmentType} onChange={(e) => setFulfillmentType(e.target.value as 'Pickup' | 'Delivery')} className="border rounded-lg px-2 py-1 text-sm">
+                <option value="Pickup">Pickup</option>
+                <option value="Delivery">Delivery</option>
+              </select>
+            </div>
+            {fulfillmentType === 'Delivery' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input className="border rounded-lg px-3 py-2 text-sm sm:col-span-2" placeholder="Street address *" value={deliveryAddress.street} onChange={(e) => setDeliveryAddress({ ...deliveryAddress, street: e.target.value })} />
+                <input className="border rounded-lg px-3 py-2 text-sm" placeholder="City" value={deliveryAddress.city} onChange={(e) => setDeliveryAddress({ ...deliveryAddress, city: e.target.value })} />
+                <input className="border rounded-lg px-3 py-2 text-sm" placeholder="Region/State" value={deliveryAddress.region} onChange={(e) => setDeliveryAddress({ ...deliveryAddress, region: e.target.value })} />
+                <input className="border rounded-lg px-3 py-2 text-sm" placeholder="Postal code" value={deliveryAddress.postalCode} onChange={(e) => setDeliveryAddress({ ...deliveryAddress, postalCode: e.target.value })} />
+                <input className="border rounded-lg px-3 py-2 text-sm" placeholder="Country" value={deliveryAddress.country} onChange={(e) => setDeliveryAddress({ ...deliveryAddress, country: e.target.value })} />
+                <input className="border rounded-lg px-3 py-2 text-sm sm:col-span-2" placeholder="Delivery notes (optional)" value={deliveryAddress.notes} onChange={(e) => setDeliveryAddress({ ...deliveryAddress, notes: e.target.value })} />
+              </div>
+            )}
             {session && (
               <label className="flex items-center gap-2 text-xs text-gray-500">
                 <input type="checkbox" checked={saveAsRecurring} onChange={(e) => setSaveAsRecurring(e.target.checked)} />
@@ -324,7 +369,7 @@ export function BrowsePage() {
               </span>
               <button
                 onClick={handleCheckout}
-                disabled={placingOrder || !!settings?.orderingPaused}
+                disabled={placingOrder || !!settings?.orderingPaused || (fulfillmentType === 'Delivery' && !deliveryAddress.street.trim())}
                 className="bg-brand-600 text-white rounded-lg px-5 py-2 font-medium disabled:opacity-50"
               >
                 {placingOrder ? 'Placing order…' : session ? 'Checkout' : 'Log in to checkout'}

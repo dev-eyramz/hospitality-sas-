@@ -135,7 +135,7 @@ export function OrdersPage() {
           <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Recurring orders</h2>
           <div className="space-y-3">
             {templates.map((t) => (
-              <div key={t.id} className="border rounded-xl p-4 flex items-center justify-between gap-3">
+              <div key={t.id} className="border rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="font-medium">{t.name}</p>
                   <p className="text-xs text-gray-500">
@@ -143,7 +143,7 @@ export function OrdersPage() {
                     {t.lastPlacedAt && ` · last ordered ${new Date(t.lastPlacedAt).toLocaleDateString()}`}
                   </p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <button
                     onClick={() => handlePlaceFromTemplate(t.id)}
                     disabled={placingTemplateId === t.id}

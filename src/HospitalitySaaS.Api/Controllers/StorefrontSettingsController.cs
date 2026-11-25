@@ -1,6 +1,7 @@
 using HospitalitySaaS.Application.Storefront;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -11,6 +12,7 @@ namespace HospitalitySaaS.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/v1/storefront/settings")]
+[RequireModuleEntitlement("storefront_online_ordering")]
 public class StorefrontSettingsController : ControllerBase
 {
     private readonly StorefrontSettingsService _service;

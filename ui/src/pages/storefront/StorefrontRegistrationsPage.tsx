@@ -5,6 +5,7 @@ import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState } from '../../components/shared';
 
 type Status = 'PendingApproval' | 'Approved' | 'Rejected' | 'Suspended';
+type StatusFilter = Status | 'All';
 
 interface Registration {
   id: string;
@@ -31,10 +32,19 @@ interface RegistrationFile {
   createdAt: string;
 }
 
-const STATUS_TABS: { value: Status; label: string }[] = [
+interface RegistrationDocument {
+  id: string;
+  documentType: string;
+  fileUploadId: string;
+  createdAt: string;
+}
+
+const STATUS_TABS: { value: StatusFilter; label: string }[] = [
   { value: 'PendingApproval', label: 'Pending' },
   { value: 'Approved', label: 'Approved' },
   { value: 'Rejected', label: 'Rejected' },
+  { value: 'Suspended', label: 'Suspended' },
+  { value: 'All', label: 'All' },
 ];
 
 /**
@@ -42,9 +52,10 @@ const STATUS_TABS: { value: Status; label: string }[] = [
  * individuals, KYB for teams). Backed by StorefrontRegistrationsController
  * (Owner/Manager only). Approving provisions the account (and, for teams,
  * its ContractEntity) and emails/SMSes the temporary credentials.
+ * Surfaces uploaded registration files and legacy document attachments for review.
  */
 export function StorefrontRegistrationsPage() {
-  const [status, setStatus] = useState<Status>('PendingApproval');
+  const [status, setStatus] = useState<StatusFilter>('PendingApproval');
   const [openId, setOpenId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
@@ -52,7 +63,7 @@ export function StorefrontRegistrationsPage() {
   const [message, setMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const { data, loading, error, refresh } = useApi(
-    () => api.get<Registration[]>(`/storefront/registrations?status=${status}`),
+    () => api.get<Registration[]>(`/storefront/registrations${status === 'All' ? '' : `?status=${status}`}`),
     [status],
   );
 
@@ -130,7 +141,10 @@ export function StorefrontRegistrationsPage() {
                 <div key={r.id} className="bg-white border rounded-xl">
                   <button className="w-full flex items-center justify-between gap-3 p-4 text-left" onClick={() => setOpenId(open ? null : r.id)}>
                     <div>
+                      <div className="flex items-center gap-2">
                       <p className="font-medium text-gray-900">{label(r)}</p>
+                      <span className={`text-xs px-2 py-0.5 rounded-full ${r.status === 'Approved' ? 'bg-green-100 text-green-700' : r.status === 'Rejected' ? 'bg-red-100 text-red-700' : r.status === 'Suspended' ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-700'}`}>{r.status}</span>
+                    </div>
                       <p className="text-xs text-gray-500">
                         {r.entityType === 'Team' ? (r.teamKind === 'Institution' ? 'Institution' : 'Group') : 'Individual'} · {r.email} · {new Date(r.createdAt).toLocaleDateString()}
                       </p>
@@ -151,6 +165,7 @@ export function StorefrontRegistrationsPage() {
                       </dl>
 
                       <Documents registrationId={r.id} />
+                      <LegacyDocuments registrationId={r.id} />
 
                       {r.status === 'PendingApproval' && (
                         rejectingId === r.id ? (
@@ -219,10 +234,10 @@ function Documents({ registrationId }: { registrationId: string }) {
 
   return (
     <div>
-      <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Documents</p>
+      <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Uploaded documents</p>
       {loading ? <p className="text-sm text-gray-400">Loading…</p>
         : error ? <p className="text-sm text-red-600">{error}</p>
-        : !data || data.length === 0 ? <p className="text-sm text-gray-500">No documents were uploaded.</p>
+        : !data || data.length === 0 ? <p className="text-sm text-gray-500">No uploaded document files.</p>
         : (
           <ul className="space-y-1">
             {data.map((f) => (
@@ -236,6 +251,33 @@ function Documents({ registrationId }: { registrationId: string }) {
           </ul>
         )}
       {dlError && <p className="text-sm text-red-600 mt-1">{dlError}</p>}
+    </div>
+  );
+}
+
+function LegacyDocuments({ registrationId }: { registrationId: string }) {
+  const { data, loading, error } = useApi(
+    () => api.get<RegistrationDocument[]>(`/storefront/registrations/${registrationId}/documents`),
+    [registrationId],
+  );
+
+  return (
+    <div>
+      <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Linked attachments</p>
+      {loading ? <p className="text-sm text-gray-400">Loading…</p>
+        : error ? <p className="text-sm text-red-600">{error}</p>
+        : !data || data.length === 0 ? <p className="text-sm text-gray-500">No linked document attachments.</p>
+        : (
+          <ul className="space-y-1">
+            {data.map((d) => (
+              <li key={d.id} className="flex items-center justify-between text-sm border rounded-lg px-3 py-2">
+                <span className="flex items-center gap-2"><FileText size={16} className="text-gray-400" />
+                  {humanize(d.documentType)} <span className="text-xs text-gray-400">({d.fileUploadId.slice(0, 8)}… · {new Date(d.createdAt).toLocaleDateString()})</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
     </div>
   );
 }

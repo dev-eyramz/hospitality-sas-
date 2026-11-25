@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Search, XCircle, CheckCircle } from 'lucide-react';
@@ -27,7 +28,7 @@ export function EntityOrdersPage() {
   }
 
   async function handleCancel(orderId: string) {
-    if (!confirm('Cancel this order?')) return;
+    if (!await confirmAction('Cancel this order?')) return;
     try {
       await api.post(`/meal-booking/entities/${entityId}/orders/${orderId}/cancel`, 'Cancelled by admin');
       loadOrders();

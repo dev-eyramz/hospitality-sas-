@@ -84,7 +84,7 @@ export function TeamPage() {
     <div className="max-w-2xl mx-auto px-4 sm:px-6 py-6">
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-xl font-semibold">My team</h1>
-        <div className="flex gap-4 text-sm">
+        <div className="flex flex-wrap justify-end gap-3 text-sm">
           <Link to="/team/order" className="text-brand-600 font-medium">Order meals</Link>
           <Link to="/" className="text-brand-600">Back to menu</Link>
         </div>
@@ -92,7 +92,7 @@ export function TeamPage() {
       {error && <p className="text-sm text-red-600 mb-4">{error}</p>}
 
       {summary && (
-        <section className="mb-8 grid grid-cols-3 gap-3 text-center">
+        <section className="mb-8 grid grid-cols-1 gap-3 text-center sm:grid-cols-3">
           <div className="border rounded-xl p-3"><p className="text-xs text-gray-500">Credit</p><p className="font-semibold">{summary.creditBalance.toFixed(2)} {summary.currency}</p></div>
           <div className="border rounded-xl p-3"><p className="text-xs text-gray-500">Active members</p><p className="font-semibold">{summary.activeMembers}</p></div>
           <div className="border rounded-xl p-3"><p className="text-xs text-gray-500">Upcoming orders</p><p className="font-semibold">{summary.upcomingOrders}</p></div>
@@ -101,7 +101,7 @@ export function TeamPage() {
 
       <section className="mb-8">
         <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Invite someone</h2>
-        <form onSubmit={createInvite} className="space-y-3">
+        <form onSubmit={createInvite} className="space-y-3 rounded-2xl border bg-white p-4 shadow-sm sm:p-5">
           <input className="w-full border rounded-lg px-3 py-2" placeholder="Label (e.g. Finance team) — optional"
             value={label} onChange={(e) => setLabel(e.target.value)} maxLength={100} />
           <input type="email" className="w-full border rounded-lg px-3 py-2" placeholder="Restrict to one email — optional"

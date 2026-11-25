@@ -4,11 +4,13 @@ import {
   Clock, CalendarOff, Package, UtensilsCrossed, ChefHat, ShoppingCart,
   CreditCard, Wallet, CalendarCheck, UsersRound, Armchair, BarChart3,
   Settings, ClipboardList, LogOut, ChevronDown, X, Menu, Timer, ShieldCheck,
-  UserCircle, Award, Gift, Truck, Percent, Soup, Bell, BookOpen, UserCheck, Store, BedDouble, ExternalLink, Plug, Receipt, Tag, Layers, BadgePercent
+  UserCircle, Award, Gift, Truck, Percent, Soup, Bell, BookOpen, UserCheck, Store, BedDouble, ExternalLink, Plug, Receipt, Tag, Layers, BadgePercent, ShoppingBag, Lock as LockIcon, Sun, Moon, Monitor
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
+import { useEntitlements } from '../../hooks/useEntitlements';
 import { NotificationBell } from './NotificationBell';
+import { useTheme } from '../../hooks/useTheme';
 
 interface NavItem {
   to: string;
@@ -16,51 +18,53 @@ interface NavItem {
   icon: React.ReactNode;
   roles?: string[];
   jobRoles?: string[];
-  children?: { to: string; label: string }[];
+  moduleKey?: string;
+  children?: { to: string; label: string; moduleKey?: string }[];
 }
 
 const navItems: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: <LayoutDashboard size={20} /> },
   { to: '/venues', label: 'Venues', icon: <Building2 size={20} />, roles: ['Owner', 'Manager'] },
-  { to: '/staff', label: 'Staff', icon: <Users size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['PayrollHr'] },
-  { to: '/settings/users', label: 'User Access', icon: <UserCheck size={20} />, roles: ['Owner'] },
+  { to: '/staff', label: 'Staff', icon: <Users size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['PayrollHr'], moduleKey: 'staff_hr_access' },
+  { to: '/settings/users', label: 'User Access', icon: <UserCheck size={20} />, roles: ['Owner'], moduleKey: 'staff_hr_access' },
   {
     to: '/scheduling', label: 'Scheduling', icon: <CalendarClock size={20} />,
-    roles: ['Owner', 'Manager'],
+    roles: ['Owner', 'Manager'], moduleKey: 'time_scheduling_attendance',
     children: [
       { to: '/scheduling/shifts', label: 'Shift Assignments' },
       { to: '/scheduling/templates', label: 'Shift Templates' },
       { to: '/scheduling/swaps', label: 'Shift Swaps' },
     ],
   },
-  { to: '/time-clock', label: 'Time Clock', icon: <Clock size={20} /> },
-  { to: '/time-off', label: 'Time Off', icon: <CalendarOff size={20} /> },
-  { to: '/inventory', label: 'Inventory', icon: <Package size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'] },
-  { to: '/inventory/categories', label: 'Inventory Categories', icon: <Layers size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'] },
-  { to: '/menu', label: 'Menu Items', icon: <UtensilsCrossed size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'] },
-  { to: '/menu/categories', label: 'Menu Categories', icon: <Tag size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'] },
-  { to: '/kitchen', label: 'Kitchen', icon: <ChefHat size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['KitchenManager', 'KitchenStaff'] },
-  { to: '/orders', label: 'Orders', icon: <ShoppingCart size={20} />, jobRoles: ['GeneralStaff', 'RestaurantOperations', 'Server', 'Bartender', 'Cashier'] },
-  { to: '/promotions', label: 'Promotions', icon: <BadgePercent size={20} />, roles: ['Owner', 'Manager'] },
-  { to: '/payments', label: 'Payments', icon: <CreditCard size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Server', 'Cashier'] },
-  { to: '/payroll', label: 'Payroll', icon: <Wallet size={20} />, roles: ['Owner'], jobRoles: ['PayrollHr'] },
-  { to: '/tables', label: 'Dining Tables', icon: <Armchair size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Server', 'Host'] },
-  { to: '/reservations', label: 'Reservations', icon: <CalendarCheck size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Host'] },
-  { to: '/waitlist', label: 'Waitlist', icon: <UsersRound size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Host'] },
-  { to: '/customers', label: 'Customers', icon: <UserCircle size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'] },
-  { to: '/loyalty', label: 'Loyalty', icon: <Award size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'] },
-  { to: '/gift-cards', label: 'Gift Cards', icon: <Gift size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Cashier'] },
-  { to: '/deliveries', label: 'Deliveries', icon: <Truck size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'] },
-  { to: '/suppliers', label: 'Suppliers', icon: <Package size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'] },
-  { to: '/hotel', label: 'Hotel PMS', icon: <BedDouble size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['FrontDesk', 'Housekeeping', 'Finance'] },
-  { to: '/finance', label: 'Finance', icon: <BookOpen size={20} />, roles: ['Owner'], jobRoles: ['Finance'] },
-  { to: '/audit-log', label: 'Audit Log', icon: <ClipboardList size={20} />, roles: ['Owner', 'Manager'] },
-  { to: '/tax-rates', label: 'Tax Rates', icon: <Percent size={20} />, roles: ['Owner', 'Manager'] },
-  { to: '/meal-booking', label: 'Meal Booking', icon: <Soup size={20} />, roles: ['Owner', 'Manager'] },
-  { to: '/storefront/registrations', label: 'Storefront Signups', icon: <UserCheck size={20} />, roles: ['Owner', 'Manager'] },
-  { to: '/storefront/settings', label: 'Storefront Settings', icon: <Store size={20} />, roles: ['Owner', 'Manager'] },
-  { to: '/reports', label: 'Reports', icon: <BarChart3 size={20} />, roles: ['Owner', 'Manager'] },
-  { to: '/settings/integrations', label: 'Integrations', icon: <Plug size={20} />, roles: ['Owner', 'Manager'] },
+  { to: '/time-clock', label: 'Time Clock', icon: <Clock size={20} />, moduleKey: 'time_scheduling_attendance' },
+  { to: '/time-off', label: 'Time Off', icon: <CalendarOff size={20} />, moduleKey: 'time_scheduling_attendance' },
+  { to: '/inventory', label: 'Inventory', icon: <Package size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'], moduleKey: 'inventory_stock' },
+  { to: '/inventory/categories', label: 'Inventory Categories', icon: <Layers size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'], moduleKey: 'inventory_stock' },
+  { to: '/menu', label: 'Menu Items', icon: <UtensilsCrossed size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'], moduleKey: 'menu_catalog' },
+  { to: '/menu/categories', label: 'Menu Categories', icon: <Tag size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'], moduleKey: 'menu_catalog' },
+  { to: '/kitchen', label: 'Kitchen', icon: <ChefHat size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['KitchenManager', 'KitchenStaff'], moduleKey: 'kitchen_kds' },
+  { to: '/orders', label: 'Orders', icon: <ShoppingCart size={20} />, jobRoles: ['GeneralStaff', 'RestaurantOperations', 'Server', 'Bartender', 'Cashier'], moduleKey: 'pos_orders' },
+  { to: '/promotions', label: 'Promotions', icon: <BadgePercent size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'crm_loyalty_giftcards' },
+  { to: '/payments', label: 'Payments', icon: <CreditCard size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Server', 'Cashier'], moduleKey: 'pos_orders' },
+  { to: '/payroll', label: 'Payroll', icon: <Wallet size={20} />, roles: ['Owner'], jobRoles: ['PayrollHr'], moduleKey: 'payroll_compliance' },
+  { to: '/tables', label: 'Dining Tables', icon: <Armchair size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Server', 'Host'], moduleKey: 'tables_reservations' },
+  { to: '/reservations', label: 'Reservations', icon: <CalendarCheck size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Host'], moduleKey: 'tables_reservations' },
+  { to: '/waitlist', label: 'Waitlist', icon: <UsersRound size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Host'], moduleKey: 'tables_reservations' },
+  { to: '/customers', label: 'Customers', icon: <UserCircle size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'], moduleKey: 'crm_loyalty_giftcards' },
+  { to: '/loyalty', label: 'Loyalty', icon: <Award size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'], moduleKey: 'crm_loyalty_giftcards' },
+  { to: '/gift-cards', label: 'Gift Cards', icon: <Gift size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Cashier'], moduleKey: 'crm_loyalty_giftcards' },
+  { to: '/deliveries', label: 'Deliveries', icon: <Truck size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'], moduleKey: 'delivery_fulfillment' },
+  { to: '/suppliers', label: 'Suppliers', icon: <Package size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'], moduleKey: 'procurement_suppliers' },
+  { to: '/hotel', label: 'Hotel PMS', icon: <BedDouble size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['FrontDesk', 'Housekeeping', 'Finance'], moduleKey: 'hotel_pms' },
+  { to: '/finance', label: 'Finance', icon: <BookOpen size={20} />, roles: ['Owner'], jobRoles: ['Finance'], moduleKey: 'finance_accounting' },
+  { to: '/audit-log', label: 'Audit Log', icon: <ClipboardList size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'audit_compliance_logs' },
+  { to: '/tax-rates', label: 'Tax Rates', icon: <Percent size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'finance_accounting' },
+  { to: '/meal-booking', label: 'Meal Booking', icon: <Soup size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'corporate_meal_portal' },
+  { to: '/storefront/registrations', label: 'Storefront Signups', icon: <UserCheck size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'storefront_online_ordering' },
+  { to: '/storefront/operations', label: 'Storefront Operations', icon: <ShoppingBag size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'storefront_online_ordering' },
+  { to: '/storefront/settings', label: 'Storefront Settings', icon: <Store size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'storefront_online_ordering' },
+  { to: '/reports', label: 'Reports', icon: <BarChart3 size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'reporting_analytics' },
+  { to: '/settings/integrations', label: 'Integrations', icon: <Plug size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'integrations_api_webhooks' },
   { to: '/settings/billing', label: 'Subscription & Billing', icon: <Receipt size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/settings', label: 'Settings', icon: <Settings size={20} />, roles: ['Owner', 'Manager'] },
   { to: '/settings/security', label: 'Security', icon: <ShieldCheck size={20} /> },
@@ -69,8 +73,16 @@ const navItems: NavItem[] = [
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { user, logout } = useAuth();
+  const { hasModule, entitlementUiMode } = useEntitlements();
   const location = useLocation();
   const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
+
+  useEffect(() => {
+    const activeGroup = navItems.find(item => item.children?.some(child => location.pathname.startsWith(child.to)));
+    if (activeGroup) setExpandedGroups(previous => previous.includes(activeGroup.label) ? previous : [...previous, activeGroup.label]);
+  }, [location.pathname]);
+
+  const isLocked = (moduleKey?: string) => !!moduleKey && !hasModule(moduleKey);
 
   const toggleGroup = (label: string) => {
     setExpandedGroups(prev =>
@@ -92,6 +104,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   };
 
   const filteredItems = navItems.filter(item => {
+    if (item.moduleKey && !hasModule(item.moduleKey) && entitlementUiMode !== 'lock') return false;
     if (!item.roles && !item.jobRoles) return true;
     return !!user && (
       (!!item.roles && item.roles.includes(user.role))
@@ -136,16 +149,18 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                   </button>
                   {expandedGroups.includes(item.label) && (
                     <div className="ml-11 mt-1 space-y-1">
-                      {item.children.map(child => (
+                      {item.children.filter(child => entitlementUiMode === 'lock' || !isLocked(child.moduleKey)).map(child => (
                         <NavLink
                           key={child.to}
                           to={child.to}
                           onClick={onClose}
-                          className={`block px-3 py-2 rounded-lg text-sm transition-colors ${
-                            isActive(child.to) ? 'bg-brand-600/20 text-brand-400' : 'text-gray-400 hover:text-white hover:bg-gray-800'
+                          className={`flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors ${
+                            isActive(child.to) ? 'bg-brand-600/20 text-brand-400' : isLocked(child.moduleKey) ? 'text-gray-500 hover:text-gray-300 hover:bg-gray-800' : 'text-gray-400 hover:text-white hover:bg-gray-800'
                           }`}
+                          title={isLocked(child.moduleKey) ? 'Locked by subscription plan' : undefined}
                         >
-                          {child.label}
+                          <span>{child.label}</span>
+                          {isLocked(child.moduleKey) && <LockIcon size={12} className="text-amber-400/80" />}
                         </NavLink>
                       ))}
                     </div>
@@ -156,11 +171,13 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                   to={item.to}
                   onClick={onClose}
                   className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                    isActive(item.to) ? 'bg-brand-600 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'
+                    isActive(item.to) ? 'bg-brand-600 text-white' : isLocked(item.moduleKey) ? 'text-gray-500 hover:bg-gray-800 hover:text-gray-300' : 'text-gray-400 hover:bg-gray-800 hover:text-white'
                   }`}
+                  title={isLocked(item.moduleKey) ? 'Locked by subscription plan' : undefined}
                 >
                   {item.icon}
-                  {item.label}
+                  <span className="flex-1">{item.label}</span>
+                  {isLocked(item.moduleKey) && <LockIcon size={14} className="text-amber-400/80" />}
                 </NavLink>
               )}
             </div>
@@ -185,12 +202,15 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
 export function Header({ onMenuToggle }: { onMenuToggle: () => void }) {
   const { user } = useAuth();
+  const { preference, setPreference } = useTheme();
   const location = useLocation();
 
   const getPageTitle = () => {
     const path = location.pathname;
     if (path === '/') return 'Dashboard';
-    const item = navItems.find(i => path.startsWith(i.to) && i.to !== '/');
+    const item = navItems
+      .filter(i => i.to !== '/' && (path === i.to || path.startsWith(`${i.to}/`)))
+      .sort((a, b) => b.to.length - a.to.length)[0];
     if (item?.children) {
       const child = item.children.find(c => path.startsWith(c.to));
       return child?.label || item.label;
@@ -204,17 +224,26 @@ export function Header({ onMenuToggle }: { onMenuToggle: () => void }) {
         <button onClick={onMenuToggle} className="lg:hidden text-gray-600 hover:text-gray-900">
           <Menu size={24} />
         </button>
-        <h1 className="text-xl font-semibold text-gray-900">{getPageTitle()}</h1>
+        <h1 className="min-w-0 truncate text-lg font-semibold text-gray-900 sm:text-xl">{getPageTitle()}</h1>
       </div>
       <div className="flex items-center gap-4">
         <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-gray-100 rounded-lg">
           <Timer size={14} className="text-gray-500" />
           <span className="text-sm text-gray-600">{new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
         </div>
-        <a href="/swagger" target="_blank" rel="noreferrer" className="flex items-center gap-1.5 text-sm text-gray-600 hover:text-brand-600" aria-label="Open API documentation">
+        <a href="/swagger" target="_blank" rel="noreferrer" className="hidden items-center gap-1.5 text-sm text-gray-600 hover:text-brand-600 md:flex" aria-label="Open API documentation">
           <ExternalLink size={16} />
           <span className="hidden sm:inline">API docs</span>
         </a>
+        <label className="theme-control" title="Choose appearance">
+          <span className="sr-only">Appearance</span>
+          {preference === 'system' ? <Monitor size={16} aria-hidden="true" /> : preference === 'dark' ? <Moon size={16} aria-hidden="true" /> : <Sun size={16} aria-hidden="true" />}
+          <select aria-label="Appearance preference" value={preference} onChange={event => setPreference(event.target.value as 'light' | 'dark' | 'system')}>
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
         <NotificationBell />
         <div className="flex items-center gap-2">
           <div className="w-8 h-8 bg-brand-100 rounded-full flex items-center justify-center">

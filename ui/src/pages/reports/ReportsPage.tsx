@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useMemo, useState } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Download, Save, Trash2 } from 'lucide-react';
@@ -15,16 +16,16 @@ function getDefaultDates() {
 const REPORT_OPTIONS = [
   { key: 'sales', label: 'Sales Summary', requiresVenue: true, requiresDates: true, exportable: 'sales-summary' },
   { key: 'items', label: 'Sales by Item', requiresVenue: true, requiresDates: true, exportable: 'sales-by-item' },
-  { key: 'labor', label: 'Labor Cost', requiresVenue: true, requiresDates: true, exportable: null },
-  { key: 'pnl', label: 'P&L (Operating)', requiresVenue: true, requiresDates: true, exportable: null },
-  { key: 'hourly', label: 'Hourly Sales', requiresVenue: true, requiresDates: true, exportable: null },
-  { key: 'staff', label: 'Staff Performance', requiresVenue: true, requiresDates: true, exportable: null },
-  { key: 'kitchen', label: 'Kitchen Performance', requiresVenue: true, requiresDates: true, exportable: null },
-  { key: 'comparison', label: 'Period Comparison', requiresVenue: true, requiresDates: true, exportable: null },
-  { key: 'customers', label: 'Customers', requiresVenue: false, requiresDates: false, exportable: null },
-  { key: 'ltv', label: 'Customer LTV', requiresVenue: false, requiresDates: false, exportable: null },
-  { key: 'stock', label: 'Low Stock', requiresVenue: true, requiresDates: false, exportable: null },
-  { key: 'valuation', label: 'Inventory Valuation', requiresVenue: true, requiresDates: false, exportable: null },
+  { key: 'labor', label: 'Labor Cost', requiresVenue: true, requiresDates: true, exportable: 'labor-cost' },
+  { key: 'pnl', label: 'P&L (Operating)', requiresVenue: true, requiresDates: true, exportable: 'pnl' },
+  { key: 'hourly', label: 'Hourly Sales', requiresVenue: true, requiresDates: true, exportable: 'sales-hourly' },
+  { key: 'staff', label: 'Staff Performance', requiresVenue: true, requiresDates: true, exportable: 'staff-performance' },
+  { key: 'kitchen', label: 'Kitchen Performance', requiresVenue: true, requiresDates: true, exportable: 'kitchen' },
+  { key: 'comparison', label: 'Period Comparison', requiresVenue: true, requiresDates: true, exportable: 'comparison' },
+  { key: 'customers', label: 'Customers', requiresVenue: false, requiresDates: false, exportable: 'customers' },
+  { key: 'ltv', label: 'Customer LTV', requiresVenue: false, requiresDates: false, exportable: 'customer-ltv' },
+  { key: 'stock', label: 'Low Stock', requiresVenue: true, requiresDates: false, exportable: 'low-stock' },
+  { key: 'valuation', label: 'Inventory Valuation', requiresVenue: true, requiresDates: false, exportable: 'inventory-valuation' },
 ] as const;
 
 type ReportKey = typeof REPORT_OPTIONS[number]['key'];
@@ -39,6 +40,7 @@ export function ReportsPage() {
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [saveName, setSaveName] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [exportFormat, setExportFormat] = useState<'csv' | 'xlsx' | 'pdf'>('csv');
   const [saving, setSaving] = useState(false);
 
   const needsVenue = useMemo(() => REPORT_OPTIONS.find(r => r.key === reportType)?.requiresVenue ?? false, [reportType]);
@@ -69,15 +71,24 @@ export function ReportsPage() {
   };
 
   const handleExport = async () => {
-    if (!exportable || !venueId) return;
+    if (!exportable) return;
+    const opt = REPORT_OPTIONS.find(r => r.key === reportType);
+    if (!opt) return;
+    if (opt.requiresVenue && !venueId) return;
     setExporting(true);
     setActionError(null); setActionMessage(null);
     try {
-      const blob = await reportsApi.exportCsv(exportable, venueId, dates.from, dates.to);
-      downloadBlob(blob, `${exportable}-${venueId}-${dates.from}-to-${dates.to}.csv`);
-      setActionMessage('Report exported as CSV.');
+      const params: Record<string, string | number | undefined> = {};
+      if (opt.requiresVenue) params.venueId = venueId;
+      if (opt.requiresDates) { params.from = dates.from; params.to = dates.to; }
+      if (reportType === 'kitchen') params.slaMinutes = Number(slaMinutes) || 15;
+      if (reportType === 'ltv') params.top = Number(ltvTop) || 20;
+      const blob = await reportsApi.export(exportable, exportFormat, params);
+      const suffix = opt.requiresDates ? `-${dates.from}-to-${dates.to}` : (venueId ? `-${venueId}` : '');
+      downloadBlob(blob, `${exportable}${suffix}.${exportFormat}`);
+      setActionMessage(`Report exported as ${exportFormat.toUpperCase()}.`);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Export failed. Only sales-summary and sales-by-item CSV exports are supported.');
+      setActionError(err instanceof Error ? err.message : 'Export failed.');
     } finally {
       setExporting(false);
       setTimeout(() => setActionMessage(null), 4000);
@@ -106,7 +117,7 @@ export function ReportsPage() {
   };
 
   const handleDeleteSaved = async (id: string) => {
-    if (!window.confirm('Delete this saved report?')) return;
+    if (!await confirmAction('Delete this saved report?')) return;
     try { await reportsApi.deleteSavedReport(id); saved.refresh(); } catch (err) { setActionError(err instanceof Error ? err.message : 'Failed to delete saved report.'); }
   };
 
@@ -126,7 +137,7 @@ export function ReportsPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end gap-4">
-        <div className="flex items-center gap-4"><label className="text-sm font-medium text-gray-700">Venue:</label><VenueSelector onChange={setVenueId} /></div>
+        <div className="flex items-center gap-4"><label className="text-sm font-medium text-gray-700">Venue:</label><VenueSelector value={venueId} onChange={setVenueId} /></div>
         <div className="flex items-center gap-2">
           <input type="date" value={dates.from} onChange={e => setDates(d => ({ ...d, from: e.target.value }))} className="input-field w-auto text-sm" />
           <span className="text-sm text-gray-500">to</span>
@@ -148,8 +159,16 @@ export function ReportsPage() {
       <div className="card p-4 flex flex-wrap items-end gap-3">
         <label className="text-sm font-medium text-gray-700 flex-1 min-w-[220px]">Save current report view<input value={saveName} onChange={e => setSaveName(e.target.value)} className="input-field mt-1" placeholder="Report name" /></label>
         <button onClick={handleSaveReport} disabled={saving || !saveName.trim()} className="btn-secondary flex items-center gap-2"><Save size={14} /> {saving ? 'Saving...' : 'Save Report'}</button>
-        {exportable && <button onClick={handleExport} disabled={exporting || !venueId} className="btn-secondary flex items-center gap-2"><Download size={14} /> {exporting ? 'Exporting...' : 'Export CSV'}</button>}
-        {!exportable && <span className="text-xs text-gray-500">CSV export available for Sales Summary and Sales by Item only.</span>}
+        {exportable && (
+          <>
+            <select className="input-field w-28" value={exportFormat} onChange={e => setExportFormat(e.target.value as 'csv' | 'xlsx' | 'pdf')} aria-label="Export format">
+              <option value="csv">CSV</option>
+              <option value="xlsx">XLSX</option>
+              <option value="pdf">PDF</option>
+            </select>
+            <button onClick={handleExport} disabled={exporting || (needsVenue && !venueId)} className="btn-secondary flex items-center gap-2"><Download size={14} /> {exporting ? 'Exporting...' : `Export ${exportFormat.toUpperCase()}`}</button>
+          </>
+        )}
       </div>
 
       {needsVenue && !venueId ? <div className="card p-6 text-sm text-gray-600">Select a venue to load this report.</div>

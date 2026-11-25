@@ -4,6 +4,7 @@ using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -16,6 +17,7 @@ public record ServerSectionAssignmentDto(Guid Id, Guid DiningSectionId, string S
 /// <summary>Closes "Floor plan sections / zones" and "Server sections."</summary>
 [ApiController]
 [Route("api/v1/dining-tables/sections")]
+[RequireModuleEntitlement("tables_reservations")]
 public class DiningSectionsController : ControllerBase
 {
     private readonly AppDbContext _db;

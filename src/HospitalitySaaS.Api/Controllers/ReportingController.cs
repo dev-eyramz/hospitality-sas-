@@ -5,6 +5,7 @@ using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -20,6 +21,7 @@ public record UpdateSavedReportDto(string? Name, ReportType? ReportType, Guid? V
 [ApiController]
 [Route("api/v1/reports")]
 [Authorize(Roles = "Owner,Manager")]
+[RequireModuleEntitlement("reporting_analytics")]
 public class ReportingController : ControllerBase
 {
     private readonly ReportingService _service;
@@ -270,66 +272,312 @@ public class ReportingController : ControllerBase
     // =================================================================
 
     /// <summary>
-    /// CSV ONLY — the audit's endpoint shape was
-    /// "?format=csv|xlsx|pdf"; xlsx/pdf are deliberately NOT
-    /// implemented here. Both would need a new charting/spreadsheet
-    /// library (ClosedXML for xlsx, QuestPDF or similar for pdf) added
-    /// to this project, and — same reasoning as SmtpEmailSender's doc
-    /// comment on why it isn't MailKit — this environment has no way
-    /// to verify a new NuGet package actually resolves and restores
-    /// cleanly. CSV needs nothing beyond what's already in the BCL, so
-    /// it's the one format built for real here; a request for xlsx or
-    /// pdf gets a clear 400, not a silent fallback to CSV pretending
-    /// to be what was asked for.
-    ///
-    /// Only sales-summary and sales-by-item are wired up — the export
-    /// shape genuinely differs per report (a single summary row vs. a
-    /// list of item lines vs. an hourly distribution), so this isn't a
-    /// generic "export anything" serializer; each supported type has
-    /// its own column mapping below.
+    /// Export support is implemented per report type with explicit column mappings.
+    /// Supported formats: csv, xlsx (best-effort Open XML), pdf (best-effort simple PDF).
+    /// Venue/date requirements vary by report (mirrors the underlying report endpoints).
     /// </summary>
     [HttpGet("{reportType}/export")]
     public async Task<IActionResult> Export(
-        string reportType, [FromQuery] string format, [FromQuery] Guid venueId,
-        [FromQuery] DateOnly from, [FromQuery] DateOnly to, CancellationToken ct)
+        string reportType,
+        [FromQuery] string format,
+        [FromQuery] Guid? venueId,
+        [FromQuery] DateOnly? from,
+        [FromQuery] DateOnly? to,
+        [FromQuery] int? slaMinutes,
+        [FromQuery] int? top,
+        CancellationToken ct)
     {
-        if (!string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase))
-            return BadRequest(new { error = $"Export format '{format}' is not supported. Only 'csv' is implemented — see this endpoint's doc comment." });
+        var normalizedFormat = (format ?? "csv").Trim().ToLowerInvariant();
+        if (normalizedFormat is not ("csv" or "xlsx" or "pdf"))
+            return BadRequest(new { error = $"Export format '{format}' is not supported. Supported formats: csv, xlsx, pdf." });
 
-        if (to < from)
-            return BadRequest("'to' must be on or after 'from'.");
+        bool NeedsRange(DateOnly? f, DateOnly? t, out string? error)
+        {
+            if (f is null || t is null) { error = "'from' and 'to' are required for this report export."; return false; }
+            if (t < f) { error = "'to' must be on or after 'from'."; return false; }
+            error = null; return true;
+        }
+        bool NeedsVenue(Guid? v, out string? error)
+        {
+            if (v is null || v == Guid.Empty) { error = "'venueId' is required for this report export."; return false; }
+            error = null; return true;
+        }
 
         string csv;
         string fileName;
+        var key = reportType.ToLowerInvariant();
 
-        switch (reportType.ToLowerInvariant())
+        // Validate required parameters per report type before querying.
+        switch (key)
         {
             case "sales-summary":
-                var summary = await _service.GetSalesSummaryAsync(venueId, from, to, ct);
+            case "sales-by-item":
+            case "labor-cost":
+            case "pnl":
+            case "sales-hourly":
+            case "staff-performance":
+            case "kitchen":
+            case "comparison":
+                if (!NeedsVenue(venueId, out var reqVenueErr)) return BadRequest(new { error = reqVenueErr });
+                if (!NeedsRange(from, to, out var reqRangeErr)) return BadRequest(new { error = reqRangeErr });
+                break;
+            case "low-stock":
+            case "inventory-valuation":
+                if (!NeedsVenue(venueId, out reqVenueErr)) return BadRequest(new { error = reqVenueErr });
+                break;
+            case "customers":
+            case "customer-ltv":
+                break;
+            default:
+                return BadRequest(new { error = $"Export for report type '{reportType}' is not implemented." });
+        }
+
+        switch (key)
+        {
+            case "sales-summary":
+                var summary = await _service.GetSalesSummaryAsync(venueId!.Value, from!.Value, to!.Value, ct);
                 csv = "Revenue,TaxCollected,TipsCollected,OrderCount,AverageOrderValue\n" +
                       $"{summary.Revenue},{summary.TaxCollected},{summary.TipsCollected},{summary.OrderCount},{summary.AverageOrderValue}";
                 fileName = "sales-summary.csv";
                 break;
 
             case "sales-by-item":
-                var items = await _service.GetSalesByItemAsync(venueId, from, to, ct);
+                var items = await _service.GetSalesByItemAsync(venueId!.Value, from!.Value, to!.Value, ct);
                 csv = "MenuItemName,QuantitySold,Revenue\n" +
                       string.Join("\n", items.Select(i => $"{EscapeCsv(i.MenuItemName)},{i.QuantitySold},{i.Revenue}"));
                 fileName = "sales-by-item.csv";
                 break;
 
+            case "labor-cost":
+                var labor = await _service.GetLaborCostPercentAsync(venueId!.Value, from!.Value, to!.Value, ct);
+                csv = "LaborCost,Revenue,LaborCostPercentage\n" +
+                      $"{labor.LaborCost},{labor.Revenue},{labor.LaborCostPercentage?.ToString() ?? string.Empty}";
+                fileName = "labor-cost.csv";
+                break;
+
+            case "pnl":
+                var pnl = await _service.GetOperatingPnLAsync(venueId!.Value, from!.Value, to!.Value, ct);
+                csv = "PeriodStart,PeriodEnd,Revenue,LaborCost,NetBeforeCogsAndOverhead\n" +
+                      $"{pnl.PeriodStart:yyyy-MM-dd},{pnl.PeriodEnd:yyyy-MM-dd},{pnl.Revenue},{pnl.LaborCost},{pnl.NetBeforeCogsAndOverhead}";
+                fileName = "operating-pnl.csv";
+                break;
+
+            case "sales-hourly":
+                var hourly = await _service.GetHourlySalesAsync(venueId!.Value, from!.Value, to!.Value, ct);
+                csv = "Hour,Revenue,OrderCount\n" +
+                      string.Join("\n", hourly.Select(h => $"{h.Hour},{h.Revenue},{h.OrderCount}"));
+                fileName = "sales-hourly.csv";
+                break;
+
+            case "staff-performance":
+                var staff = await _service.GetStaffPerformanceAsync(venueId!.Value, from!.Value, to!.Value, ct);
+                csv = "StaffMemberId,StaffName,OrdersServed,TipsEarned,RevenueServed\n" +
+                      string.Join("\n", staff.Select(s => $"{s.StaffMemberId},{EscapeCsv(s.StaffName)},{s.OrdersServed},{s.TipsEarned},{s.RevenueServed}"));
+                fileName = "staff-performance.csv";
+                break;
+
+            case "kitchen":
+                var kitchen = await _service.GetKitchenPerformanceAsync(venueId!.Value, from!.Value, to!.Value, slaMinutes is > 0 ? slaMinutes.Value : 15, ct);
+                csv = "TicketCount,AverageTicketMinutes,LatePercent,SlaMinutes\n" +
+                      $"{kitchen.TicketCount},{kitchen.AverageTicketMinutes},{kitchen.LatePercent},{kitchen.SlaMinutes}";
+                fileName = "kitchen-performance.csv";
+                break;
+
+            case "comparison":
+                var comparison = await _service.GetComparisonAsync(venueId!.Value, from!.Value, to!.Value, ct);
+                csv = "Period,Revenue,TaxCollected,TipsCollected,OrderCount,AverageOrderValue\n" +
+                      $"Current,{comparison.Current.Revenue},{comparison.Current.TaxCollected},{comparison.Current.TipsCollected},{comparison.Current.OrderCount},{comparison.Current.AverageOrderValue}\n" +
+                      $"Previous,{comparison.Previous.Revenue},{comparison.Previous.TaxCollected},{comparison.Previous.TipsCollected},{comparison.Previous.OrderCount},{comparison.Previous.AverageOrderValue}\n" +
+                      $"ChangePercent,{comparison.RevenueChangePercent},,,,";
+                fileName = "period-comparison.csv";
+                break;
+
+            case "customers":
+                var customers = await _service.GetCustomerReportAsync(ct);
+                csv = "TotalCustomers,RepeatCustomers,RepeatRate,AverageLifetimeValue\n" +
+                      $"{customers.TotalCustomers},{customers.RepeatCustomers},{customers.RepeatRate},{customers.AverageLifetimeValue}";
+                fileName = "customers.csv";
+                break;
+
+            case "customer-ltv":
+                var ltv = await _service.GetCustomerLtvLeaderboardAsync(top is > 0 ? top.Value : 20, ct);
+                csv = "CustomerId,CustomerName,LifetimeValue,VisitCount\n" +
+                      string.Join("\n", ltv.Select(c => $"{c.CustomerId},{EscapeCsv(c.CustomerName)},{c.LifetimeValue},{c.VisitCount}"));
+                fileName = "customer-ltv.csv";
+                break;
+
+            case "low-stock":
+                var lowStock = await _service.GetLowStockReportAsync(venueId!.Value, ct);
+                csv = "InventoryItemId,Name,CurrentQuantity,ReorderThreshold\n" +
+                      string.Join("\n", lowStock.Select(i => $"{i.InventoryItemId},{EscapeCsv(i.Name)},{i.CurrentQuantity},{i.ReorderThreshold}"));
+                fileName = "low-stock.csv";
+                break;
+
+            case "inventory-valuation":
+                var valuation = await _service.GetInventoryValuationAsync(venueId!.Value, ct);
+                var valuationRows = valuation.Lines.Select(i => $"{i.InventoryItemId},{EscapeCsv(i.Name)},{i.CurrentQuantity},{i.UnitCost?.ToString() ?? string.Empty},{i.Value?.ToString() ?? string.Empty}");
+                csv = "TotalValue,ItemsMissingCost\n" +
+                      $"{valuation.TotalValue},{valuation.ItemsMissingCost}\n\n" +
+                      "InventoryItemId,Name,CurrentQuantity,UnitCost,Value\n" +
+                      string.Join("\n", valuationRows);
+                fileName = "inventory-valuation.csv";
+                break;
+
             default:
-                return BadRequest(new { error = $"Export for report type '{reportType}' is not implemented. Supported: sales-summary, sales-by-item." });
+                return BadRequest(new { error = $"Export for report type '{reportType}' is not implemented." });
         }
 
-        var bytes = System.Text.Encoding.UTF8.GetBytes(csv);
-        return File(bytes, "text/csv", fileName);
+        var baseName = Path.GetFileNameWithoutExtension(fileName);
+        return normalizedFormat switch
+        {
+            "xlsx" => File(BuildSimpleXlsx(csv), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", baseName + ".xlsx"),
+            "pdf" => File(BuildSimplePdf(baseName, csv), "application/pdf", baseName + ".pdf"),
+            _ => File(System.Text.Encoding.UTF8.GetBytes(csv), "text/csv", baseName + ".csv"),
+        };
     }
 
-    private static string EscapeCsv(string value) =>
-        value.Contains(',') || value.Contains('"') || value.Contains('\n')
+    private static string EscapeCsv(string? value)
+    {
+        value ??= string.Empty;
+        return value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r')
             ? $"\"{value.Replace("\"", "\"\"")}\""
             : value;
+    }
+
+    private static byte[] BuildSimpleXlsx(string csv)
+    {
+        var rows = ParseCsv(csv);
+        using var ms = new MemoryStream();
+        using (var archive = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true))
+        {
+            void AddEntry(string path, string content)
+            {
+                var entry = archive.CreateEntry(path);
+                using var writer = new StreamWriter(entry.Open(), System.Text.Encoding.UTF8);
+                writer.Write(content);
+            }
+
+            AddEntry("[Content_Types].xml", """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+                  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+                  <Default Extension="xml" ContentType="application/xml"/>
+                  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+                  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+                </Types>
+                """);
+            AddEntry("_rels/.rels", """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+                </Relationships>
+                """);
+            AddEntry("xl/workbook.xml", """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <sheets><sheet name="Report" sheetId="1" r:id="rId1"/></sheets>
+                </workbook>
+                """);
+            AddEntry("xl/_rels/workbook.xml.rels", """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+                </Relationships>
+                """);
+
+            var sb = new System.Text.StringBuilder();
+            sb.Append("""<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""");
+            for (var r = 0; r < rows.Count; r++)
+            {
+                sb.Append("<row r=\"").Append(r + 1).Append("\">");
+                for (var c = 0; c < rows[r].Count; c++)
+                {
+                    var cellRef = ColumnName(c) + (r + 1);
+                    var value = rows[r][c] ?? string.Empty;
+                    if (decimal.TryParse(value, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out _))
+                        sb.Append("<c r=\"").Append(cellRef).Append("\"><v>").Append(System.Security.SecurityElement.Escape(value)).Append("</v></c>");
+                    else
+                        sb.Append("<c r=\"").Append(cellRef).Append("\" t=\"inlineStr\"><is><t>").Append(System.Security.SecurityElement.Escape(value)).Append("</t></is></c>");
+                }
+                sb.Append("</row>");
+            }
+            sb.Append("</sheetData></worksheet>");
+            AddEntry("xl/worksheets/sheet1.xml", sb.ToString());
+        }
+        return ms.ToArray();
+    }
+
+    private static string ColumnName(int index)
+    {
+        var name = string.Empty;
+        var i = index;
+        while (i >= 0)
+        {
+            name = (char)('A' + (i % 26)) + name;
+            i = (i / 26) - 1;
+        }
+        return name;
+    }
+
+    private static byte[] BuildSimplePdf(string title, string csv)
+    {
+        var rows = ParseCsv(csv);
+        var lines = new List<string> { title, string.Empty };
+        foreach (var row in rows)
+            lines.Add(string.Join(" | ", row));
+
+        static string Esc(string s) => s.Replace("\\", "\\\\").Replace("(", "\\(").Replace(")", "\\)");
+        var text = new System.Text.StringBuilder();
+        text.Append("BT /F1 10 Tf 40 800 Td 14 TL ");
+        foreach (var line in lines.Take(60))
+            text.Append('(').Append(Esc(line.Length > 110 ? line[..110] : line)).Append(") Tj T* ");
+        text.Append("ET");
+        var content = System.Text.Encoding.ASCII.GetBytes(text.ToString());
+
+        using var ms = new MemoryStream();
+        using var writer = new StreamWriter(ms, System.Text.Encoding.ASCII, leaveOpen: true);
+        var offsets = new List<long> { 0 };
+        void Obj(int id, string body) { offsets.Add(ms.Position); writer.Write($"{id} 0 obj\n{body}\nendobj\n"); writer.Flush(); }
+        writer.Write("%PDF-1.4\n"); writer.Flush();
+        Obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+        Obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+        Obj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>");
+        Obj(4, $"<< /Length {content.Length} >>\nstream\n{System.Text.Encoding.ASCII.GetString(content)}\nendstream");
+        Obj(5, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        var xref = ms.Position;
+        writer.Write($"xref\n0 {offsets.Count}\n0000000000 65535 f \n");
+        for (var i = 1; i < offsets.Count; i++) writer.Write($"{offsets[i]:D10} 00000 n \n");
+        writer.Write($"trailer\n<< /Size {offsets.Count} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF");
+        writer.Flush();
+        return ms.ToArray();
+    }
+
+    private static List<List<string>> ParseCsv(string csv)
+    {
+        var rows = new List<List<string>>();
+        var row = new List<string>();
+        var field = new System.Text.StringBuilder();
+        var inQuotes = false;
+        for (var i = 0; i < csv.Length; i++)
+        {
+            var ch = csv[i];
+            if (inQuotes)
+            {
+                if (ch == '"' && i + 1 < csv.Length && csv[i + 1] == '"') { field.Append('"'); i++; }
+                else if (ch == '"') inQuotes = false;
+                else field.Append(ch);
+            }
+            else
+            {
+                if (ch == '"') inQuotes = true;
+                else if (ch == ',') { row.Add(field.ToString()); field.Clear(); }
+                else if (ch == '\n') { row.Add(field.ToString()); field.Clear(); rows.Add(row); row = new List<string>(); }
+                else if (ch != '\r') field.Append(ch);
+            }
+        }
+        if (field.Length > 0 || row.Count > 0) { row.Add(field.ToString()); rows.Add(row); }
+        return rows;
+    }
 
     /// <summary>
     /// Per-customer leaderboard version of the "customers" aggregate

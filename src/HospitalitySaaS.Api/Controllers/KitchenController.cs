@@ -6,6 +6,7 @@ using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -25,6 +26,7 @@ public record VoidTicketDto(string Reason);
 
 [ApiController]
 [Route("api/v1/kitchen")]
+[RequireModuleEntitlement("kitchen_kds")]
 public class KitchenController : ControllerBase
 {
     private readonly AppDbContext _db;

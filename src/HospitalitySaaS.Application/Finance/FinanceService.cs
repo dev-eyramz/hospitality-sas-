@@ -48,7 +48,8 @@ public sealed record FinanceSettingsView(
     short FiscalYearStartMonth,
     short FiscalYearStartDay,
     Guid? RealizedFxGainAccountId,
-    Guid? RealizedFxLossAccountId);
+    Guid? RealizedFxLossAccountId,
+    string PurchaseOrderReceiveFinanceMode);
 
 public sealed record UpdateFinanceSettingsRequest(
     string BaseCurrencyCode,
@@ -56,7 +57,8 @@ public sealed record UpdateFinanceSettingsRequest(
     short FiscalYearStartMonth,
     short FiscalYearStartDay,
     Guid? RealizedFxGainAccountId,
-    Guid? RealizedFxLossAccountId);
+    Guid? RealizedFxLossAccountId,
+    string PurchaseOrderReceiveFinanceMode);
 
 public sealed record CreateExchangeRateRequest(
     string SourceCurrencyCode,
@@ -99,7 +101,8 @@ public sealed partial class FinanceService
                 settings.FiscalYearStartMonth,
                 settings.FiscalYearStartDay,
                 settings.RealizedFxGainAccountId,
-                settings.RealizedFxLossAccountId);
+                settings.RealizedFxLossAccountId,
+                NormalizePurchaseOrderReceiveFinanceMode(settings.PurchaseOrderReceiveFinanceMode));
     }
 
     public async Task<FinanceOperationResult> UpdateSettingsAsync(
@@ -118,6 +121,9 @@ public sealed partial class FinanceService
             request.FiscalYearStartDay > DateTime.DaysInMonth(
                 2000, Math.Clamp((int)request.FiscalYearStartMonth, 1, 12)))
             return Failure("Fiscal year start date is invalid.");
+        var poReceiveFinanceMode = NormalizePurchaseOrderReceiveFinanceMode(request.PurchaseOrderReceiveFinanceMode);
+        if (!IsSupportedPurchaseOrderReceiveFinanceMode(poReceiveFinanceMode))
+            return Failure("Purchase order receive finance mode must be Manual or AutoDraftAp.");
 
         var accountsToValidate = new[]
         {
@@ -157,10 +163,17 @@ public sealed partial class FinanceService
         settings.FiscalYearStartDay = request.FiscalYearStartDay;
         settings.RealizedFxGainAccountId = request.RealizedFxGainAccountId;
         settings.RealizedFxLossAccountId = request.RealizedFxLossAccountId;
+        settings.PurchaseOrderReceiveFinanceMode = poReceiveFinanceMode;
         settings.UpdatedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);
         return Success(settings.Id);
     }
+
+    private static string NormalizePurchaseOrderReceiveFinanceMode(string? mode) =>
+        string.IsNullOrWhiteSpace(mode) ? "Manual" : mode.Trim();
+
+    private static bool IsSupportedPurchaseOrderReceiveFinanceMode(string mode) =>
+        mode is "Manual" or "AutoDraftAp";
 
     public async Task<FinanceOperationResult> CreateExchangeRateDraftAsync(
         CreateExchangeRateRequest request,

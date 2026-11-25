@@ -1,8 +1,11 @@
+import { confirmAction } from '../../components/shared';
 import { useState, type FormEvent } from 'react';
 import { tenantSubscriptionApi } from '../../lib/services';
 import type {
   SubscriptionInvoiceDto,
+  TenantEntitlementsResponse,
   TenantSubscriptionDto,
+  TenantUsageSummaryDto,
 } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { useAuth } from '../../hooks/useAuth';
@@ -32,6 +35,8 @@ export function SubscriptionPage() {
     useApi(getSubscriptionOrNull);
   const { data: invoices, loading: invoicesLoading, error: invoicesError, refresh: refreshInvoices } =
     useApi(() => tenantSubscriptionApi.invoices());
+  const { data: entitlements } = useApi(() => tenantSubscriptionApi.entitlements() as Promise<TenantEntitlementsResponse>);
+  const { data: usage } = useApi(() => tenantSubscriptionApi.usage() as Promise<TenantUsageSummaryDto[]>);
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
   const [paymentPhone, setPaymentPhone] = useState('');
@@ -49,7 +54,7 @@ export function SubscriptionPage() {
   const subscribe = async (event: FormEvent) => {
     event.preventDefault();
     if (!user || !selectedPlan || selectedPrice === null) return;
-    if (!window.confirm(`Start ${selectedPlan.displayName} (${billingCycle}) and charge ${formatAmount(selectedPrice, selectedPlan.currency)} now?`)) return;
+    if (!await confirmAction(`Start ${selectedPlan.displayName} (${billingCycle}) and charge ${formatAmount(selectedPrice, selectedPlan.currency)} now?`)) return;
 
     setBusy(true);
     setActionError('');
@@ -168,6 +173,41 @@ export function SubscriptionPage() {
           )}
         </section>
       )}
+
+      <section className="card p-5 space-y-3">
+        <div>
+          <h3 className="font-semibold">Module entitlements</h3>
+          <p className="text-xs text-gray-500">Modules included by your plan/add-ons. Unentitled module APIs are hard-blocked.</p>
+        </div>
+        {entitlements?.legacyAllowAll && <p className="text-sm text-amber-700 bg-amber-50 rounded p-2">Legacy/unscoped subscription state detected; entitlements are not hard-blocked until plan/module mappings are configured.</p>}
+        <div className="flex flex-wrap gap-2">
+          {(entitlements?.entitlements ?? []).map(e => (
+            <span key={e.moduleKey} className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-1 text-xs text-gray-700">
+              <span className="font-medium">{e.displayName}</span>
+              <span className="text-gray-400">· {e.source}</span>
+            </span>
+          ))}
+          {!entitlements?.entitlements?.length && <p className="text-sm text-gray-500">No entitlements found.</p>}
+        </div>
+      </section>
+
+      <section className="card p-5 space-y-3">
+        <div>
+          <h3 className="font-semibold">Usage (tracked, not auto-charged)</h3>
+          <p className="text-xs text-gray-500">Current period usage meters are reported for visibility; base/add-on subscription amounts are charged, metered usage is not auto-charged in this pass.</p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-left text-sm">
+            <thead className="bg-gray-50 text-xs uppercase text-gray-500"><tr><th className="px-3 py-2">Meter</th><th className="px-3 py-2">Quantity</th><th className="px-3 py-2">Unit</th><th className="px-3 py-2">Aggregation</th></tr></thead>
+            <tbody className="divide-y divide-gray-100">
+              {(usage ?? []).map(u => (
+                <tr key={u.meterKey}><td className="px-3 py-2">{u.displayName}</td><td className="px-3 py-2">{u.quantity}</td><td className="px-3 py-2">{u.unit}</td><td className="px-3 py-2">{u.aggregation}</td></tr>
+              ))}
+              {!usage?.length && <tr><td className="px-3 py-2 text-gray-500" colSpan={4}>No usage data recorded for this period.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <section className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">

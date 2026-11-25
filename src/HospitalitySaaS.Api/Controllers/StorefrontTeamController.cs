@@ -4,6 +4,7 @@ using HospitalitySaaS.Application.Storefront;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -32,6 +33,7 @@ public record RedeemTeamInviteDto(
 /// </summary>
 [ApiController]
 [Route("api/v1/storefront/team")]
+[RequireModuleEntitlement("storefront_online_ordering")]
 public class StorefrontTeamController : ControllerBase
 {
     private readonly TeamInviteService _service;

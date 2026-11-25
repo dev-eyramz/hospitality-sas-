@@ -2,6 +2,7 @@ using HospitalitySaaS.Application.Payments;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -16,6 +17,7 @@ namespace HospitalitySaaS.Api.Controllers;
 [ApiController]
 [Route("api/v1/payment-accounts")]
 [Authorize]
+[RequireModuleEntitlement("finance_accounting")]
 public class TenantPaymentAccountsController : ControllerBase
 {
     private readonly TenantPaymentAccountsService _service;
@@ -41,8 +43,8 @@ public class TenantPaymentAccountsController : ControllerBase
         var tenantId = RequireTenantId();
         var account = await _service.GetAccountAsync(tenantId, ct);
         if (account is null)
-            return NotFound(new { message = "No payment account configured. Sync balances first." });
-        return Ok(account);
+            return Ok(new { configured = false, account = (object?)null, message = "No payment account configured. Sync balances first." });
+        return Ok(new { configured = true, account, message = (string?)null });
     }
 
     /// <summary>

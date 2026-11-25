@@ -6,6 +6,7 @@ using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -18,6 +19,7 @@ public record PurchaseOrderLineDto(Guid InventoryItemId, decimal QuantityOrdered
 
 [ApiController]
 [Route("api/v1/suppliers")]
+[RequireModuleEntitlement("procurement_suppliers")]
 public class SuppliersController : ControllerBase
 {
     private readonly AppDbContext _db;

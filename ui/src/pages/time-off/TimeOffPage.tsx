@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useState } from 'react';
 import { Calendar, Plus, AlertCircle, CheckCircle, XCircle } from 'lucide-react';
 import { Modal } from '../venues/VenuesPage';
@@ -97,7 +98,7 @@ export function TimeOffPage() {
   };
 
   const handleCancelRequest = async (id: string) => {
-    if (!confirm('Cancel this time-off request?')) return;
+    if (!await confirmAction('Cancel this time-off request?')) return;
     setFormError(null);
     try {
       await timeOffApi.cancel(id);
@@ -109,9 +110,6 @@ export function TimeOffPage() {
     }
   };
 
-  if (loading) return <LoadingSpinner message="Loading..." />;
-  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
-
   const activeStaff = (staff ?? []).filter(s => s.employmentStatus === 'Active');
   const allRequests = requests ?? [];
   const filteredRequests = statusFilter === 'all' ? allRequests : allRequests.filter(r => r.status === statusFilter);
@@ -120,7 +118,7 @@ export function TimeOffPage() {
     <div className="space-y-6">
       <div className="flex items-center gap-4">
         <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
+        <VenueSelector value={venueId} onChange={setVenueId} />
       </div>
 
       {successMsg && (
@@ -133,6 +131,9 @@ export function TimeOffPage() {
       )}
       {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
 
+      {loading ? <LoadingSpinner message="Loading..." />
+        : error ? <ErrorBanner error={error} onRetry={refresh} />
+        : <>
       <div className="flex justify-between items-center">
         <div>
           <h3 className="text-lg font-semibold">Time-Off Requests</h3>
@@ -223,6 +224,7 @@ export function TimeOffPage() {
           </div>
         )}
       </div>
+      </>}
 
       {/* Conflict check result */}
       {conflictCheck && (

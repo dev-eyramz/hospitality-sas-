@@ -34,10 +34,15 @@ export function PayrollCompliance() {
   const [assignmentForm, setAssignmentForm] = useState({
     staffMemberId: '', deductionTypeId: '', value: 5.5, effectiveFrom: today,
   });
+  const [deductionLookupStaffId, setDeductionLookupStaffId] = useState('');
+  const [staffDeductions, setStaffDeductions] = useState<Array<{ id: string; deductionTypeId?: string; deductionTypeCode?: string; deductionTypeName?: string; fixedAmount?: number | null; percentage?: number | null; effectiveFrom?: string; effectiveTo?: string | null; isActive?: boolean }>>([]);
+  const [loadingStaffDeductions, setLoadingStaffDeductions] = useState(false);
   const [filingForm, setFilingForm] = useState({
     jurisdictionId: '', periodStart: '', periodEnd: '',
   });
   const [submissionReference, setSubmissionReference] = useState('');
+  const [filingDetail, setFilingDetail] = useState<any | null>(null);
+  const [filingDetailLoading, setFilingDetailLoading] = useState(false);
   const [accountMappingForm, setAccountMappingForm] = useState({
     wageExpenseAccountId: '', employerContributionExpenseAccountId: '',
     employeeTaxPayableAccountId: '', employeeDeductionPayableAccountId: '',
@@ -120,8 +125,27 @@ export function PayrollCompliance() {
       effectiveFrom: assignmentForm.effectiveFrom,
       effectiveTo: null,
     });
-    refreshProfiles();
+    if (deductionLookupStaffId === assignmentForm.staffMemberId) void loadStaffDeductions(assignmentForm.staffMemberId);
   }, 'Deduction assigned to staff member.');
+
+  const loadStaffDeductions = async (staffMemberId: string) => {
+    if (!staffMemberId) { setStaffDeductions([]); return; }
+    setLoadingStaffDeductions(true);
+    try {
+      const rows = await payrollApi.listStaffDeductions(staffMemberId);
+      setStaffDeductions(Array.isArray(rows) ? rows as any[] : []);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Failed to load staff deductions');
+      setStaffDeductions([]);
+    } finally {
+      setLoadingStaffDeductions(false);
+    }
+  };
+
+  const deactivateStaffDeductionAssignment = (id: string) => runAction(async () => {
+    await payrollApi.deactivateStaffDeduction(id);
+    if (deductionLookupStaffId) await loadStaffDeductions(deductionLookupStaffId);
+  }, 'Deduction assignment deactivated.');
 
   const createFiling = () => runAction(async () => {
     await payrollApi.createFilingBatch({ ...filingForm, filingType: 'PAYE' });
@@ -134,6 +158,20 @@ export function PayrollCompliance() {
     setSubmissionReference('');
     refreshFilings();
   }, 'External filing reference recorded.');
+
+  const loadFilingDetail = async (id: string) => {
+    setFilingDetailLoading(true);
+    setError(null);
+    try {
+      const detail = await payrollApi.getFiling(id);
+      setFilingDetail(detail);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Failed to load filing detail');
+      setFilingDetail(null);
+    } finally {
+      setFilingDetailLoading(false);
+    }
+  };
 
   const saveAccountMapping = () => runAction(async () => {
     if (Object.values(accountMappingForm).some(id => !id))
@@ -393,6 +431,51 @@ export function PayrollCompliance() {
             <li key={type.id} className="py-2">{type.code} · {type.name} · {type.calculationType} of {type.calculationBasis} {type.isPreTax ? '· pre-tax' : ''}</li>
           ))}
         </ul>
+        <div className="mt-5 rounded-lg border border-gray-100 p-3 space-y-3">
+          <h4 className="text-sm font-semibold">Staff deduction assignments</h4>
+          <p className="text-xs text-gray-500">Load and manage effective-dated deduction/contribution assignments for a staff member.</p>
+          <div className="flex flex-wrap gap-2 items-end">
+            <label className="text-sm flex-1 min-w-56">Staff member
+              <select className="input-field mt-1" value={deductionLookupStaffId}
+                onChange={event => { setDeductionLookupStaffId(event.target.value); void loadStaffDeductions(event.target.value); }}>
+                <option value="">Select staff</option>
+                {(staff ?? []).map(member => <option key={member.id} value={member.id}>{member.firstName} {member.lastName}</option>)}
+              </select>
+            </label>
+            <button type="button" className="btn-secondary" disabled={!deductionLookupStaffId || loadingStaffDeductions}
+              onClick={() => void loadStaffDeductions(deductionLookupStaffId)}>
+              {loadingStaffDeductions ? 'Loading...' : 'Refresh'}
+            </button>
+          </div>
+          {deductionLookupStaffId && (
+            loadingStaffDeductions ? <p className="text-sm text-gray-500">Loading assignments...</p> : (
+              <ul className="divide-y text-sm">
+                {staffDeductions.length === 0 && <li className="py-2 text-gray-500">No deduction assignments found for this staff member.</li>}
+                {staffDeductions.map(item => {
+                  const active = item.isActive !== false && (item.effectiveTo == null || item.effectiveTo === '');
+                  return (
+                    <li key={item.id} className="flex items-center justify-between gap-3 py-2">
+                      <span>
+                        {(item.deductionTypeCode || item.deductionTypeName || item.deductionTypeId || 'Deduction')}
+                        {item.percentage != null ? ` · ${item.percentage}%` : ''}
+                        {item.fixedAmount != null ? ` · ${item.fixedAmount}` : ''}
+                        {item.effectiveFrom ? ` · from ${item.effectiveFrom}` : ''}
+                        {item.effectiveTo ? ` · to ${item.effectiveTo}` : ''}
+                        {!active ? ' · inactive' : ''}
+                      </span>
+                      {active && (
+                        <button type="button" className="btn-secondary text-xs" disabled={busy}
+                          onClick={() => void deactivateStaffDeductionAssignment(item.id)}>
+                          Deactivate
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )
+          )}
+        </div>
       </details>
 
       <details>
@@ -416,12 +499,29 @@ export function PayrollCompliance() {
         </div>
         <ul className="mt-2 divide-y text-sm">
           {(filings ?? []).map(batch => (
-            <li key={batch.id} className="flex items-center justify-between py-2">
+            <li key={batch.id} className="flex items-center justify-between gap-3 py-2">
               <span>{batch.filingType} · {batch.periodStart}–{batch.periodEnd} · {batch.status} {batch.submissionReference && `· ${batch.submissionReference}`}</span>
-              {batch.status === 'Ready' && <button disabled={busy} onClick={() => void submitFiling(batch.id)} className="btn-secondary text-xs">Record submission</button>}
+              <div className="flex items-center gap-2">
+                <button type="button" className="btn-secondary text-xs" disabled={filingDetailLoading} onClick={() => void loadFilingDetail(batch.id)}>View</button>
+                {batch.status === 'Ready' && <button disabled={busy} onClick={() => void submitFiling(batch.id)} className="btn-secondary text-xs">Record submission</button>}
+              </div>
             </li>
           ))}
         </ul>
+        {filingDetailLoading && <p className="mt-2 text-sm text-gray-500">Loading filing detail...</p>}
+        {filingDetail && !filingDetailLoading && (
+          <div className="mt-3 rounded-lg border border-gray-100 p-3 text-sm space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <h4 className="font-semibold">Filing detail</h4>
+              <button type="button" className="btn-secondary text-xs" onClick={() => setFilingDetail(null)}>Close</button>
+            </div>
+            <p><span className="text-gray-500">Type:</span> {String(filingDetail.filingType ?? filingDetail.FilingType ?? '')}</p>
+            <p><span className="text-gray-500">Period:</span> {String(filingDetail.periodStart ?? filingDetail.PeriodStart ?? '')} – {String(filingDetail.periodEnd ?? filingDetail.PeriodEnd ?? '')}</p>
+            <p><span className="text-gray-500">Status:</span> {String(filingDetail.status ?? filingDetail.Status ?? '')}</p>
+            {(filingDetail.submissionReference ?? filingDetail.SubmissionReference) && <p><span className="text-gray-500">Reference:</span> {String(filingDetail.submissionReference ?? filingDetail.SubmissionReference)}</p>}
+            <pre className="max-h-56 overflow-auto rounded bg-gray-50 p-2 text-xs whitespace-pre-wrap">{JSON.stringify(filingDetail, null, 2)}</pre>
+          </div>
+        )}
       </details>
     </section>
   );

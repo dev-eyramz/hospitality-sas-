@@ -36,6 +36,9 @@ export function ReservationsPage() {
   const [saving, setSaving] = useState(false);
   const [seatRes, setSeatRes] = useState<{ id: string; customerName: string } | null>(null);
   const [seatTableId, setSeatTableId] = useState('');
+  const [availabilityForm, setAvailabilityForm] = useState({ date: new Date().toISOString().split('T')[0] || '', partySize: '2', windowStart: '11:00', windowEnd: '21:00', durationMinutes: '90' });
+  const [availabilitySlots, setAvailabilitySlots] = useState<{ slotTime: string; remainingCapacity: number; fitsRequestedParty: boolean }[]>([]);
+  const [checkingAvailability, setCheckingAvailability] = useState(false);
 
   const handleCreate = async () => {
     if (!venueId || !form.customerName.trim() || !form.reservationTime) return;
@@ -109,18 +112,65 @@ export function ReservationsPage() {
     }
   };
 
-  if (loading) return <LoadingSpinner message="Loading reservations..." />;
-  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
+  const handleCheckAvailability = async () => {
+    if (!venueId || !availabilityForm.date) return;
+    setCheckingAvailability(true);
+    setFormError(null);
+    try {
+      const slots = await reservationsApi.availability({
+        venueId,
+        date: availabilityForm.date,
+        partySize: parseInt(availabilityForm.partySize) || 2,
+        windowStart: availabilityForm.windowStart || undefined,
+        windowEnd: availabilityForm.windowEnd || undefined,
+        durationMinutes: availabilityForm.durationMinutes ? parseInt(availabilityForm.durationMinutes) : undefined,
+      });
+      setAvailabilitySlots(slots);
+      setSuccessMsg(`Availability checked: ${slots.filter(s => s.fitsRequestedParty).length} fitting slot(s) found.`);
+      setTimeout(() => setSuccessMsg(null), 3000);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to check availability');
+    } finally {
+      setCheckingAvailability(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
         <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
+        <VenueSelector value={venueId} onChange={setVenueId} />
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
       {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+
+      {loading ? <LoadingSpinner message="Loading reservations..." />
+        : error ? <ErrorBanner error={error} onRetry={refresh} />
+        : <>
+      {venueId && (
+        <div className="card p-4 space-y-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="min-w-[180px]"><label className="block text-xs text-gray-500 mb-1">Availability date</label><input type="date" value={availabilityForm.date} onChange={e => setAvailabilityForm({ ...availabilityForm, date: e.target.value })} className="input-field" /></div>
+            <div className="w-24"><label className="block text-xs text-gray-500 mb-1">Party</label><input type="number" min="1" value={availabilityForm.partySize} onChange={e => setAvailabilityForm({ ...availabilityForm, partySize: e.target.value })} className="input-field" /></div>
+            <div className="w-32"><label className="block text-xs text-gray-500 mb-1">Window start</label><input type="time" value={availabilityForm.windowStart} onChange={e => setAvailabilityForm({ ...availabilityForm, windowStart: e.target.value })} className="input-field" /></div>
+            <div className="w-32"><label className="block text-xs text-gray-500 mb-1">Window end</label><input type="time" value={availabilityForm.windowEnd} onChange={e => setAvailabilityForm({ ...availabilityForm, windowEnd: e.target.value })} className="input-field" /></div>
+            <div className="w-28"><label className="block text-xs text-gray-500 mb-1">Duration (min)</label><input type="number" min="15" step="15" value={availabilityForm.durationMinutes} onChange={e => setAvailabilityForm({ ...availabilityForm, durationMinutes: e.target.value })} className="input-field" /></div>
+            <button onClick={handleCheckAvailability} disabled={checkingAvailability || !availabilityForm.date} className="btn-secondary">{checkingAvailability ? 'Checking...' : 'Check Availability'}</button>
+          </div>
+          {availabilitySlots.length > 0 && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 text-xs max-h-48 overflow-auto">
+              {availabilitySlots.map((slot, idx) => (
+                <div key={`${slot.slotTime}-${idx}`} className={`rounded border p-2 ${slot.fitsRequestedParty ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-gray-50'}`}>
+                  <div className="font-medium">{new Date(slot.slotTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+                  <div className="text-gray-600">Capacity left: {slot.remainingCapacity}</div>
+                  <div className={slot.fitsRequestedParty ? 'text-green-700' : 'text-gray-500'}>{slot.fitsRequestedParty ? 'Fits party' : 'Too small'}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="flex justify-between items-center">
         <h3 className="text-lg font-semibold">Reservations</h3>
@@ -165,6 +215,7 @@ export function ReservationsPage() {
           </table>
         </div>
       )}
+      </>}
 
       {showCreate && (
         <Modal onClose={() => setShowCreate(false)} title="New Reservation">

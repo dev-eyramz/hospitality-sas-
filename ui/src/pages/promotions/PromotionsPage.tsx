@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useState } from 'react';
 import { CalendarRange, Pencil, Plus, ToggleLeft, ToggleRight, Trash2 } from 'lucide-react';
 import { promotionsApi, type PromotionDto } from '../../lib/services';
@@ -112,7 +113,7 @@ export function PromotionsPage() {
   };
 
   const remove = async (promotion: PromotionDto) => {
-    if (!window.confirm(`Delete promotion ${promotion.code}? Its existing redemption history may prevent deletion.`)) return;
+    if (!await confirmAction(`Delete promotion ${promotion.code}? Its existing redemption history may prevent deletion.`)) return;
     setMessage('');
     setFormError('');
     try {
@@ -124,9 +125,6 @@ export function PromotionsPage() {
     }
   };
 
-  if (loading) return <LoadingSpinner message="Loading promotions..." />;
-  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
-
   return (
     <div className="space-y-6">
       <div>
@@ -135,13 +133,16 @@ export function PromotionsPage() {
       </div>
       <div className="flex items-center gap-4">
         <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector onChange={setVenueId} />
+        <VenueSelector value={venueId} onChange={setVenueId} />
       </div>
       {message && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-700">{message}</p>}
       {formError && !showCreate && !editing && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{formError}</p>}
       {venueId && <div className="flex justify-end"><button type="button" className="btn-primary" onClick={() => { setForm(emptyForm); setFormError(''); setShowCreate(true); }}><Plus size={16} className="mr-1" />New Promotion</button></div>}
 
-      {!venueId ? <p className="text-sm text-gray-500">Select a venue to view and manage its promotions.</p> : (promotions ?? []).length === 0 ? (
+      {loading ? <LoadingSpinner message="Loading promotions..." />
+        : error ? <ErrorBanner error={error} onRetry={refresh} />
+        : !venueId ? <p className="text-sm text-gray-500">Select a venue to view and manage its promotions.</p>
+        : (promotions ?? []).length === 0 ? (
         <EmptyState title="No promotions" description="Create a promo code to offer percentage or fixed-amount discounts." />
       ) : (
         <div className="card overflow-hidden">

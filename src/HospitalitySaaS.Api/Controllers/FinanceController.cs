@@ -5,6 +5,7 @@ using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -33,7 +34,8 @@ public sealed record UpdateFinanceSettingsDto(
     short FiscalYearStartMonth,
     short FiscalYearStartDay,
     Guid? RealizedFxGainAccountId,
-    Guid? RealizedFxLossAccountId);
+    Guid? RealizedFxLossAccountId,
+    string? PurchaseOrderReceiveFinanceMode);
 public sealed record CreateExchangeRateDto(
     string SourceCurrencyCode,
     string TargetCurrencyCode,
@@ -57,6 +59,20 @@ public sealed record CreateArInvoiceDto(
     string? Memo);
 public sealed record CreateApInvoiceDto(
     Guid IdempotencyKey,
+    Guid SupplierId,
+    Guid? VenueId,
+    string InvoiceNumber,
+    string CurrencyCode,
+    DateOnly InvoiceDate,
+    decimal Subtotal,
+    decimal Tax,
+    Guid? PayableAccountId,
+    Guid ExpenseAccountId,
+    Guid? TaxAccountId,
+    DateOnly? DueDate,
+    string? Memo,
+    Guid? PurchaseOrderId = null);
+public sealed record UpdateDraftApInvoiceDto(
     Guid SupplierId,
     Guid? VenueId,
     string InvoiceNumber,
@@ -102,6 +118,7 @@ public sealed record MatchBankTransactionDto(Guid JournalLineId);
 [ApiController]
 [Route("api/v1/finance")]
 [Authorize(Roles = "Owner,Manager")]
+[RequireModuleEntitlement("finance_accounting")]
 public sealed class FinanceController : ControllerBase
 {
     private readonly AppDbContext _db;
@@ -131,7 +148,8 @@ public sealed class FinanceController : ControllerBase
                 dto.FiscalYearStartMonth,
                 dto.FiscalYearStartDay,
                 dto.RealizedFxGainAccountId,
-                dto.RealizedFxLossAccountId),
+                dto.RealizedFxLossAccountId,
+                dto.PurchaseOrderReceiveFinanceMode ?? "Manual"),
             ct);
         return OperationResult(result);
     }
@@ -682,6 +700,26 @@ public sealed class FinanceController : ControllerBase
             : OperationResult(result);
     }
 
+    [HttpPut("ap/invoices/{id:guid}/draft")]
+    public async Task<IActionResult> UpdateDraftApInvoice(Guid id, [FromBody] UpdateDraftApInvoiceDto dto, CancellationToken ct)
+    {
+        var result = await _service.UpdateDraftApInvoiceAsync(
+            id,
+            new CreateApInvoiceRequest(
+                Guid.NewGuid(), dto.SupplierId, dto.VenueId, dto.InvoiceNumber, dto.CurrencyCode,
+                dto.InvoiceDate, dto.Subtotal, dto.Tax, dto.PayableAccountId, dto.ExpenseAccountId,
+                dto.TaxAccountId, dto.DueDate, dto.Memo, dto.PurchaseOrderId),
+            ct);
+        return result.Success ? Ok(new { id = result.Id }) : OperationResult(result);
+    }
+
+    [HttpPost("ap/invoices/{id:guid}/post")]
+    public async Task<IActionResult> PostDraftApInvoice(Guid id, CancellationToken ct)
+    {
+        var result = await _service.PostDraftApInvoiceAsync(id, ct);
+        return result.Success ? Ok(new { id = result.Id }) : OperationResult(result);
+    }
+
     [HttpGet("ap/invoices/{id:guid}")]
     public async Task<IActionResult> GetApInvoice(Guid id, CancellationToken ct)
     {
@@ -707,6 +745,9 @@ public sealed class FinanceController : ControllerBase
                 item.DueDate,
                 item.JournalEntryId,
                 item.PurchaseOrderId,
+                item.PayableAccountId,
+                item.ExpenseAccountId,
+                item.TaxAccountId,
                 Payments = _db.ApPayments.Where(payment => payment.InvoiceId == item.Id)
                     .OrderBy(payment => payment.PaidAt)
                     .Select(payment => new

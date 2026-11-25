@@ -1,6 +1,7 @@
 using HospitalitySaaS.Application.MealBooking;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -11,6 +12,7 @@ namespace HospitalitySaaS.Api.Controllers;
 [ApiController]
 [Route("api/v1/meal-portal")]
 [AllowAnonymous]
+[RequireModuleEntitlement("corporate_meal_portal")]
 public class MealPortalController : ControllerBase
 {
     private readonly AccessLinkService _linkService;
@@ -103,6 +105,48 @@ public class MealPortalController : ControllerBase
     }
 
     /// <summary>
+    /// Gets a member's saved dietary preferences via the portal.
+    /// </summary>
+    [HttpGet("preferences")]
+    public async Task<IActionResult> GetPreferences(
+        [FromQuery] string token, [FromQuery] Guid memberId, CancellationToken ct)
+    {
+        var (isValid, entityId, _) = await _linkService.ValidateLinkAsync(token, ct);
+        if (!isValid || entityId is null)
+            return BadRequest(new { message = "Invalid or expired link." });
+
+        var member = await _memberService.GetAsync(memberId, ct);
+        if (member is null || member.ContractEntityId != entityId.Value)
+            return NotFound(new { message = "Member not found." });
+
+        return Ok(member.Preferences);
+    }
+
+    /// <summary>
+    /// Updates a member's saved dietary preferences via the portal.
+    /// </summary>
+    [HttpPut("preferences")]
+    public async Task<IActionResult> UpdatePreferences([FromBody] PortalPreferencesRequest request, CancellationToken ct)
+    {
+        var (isValid, entityId, error) = await _linkService.ValidateLinkAsync(request.Token, ct);
+        if (!isValid || entityId is null)
+            return BadRequest(new { message = error });
+
+        var member = await _memberService.GetAsync(request.MemberId, ct);
+        if (member is null || member.ContractEntityId != entityId.Value)
+            return NotFound(new { message = "Member not found." });
+
+        var prefs = await _memberService.UpdatePreferencesAsync(request.MemberId, new EntityMemberService.UpdatePreferencesRequest(
+            request.IsVegetarian, request.IsVegan, request.IsHalal,
+            request.SaltLevel, request.PepperLevel,
+            request.NoOnions, request.NoGarlic, request.NoDairy, request.NoGluten, request.NoNuts,
+            request.ExtraPortion, request.Allergies, request.Notes
+        ), ct);
+
+        return Ok(prefs);
+    }
+
+    /// <summary>
     /// Gets a member's order history via the portal.
     /// </summary>
     [HttpGet("my-orders")]
@@ -123,4 +167,12 @@ public record PortalOrderRequest(
     string Token, Guid MemberId, DateOnly MealDate, string MealType,
     string MenuItemName, Guid? MenuItemId,
     int Quantity = 1, Dictionary<string, object>? Preferences = null
+);
+
+public record PortalPreferencesRequest(
+    string Token, Guid MemberId,
+    bool? IsVegetarian = null, bool? IsVegan = null, bool? IsHalal = null,
+    string? SaltLevel = null, string? PepperLevel = null,
+    bool? NoOnions = null, bool? NoGarlic = null, bool? NoDairy = null, bool? NoGluten = null, bool? NoNuts = null,
+    bool? ExtraPortion = null, string? Allergies = null, string? Notes = null
 );

@@ -3,6 +3,7 @@ using HospitalitySaaS.Application.Shifts;
 using HospitalitySaaS.Domain.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -10,6 +11,7 @@ public record UpdateAssignmentStatusDto(AssignmentStatus Status);
 
 [ApiController]
 [Route("api/v1/shift-assignments")]
+[RequireModuleEntitlement("time_scheduling_attendance")]
 public class ShiftAssignmentsController : ControllerBase
 {
     private readonly ShiftAssignmentService _service;

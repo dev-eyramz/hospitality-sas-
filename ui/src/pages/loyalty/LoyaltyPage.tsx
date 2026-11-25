@@ -1,3 +1,4 @@
+import { confirmAction, promptAction } from '../../components/shared';
 import { useState } from 'react';
 import { Award, Plus, UserPlus, TrendingUp, Gift, History } from 'lucide-react';
 import { loyaltyApi, type LoyaltyProgramDto } from '../../lib/services';
@@ -75,7 +76,7 @@ export function LoyaltyPage() {
   };
 
   const handleEarnPoints = async (accountId: string) => {
-    const amount = prompt('Enter order total ($):');
+    const amount = await promptAction('Enter order total ($):');
     if (!amount) return;
     try {
       const result = await loyaltyApi.earnPoints(accountId, parseFloat(amount));
@@ -101,7 +102,7 @@ export function LoyaltyPage() {
   const venueSelector = (
     <div className="flex items-center gap-4">
       <label className="text-sm font-medium text-gray-700">Venue:</label>
-      <VenueSelector onChange={setVenueId} />
+      <VenueSelector value={venueId} onChange={setVenueId} />
     </div>
   );
 

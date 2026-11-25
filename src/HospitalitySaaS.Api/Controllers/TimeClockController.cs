@@ -6,6 +6,7 @@ using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -17,6 +18,7 @@ public record ApproveTimeClockEntriesDto(Guid VenueId, DateTimeOffset From, Date
 
 [ApiController]
 [Route("api/v1/time-clock")]
+[RequireModuleEntitlement("time_scheduling_attendance")]
 public class TimeClockController : ControllerBase
 {
     private readonly TimeClockService _service;

@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useMemo, useState } from 'react';
 import { Plus, Armchair, Edit2, Trash2, RefreshCw, Layers, Users, Link2, Unlink } from 'lucide-react';
 import { Modal } from '../venues/VenuesPage';
@@ -65,7 +66,7 @@ export function TablesPage() {
   const venueSelector = (
     <div className="flex items-center gap-4">
       <label className="text-sm font-medium text-gray-700">Venue:</label>
-      <VenueSelector onChange={(id) => { setVenueId(id); setCombineSelection([]); setActiveCombinations([]); }} />
+      <VenueSelector value={venueId} onChange={(id) => { setVenueId(id); setCombineSelection([]); setActiveCombinations([]); }} />
     </div>
   );
 
@@ -140,7 +141,7 @@ export function TablesPage() {
   };
 
   const handleDelete = async (table: DiningTableDto) => {
-    if (!confirm(`Delete table "${table.label}"? This cannot be undone.`)) return;
+    if (!await confirmAction(`Delete table "${table.label}"? This cannot be undone.`)) return;
     setFormError(null);
     try {
       await diningTablesApi.delete(table.id);
@@ -184,7 +185,7 @@ export function TablesPage() {
   };
 
   const deleteSection = async (section: DiningSectionDto) => {
-    if (!confirm(`Delete section "${section.name}"? Tables in this section will become unassigned.`)) return;
+    if (!await confirmAction(`Delete section "${section.name}"? Tables in this section will become unassigned.`)) return;
     setFormError(null);
     try {
       await diningSectionsApi.delete(section.id);

@@ -41,13 +41,28 @@ export function SecuritySettingsPage() {
 
   const refresh = useCallback(async () => {
     setLoading(true);
+    setError('');
     try {
-      const [s, l] = await Promise.all([
+      const [mfaResult, linkedResult] = await Promise.allSettled([
         api.get<MfaStatus>('/auth/mfa/status'),
         api.get<LinkedAccount[]>('/auth/oauth/accounts'),
       ]);
-      setStatus(s);
-      setLinked(l);
+
+      if (mfaResult.status === 'fulfilled') {
+        setStatus(mfaResult.value);
+      } else {
+        setStatus(null);
+        setError(mfaResult.reason instanceof Error ? mfaResult.reason.message : 'Could not load security settings');
+      }
+
+      if (linkedResult.status === 'fulfilled') {
+        setLinked(linkedResult.value);
+      } else {
+        setLinked([]);
+        if (mfaResult.status === 'fulfilled') {
+          setError(linkedResult.reason instanceof Error ? linkedResult.reason.message : 'Could not load connected sign-in providers');
+        }
+      }
     } finally {
       setLoading(false);
     }
@@ -115,8 +130,13 @@ export function SecuritySettingsPage() {
   };
 
   const unlink = async (id: string) => {
-    await api.delete(`/auth/oauth/accounts/${id}`);
-    await refresh();
+    setError('');
+    try {
+      await api.delete(`/auth/oauth/accounts/${id}`);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not unlink account');
+    }
   };
 
   if (loading) return <div className="p-6 text-gray-500">Loading…</div>;

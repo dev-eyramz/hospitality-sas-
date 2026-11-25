@@ -109,6 +109,7 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
   const [selectedMatches, setSelectedMatches] = useState<Record<string, string>>({});
   const [arForm, setArForm] = useState<InvoiceForm>(emptyInvoiceForm(settings?.baseCurrencyCode ?? 'USD'));
   const [apForm, setApForm] = useState<InvoiceForm>(emptyInvoiceForm(settings?.baseCurrencyCode ?? 'USD'));
+  const [editingApDraftId, setEditingApDraftId] = useState<string | null>(null);
   const [settlementForm, setSettlementForm] = useState<SettlementForm>(emptySettlement());
   const [settlementInvoiceId, setSettlementInvoiceId] = useState<string | null>(null);
   const [settlementType, setSettlementType] = useState<'ar' | 'ap'>('ar');
@@ -223,17 +224,51 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
       });
       setArForm(emptyInvoiceForm(settings?.baseCurrencyCode ?? 'USD'));
     } else {
-      await financeApi.createApInvoice({
-        idempotencyKey: data.idempotencyKey, supplierId: data.partyId, venueId: data.venueId,
+      const payload = {
+        supplierId: data.partyId, venueId: data.venueId,
         invoiceNumber: data.invoiceNumber, currencyCode: data.currencyCode, invoiceDate: data.invoiceDate,
         subtotal: data.subtotal, tax: data.tax, payableAccountId: data.subledgerAccountId,
         expenseAccountId: data.operationAccountId, taxAccountId: data.taxAccountId,
         dueDate: data.dueDate, memo: data.memo, purchaseOrderId: linkedPurchaseOrder?.id ?? null,
-      });
+      };
+      if (editingApDraftId) {
+        await financeApi.updateDraftApInvoice(editingApDraftId, payload);
+        setEditingApDraftId(null);
+      } else {
+        await financeApi.createApInvoice({ idempotencyKey: data.idempotencyKey, ...payload });
+      }
       setApForm(emptyInvoiceForm(settings?.baseCurrencyCode ?? 'USD'));
       setSelectedApPurchaseOrderId('');
     }
-  }, `${type === 'ar' ? 'AR' : 'AP'} invoice posted.`);
+  }, `${type === 'ar' ? 'AR invoice posted.' : editingApDraftId ? 'Draft AP invoice updated.' : 'AP invoice posted.'}`);
+
+  const editApDraft = (invoice: FinanceInvoiceDto) => runAction(async () => {
+    const detail = await financeApi.apInvoice(invoice.id);
+    setEditingApDraftId(invoice.id);
+    setSelectedApPurchaseOrderId(detail.purchaseOrderId ?? '');
+    setApForm({
+      partyId: detail.supplierId ?? '',
+      invoiceNumber: detail.invoiceNumber ?? '',
+      currencyCode: detail.currencyCode ?? settings?.baseCurrencyCode ?? 'USD',
+      invoiceDate: detail.invoiceDate ?? localDate(),
+      subtotal: String(detail.subtotal ?? ''),
+      tax: String(detail.tax ?? 0),
+      subledgerAccountId: detail.payableAccountId ?? '',
+      operationAccountId: detail.expenseAccountId ?? '',
+      taxAccountId: detail.taxAccountId ?? '',
+      dueDate: detail.dueDate ?? '',
+      memo: '',
+    });
+  }, 'Draft AP invoice loaded for editing.');
+
+  const postApDraft = (invoice: FinanceInvoiceDto) => runAction(async () => {
+    await financeApi.postDraftApInvoice(invoice.id);
+    if (editingApDraftId === invoice.id) {
+      setEditingApDraftId(null);
+      setApForm(emptyInvoiceForm(settings?.baseCurrencyCode ?? 'USD'));
+      setSelectedApPurchaseOrderId('');
+    }
+  }, 'Draft AP invoice posted.');
 
   const settleInvoice = () => {
     if (!settlementInvoiceId) return;
@@ -382,6 +417,12 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
 
       {section === 'ap' && (
         <div className="space-y-5">
+          {editingApDraftId && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+              Editing draft AP invoice. Assign GL accounts, review totals, then save draft or post it from the table.
+              <button className="ml-3 font-medium underline" onClick={() => { setEditingApDraftId(null); setApForm(emptyInvoiceForm(settings?.baseCurrencyCode ?? 'USD')); setSelectedApPurchaseOrderId(''); }}>Cancel edit</button>
+            </div>
+          )}
           <InvoiceEditor
             type="ap" form={apForm}
             onChange={form => {
@@ -410,6 +451,8 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
                 operationAccountId: '',
               }));
             }}
+            title={editingApDraftId ? 'Edit draft AP invoice' : undefined}
+            submitLabel={editingApDraftId ? 'Save draft AP' : undefined}
           />
           <InvoiceTable
             type="ap" invoices={apInvoices}
@@ -419,6 +462,8 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
               setSettlementType('ap');
               setSettlementForm({ ...emptySettlement(), invoiceAmount: String(invoice.balance) });
             }}
+            onEditDraft={invoice => { void editApDraft(invoice); }}
+            onPostDraft={invoice => { void postApDraft(invoice); }}
           />
           {settlementType === 'ap' && settlementInvoiceId && (
             <SettlementEditor invoice={apInvoices.find(item => item.id === settlementInvoiceId)!}
@@ -536,7 +581,7 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
 
 function InvoiceEditor({
   type, form, onChange, onSubmit, parties, accounts, currencies, venues, selectedVenueId, basis, saving,
-  purchaseOrders = [], purchaseOrderId = '', onPurchaseOrderChange,
+  purchaseOrders = [], purchaseOrderId = '', onPurchaseOrderChange, submitLabel, title,
 }: {
   type: 'ar' | 'ap';
   form: InvoiceForm;
@@ -552,6 +597,8 @@ function InvoiceEditor({
   purchaseOrders?: PurchaseOrderDto[];
   purchaseOrderId?: string;
   onPurchaseOrderChange?: (id: string) => void;
+  submitLabel?: string;
+  title?: string;
 }) {
   const operationType = type === 'ar' ? 'Revenue' : purchaseOrderId ? 'Asset' : 'Expense';
   const subledgerType = type === 'ar' ? 'Asset' : 'Liability';
@@ -562,7 +609,7 @@ function InvoiceEditor({
   return (
     <div className="card space-y-4 p-5">
       <div>
-        <h2 className="font-semibold">Create {type.toUpperCase()} invoice</h2>
+        <h2 className="font-semibold">{title ?? `Create ${type.toUpperCase()} invoice`}</h2>
         <p className="text-xs text-gray-500">{basis} basis · FX uses the approved rate effective on the invoice date.</p>
       </div>
       <div className="grid gap-3 md:grid-cols-4">
@@ -604,7 +651,7 @@ function InvoiceEditor({
           </select>
         )}
         <button className="btn-primary" disabled={saving || !form.partyId || !form.invoiceNumber.trim() || !form.subtotal || !form.operationAccountId || (basis === 'Accrual' && !form.subledgerAccountId) || (Number(form.tax) > 0 && !form.taxAccountId)} onClick={onSubmit}>
-          <Plus size={15} className="mr-1 inline" />Create invoice
+          <Plus size={15} className="mr-1 inline" />{submitLabel ?? 'Create invoice'}
         </button>
       </div>
       {selectedVenueId && <p className="text-xs text-gray-500">Posting venue: {venues.find(venue => venue.id === selectedVenueId)?.name ?? selectedVenueId}</p>}
@@ -613,13 +660,15 @@ function InvoiceEditor({
 }
 
 function InvoiceTable({
-  type, invoices, parties, saving, onSettle,
+  type, invoices, parties, saving, onSettle, onEditDraft, onPostDraft,
 }: {
   type: 'ar' | 'ap';
   invoices: FinanceInvoiceDto[];
   parties: { id: string; name: string }[];
   saving: boolean;
   onSettle: (invoice: FinanceInvoiceDto) => void;
+  onEditDraft?: (invoice: FinanceInvoiceDto) => void;
+  onPostDraft?: (invoice: FinanceInvoiceDto) => void;
 }) {
   const open = invoices.filter(invoice => invoice.balance > 0 && invoice.status !== 'Voided');
   return (
@@ -635,7 +684,13 @@ function InvoiceTable({
           <td className="px-4 py-3">{invoice.total.toFixed(4)} {invoice.currencyCode}</td>
           <td className="px-4 py-3">{invoice.balance.toFixed(4)} {invoice.currencyCode}</td>
           <td className="px-4 py-3">{invoice.status}</td>
-          <td className="px-4 py-3">{invoice.balance > 0 && <button className="text-xs font-medium text-brand-700" disabled={saving} onClick={() => onSettle(invoice)}>{type === 'ar' ? 'Receive' : 'Pay'}</button>}</td>
+          <td className="px-4 py-3">
+            <div className="flex gap-3">
+              {invoice.balance > 0 && invoice.status !== 'Draft' && <button className="text-xs font-medium text-brand-700" disabled={saving} onClick={() => onSettle(invoice)}>{type === 'ar' ? 'Receive' : 'Pay'}</button>}
+              {type === 'ap' && invoice.status === 'Draft' && onEditDraft && <button className="text-xs font-medium text-brand-700" disabled={saving} onClick={() => onEditDraft(invoice)}>Edit</button>}
+              {type === 'ap' && invoice.status === 'Draft' && onPostDraft && <button className="text-xs font-medium text-green-700" disabled={saving} onClick={() => onPostDraft(invoice)}>Post</button>}
+            </div>
+          </td>
         </tr>)}</tbody>
       </table>
       {open.length === 0 && <EmptyState title={type === 'ar' ? 'No open customer invoices' : 'No open supplier invoices'} description="Create an invoice to record a receivable or payable." />}

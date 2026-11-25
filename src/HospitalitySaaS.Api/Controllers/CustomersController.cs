@@ -4,6 +4,7 @@ using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -13,6 +14,7 @@ public record SubmitFeedbackDto(int Rating, string? Comment, Guid? OrderId);
 
 [ApiController]
 [Route("api/v1/customers")]
+[RequireModuleEntitlement("crm_loyalty_giftcards")]
 public class CustomersController : ControllerBase
 {
     private readonly AppDbContext _db;

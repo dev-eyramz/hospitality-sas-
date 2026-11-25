@@ -110,9 +110,19 @@ public class TenantResolutionMiddleware
         // calling the API directly instead of through a tenant's
         // subdomain. X-Tenant-ID stays available for other
         // service-to-service paths, which don't carry that guarantee.
-        var isStorefrontPath = context.Request.Path.StartsWithSegments("/api/v1/storefront");
+        //
+        // Staff-management storefront endpoints (/settings, /registrations, /admin) are
+        // called from the tenant admin UI and require authenticated Owner/Manager
+        // access, so honoring X-Tenant-ID for them does not weaken the
+        // customer-facing register/login URL guarantee.
+        var path = context.Request.Path;
+        var isStorefrontPath = path.StartsWithSegments("/api/v1/storefront");
+        var isStorefrontStaffManagementPath =
+            path.StartsWithSegments("/api/v1/storefront/settings") ||
+            path.StartsWithSegments("/api/v1/storefront/registrations") ||
+            path.StartsWithSegments("/api/v1/storefront/admin");
 
-        if (!isStorefrontPath &&
+        if ((!isStorefrontPath || isStorefrontStaffManagementPath) &&
             context.Request.Headers.TryGetValue("X-Tenant-ID", out var headerVal) &&
             !string.IsNullOrWhiteSpace(headerVal))
         {

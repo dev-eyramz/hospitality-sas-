@@ -1,3 +1,4 @@
+import { confirmAction } from '../../components/shared';
 import { useState } from 'react';
 import { Clock, Plus, ArrowLeftRight, X, CheckCircle, XCircle, UserCheck, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -40,7 +41,7 @@ export function ShiftsPage() {
   const venueSelector = (
     <div className="flex items-center gap-4">
       <label className="text-sm font-medium text-gray-700">Venue:</label>
-      <VenueSelector onChange={setVenueId} />
+      <VenueSelector value={venueId} onChange={setVenueId} />
     </div>
   );
 
@@ -70,7 +71,7 @@ export function ShiftsPage() {
   };
 
   const handleCancel = async (id: string) => {
-    if (!confirm('Cancel this shift assignment?')) return;
+    if (!await confirmAction('Cancel this shift assignment?')) return;
     try {
       await shiftAssignmentsApi.cancel(id);
       setSuccessMsg('Assignment cancelled');
@@ -266,7 +267,7 @@ export function ShiftSwapsPage() {
   };
 
   const handleCancel = async (swapId: string) => {
-    if (!confirm('Cancel this swap request?')) return;
+    if (!await confirmAction('Cancel this swap request?')) return;
     try {
       await shiftSwapsApi.cancel(swapId);
       setSuccessMsg('Swap cancelled');
@@ -322,7 +323,7 @@ export function ShiftSwapsPage() {
   };
 
   const handleDelete = async (swapId: string) => {
-    if (!confirm('Delete this swap request? This cannot be undone.')) return;
+    if (!await confirmAction('Delete this swap request? This cannot be undone.')) return;
     try {
       await shiftSwapsApi.delete(swapId);
       setSuccessMsg('Swap deleted');
@@ -336,7 +337,7 @@ export function ShiftSwapsPage() {
   const venueSelector = (
     <div className="flex items-center gap-4">
       <label className="text-sm font-medium text-gray-700">Venue:</label>
-      <VenueSelector onChange={setVenueId} />
+      <VenueSelector value={venueId} onChange={setVenueId} />
     </div>
   );
 

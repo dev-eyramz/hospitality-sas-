@@ -543,6 +543,161 @@ public sealed partial class FinanceService
         }
     }
 
+    public async Task<FinanceOperationResult> UpdateDraftApInvoiceAsync(
+        Guid invoiceId,
+        CreateApInvoiceRequest request,
+        CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return Failure("No tenant resolved for this request.");
+        var invoice = await _db.ApInvoices.FirstOrDefaultAsync(item => item.Id == invoiceId, ct);
+        if (invoice is null) return Failure("AP invoice not found.", notFound: true);
+        if (!string.Equals(invoice.Status, "Draft", StringComparison.OrdinalIgnoreCase))
+            return Failure("Only draft AP invoices can be edited.");
+
+        var validation = await ValidateInvoiceRequestAsync(
+            request.IdempotencyKey, request.InvoiceNumber, request.CurrencyCode, request.InvoiceDate,
+            request.Subtotal, request.Tax, request.DueDate, request.Memo, ct);
+        if (validation.Error is not null) return Failure(validation.Error);
+        var currencyCode = validation.CurrencyCode!;
+        var settings = validation.Settings!;
+
+        var supplier = await _db.Suppliers.AsNoTracking().FirstOrDefaultAsync(item => item.Id == request.SupplierId, ct);
+        if (supplier is null) return Failure("Supplier not found in this tenant.", notFound: true);
+        if (!await ValidateVenueAsync(request.VenueId, ct)) return Failure("Venue not found in this tenant.");
+        if (request.PurchaseOrderId is Guid purchaseOrderId)
+        {
+            var purchaseOrder = await _db.PurchaseOrders.AsNoTracking().FirstOrDefaultAsync(order => order.Id == purchaseOrderId, ct);
+            if (purchaseOrder is null) return Failure("Purchase order not found.", notFound: true);
+            if (purchaseOrder.SupplierId != request.SupplierId || purchaseOrder.VenueId != request.VenueId)
+                return Failure("Purchase order supplier and venue must match the AP invoice.");
+            if (await _db.ApInvoices.AnyAsync(item => item.PurchaseOrderId == purchaseOrderId && item.Id != invoiceId, ct))
+                return Failure("This purchase order already has a linked AP invoice.");
+        }
+
+        var total = decimal.Round(request.Subtotal + request.Tax, validation.CurrencyScale, MidpointRounding.AwayFromZero);
+        var invoiceRate = await GetApprovedRateAsync(currencyCode, settings.BaseCurrencyCode, request.InvoiceDate, ct);
+        if (invoiceRate is null)
+            return Failure($"No approved {currencyCode} to {settings.BaseCurrencyCode} rate is effective on the invoice date.");
+        var baseTotal = ConvertToBase(total, invoiceRate.Value, validation.BaseCurrencyScale);
+
+        invoice.SupplierId = request.SupplierId;
+        invoice.VenueId = request.VenueId;
+        invoice.InvoiceNumber = request.InvoiceNumber.Trim();
+        invoice.CurrencyCode = currencyCode;
+        invoice.InvoiceDate = request.InvoiceDate;
+        invoice.Subtotal = request.Subtotal;
+        invoice.Tax = request.Tax;
+        invoice.Total = total;
+        invoice.Balance = total;
+        invoice.DueDate = request.DueDate;
+        invoice.AccountingBasis = settings.AccountingBasis;
+        invoice.InvoiceFxRate = invoiceRate.Value;
+        invoice.BaseTotal = baseTotal;
+        invoice.BaseBalance = 0;
+        invoice.PayableAccountId = request.PayableAccountId;
+        invoice.ExpenseAccountId = request.ExpenseAccountId;
+        invoice.TaxAccountId = request.TaxAccountId;
+        invoice.PurchaseOrderId = request.PurchaseOrderId;
+        invoice.Memo = request.Memo?.Trim();
+        await _db.SaveChangesAsync(ct);
+        return Success(invoice.Id, alreadyApplied: true);
+    }
+
+    public async Task<FinanceOperationResult> PostDraftApInvoiceAsync(Guid invoiceId, CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return Failure("No tenant resolved for this request.");
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var invoice = await _db.ApInvoices
+            .FromSqlInterpolated($"SELECT * FROM ap_invoices WHERE id = {invoiceId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
+        if (invoice is null) { await transaction.RollbackAsync(ct); return Failure("AP invoice not found.", notFound: true); }
+        if (!string.Equals(invoice.Status, "Draft", StringComparison.OrdinalIgnoreCase))
+        {
+            await transaction.RollbackAsync(ct);
+            return invoice.Status == "Open" ? Success(invoice.Id, alreadyApplied: true) : Failure("Only draft AP invoices can be posted.");
+        }
+
+        var settings = await _db.TenantFinanceSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+        if (settings is null) { await transaction.RollbackAsync(ct); return Failure("Finance settings were not initialized for this tenant."); }
+
+        var currencyCode = invoice.CurrencyCode.Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(invoice.InvoiceNumber)) { await transaction.RollbackAsync(ct); return Failure("Invoice number is required."); }
+        if (invoice.Subtotal <= 0 || invoice.Tax < 0) { await transaction.RollbackAsync(ct); return Failure("Invoice amounts are invalid."); }
+        if (!await ValidateVenueAsync(invoice.VenueId, ct)) { await transaction.RollbackAsync(ct); return Failure("Venue not found in this tenant."); }
+
+        if (invoice.PurchaseOrderId is Guid purchaseOrderId)
+        {
+            var purchaseOrder = await _db.PurchaseOrders.AsNoTracking().FirstOrDefaultAsync(order => order.Id == purchaseOrderId, ct);
+            if (purchaseOrder is null) { await transaction.RollbackAsync(ct); return Failure("Purchase order not found.", notFound: true); }
+            if (purchaseOrder.Status != PurchaseOrderStatus.Received) { await transaction.RollbackAsync(ct); return Failure("A purchase order must be fully received before its supplier invoice can be posted."); }
+            if (purchaseOrder.SupplierId != invoice.SupplierId || purchaseOrder.VenueId != invoice.VenueId) { await transaction.RollbackAsync(ct); return Failure("Purchase order supplier and venue must match the AP invoice."); }
+            if (await _db.ApInvoices.AnyAsync(item => item.PurchaseOrderId == purchaseOrderId && item.Id != invoiceId && item.Status != "Draft", ct))
+            { await transaction.RollbackAsync(ct); return Failure("This purchase order already has a linked AP invoice."); }
+        }
+
+        var postingAccountType = invoice.PurchaseOrderId is null ? "Expense" : "Asset";
+        if (invoice.ExpenseAccountId is null || !await AccountMatchesAsync(invoice.ExpenseAccountId.Value, postingAccountType, "Debit", invoice.VenueId, ct))
+        { await transaction.RollbackAsync(ct); return Failure(invoice.PurchaseOrderId is null ? "Expense account must be active and available to this venue." : "Inventory asset account must be active and available to this venue."); }
+        if (invoice.Tax > 0 && (invoice.TaxAccountId is null || !await AccountMatchesAsync(invoice.TaxAccountId.Value, "Asset", "Debit", invoice.VenueId, ct)))
+        { await transaction.RollbackAsync(ct); return Failure("Tax requires an active debit-balance recoverable tax account for this venue."); }
+        if (settings.AccountingBasis == "Accrual" && (invoice.PayableAccountId is null || !await AccountMatchesAsync(invoice.PayableAccountId.Value, "Liability", "Credit", invoice.VenueId, ct)))
+        { await transaction.RollbackAsync(ct); return Failure("Accrual accounting requires an active credit-balance payable account for this venue."); }
+        if (invoice.PayableAccountId is Guid payableId && !await AccountMatchesAsync(payableId, "Liability", "Credit", invoice.VenueId, ct))
+        { await transaction.RollbackAsync(ct); return Failure("Payable account must be active and available to this venue."); }
+
+        var invoiceRate = await GetApprovedRateAsync(currencyCode, settings.BaseCurrencyCode, invoice.InvoiceDate, ct);
+        if (invoiceRate is null) { await transaction.RollbackAsync(ct); return Failure($"No approved {currencyCode} to {settings.BaseCurrencyCode} rate is effective on the invoice date."); }
+
+        var currencyScale = await GetCurrencyScaleAsync(currencyCode, ct);
+        var baseScale = await GetCurrencyScaleAsync(settings.BaseCurrencyCode, ct);
+        if (currencyScale is null || baseScale is null)
+        { await transaction.RollbackAsync(ct); return Failure("Invoice currency or tenant base currency is not supported."); }
+        var total = decimal.Round(invoice.Subtotal + invoice.Tax, currencyScale.Value, MidpointRounding.AwayFromZero);
+        var baseTotal = ConvertToBase(total, invoiceRate.Value, baseScale.Value);
+        var baseSubtotal = ConvertToBase(invoice.Subtotal, invoiceRate.Value, baseScale.Value);
+        var baseTax = baseTotal - baseSubtotal;
+        if (baseTotal <= 0 || baseSubtotal <= 0 || baseTotal > MaximumJournalLineAmount || baseSubtotal > MaximumJournalLineAmount || baseTax > MaximumJournalLineAmount || (invoice.Tax > 0 && baseTax < 0))
+        { await transaction.RollbackAsync(ct); return Failure("Invoice amounts are too small to post at the tenant's base-currency precision."); }
+
+        if (settings.AccountingBasis == "Accrual" && await LockOpenPeriodAsync(invoice.InvoiceDate, ct) is null)
+        { await transaction.RollbackAsync(ct); return Failure("No open accounting period covers this invoice date."); }
+
+        invoice.Total = total;
+        invoice.Balance = total;
+        invoice.Status = "Open";
+        invoice.IssuedAt = DateTimeOffset.UtcNow;
+        invoice.AccountingBasis = settings.AccountingBasis;
+        invoice.InvoiceFxRate = invoiceRate.Value;
+        invoice.BaseTotal = baseTotal;
+        invoice.BaseBalance = settings.AccountingBasis == "Accrual" ? baseTotal : 0m;
+
+        if (settings.AccountingBasis == "Accrual")
+        {
+            var postHash = HashText($"ap-draft-post:{invoice.Id}:{invoice.InvoiceNumber}:{total}:{currencyCode}:{invoice.InvoiceDate:o}");
+            var journal = CreatePostedJournal(tenantId, invoice.VenueId, invoice.InvoiceDate, "ap_invoice", invoice.Id, postHash, invoice.IdempotencyKey ?? invoice.Id, settings.BaseCurrencyCode, $"AP invoice {invoice.InvoiceNumber}");
+            invoice.JournalEntryId = journal.Id;
+            var journalLines = new List<JournalLine>
+            {
+                NewJournalLine(tenantId, journal.Id, invoice.ExpenseAccountId.Value, baseSubtotal, 0, invoice.Memo, currencyCode, invoice.Subtotal)
+            };
+            if (baseTax > 0)
+                journalLines.Add(NewJournalLine(tenantId, journal.Id, invoice.TaxAccountId!.Value, baseTax, 0, "Recoverable tax", currencyCode, invoice.Tax));
+            journalLines.Add(NewJournalLine(tenantId, journal.Id, invoice.PayableAccountId!.Value, 0, baseTotal, invoice.Memo, currencyCode, -total));
+            _db.JournalEntries.Add(journal);
+            _db.JournalLines.AddRange(journalLines);
+            await _db.SaveChangesAsync(ct);
+            journal.Status = "Posted";
+            journal.PostedAt = DateTimeOffset.UtcNow;
+        }
+
+        await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return Success(invoice.Id);
+    }
+
     public async Task<FinanceOperationResult> ReceiveArPaymentAsync(
         Guid invoiceId,
         SettleInvoiceRequest request,

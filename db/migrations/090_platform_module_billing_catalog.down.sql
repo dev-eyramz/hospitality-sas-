@@ -1,0 +1,9 @@
+DROP TABLE IF EXISTS platform_subscription_invoice_lines;
+DROP TABLE IF EXISTS tenant_usage_period_aggregates;
+DROP TABLE IF EXISTS tenant_usage_records;
+DROP TABLE IF EXISTS platform_usage_meter_definitions;
+DROP TABLE IF EXISTS tenant_module_subscriptions;
+DROP TABLE IF EXISTS platform_plan_module_entitlements;
+DROP TABLE IF EXISTS platform_bundle_modules;
+DROP TABLE IF EXISTS platform_bundles;
+DROP TABLE IF EXISTS platform_modules;

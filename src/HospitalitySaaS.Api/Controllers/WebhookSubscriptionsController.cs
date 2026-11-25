@@ -6,13 +6,14 @@ using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
 public record WebhookSubscriptionDto(Guid Id, string Url, string EventTypes, bool IsActive, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 public record CreateWebhookSubscriptionDto(string Url, string EventTypes);
 public record UpdateWebhookSubscriptionDto(string? Url, string? EventTypes, bool? IsActive);
-public record WebhookDeliveryAttemptDto(Guid Id, Guid OutboxEventId, string EventType, bool Success, int? ResponseStatusCode, string? Error, DateTimeOffset AttemptedAt);
+public record WebhookDeliveryAttemptDto(Guid Id, Guid OutboxEventId, string EventType, bool Success, int? ResponseStatusCode, string? Error, DateTimeOffset AttemptedAt, string? RequestHeadersJson, string? RequestBodySnippet, string? ResponseBodySnippet, int? DurationMs);
 
 /// <summary>
 /// Owner/Manager-only, same as any other tenant-configuration surface
@@ -23,6 +24,7 @@ public record WebhookDeliveryAttemptDto(Guid Id, Guid OutboxEventId, string Even
 [ApiController]
 [Route("api/v1/webhooks")]
 [Authorize(Roles = "Owner,Manager")]
+[RequireModuleEntitlement("integrations_api_webhooks")]
 public class WebhookSubscriptionsController : ControllerBase
 {
     private readonly AppDbContext _db;
@@ -136,7 +138,7 @@ public class WebhookSubscriptionsController : ControllerBase
         var result = await _db.Set<WebhookDeliveryAttempt>().AsNoTracking()
             .Where(a => a.WebhookSubscriptionId == id)
             .OrderByDescending(a => a.AttemptedAt)
-            .Select(a => new WebhookDeliveryAttemptDto(a.Id, a.OutboxEventId, a.EventType, a.Success, a.ResponseStatusCode, a.Error, a.AttemptedAt))
+            .Select(a => new WebhookDeliveryAttemptDto(a.Id, a.OutboxEventId, a.EventType, a.Success, a.ResponseStatusCode, a.Error, a.AttemptedAt, a.RequestHeadersJson, a.RequestBodySnippet, a.ResponseBodySnippet, a.DurationMs))
             .ToPagedResultAsync(page, ct);
 
         return Ok(result);

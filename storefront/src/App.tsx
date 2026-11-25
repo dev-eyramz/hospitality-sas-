@@ -12,12 +12,14 @@ import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import { VerifyEmailPage } from './pages/auth/VerifyEmailPage';
 import { TeamOrderPage } from './pages/TeamOrderPage';
 import { RequireCustomerAuth } from './components/RequireCustomerAuth';
+import { ThemeProvider } from './hooks/useTheme';
 
 export function App() {
   return (
-    <StorefrontSettingsProvider>
-    <CustomerAuthProvider>
-      <BrowserRouter basename="/shop">
+    <ThemeProvider>
+      <StorefrontSettingsProvider>
+      <CustomerAuthProvider>
+        <BrowserRouter basename="/shop">
         <Routes>
           <Route path="/" element={<BrowsePage />} />
           <Route path="/register" element={<RegisterPage />} />
@@ -51,8 +53,9 @@ export function App() {
             }
           />
         </Routes>
-      </BrowserRouter>
-    </CustomerAuthProvider>
-    </StorefrontSettingsProvider>
+        </BrowserRouter>
+      </CustomerAuthProvider>
+      </StorefrontSettingsProvider>
+    </ThemeProvider>
   );
 }
