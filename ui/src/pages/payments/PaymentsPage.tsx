@@ -57,7 +57,7 @@ export function PaymentsPage() {
   return (
     <div className="space-y-6">
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
-      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="stat-card"><p className="text-sm text-gray-500">Total Payments</p><p className="text-2xl font-bold mt-1">{succeeded.length}</p></div>

@@ -57,6 +57,8 @@ public class ApiKeysController : ControllerBase
     {
         if (_tenantContext.TenantId is null)
             return Conflict(new { error = "No tenant resolved for this request." });
+        if (dto.Role == UserRole.Owner)
+            return BadRequest(new { error = "API keys cannot be granted Owner access. Use a user account for owner-only operations." });
 
         var rawKey = $"hsk_{Convert.ToHexString(RandomNumberGenerator.GetBytes(32))}"; // "hsk_" prefix (Hospitality-SaaS Key) so a leaked key is grep-able/recognizable in logs, same idea as Stripe's "sk_"/"pk_" prefixes
         var keyHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawKey)));

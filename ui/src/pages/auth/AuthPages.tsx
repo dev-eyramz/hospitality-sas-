@@ -38,7 +38,7 @@ function OAuthButtons({ subdomain }: { subdomain: string }) {
         <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-gray-200" /></div>
         <div className="relative flex justify-center text-xs"><span className="bg-white px-2 text-gray-400">or continue with</span></div>
       </div>
-      {error && <p className="text-xs text-red-600 text-center">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-600 text-center">{error}</p>}
       <div className="grid grid-cols-2 gap-3">
         <button type="button" disabled={busyProvider !== null} onClick={() => startOAuth('google')}
           className="flex items-center justify-center gap-2 border border-gray-300 rounded-lg py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
@@ -85,7 +85,7 @@ function MfaPrompt({ challengeToken, onCancel }: { challengeToken: string; onCan
       <h2 className="text-2xl font-bold text-gray-900">Two-factor verification</h2>
       <p className="mt-2 text-sm text-gray-600">Enter the 6-digit code from your authenticator app, or one of your backup codes.</p>
       <form onSubmit={handleSubmit} className="mt-6 space-y-4 text-left">
-        {error && <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">{error}</div>}
+        {error && <div role="alert" className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">{error}</div>}
         <input
           autoFocus
           value={code}

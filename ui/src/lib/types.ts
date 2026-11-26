@@ -200,7 +200,7 @@ export interface SalesByItem {
 export interface LaborCost {
   laborCost: number;
   revenue: number;
-  laborCostPercentage: number;
+  laborCostPercentage: number | null;
 }
 
 export interface LowStockItem {

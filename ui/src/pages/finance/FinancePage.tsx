@@ -238,19 +238,36 @@ export function FinancePage() {
       {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
       {notice && <div role="status" className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700">{notice}</div>}
 
-      <nav className="flex flex-wrap gap-2 border-b border-gray-200 pb-2">
-        {tabItems.map(item => (
+      <div className="workspace-tabs" role="tablist" aria-label="Finance workspace sections">
+        {tabItems.map((item, index) => (
           <button
             key={item.key}
+            id={`finance-tab-${item.key}`}
             type="button"
+            role="tab"
+            aria-selected={tab === item.key}
+            aria-controls="finance-tabpanel"
+            tabIndex={tab === item.key ? 0 : -1}
             onClick={() => setTab(item.key)}
-            className={`rounded-lg px-3 py-2 text-sm font-medium ${tab === item.key ? 'bg-brand-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'}`}
+            onKeyDown={event => {
+              const nextIndex = event.key === 'ArrowRight' ? (index + 1) % tabItems.length
+                : event.key === 'ArrowLeft' ? (index - 1 + tabItems.length) % tabItems.length
+                  : event.key === 'Home' ? 0 : event.key === 'End' ? tabItems.length - 1 : -1;
+              if (nextIndex < 0) return;
+              event.preventDefault();
+              const nextTab = tabItems[nextIndex];
+              if (!nextTab) return;
+              setTab(nextTab.key);
+              document.getElementById(`finance-tab-${nextTab.key}`)?.focus();
+            }}
+            className="workspace-tab"
           >
             {item.label}
           </button>
         ))}
-      </nav>
+      </div>
 
+      <div id="finance-tabpanel" role="tabpanel" aria-labelledby={`finance-tab-${tab}`} tabIndex={0} className="min-w-0">
       {tab === 'ledger' && (
         <section className="space-y-5">
           <div className="card space-y-4 p-5">
@@ -477,6 +494,7 @@ export function FinancePage() {
           selectedVenueId={selectedVenueId}
         />
       )}
+      </div>
     </div>
   );
 }

@@ -12,7 +12,7 @@ namespace HospitalitySaaS.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/v1/platform-admin/payment-accounts")]
-[Authorize(Policy = "PlatformAdminOnly")]
+[Authorize(Policy = "PlatformAdminAccess")]
 public class PlatformAdminPaymentAccountsController : ControllerBase
 {
     private readonly TenantPaymentAccountsService _service;

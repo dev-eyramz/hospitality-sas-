@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Truck, MapPin, UserCheck, Clock, CheckCircle, XCircle, Plus, Eye } from 'lucide-react';
 import { deliveriesApi, type DeliveryDto } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
-import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
+import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector, useDialogAccessibility } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
 
 const statusBadge: Record<string, { bg: string; icon: React.ReactNode }> = {
@@ -30,6 +30,8 @@ export function DeliveriesPage() {
   );
 
   const [assignModal, setAssignModal] = useState<DeliveryDto | null>(null);
+  const assignDialogRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(assignDialogRef, () => setAssignModal(null), !!assignModal);
   const [driverId, setDriverId] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -122,7 +124,7 @@ export function DeliveriesPage() {
       </div>
 
       {msg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{msg}</div>}
-      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
       {loading ? <LoadingSpinner message="Loading deliveries..." />
         : error ? <ErrorBanner error={error} onRetry={refresh} />
@@ -201,7 +203,7 @@ export function DeliveriesPage() {
       {showCreate && (
         <Modal onClose={() => setShowCreate(false)} title="New Delivery">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Order ID *</label><input value={createForm.orderId} onChange={e => setCreateForm({ ...createForm, orderId: e.target.value })} className="input-field" placeholder="Order ID to deliver" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Delivery Address</label><input value={createForm.deliveryAddress} onChange={e => setCreateForm({ ...createForm, deliveryAddress: e.target.value })} className="input-field" placeholder="Street, city, notes..." /></div>
             <div className="flex justify-end gap-3 pt-2">
@@ -232,9 +234,9 @@ export function DeliveriesPage() {
 
       {/* Assign Driver Modal */}
       {assignModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setAssignModal(null)}>
-          <div className="bg-white rounded-xl shadow-xl max-w-sm w-full mx-4 p-6" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-lg font-semibold mb-4">Assign Driver — Order #{assignModal.orderNumber}</h3>
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={() => setAssignModal(null)}>
+          <div ref={assignDialogRef} role="dialog" aria-modal="true" aria-labelledby="assign-driver-title" tabIndex={-1} className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl sm:max-w-sm sm:rounded-2xl sm:p-6" onClick={(e) => e.stopPropagation()}>
+            <h3 id="assign-driver-title" className="text-lg font-semibold mb-4">Assign Driver — Order #{assignModal.orderNumber}</h3>
             <input placeholder="Staff member ID (driver)" value={driverId} onChange={(e) => setDriverId(e.target.value)} className="input mb-3" />
             <div className="flex justify-end gap-2">
               <button onClick={() => setAssignModal(null)} className="btn-secondary">Cancel</button>

@@ -149,14 +149,14 @@ export function SuppliersPage() {
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
-      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
       {/* Tabs */}
-      <div className="flex gap-2 border-b border-gray-200">
-        <button onClick={() => setTab('suppliers')} className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${tab === 'suppliers' ? 'border-brand-500 text-brand-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
+      <div className="workspace-tabs" role="group" aria-label="Supplier workspace">
+        <button aria-pressed={tab === 'suppliers'} onClick={() => setTab('suppliers')} className="workspace-tab">
           <Truck size={14} className="inline mr-1" /> Suppliers ({allSuppliers.length})
         </button>
-        <button onClick={() => setTab('orders')} className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${tab === 'orders' ? 'border-brand-500 text-brand-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
+        <button aria-pressed={tab === 'orders'} onClick={() => setTab('orders')} className="workspace-tab">
           <FileText size={14} className="inline mr-1" /> Purchase Orders ({allOrders.length})
         </button>
       </div>

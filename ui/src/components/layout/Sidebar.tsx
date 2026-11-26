@@ -11,6 +11,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { useEntitlements } from '../../hooks/useEntitlements';
 import { NotificationBell } from './NotificationBell';
 import { useTheme } from '../../hooks/useTheme';
+import { api } from '../../lib/api';
 
 interface NavItem {
   to: string;
@@ -18,57 +19,59 @@ interface NavItem {
   icon: React.ReactNode;
   roles?: string[];
   jobRoles?: string[];
+  permissionControllers?: string[];
   moduleKey?: string;
   children?: { to: string; label: string; moduleKey?: string }[];
 }
 
 const navItems: NavItem[] = [
-  { to: '/', label: 'Dashboard', icon: <LayoutDashboard size={20} /> },
-  { to: '/venues', label: 'Venues', icon: <Building2 size={20} />, roles: ['Owner', 'Manager'] },
-  { to: '/staff', label: 'Staff', icon: <Users size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['PayrollHr'], moduleKey: 'staff_hr_access' },
+  { to: '/', label: 'Dashboard', icon: <LayoutDashboard size={20} />, permissionControllers: ['Dashboard'] },
+  { to: '/venues', label: 'Venues', icon: <Building2 size={20} />, roles: ['Owner', 'Manager'], permissionControllers: ['Venues'] },
+  { to: '/staff', label: 'Staff', icon: <Users size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['PayrollHr'], permissionControllers: ['StaffMembers'], moduleKey: 'staff_hr_access' },
   { to: '/settings/users', label: 'User Access', icon: <UserCheck size={20} />, roles: ['Owner'], moduleKey: 'staff_hr_access' },
   {
     to: '/scheduling', label: 'Scheduling', icon: <CalendarClock size={20} />,
     roles: ['Owner', 'Manager'], moduleKey: 'time_scheduling_attendance',
+    permissionControllers: ['OperationalShifts', 'ShiftAssignments', 'ShiftSwaps'],
     children: [
       { to: '/scheduling/shifts', label: 'Shift Assignments' },
       { to: '/scheduling/templates', label: 'Shift Templates' },
       { to: '/scheduling/swaps', label: 'Shift Swaps' },
     ],
   },
-  { to: '/time-clock', label: 'Time Clock', icon: <Clock size={20} />, moduleKey: 'time_scheduling_attendance' },
-  { to: '/time-off', label: 'Time Off', icon: <CalendarOff size={20} />, moduleKey: 'time_scheduling_attendance' },
-  { to: '/inventory', label: 'Inventory', icon: <Package size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'], moduleKey: 'inventory_stock' },
-  { to: '/inventory/categories', label: 'Inventory Categories', icon: <Layers size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'], moduleKey: 'inventory_stock' },
-  { to: '/menu', label: 'Menu Items', icon: <UtensilsCrossed size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'], moduleKey: 'menu_catalog' },
-  { to: '/menu/categories', label: 'Menu Categories', icon: <Tag size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'], moduleKey: 'menu_catalog' },
-  { to: '/kitchen', label: 'Kitchen', icon: <ChefHat size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['KitchenManager', 'KitchenStaff'], moduleKey: 'kitchen_kds' },
-  { to: '/orders', label: 'Orders', icon: <ShoppingCart size={20} />, jobRoles: ['GeneralStaff', 'RestaurantOperations', 'Server', 'Bartender', 'Cashier'], moduleKey: 'pos_orders' },
-  { to: '/promotions', label: 'Promotions', icon: <BadgePercent size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'crm_loyalty_giftcards' },
-  { to: '/payments', label: 'Payments', icon: <CreditCard size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Server', 'Cashier'], moduleKey: 'pos_orders' },
-  { to: '/payroll', label: 'Payroll', icon: <Wallet size={20} />, roles: ['Owner'], jobRoles: ['PayrollHr'], moduleKey: 'payroll_compliance' },
-  { to: '/tables', label: 'Dining Tables', icon: <Armchair size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Server', 'Host'], moduleKey: 'tables_reservations' },
-  { to: '/reservations', label: 'Reservations', icon: <CalendarCheck size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Host'], moduleKey: 'tables_reservations' },
-  { to: '/waitlist', label: 'Waitlist', icon: <UsersRound size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Host'], moduleKey: 'tables_reservations' },
-  { to: '/customers', label: 'Customers', icon: <UserCircle size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'], moduleKey: 'crm_loyalty_giftcards' },
-  { to: '/loyalty', label: 'Loyalty', icon: <Award size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'], moduleKey: 'crm_loyalty_giftcards' },
-  { to: '/gift-cards', label: 'Gift Cards', icon: <Gift size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Cashier'], moduleKey: 'crm_loyalty_giftcards' },
-  { to: '/deliveries', label: 'Deliveries', icon: <Truck size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'], moduleKey: 'delivery_fulfillment' },
-  { to: '/suppliers', label: 'Suppliers', icon: <Package size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'], moduleKey: 'procurement_suppliers' },
-  { to: '/hotel', label: 'Hotel PMS', icon: <BedDouble size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['FrontDesk', 'Housekeeping', 'Finance'], moduleKey: 'hotel_pms' },
-  { to: '/finance', label: 'Finance', icon: <BookOpen size={20} />, roles: ['Owner'], jobRoles: ['Finance'], moduleKey: 'finance_accounting' },
-  { to: '/audit-log', label: 'Audit Log', icon: <ClipboardList size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'audit_compliance_logs' },
-  { to: '/tax-rates', label: 'Tax Rates', icon: <Percent size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'finance_accounting' },
-  { to: '/meal-booking', label: 'Meal Booking', icon: <Soup size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'corporate_meal_portal' },
-  { to: '/storefront/registrations', label: 'Storefront Signups', icon: <UserCheck size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'storefront_online_ordering' },
-  { to: '/storefront/operations', label: 'Storefront Operations', icon: <ShoppingBag size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'storefront_online_ordering' },
-  { to: '/storefront/settings', label: 'Storefront Settings', icon: <Store size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'storefront_online_ordering' },
-  { to: '/reports', label: 'Reports', icon: <BarChart3 size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'reporting_analytics' },
-  { to: '/settings/integrations', label: 'Integrations', icon: <Plug size={20} />, roles: ['Owner', 'Manager'], moduleKey: 'integrations_api_webhooks' },
-  { to: '/settings/billing', label: 'Subscription & Billing', icon: <Receipt size={20} />, roles: ['Owner', 'Manager'] },
-  { to: '/settings', label: 'Settings', icon: <Settings size={20} />, roles: ['Owner', 'Manager'] },
-  { to: '/settings/security', label: 'Security', icon: <ShieldCheck size={20} /> },
-  { to: '/settings/notifications', label: 'Notifications', icon: <Bell size={20} /> },
+  { to: '/time-clock', label: 'Time Clock', icon: <Clock size={20} />, permissionControllers: ['TimeClock'], moduleKey: 'time_scheduling_attendance' },
+  { to: '/time-off', label: 'Time Off', icon: <CalendarOff size={20} />, permissionControllers: ['TimeOff'], moduleKey: 'time_scheduling_attendance' },
+  { to: '/inventory', label: 'Inventory', icon: <Package size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'], permissionControllers: ['Inventory', 'InventoryCounts'], moduleKey: 'inventory_stock' },
+  { to: '/inventory/categories', label: 'Inventory Categories', icon: <Layers size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'], permissionControllers: ['InventoryCategories'], moduleKey: 'inventory_stock' },
+  { to: '/menu', label: 'Menu Items', icon: <UtensilsCrossed size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'], permissionControllers: ['MenuItems'], moduleKey: 'menu_catalog' },
+  { to: '/menu/categories', label: 'Menu Categories', icon: <Tag size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'], permissionControllers: ['MenuCategories'], moduleKey: 'menu_catalog' },
+  { to: '/kitchen', label: 'Kitchen', icon: <ChefHat size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['KitchenManager', 'KitchenStaff'], permissionControllers: ['Kitchen'], moduleKey: 'kitchen_kds' },
+  { to: '/orders', label: 'Orders', icon: <ShoppingCart size={20} />, jobRoles: ['GeneralStaff', 'RestaurantOperations', 'Server', 'Bartender', 'Cashier'], permissionControllers: ['Orders'], moduleKey: 'pos_orders' },
+  { to: '/promotions', label: 'Promotions', icon: <BadgePercent size={20} />, roles: ['Owner', 'Manager'], permissionControllers: ['Promotions'], moduleKey: 'crm_loyalty_giftcards' },
+  { to: '/payments', label: 'Payments', icon: <CreditCard size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Server', 'Cashier'], permissionControllers: ['Payments'], moduleKey: 'pos_orders' },
+  { to: '/payroll', label: 'Payroll', icon: <Wallet size={20} />, roles: ['Owner'], jobRoles: ['PayrollHr'], permissionControllers: ['Payroll'], moduleKey: 'payroll_compliance' },
+  { to: '/tables', label: 'Dining Tables', icon: <Armchair size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Server', 'Host'], permissionControllers: ['DiningTables', 'DiningSections'], moduleKey: 'tables_reservations' },
+  { to: '/reservations', label: 'Reservations', icon: <CalendarCheck size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Host'], permissionControllers: ['Reservations'], moduleKey: 'tables_reservations' },
+  { to: '/waitlist', label: 'Waitlist', icon: <UsersRound size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Host'], permissionControllers: ['Waitlist'], moduleKey: 'tables_reservations' },
+  { to: '/customers', label: 'Customers', icon: <UserCircle size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'], permissionControllers: ['Customers'], moduleKey: 'crm_loyalty_giftcards' },
+  { to: '/loyalty', label: 'Loyalty', icon: <Award size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations'], permissionControllers: ['Loyalty'], moduleKey: 'crm_loyalty_giftcards' },
+  { to: '/gift-cards', label: 'Gift Cards', icon: <Gift size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['RestaurantOperations', 'Cashier'], permissionControllers: ['GiftCards'], moduleKey: 'crm_loyalty_giftcards' },
+  { to: '/deliveries', label: 'Deliveries', icon: <Truck size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'], permissionControllers: ['Deliveries'], moduleKey: 'delivery_fulfillment' },
+  { to: '/suppliers', label: 'Suppliers', icon: <Package size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['InventoryPurchasing'], permissionControllers: ['Suppliers'], moduleKey: 'procurement_suppliers' },
+  { to: '/hotel', label: 'Hotel PMS', icon: <BedDouble size={20} />, roles: ['Owner', 'Manager'], jobRoles: ['FrontDesk', 'Housekeeping', 'Finance'], permissionControllers: ['HotelPms'], moduleKey: 'hotel_pms' },
+  { to: '/finance', label: 'Finance', icon: <BookOpen size={20} />, roles: ['Owner'], jobRoles: ['Finance'], permissionControllers: ['Finance'], moduleKey: 'finance_accounting' },
+  { to: '/audit-log', label: 'Audit Log', icon: <ClipboardList size={20} />, roles: ['Owner', 'Manager'], permissionControllers: ['AuditLogs'], moduleKey: 'audit_compliance_logs' },
+  { to: '/tax-rates', label: 'Tax Rates', icon: <Percent size={20} />, roles: ['Owner', 'Manager'], permissionControllers: ['TaxRates'], moduleKey: 'finance_accounting' },
+  { to: '/meal-booking', label: 'Meal Booking', icon: <Soup size={20} />, roles: ['Owner', 'Manager'], permissionControllers: ['MealBooking', 'MealPortal'], moduleKey: 'corporate_meal_portal' },
+  { to: '/storefront/registrations', label: 'Storefront Signups', icon: <UserCheck size={20} />, roles: ['Owner', 'Manager'], permissionControllers: ['StorefrontRegistrationFiles', 'StorefrontAdmin'], moduleKey: 'storefront_online_ordering' },
+  { to: '/storefront/operations', label: 'Storefront Operations', icon: <ShoppingBag size={20} />, roles: ['Owner', 'Manager'], permissionControllers: ['StorefrontAdmin', 'StorefrontOrders'], moduleKey: 'storefront_online_ordering' },
+  { to: '/storefront/settings', label: 'Storefront Settings', icon: <Store size={20} />, roles: ['Owner', 'Manager'], permissionControllers: ['StorefrontSettings'], moduleKey: 'storefront_online_ordering' },
+  { to: '/reports', label: 'Reports', icon: <BarChart3 size={20} />, roles: ['Owner', 'Manager'], permissionControllers: ['Reporting'], moduleKey: 'reporting_analytics' },
+  { to: '/settings/integrations', label: 'Integrations', icon: <Plug size={20} />, roles: ['Owner', 'Manager'], permissionControllers: ['WebhookSubscriptions'], moduleKey: 'integrations_api_webhooks' },
+  { to: '/settings/billing', label: 'Subscription & Billing', icon: <Receipt size={20} />, roles: ['Owner', 'Manager'], permissionControllers: ['TenantSubscription'] },
+  { to: '/settings', label: 'Settings', icon: <Settings size={20} />, roles: ['Owner', 'Manager'], permissionControllers: ['Venues'] },
+  { to: '/settings/security', label: 'Security', icon: <ShieldCheck size={20} />, permissionControllers: ['Mfa', 'OAuth'] },
+  { to: '/settings/notifications', label: 'Notifications', icon: <Bell size={20} />, permissionControllers: ['Notifications'] },
 ];
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -76,6 +79,23 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const { hasModule, entitlementUiMode } = useEntitlements();
   const location = useLocation();
   const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
+  const [permissionControllers, setPermissionControllers] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!user) {
+      setPermissionControllers([]);
+      return;
+    }
+    let cancelled = false;
+    api.get<{ controller: string }[]>('/user-access/my-permissions')
+      .then(items => {
+        if (!cancelled) setPermissionControllers([...new Set(items.map(item => item.controller))]);
+      })
+      .catch(() => {
+        if (!cancelled) setPermissionControllers([]);
+      });
+    return () => { cancelled = true; };
+  }, [user?.tenantId, user?.email, user?.role, user?.jobRoles]);
 
   useEffect(() => {
     const activeGroup = navItems.find(item => item.children?.some(child => location.pathname.startsWith(child.to)));
@@ -105,11 +125,14 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
   const filteredItems = navItems.filter(item => {
     if (item.moduleKey && !hasModule(item.moduleKey) && entitlementUiMode !== 'lock') return false;
+    if (!user) return false;
+    if (user.role === 'Owner') return true;
+    if (item.permissionControllers) {
+      return item.permissionControllers.some(controller => permissionControllers.includes(controller));
+    }
     if (!item.roles && !item.jobRoles) return true;
-    return !!user && (
-      (!!item.roles && item.roles.includes(user.role))
-      || (!!item.jobRoles && item.jobRoles.some(role => user.jobRoles.includes(role)))
-    );
+    return (!!item.roles && item.roles.includes(user.role))
+      || (!!item.jobRoles && item.jobRoles.some(role => user.jobRoles.includes(role)));
   });
 
   return (

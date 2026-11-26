@@ -4,6 +4,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { useApi } from '../../hooks/useApi';
 import { authApi } from '../../lib/services';
 import { ErrorBanner, LoadingSpinner } from '../../components/shared';
+import { api } from '../../lib/api';
 
 const jobRoles = [
   { value: 'GeneralStaff', label: 'General staff' },
@@ -21,18 +22,79 @@ const jobRoles = [
   { value: 'Cashier', label: 'Cashier' },
 ];
 
+type PermissionItem = {
+  controller: string;
+  action: string;
+  httpMethod: string;
+  defaultAllowed: boolean;
+  overrideAllowed: boolean | null;
+};
+
+type JobRoleOption = { roleKey: string; name: string; isCustom: boolean; isAssignable: boolean };
+const defaultJobRoles: JobRoleOption[] = jobRoles.map(role => ({
+  roleKey: role.value,
+  name: role.label,
+  isCustom: false,
+  isAssignable: true,
+}));
+
 export function UserAccessPage() {
   const { user } = useAuth();
   const { data: accounts, loading, error, refresh } = useApi(() => authApi.listUsers());
+  const [activeTab, setActiveTab] = useState<'users' | 'permissions'>('users');
   const [selectedRoles, setSelectedRoles] = useState<Record<string, string[]>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ userId: string; text: string; success: boolean } | null>(null);
+  const [permissionRole, setPermissionRole] = useState(jobRoles[0]?.value ?? 'GeneralStaff');
+  const [permissions, setPermissions] = useState<PermissionItem[]>([]);
+  const [originalPermissions, setOriginalPermissions] = useState<PermissionItem[]>([]);
+  const [permissionLoading, setPermissionLoading] = useState(false);
+  const [permissionSaving, setPermissionSaving] = useState(false);
+  const [permissionSearch, setPermissionSearch] = useState('');
+  const [permissionMessage, setPermissionMessage] = useState('');
+  const [roleOptions, setRoleOptions] = useState<JobRoleOption[]>(defaultJobRoles);
+  const [newRoleName, setNewRoleName] = useState('');
+  const [roleNameEdit, setRoleNameEdit] = useState('');
+  const [roleSaving, setRoleSaving] = useState(false);
 
   useEffect(() => {
     if (accounts) {
       setSelectedRoles(Object.fromEntries(accounts.map(account => [account.id, account.jobRoles])));
     }
   }, [accounts]);
+
+  useEffect(() => {
+    api.get<JobRoleOption[]>('/user-access/role-permissions/roles')
+      .then(setRoleOptions)
+      .catch(loadError => {
+        setRoleOptions(defaultJobRoles);
+        setPermissionMessage(loadError instanceof Error ? loadError.message : 'Failed to load tenant roles.');
+      });
+  }, []);
+
+  useEffect(() => {
+    setRoleNameEdit(roleOptions.find(role => role.roleKey === permissionRole)?.name ?? '');
+  }, [permissionRole, roleOptions]);
+
+  useEffect(() => {
+    if (activeTab !== 'permissions') return;
+    let cancelled = false;
+    setPermissionLoading(true);
+    setPermissionMessage('');
+    api.get<PermissionItem[]>(`/user-access/role-permissions/${permissionRole}`)
+      .then(items => {
+        if (cancelled) return;
+        setPermissions(items);
+        setOriginalPermissions(items);
+      })
+      .catch(loadError => {
+        if (!cancelled) setPermissionMessage(loadError instanceof Error ? loadError.message : 'Failed to load permissions.');
+      })
+      .finally(() => {
+        if (!cancelled) setPermissionLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [activeTab, permissionRole]);
 
   const toggleRole = (userId: string, role: string) => {
     setSelectedRoles(current => {
@@ -71,21 +133,120 @@ export function UserAccessPage() {
     }
   };
 
+  const updatePermission = (key: string, allowed: boolean | null) => {
+    setPermissions(current => current.map(item =>
+      permissionKey(item) === key ? { ...item, overrideAllowed: allowed } : item));
+  };
+
+  const savePermissions = async () => {
+    const originalByKey = new Map(originalPermissions.map(item => [permissionKey(item), item.overrideAllowed]));
+    const changes = permissions
+      .filter(item => originalByKey.get(permissionKey(item)) !== item.overrideAllowed)
+      .map(item => ({
+        controller: item.controller,
+        action: item.action,
+        httpMethod: item.httpMethod,
+        allowed: item.overrideAllowed,
+      }));
+    if (!changes.length) return;
+
+    setPermissionSaving(true);
+    setPermissionMessage('');
+    try {
+      await api.put(`/user-access/role-permissions/${permissionRole}`, changes);
+      const saved = permissions.map(item => ({ ...item }));
+      setPermissions(saved);
+      setOriginalPermissions(saved);
+      setPermissionMessage('Role permissions saved and enforced immediately.');
+    } catch (saveError) {
+      setPermissionMessage(saveError instanceof Error ? saveError.message : 'Failed to save role permissions.');
+    } finally {
+      setPermissionSaving(false);
+    }
+  };
+
+  const createRole = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setRoleSaving(true);
+    setPermissionMessage('');
+    try {
+      const created = await api.post<JobRoleOption>('/user-access/role-permissions/roles', { name: newRoleName });
+      setRoleOptions(current => [...current, created].sort((a, b) => a.name.localeCompare(b.name)));
+      setPermissionRole(created.roleKey);
+      setNewRoleName('');
+    } catch (saveError) {
+      setPermissionMessage(saveError instanceof Error ? saveError.message : 'Failed to create role.');
+    } finally {
+      setRoleSaving(false);
+    }
+  };
+
+  const deleteRole = async (role: JobRoleOption) => {
+    if (!window.confirm(`Delete the "${role.name}" role? It must not be assigned to any user.`)) return;
+    setPermissionMessage('');
+    try {
+      await api.delete(`/user-access/role-permissions/roles/${encodeURIComponent(role.roleKey)}`);
+      setRoleOptions(current => current.filter(option => option.roleKey !== role.roleKey));
+      setPermissionRole(defaultJobRoles[0]?.roleKey ?? 'GeneralStaff');
+      setPermissions([]);
+      setOriginalPermissions([]);
+    } catch (deleteError) {
+      setPermissionMessage(deleteError instanceof Error ? deleteError.message : 'Failed to delete role.');
+    }
+  };
+
+  const renameRole = async () => {
+    const role = roleOptions.find(option => option.roleKey === permissionRole);
+    if (!role?.isCustom || !roleNameEdit.trim()) return;
+    setPermissionMessage('');
+    try {
+      await api.put(`/user-access/role-permissions/roles/${encodeURIComponent(role.roleKey)}`, { name: roleNameEdit });
+      setRoleOptions(current => current.map(option => option.roleKey === role.roleKey ? { ...option, name: roleNameEdit.trim() } : option));
+      setPermissionMessage('Role name updated.');
+    } catch (saveError) {
+      setPermissionMessage(saveError instanceof Error ? saveError.message : 'Failed to rename role.');
+    }
+  };
+
   if (user?.role !== 'Owner') {
     return <div className="card p-6 text-sm text-gray-600">Only an owner can manage user access.</div>;
   }
   if (loading) return <LoadingSpinner message="Loading user accounts..." />;
   if (error) return <ErrorBanner error={error} onRetry={refresh} />;
 
+  const filteredPermissions = permissions.filter(item =>
+    `${item.controller} ${item.action} ${item.httpMethod}`.toLowerCase().includes(permissionSearch.toLowerCase()));
+  const groupedPermissions = filteredPermissions.reduce<Record<string, PermissionItem[]>>((groups, item) => {
+    (groups[item.controller] ??= []).push(item);
+    return groups;
+  }, {});
+
   return (
     <div className="space-y-6">
       <header>
         <h2 className="text-xl font-semibold text-gray-900">User Access</h2>
         <p className="mt-1 text-sm text-gray-600">
-          Assign one or more operational roles. Permissions are enforced by the API and combined for users covering multiple duties. Owner and Manager accounts retain management access.
+          Tenant-owned access settings. Assign only the roles each account needs; platform-admin permissions are managed separately and never grant tenant access.
         </p>
       </header>
 
+      <div className="workspace-tabs" role="tablist" aria-label="User access sections">
+        <button id="user-access-tab-users" type="button" role="tab" aria-selected={activeTab === 'users'} aria-controls="user-access-tabpanel" tabIndex={activeTab === 'users' ? 0 : -1}
+          onClick={() => setActiveTab('users')} onKeyDown={event => {
+            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); setActiveTab('permissions'); document.getElementById('user-access-tab-permissions')?.focus(); }
+          }} className="workspace-tab">
+          User roles
+        </button>
+        <button id="user-access-tab-permissions" type="button" role="tab" aria-selected={activeTab === 'permissions'} aria-controls="user-access-tabpanel" tabIndex={activeTab === 'permissions' ? 0 : -1}
+          onClick={() => setActiveTab('permissions')} onKeyDown={event => {
+            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); setActiveTab('users'); document.getElementById('user-access-tab-users')?.focus(); }
+          }} className="workspace-tab">
+          Role permissions
+        </button>
+      </div>
+
+      <div id="user-access-tabpanel" role="tabpanel" aria-labelledby={`user-access-tab-${activeTab}`} tabIndex={0} className="min-w-0">
+      {activeTab === 'users' && <>
       {(accounts ?? []).map(account => {
         const selected = selectedRoles[account.id] ?? [];
         return (
@@ -112,16 +273,16 @@ export function UserAccessPage() {
             </div>
 
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {jobRoles.map(role => (
-                <label key={role.value} className="flex items-center gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-700">
+              {roleOptions.map(role => (
+                <label key={role.roleKey} className="flex items-center gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-700">
                   <input
                     type="checkbox"
-                    checked={selected.includes(role.value)}
-                    onChange={() => toggleRole(account.id, role.value)}
-                    disabled={!account.isActive}
+                    checked={selected.includes(role.roleKey)}
+                    onChange={() => toggleRole(account.id, role.roleKey)}
+                    disabled={!account.isActive || !role.isAssignable}
                     className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
                   />
-                  {role.label}
+                  {role.name}{role.isAssignable ? '' : ' · permission profile only'}
                 </label>
               ))}
             </div>
@@ -138,6 +299,114 @@ export function UserAccessPage() {
       {accounts?.length === 0 && (
         <div className="card p-6 text-sm text-gray-600">No tenant user accounts have been created yet.</div>
       )}
+      </>}
+
+      {activeTab === 'permissions' && (
+        <section className="card p-5 space-y-4">
+          <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+            <form onSubmit={createRole} className="flex flex-1 items-end gap-2">
+              <label className="block flex-1 text-sm font-medium text-gray-700">
+                Create tenant role
+                <input required maxLength={80} value={newRoleName} onChange={event => setNewRoleName(event.target.value)} placeholder="e.g. Night Auditor" className="mt-1 block w-full rounded-md border-gray-300 text-sm" />
+              </label>
+              <button type="submit" disabled={roleSaving || !newRoleName.trim()} className="btn-secondary">
+                {roleSaving ? 'Creating...' : 'Add role'}
+              </button>
+            </form>
+            {roleOptions.find(role => role.roleKey === permissionRole)?.isCustom && (
+              <div className="flex items-end gap-2">
+                <label className="block text-sm font-medium text-gray-700">
+                  Selected role name
+                  <input value={roleNameEdit} onChange={event => setRoleNameEdit(event.target.value)} maxLength={80} className="mt-1 block w-full rounded-md border-gray-300 text-sm" />
+                </label>
+                <button type="button" onClick={renameRole} disabled={!roleNameEdit.trim()} className="btn-secondary">Rename</button>
+                <button type="button" onClick={() => {
+                  const role = roleOptions.find(option => option.roleKey === permissionRole);
+                  if (role) void deleteRole(role);
+                }} className="text-sm font-medium text-red-600 hover:text-red-700">Delete</button>
+              </div>
+            )}
+          </div>
+          <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+            <div className="grid gap-3 sm:grid-cols-2 flex-1">
+              <label className="block text-sm font-medium text-gray-700">
+                Operational role
+                <select value={permissionRole} onChange={event => setPermissionRole(event.target.value)} className="mt-1 block w-full rounded-md border-gray-300 text-sm">
+                  {roleOptions.map(role => <option key={role.roleKey} value={role.roleKey}>{role.name}</option>)}
+                </select>
+              </label>
+              <label className="block text-sm font-medium text-gray-700">
+                Filter actions
+                <input value={permissionSearch} onChange={event => setPermissionSearch(event.target.value)} placeholder="Controller, action, or method" className="mt-1 block w-full rounded-md border-gray-300 text-sm" />
+              </label>
+            </div>
+            <button type="button" onClick={savePermissions} disabled={permissionLoading || permissionSaving || !permissions.some(item => originalPermissions.find(original => permissionKey(original) === permissionKey(item))?.overrideAllowed !== item.overrideAllowed)} className="btn-primary shrink-0">
+              <Save size={15} className="mr-2" />
+              {permissionSaving ? 'Saving...' : 'Save permissions'}
+            </button>
+          </div>
+
+          <p className="text-xs text-gray-500">
+            “Default” follows the built-in role baseline. Set Allow or Deny to override it for this tenant; Reset returns to the baseline. Custom roles and Manager access default to deny, explicit denies win across assigned roles, Owner access cannot be removed, and endpoint-specific restrictions still apply.
+          </p>
+
+          {permissionMessage && <div role="status" className={`rounded-md p-3 text-sm ${permissionMessage.includes('saved') ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-700'}`}>{permissionMessage}</div>}
+          {permissionLoading ? <LoadingSpinner message="Loading role permissions..." /> : (
+            <div className="space-y-5">
+              {Object.entries(groupedPermissions).map(([controller, items]) => (
+                <div key={controller}>
+                  <h3 className="mb-2 text-sm font-semibold text-gray-800">{controller}</h3>
+                  <div className="overflow-x-auto rounded-md border border-gray-200">
+                    <table className="min-w-full divide-y divide-gray-200 text-sm">
+                      <thead className="bg-gray-50 text-left text-xs uppercase text-gray-500">
+                        <tr>
+                          <th className="px-3 py-2">Action</th>
+                          <th className="px-3 py-2">Method</th>
+                          <th className="px-3 py-2">Effective access</th>
+                          <th className="px-3 py-2">Configuration</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100 bg-white">
+                        {items.map(item => {
+                          const key = permissionKey(item);
+                          const effectiveAllowed = item.overrideAllowed ?? item.defaultAllowed;
+                          return (
+                            <tr key={key}>
+                              <td className="px-3 py-2 font-medium text-gray-800">{item.action}</td>
+                              <td className="px-3 py-2 text-gray-500">{item.httpMethod}</td>
+                              <td className="px-3 py-2">
+                                <span className={`rounded-full px-2 py-0.5 text-xs ${effectiveAllowed ? 'bg-green-50 text-green-700' : 'bg-gray-100 text-gray-600'}`}>
+                                  {effectiveAllowed ? 'Allowed' : 'Denied'}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2">
+                                <div className="flex items-center gap-2">
+                                  <select aria-label={`${controller} ${item.action} ${item.httpMethod} permission`} value={item.overrideAllowed === null ? 'default' : item.overrideAllowed ? 'allow' : 'deny'} onChange={event => updatePermission(key, event.target.value === 'default' ? null : event.target.value === 'allow')} className="rounded-md border-gray-300 text-xs">
+                                    <option value="default">Default ({item.defaultAllowed ? 'allow' : 'deny'})</option>
+                                    <option value="allow">Allow</option>
+                                    <option value="deny">Deny</option>
+                                  </select>
+                                  {item.overrideAllowed !== null && <button type="button" onClick={() => updatePermission(key, null)} className="text-xs text-brand-700 hover:underline">Reset</button>}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+              {filteredPermissions.length === 0 && <p className="py-5 text-sm text-gray-500">No matching API actions.</p>}
+            </div>
+          )}
+        </section>
+      )}
+      </div>
     </div>
   );
+}
+
+function permissionKey(permission: Pick<PermissionItem, 'controller' | 'action' | 'httpMethod'>) {
+  return `${permission.controller}\u001f${permission.action}\u001f${permission.httpMethod}`;
 }

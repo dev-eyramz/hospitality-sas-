@@ -212,15 +212,28 @@ public class ReportingService
         var fromUtc = new DateTimeOffset(dateFrom.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
         var toUtc = new DateTimeOffset(dateTo.ToDateTime(TimeOnly.MaxValue), TimeSpan.Zero);
 
-        return await _db.Set<Order>().AsNoTracking()
+        var totals = await _db.Set<Order>().AsNoTracking()
             .Where(o => o.VenueId == venueId && o.Status == OrderStatus.Completed && o.ServedByStaffMemberId != null)
             .Where(o => o.PlacedAt >= fromUtc && o.PlacedAt <= toUtc)
-            .Join(_db.Set<StaffMember>(), o => o.ServedByStaffMemberId, s => s.Id, (o, s) => new { o, s })
-            .GroupBy(x => new { x.s.Id, Name = x.s.FirstName + " " + x.s.LastName })
+            .GroupBy(o => o.ServedByStaffMemberId)
             .Select(g => new StaffPerformanceLine(
-                g.Key.Id, g.Key.Name, g.Count(), g.Sum(x => x.o.TipAmount), g.Sum(x => x.o.Total)))
-            .OrderByDescending(l => l.RevenueServed)
+                g.Key!.Value, string.Empty, g.Count(), g.Sum(o => o.TipAmount), g.Sum(o => o.Total)))
             .ToListAsync(ct);
+
+        if (totals.Count == 0)
+            return totals;
+
+        var staffIds = totals.Select(line => line.StaffMemberId).ToArray();
+        var staffNames = await _db.Set<StaffMember>().AsNoTracking()
+            .Where(staff => staff.VenueId == venueId && staffIds.Contains(staff.Id))
+            .Select(staff => new { staff.Id, staff.FirstName, staff.LastName })
+            .ToDictionaryAsync(staff => staff.Id, staff => $"{staff.FirstName} {staff.LastName}".Trim(), ct);
+
+        return totals
+            .Where(line => staffNames.ContainsKey(line.StaffMemberId))
+            .Select(line => line with { StaffName = staffNames[line.StaffMemberId] })
+            .OrderByDescending(line => line.RevenueServed)
+            .ToList();
     }
 
     /// <summary>

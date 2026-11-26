@@ -60,7 +60,7 @@ export function TaxRatesPage() {
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
-      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
       {loading ? <LoadingSpinner message="Loading tax rates..." />
         : error ? <ErrorBanner error={error} onRetry={refresh} />
@@ -116,7 +116,7 @@ export function TaxRatesPage() {
       {showModal && (
         <Modal onClose={() => setShowModal(false)} title="Add Tax Rate">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Category (optional)</label><input value={form.category} onChange={e => setForm({ ...form, category: e.target.value })} className="input-field" placeholder="e.g. Alcohol, Food, General. Leave empty for default." /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Rate Percentage</label><input type="number" step="0.01" min="0" max="100" value={form.ratePercentage} onChange={e => setForm({ ...form, ratePercentage: e.target.value })} className="input-field" placeholder="e.g. 8.5" /></div>
             <div className="flex justify-end gap-3 pt-2"><button onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button><button onClick={handleCreate} disabled={creating || !form.ratePercentage} className="btn-primary">{creating ? 'Creating...' : 'Create Tax Rate'}</button></div>

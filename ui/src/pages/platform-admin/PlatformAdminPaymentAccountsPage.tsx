@@ -1,5 +1,5 @@
-import { confirmAction } from '../../components/shared';
-import { useState, type FormEvent } from 'react';
+import { confirmAction, useDialogAccessibility } from '../../components/shared';
+import { useRef, useState, type FormEvent } from 'react';
 import { api } from '../../lib/api';
 import type { TenantSummary } from '../../lib/platformAdminTypes';
 import { useApi } from '../../hooks/useApi';
@@ -54,6 +54,8 @@ export function PlatformAdminPaymentAccountsPage() {
     return { accounts, tenants, transfers };
   });
   const [selected, setSelected] = useState<PlatformPaymentAccount | null>(null);
+  const transferDialogRef = useRef<HTMLFormElement>(null);
+  useDialogAccessibility(transferDialogRef, () => setSelected(null), !!selected);
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
@@ -186,7 +188,7 @@ export function PlatformAdminPaymentAccountsPage() {
 
       {selected && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="presentation" onClick={() => setSelected(null)}>
-          <form onSubmit={transfer} className="w-full max-w-md space-y-4 rounded-xl bg-white p-6 shadow-xl" role="dialog" aria-modal="true" aria-labelledby="transfer-title" onClick={event => event.stopPropagation()}>
+          <form ref={transferDialogRef} onSubmit={transfer} className="w-full max-w-md space-y-4 rounded-xl bg-white p-6 shadow-xl" role="dialog" aria-modal="true" aria-labelledby="transfer-title" onClick={event => event.stopPropagation()}>
             <div><h3 id="transfer-title" className="text-lg font-semibold">Internal transfer</h3><p className="mt-1 text-sm text-slate-600">{tenantNames.get(selected.tenantId) ?? selected.tenantId}</p></div>
             <label className="block text-sm font-medium text-slate-700">Amount (GHS)<input type="number" min="0.01" step="0.01" required className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" value={amount} onChange={event => setAmount(event.target.value)} /></label>
             <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">Direction: Collection → Payout (GHS).</p>

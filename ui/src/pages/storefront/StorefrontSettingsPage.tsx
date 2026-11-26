@@ -91,7 +91,7 @@ export function StorefrontSettingsPage() {
         )}
       </section>
 
-      {msg && <p className={`text-sm ${msg.ok ? 'text-green-700' : 'text-red-600'}`}>{msg.text}</p>}
+      {msg && <p role={msg.ok ? 'status' : 'alert'} className={`text-sm ${msg.ok ? 'text-green-700' : 'text-red-600'}`}>{msg.text}</p>}
       <button disabled={saving} className="px-5 py-2 rounded-lg bg-brand-600 text-white text-sm font-medium disabled:opacity-50">
         {saving ? 'Saving…' : 'Save settings'}
       </button>

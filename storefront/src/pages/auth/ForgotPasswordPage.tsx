@@ -29,7 +29,7 @@ export function ForgotPasswordPage() {
         <form onSubmit={submit} className="space-y-4">
           <input type="email" required className="w-full border rounded-lg px-3 py-2" placeholder="Email"
             value={email} onChange={(e) => setEmail(e.target.value)} />
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <p role="alert" className="text-sm">{error}</p>}
           <button disabled={busy} className="w-full bg-brand-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
             {busy ? 'Sending…' : 'Send reset link'}
           </button>

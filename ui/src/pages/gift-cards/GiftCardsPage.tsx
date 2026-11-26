@@ -106,7 +106,7 @@ export function GiftCardsPage() {
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
-      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
       {loading ? <LoadingSpinner message="Loading gift cards..." />
         : error ? <ErrorBanner error={error} onRetry={refresh} />

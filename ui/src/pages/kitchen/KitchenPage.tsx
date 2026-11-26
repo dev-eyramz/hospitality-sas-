@@ -51,14 +51,17 @@ export function KitchenPage() {
   const handleStatusChange = async (ticket: KitchenTicketDto) => {
     const next = nextStatus[ticket.status];
     if (!next) return;
+    setFormError(null);
     try {
       await kitchenApi.updateTicketStatus(ticket.id, next.newStatus);
       refresh();
-    } catch { /* refresh handles error display */ }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to update ticket status.');
+    }
   };
 
   const handleVoidTicket = async (ticket: KitchenTicketDto) => {
-    const reason = await promptAction(`Void ticket #${ticket.orderNumber}? Enter a reason:`);
+    const reason = await promptAction(`Add a reason for voiding kitchen ticket #${ticket.orderNumber}.`, { title: 'Void kitchen ticket', confirmLabel: 'Void ticket', placeholder: 'Reason for voiding', required: true });
     if (reason === null) return;
     const trimmed = reason.trim();
     if (!trimmed) {
@@ -160,7 +163,7 @@ export function KitchenPage() {
       {venueSelector}
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
-      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
       {/* Station management */}
       {venueId && (
@@ -262,7 +265,7 @@ export function KitchenPage() {
       {canManageKitchen && showStationModal && (
         <Modal onClose={() => setShowStationModal(false)} title="Add Kitchen Station">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Station Name</label><input value={stationForm.name} onChange={e => setStationForm({ ...stationForm, name: e.target.value })} className="input-field" placeholder="e.g. Grill, Sauté, Salad" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Display Order</label><input type="number" min={1} value={stationForm.displayOrder} onChange={e => setStationForm({ ...stationForm, displayOrder: e.target.value })} className="input-field" /></div>
             <div className="flex justify-end gap-3 pt-2"><button onClick={() => setShowStationModal(false)} className="btn-secondary">Cancel</button><button onClick={handleCreateStation} disabled={creating} className="btn-primary">{creating ? 'Creating...' : 'Create Station'}</button></div>
@@ -273,7 +276,7 @@ export function KitchenPage() {
       {canManageKitchen && editStation && (
         <Modal onClose={() => setEditStation(null)} title="Edit Station">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Station Name</label><input value={editStationForm.name} onChange={e => setEditStationForm({ ...editStationForm, name: e.target.value })} className="input-field" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Display Order</label><input type="number" min={1} value={editStationForm.displayOrder} onChange={e => setEditStationForm({ ...editStationForm, displayOrder: e.target.value })} className="input-field" /></div>
             <div className="flex justify-end gap-3 pt-2"><button onClick={() => setEditStation(null)} className="btn-secondary">Cancel</button><button onClick={handleEditStation} disabled={creating} className="btn-primary">{creating ? 'Saving...' : 'Save Changes'}</button></div>

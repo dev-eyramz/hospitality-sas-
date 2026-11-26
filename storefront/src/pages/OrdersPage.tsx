@@ -127,7 +127,7 @@ export function OrdersPage() {
         <Link to="/" className="text-sm text-brand-600">Back to menu</Link>
       </div>
 
-      {error && <p className="text-sm text-red-600 mb-4">{error}</p>}
+      {error && <p role="alert" className="mb-4 text-sm">{error}</p>}
       {actionMessage && <p className="text-sm text-gray-600 mb-4">{actionMessage}</p>}
 
       {templates.length > 0 && (

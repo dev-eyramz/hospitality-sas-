@@ -1,5 +1,5 @@
-import { confirmAction } from '../../components/shared';
-import { useState, useEffect } from 'react';
+import { confirmAction, showError, useDialogAccessibility } from '../../components/shared';
+import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Plus, Calendar, Edit2, Trash2, Send, X } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -17,7 +17,7 @@ export function SchedulesPage() {
     try {
       const data = await api.get<MealPlanSchedule[]>('/meal-booking/schedules');
       setSchedules(data);
-    } catch (err) { console.error(err); }
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
     finally { setLoading(false); }
   }
 
@@ -26,14 +26,14 @@ export function SchedulesPage() {
     try {
       await api.delete(`/meal-booking/schedules/${id}`);
       setSchedules(prev => prev.filter(s => s.id !== id));
-    } catch (err) { console.error(err); }
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
   }
 
   async function handlePublish(id: string) {
     try {
       await api.post(`/meal-booking/schedules/${id}/publish`);
       loadSchedules();
-    } catch (err) { console.error(err); }
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
   }
 
   const statusColors: Record<string, string> = {
@@ -114,6 +114,8 @@ export function SchedulesPage() {
 }
 
 function ScheduleFormModal({ schedule, onClose, onSaved }: { schedule: MealPlanSchedule | null; onClose: () => void; onSaved: () => void }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(dialogRef, onClose);
   const [form, setForm] = useState({
     name: schedule?.name || '',
     validFrom: schedule?.validFrom || '',
@@ -163,10 +165,10 @@ function ScheduleFormModal({ schedule, onClose, onSaved }: { schedule: MealPlanS
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
-      <div className="bg-white rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6" onClick={e => e.stopPropagation()}>
-        <h2 className="text-xl font-bold mb-4">{schedule ? 'Edit' : 'Create'} Schedule</h2>
-        {error && <div className="bg-red-50 text-red-700 p-3 rounded-lg mb-4 text-sm">{error}</div>}
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="schedule-dialog-title" tabIndex={-1} className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 sm:max-w-2xl sm:rounded-2xl sm:p-6" onClick={e => e.stopPropagation()}>
+        <h2 id="schedule-dialog-title" className="text-xl font-bold mb-4">{schedule ? 'Edit' : 'Create'} Schedule</h2>
+        {error && <div role="alert" className="bg-red-50 text-red-700 p-3 rounded-lg mb-4 text-sm">{error}</div>}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <div>

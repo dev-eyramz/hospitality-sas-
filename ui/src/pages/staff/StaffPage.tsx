@@ -206,7 +206,7 @@ export function StaffPage() {
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
-      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
       {filtered.length === 0 ? (
         <EmptyState title="No staff members found" description={search || statusFilter !== 'all' ? 'Try adjusting your filters' : 'Add your first staff member'} />
@@ -257,7 +257,7 @@ export function StaffPage() {
       {showModal && (
         <Modal onClose={() => setShowModal(false)} title="Add Staff Member">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div className="grid grid-cols-2 gap-4">
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">First Name</label><input value={newStaff.firstName} onChange={e => setNewStaff({ ...newStaff, firstName: e.target.value })} className="input-field" /></div>
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Last Name</label><input value={newStaff.lastName} onChange={e => setNewStaff({ ...newStaff, lastName: e.target.value })} className="input-field" /></div>
@@ -279,7 +279,7 @@ export function StaffPage() {
       {editMember && (
         <Modal onClose={() => setEditMember(null)} title="Edit Staff Member">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div className="grid grid-cols-2 gap-4">
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">First Name</label><input value={editForm.firstName} onChange={e => setEditForm({ ...editForm, firstName: e.target.value })} className="input-field" /></div>
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Last Name</label><input value={editForm.lastName} onChange={e => setEditForm({ ...editForm, lastName: e.target.value })} className="input-field" /></div>
@@ -301,7 +301,7 @@ export function StaffPage() {
       {terminateMember && (
         <Modal onClose={() => setTerminateMember(null)} title={`Terminate — ${terminateMember.firstName} ${terminateMember.lastName}`}>
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">
               This will set the staff member's status to Terminated. They will no longer be able to be assigned shifts or clock in.
             </div>
@@ -356,7 +356,7 @@ export function StaffPage() {
 
                 <div className="border-t pt-4 space-y-3">
                   <h4 className="font-medium flex items-center gap-2"><DollarSign size={14} /> Compensation</h4>
-                  {compError && <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800">{compError} (Compensation actions/history may be restricted to Owners.)</div>}
+                  {compError && <div role="alert" className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800">{compError} (Compensation actions/history may be restricted to Owners.)</div>}
                   <div className="grid grid-cols-2 gap-3">
                     <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Pay Type</label><select value={compForm.payType} onChange={e => setCompForm({ ...compForm, payType: e.target.value as 'Hourly' | 'Salary' })} className="input-field"><option value="Hourly">Hourly</option><option value="Salary">Salary</option></select></div>
                     <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Effective From</label><input type="date" value={compForm.effectiveFrom} onChange={e => setCompForm({ ...compForm, effectiveFrom: e.target.value })} className="input-field" /></div>

@@ -129,7 +129,7 @@ export function TimeOffPage() {
           )}
         </div>
       )}
-      {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
 
       {loading ? <LoadingSpinner message="Loading..." />
         : error ? <ErrorBanner error={error} onRetry={refresh} />
@@ -250,7 +250,7 @@ export function TimeOffPage() {
       {showModal && (
         <Modal onClose={() => setShowModal(false)} title="Request Time Off">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Staff Member</label>
               <select value={form.staffMemberId} onChange={e => setForm({ ...form, staffMemberId: e.target.value })} className="input-field">
@@ -274,7 +274,7 @@ export function TimeOffPage() {
       {reviewRequest && (
         <Modal onClose={() => setReviewRequest(null)} title={`Review Request — ${reviewRequest.staffName}`}>
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div className="flex gap-4">
               <button onClick={() => setReviewForm({ ...reviewForm, approve: true })} className={`flex-1 py-3 rounded-lg border-2 flex items-center justify-center gap-2 transition-colors ${reviewForm.approve ? 'border-green-500 bg-green-50 text-green-700' : 'border-gray-200 text-gray-500'}`}>
                 <CheckCircle size={18} /> Approve

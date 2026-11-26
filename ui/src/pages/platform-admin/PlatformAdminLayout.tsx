@@ -1,10 +1,12 @@
 import { NavLink, useLocation, Outlet } from 'react-router-dom';
 import {
-  LayoutDashboard, Building2, Users, ScrollText, CreditCard,
-  LogOut, X, Menu, Shield, Settings, Server, Plug, Receipt, ExternalLink, Wallet
+  LayoutDashboard, Building2, ScrollText, CreditCard,
+  LogOut, X, Menu, Shield, Settings, Server, Plug, Receipt, ExternalLink, Wallet,
+  Sun, Moon, Monitor,
 } from 'lucide-react';
 import { useState } from 'react';
 import { usePlatformAdminAuth } from '../../hooks/usePlatformAdminAuth';
+import { useTheme, type ThemePreference } from '../../hooks/useTheme';
 
 interface NavItem {
   to: string;
@@ -16,7 +18,7 @@ interface NavItem {
 const navItems: NavItem[] = [
   { to: '/admin', label: 'Overview', icon: <LayoutDashboard size={18} />, description: 'Platform metrics' },
   { to: '/admin/tenants', label: 'Tenants', icon: <Building2 size={18} />, description: 'Manage organizations' },
-  { to: '/admin/admins', label: 'Admins', icon: <Users size={18} />, description: 'Admin accounts' },
+  { to: '/admin/admins', label: 'Access', icon: <Shield size={18} />, description: 'Platform roles & accounts' },
   { to: '/admin/audit-log', label: 'Audit Log', icon: <ScrollText size={18} />, description: 'Activity trail' },
   { to: '/admin/payment-gateways', label: 'Gateways', icon: <CreditCard size={18} />, description: 'Payment providers' },
   { to: '/admin/payment-accounts', label: 'Payment Accounts', icon: <Wallet size={18} />, description: 'Tenant balances & transfers' },
@@ -33,7 +35,7 @@ export function PlatformAdminLayout() {
       <PlatformAdminSidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <div className="flex-1 flex flex-col overflow-hidden">
         <PlatformAdminHeader onMenuToggle={() => setSidebarOpen(true)} />
-        <main className="flex-1 overflow-y-auto p-4 lg:p-8">
+        <main className="app-main flex-1 overflow-y-auto p-4 lg:p-8">
           <Outlet />
         </main>
       </div>
@@ -119,6 +121,7 @@ export function PlatformAdminSidebar({ open, onClose }: { open: boolean; onClose
 
 export function PlatformAdminHeader({ onMenuToggle }: { onMenuToggle: () => void }) {
   const { admin } = usePlatformAdminAuth();
+  const { preference, setPreference } = useTheme();
   const location = useLocation();
 
   const getPageTitle = () => {
@@ -140,6 +143,15 @@ export function PlatformAdminHeader({ onMenuToggle }: { onMenuToggle: () => void
         </div>
       </div>
       <div className="flex items-center gap-3">
+        <label className="theme-control" title="Choose platform admin appearance">
+          <span className="sr-only">Platform admin appearance</span>
+          {preference === 'system' ? <Monitor size={16} aria-hidden="true" /> : preference === 'dark' ? <Moon size={16} aria-hidden="true" /> : <Sun size={16} aria-hidden="true" />}
+          <select aria-label="Platform admin appearance preference" value={preference} onChange={event => setPreference(event.target.value as ThemePreference)}>
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
         <a href="/swagger" target="_blank" rel="noreferrer" className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-slate-600 hover:text-indigo-700 rounded-lg hover:bg-indigo-50" aria-label="Open API documentation">
           <ExternalLink size={15} />
           <span className="hidden sm:inline">API docs</span>

@@ -1,3 +1,4 @@
+import { showError } from '../../components/shared';
 import { useState, useEffect } from 'react';
 import { Routes, Route, Link } from 'react-router-dom';
 import {
@@ -41,7 +42,7 @@ function Dashboard() {
       const data = await api.get<ContractEntity[]>('/meal-booking/entities');
       setEntities(data);
       if (data.length > 0 && !selectedEntity) setSelectedEntity(data[0] ?? null);
-    } catch (err) { console.error('Failed to load entities:', err); }
+    } catch (err) { showError(`Could not load entities: ${err instanceof Error ? err.message : 'Please try again.'}`); }
     finally { setLoading(false); }
   }
 
@@ -49,7 +50,7 @@ function Dashboard() {
     try {
       const data = await api.get<EntityDashboard>(`/meal-booking/entities/${entityId}/dashboard`);
       setDashboard(data);
-    } catch (err) { console.error('Failed to load dashboard:', err); }
+    } catch (err) { showError(`Could not load meal booking dashboard: ${err instanceof Error ? err.message : 'Please try again.'}`); }
   }
 
   function handleEntityCreated(entity: ContractEntity) {
@@ -81,12 +82,9 @@ function Dashboard() {
 
       {/* Entity Tabs */}
       {entities.length > 0 && (
-        <div className="flex gap-2 overflow-x-auto border-b pb-2">
+        <div className="workspace-tabs" role="group" aria-label="Meal booking entity">
           {entities.map(e => (
-            <button key={e.id} onClick={() => setSelectedEntity(e)}
-              className={`px-4 py-2 rounded-lg whitespace-nowrap flex items-center gap-2 ${
-                selectedEntity?.id === e.id ? 'bg-blue-600 text-white' : 'bg-gray-100 hover:bg-gray-200'
-              }`}>
+            <button key={e.id} aria-pressed={selectedEntity?.id === e.id} onClick={() => setSelectedEntity(e)} className="workspace-tab">
               <Building2 className="w-4 h-4" /> {e.name}
               <span className={`text-xs px-2 py-0.5 rounded ${
                 selectedEntity?.id === e.id

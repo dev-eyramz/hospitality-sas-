@@ -1,4 +1,4 @@
-import { confirmAction, promptAction } from '../../components/shared';
+import { promptAction } from '../../components/shared';
 import { useState } from 'react';
 import { Award, Plus, UserPlus, TrendingUp, Gift, History } from 'lucide-react';
 import { loyaltyApi, type LoyaltyProgramDto } from '../../lib/services';
@@ -76,7 +76,7 @@ export function LoyaltyPage() {
   };
 
   const handleEarnPoints = async (accountId: string) => {
-    const amount = await promptAction('Enter order total ($):');
+    const amount = await promptAction('Enter the customer’s order total to calculate points earned.', { title: 'Record points earned', confirmLabel: 'Calculate points', placeholder: 'Order total', inputType: 'number', required: true });
     if (!amount) return;
     try {
       const result = await loyaltyApi.earnPoints(accountId, parseFloat(amount));
@@ -118,7 +118,7 @@ export function LoyaltyPage() {
       {venueSelector}
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
-      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
       {/* Programs */}
       <div className="flex justify-between items-center">

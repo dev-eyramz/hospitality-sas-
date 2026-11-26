@@ -4,26 +4,19 @@ namespace HospitalitySaaS.Application.Auth;
 
 public static class TenantJobRolePermissions
 {
-    public static bool CanJobRoleSatisfyRoleRequirement(IReadOnlyCollection<string> allowedRoles) =>
-        allowedRoles.Contains(nameof(UserRole.Manager), StringComparer.Ordinal);
+    public static bool CanJobRoleSatisfyRoleRequirement(
+        IReadOnlyCollection<string> allowedRoles,
+        bool hasExplicitDeny = false) =>
+        !hasExplicitDeny && allowedRoles.Contains(nameof(UserRole.Manager), StringComparer.Ordinal);
 
-    public static bool IsManagerAllowed(string controller, string action, string method) =>
-        !string.IsNullOrEmpty(controller)
-        && !IsController(controller, "Finance")
-        && !IsController(controller, "Payroll");
+    public static bool IsManagerAllowed(string controller, string action, string method) => false;
 
     public static bool IsAllowed(TenantJobRole role, string controller, string action, string method)
     {
-        var isRead = string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase);
-        if (IsController(controller, "Auth") && IsAnyAction(action, "Me", "Logout", "ChangePassword")
-            || IsController(controller, "Mfa")
-            || IsController(controller, "Notifications")
-            || IsController(controller, "OAuth")
-            || IsController(controller, "Venues") && isRead
-            || IsController(controller, "TimeClock") && IsAnyAction(action, "ClockIn", "ClockOut", "BreakStart", "BreakEnd", "List")
-            || IsController(controller, "TimeOff") && IsAnyAction(action, "Submit", "List", "Cancel"))
+        if (IsUniversalAllowed(controller, action, method))
             return true;
 
+        var isRead = string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase);
         return role switch
         {
             TenantJobRole.GeneralStaff =>
@@ -88,6 +81,21 @@ public static class TenantJobRolePermissions
                 || IsController(controller, "GiftCards"),
             _ => false
         };
+    }
+
+    public static bool IsUniversalAllowed(string controller, string action, string method)
+    {
+        var isRead = string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase);
+        if (IsController(controller, "Auth") && IsAnyAction(action, "Me", "Logout", "ChangePassword")
+            || IsController(controller, "Mfa")
+            || IsController(controller, "Notifications")
+            || IsController(controller, "OAuth")
+            || IsController(controller, "Venues") && isRead
+            || IsController(controller, "TimeClock") && IsAnyAction(action, "ClockIn", "ClockOut", "BreakStart", "BreakEnd", "List")
+            || IsController(controller, "TimeOff") && IsAnyAction(action, "Submit", "List", "Cancel")
+            || IsController(controller, "TenantJobRolePermissions") && action == "MyPermissions" && isRead)
+            return true;
+        return false;
     }
 
     private static bool IsController(string actual, string expected) =>

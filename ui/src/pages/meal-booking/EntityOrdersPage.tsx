@@ -1,3 +1,4 @@
+import { showError } from '../../components/shared';
 import { confirmAction } from '../../components/shared';
 import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
@@ -23,7 +24,7 @@ export function EntityOrdersPage() {
       if (statusFilter) params.status = statusFilter;
       const data = await api.get<MealOrder[]>(`/meal-booking/entities/${entityId}/orders`, params);
       setOrders(data);
-    } catch (err) { console.error(err); }
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
     finally { setLoading(false); }
   }
 
@@ -32,14 +33,14 @@ export function EntityOrdersPage() {
     try {
       await api.post(`/meal-booking/entities/${entityId}/orders/${orderId}/cancel`, 'Cancelled by admin');
       loadOrders();
-    } catch (err) { console.error(err); }
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
   }
 
   async function handleStatusUpdate(orderId: string, status: string) {
     try {
       await api.put(`/meal-booking/entities/${entityId}/orders/${orderId}/status`, status);
       loadOrders();
-    } catch (err) { console.error(err); }
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
   }
 
   const filtered = orders.filter(o => {

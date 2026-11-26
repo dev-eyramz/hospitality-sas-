@@ -28,10 +28,10 @@ public sealed class TenantJobRolePermissionTests
     [Theory]
     [InlineData("Finance", "ListAccounts", "GET", false)]
     [InlineData("Payroll", "FinalizeRun", "POST", false)]
-    [InlineData("Orders", "UpdateStatus", "POST", true)]
-    [InlineData("HotelPms", "CheckIn", "POST", true)]
+    [InlineData("Orders", "UpdateStatus", "POST", false)]
+    [InlineData("HotelPms", "CheckIn", "POST", false)]
     [InlineData("", "Unknown", "GET", false)]
-    public void Manager_access_excludes_finance_and_payroll(
+    public void Manager_access_is_denied_by_default(
         string controller, string action, string method, bool expected)
     {
         Assert.Equal(expected, TenantJobRolePermissions.IsManagerAllowed(controller, action, method));
@@ -46,5 +46,11 @@ public sealed class TenantJobRolePermissionTests
         Assert.Equal(
             expected,
             TenantJobRolePermissions.CanJobRoleSatisfyRoleRequirement(allowedRoles.Split(',')));
+    }
+
+    [Fact]
+    public void Explicit_deny_vetoes_job_role_grant_for_role_requirements()
+    {
+        Assert.False(TenantJobRolePermissions.CanJobRoleSatisfyRoleRequirement(["Owner", "Manager"], hasExplicitDeny: true));
     }
 }

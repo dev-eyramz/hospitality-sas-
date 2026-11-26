@@ -39,9 +39,12 @@ export interface FeatureFlag {
   updatedAt: string;
 }
 
+export type PlatformAdminRole = 'SuperAdmin' | 'Admin' | 'SupportViewer';
+
 export interface PlatformAdminSummary {
   id: string;
   email: string;
+  role: PlatformAdminRole;
   isActive: boolean;
   createdAt: string;
 }
@@ -72,6 +75,7 @@ export interface PaymentGatewayConfig {
 export interface PlatformAdminUser {
   email: string;
   tokenType: string;
+  role?: PlatformAdminRole;
 }
 
 export interface IntegrationConfig {

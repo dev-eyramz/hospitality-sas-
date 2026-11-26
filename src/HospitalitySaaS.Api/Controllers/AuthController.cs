@@ -292,7 +292,7 @@ public class AuthController : ControllerBase
             user.StaffMemberId,
             user.LastLoginAt,
             user.CreatedAt,
-            JobRoles = user.JobRoleAssignments.Select(role => role.JobRole.ToString()).OrderBy(role => role).ToArray()
+            JobRoles = user.JobRoleAssignments.Select(role => role.JobRole).OrderBy(role => role).ToArray()
         });
     }
 
@@ -319,7 +319,7 @@ public class AuthController : ControllerBase
             {
                 u.Id, u.Email, Role = u.Role.ToString(), u.IsActive,
                 u.StaffMemberId, u.LastLoginAt, u.CreatedAt,
-                JobRoles = u.JobRoleAssignments.Select(role => role.JobRole.ToString()).OrderBy(role => role).ToArray()
+                JobRoles = u.JobRoleAssignments.Select(role => role.JobRole).OrderBy(role => role).ToArray()
             }));
     }
 
@@ -337,7 +337,7 @@ public class AuthController : ControllerBase
         {
             user.Id, user.Email, Role = user.Role.ToString(), user.IsActive,
             user.StaffMemberId, user.LastLoginAt, user.CreatedAt,
-            JobRoles = user.JobRoleAssignments.Select(role => role.JobRole.ToString()).OrderBy(role => role).ToArray()
+            JobRoles = user.JobRoleAssignments.Select(role => role.JobRole).OrderBy(role => role).ToArray()
         });
     }
 
@@ -364,7 +364,7 @@ public class AuthController : ControllerBase
                     Id = Guid.NewGuid(),
                     TenantId = user.TenantId,
                     UserAccountId = user.Id,
-                    JobRole = TenantJobRole.GeneralStaff
+                    JobRole = TenantJobRole.GeneralStaff.ToString()
                 });
             }
         }
@@ -385,14 +385,25 @@ public class AuthController : ControllerBase
         if (dto.JobRoles is null)
             return BadRequest(new { error = "Provide a job-role list." });
 
-        var requestedJobRoles = new HashSet<TenantJobRole>();
-        foreach (var roleName in dto.JobRoles)
+        var requestedJobRoles = dto.JobRoles
+            .Where(role => !string.IsNullOrWhiteSpace(role))
+            .Select(role => role.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var customRoleKeys = requestedJobRoles.Where(role =>
+            !Enum.TryParse<TenantJobRole>(role, false, out var builtIn) || !Enum.IsDefined(builtIn)).ToArray();
+        if (customRoleKeys.Length > 0)
         {
-            if (!Enum.TryParse<TenantJobRole>(roleName, false, out var jobRole) || !Enum.IsDefined(jobRole))
+            var customRoleKeyList = customRoleKeys.ToList();
+            var validCustomRoleKeys = await _db.TenantCustomJobRoles
+                .Where(role => role.TenantId == user.TenantId && customRoleKeyList.Contains(role.RoleKey))
+                .Select(role => role.RoleKey)
+                .ToListAsync(ct);
+            if (validCustomRoleKeys.Count != customRoleKeys.Length)
                 return BadRequest(new { error = "One or more job roles are invalid." });
-            requestedJobRoles.Add(jobRole);
         }
-        var jobRoles = requestedJobRoles.ToArray();
+
+        var jobRoles = requestedJobRoles;
         if (user.Role == UserRole.Staff && jobRoles.Length == 0)
             return BadRequest(new { error = "Staff accounts must have at least one assigned job role." });
 
@@ -413,7 +424,7 @@ public class AuthController : ControllerBase
         await SaveChangesWithTenantSessionAsync(ct);
         await transaction.CommitAsync(ct);
 
-        return Ok(new { jobRoles = jobRoles.Select(role => role.ToString()).OrderBy(role => role).ToArray() });
+        return Ok(new { jobRoles = jobRoles.OrderBy(role => role, StringComparer.Ordinal).ToArray() });
     }
 
     private async Task SaveChangesWithTenantSessionAsync(CancellationToken ct)

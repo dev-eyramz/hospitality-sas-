@@ -49,7 +49,7 @@ export function KitchenSummaryPage() {
         )}
       </div>
 
-      {error && <div className="bg-yellow-50 text-yellow-700 p-3 rounded-lg text-sm">{error}</div>}
+      {error && <div role="alert" className="bg-yellow-50 text-yellow-700 p-3 rounded-lg text-sm">{error}</div>}
 
       {summary && (
         <div className="space-y-6">

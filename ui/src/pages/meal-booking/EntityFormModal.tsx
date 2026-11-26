@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { api } from '../../lib/api';
+import { useDialogAccessibility } from '../../components/shared';
+import { useRef } from 'react';
 import type { ContractEntity } from '../../lib/mealBookingTypes';
 
 interface Props {
@@ -10,6 +12,8 @@ interface Props {
 }
 
 export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(dialogRef, onClose, open);
   const [form, setForm] = useState({
     name: existing?.name || '',
     entityType: existing?.entityType || 'CORPORATE',
@@ -74,10 +78,10 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
-      <div className="bg-white rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6" onClick={e => e.stopPropagation()}>
-        <h2 className="text-xl font-bold mb-4">{existing ? 'Edit' : 'Create'} Contract Entity</h2>
-        {error && <div className="bg-red-50 text-red-700 p-3 rounded-lg mb-4 text-sm">{error}</div>}
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="entity-dialog-title" tabIndex={-1} className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 sm:max-w-2xl sm:rounded-2xl sm:p-6" onClick={e => e.stopPropagation()}>
+        <h2 id="entity-dialog-title" className="text-xl font-bold mb-4">{existing ? 'Edit' : 'Create'} Contract Entity</h2>
+        {error && <div role="alert" className="bg-red-50 text-red-700 p-3 rounded-lg mb-4 text-sm">{error}</div>}
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Basic Info */}
           <div className="grid grid-cols-2 gap-4">

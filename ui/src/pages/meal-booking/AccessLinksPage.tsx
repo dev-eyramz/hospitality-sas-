@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { showError, useDialogAccessibility } from '../../components/shared';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Plus, Copy, XCircle, DollarSign } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -26,7 +27,7 @@ export function AccessLinksPage() {
       setLinks(linksData);
       setLedger(ledgerData);
       setBalance(balanceData.balance);
-    } catch (err) { console.error(err); }
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
     finally { setLoading(false); }
   }
 
@@ -34,7 +35,7 @@ export function AccessLinksPage() {
     try {
       await api.post(`/meal-booking/entities/${entityId}/access-links/${linkId}/deactivate`);
       loadData();
-    } catch (err) { console.error(err); }
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
   }
 
   function copyLink(url: string) {
@@ -67,15 +68,22 @@ export function AccessLinksPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-2 border-b">
-        <button onClick={() => setTab('links')} className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px ${tab === 'links' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
+      <div className="workspace-tabs" role="tablist" aria-label="Access links and credits">
+        <button id="access-tab-links" role="tab" aria-selected={tab === 'links'} aria-controls="access-tabpanel" tabIndex={tab === 'links' ? 0 : -1}
+          onClick={() => setTab('links')} onKeyDown={event => {
+            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); setTab('ledger'); document.getElementById('access-tab-ledger')?.focus(); }
+          }} className="workspace-tab">
           Access Links
         </button>
-        <button onClick={() => setTab('ledger')} className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px ${tab === 'ledger' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
+        <button id="access-tab-ledger" role="tab" aria-selected={tab === 'ledger'} aria-controls="access-tabpanel" tabIndex={tab === 'ledger' ? 0 : -1}
+          onClick={() => setTab('ledger')} onKeyDown={event => {
+            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); setTab('links'); document.getElementById('access-tab-links')?.focus(); }
+          }} className="workspace-tab">
           Ledger Transactions
         </button>
       </div>
 
+      <div id="access-tabpanel" role="tabpanel" aria-labelledby={`access-tab-${tab}`} tabIndex={0} className="min-w-0">
       {tab === 'links' && (
         <div className="space-y-4">
           <div className="flex justify-end">
@@ -170,6 +178,7 @@ export function AccessLinksPage() {
           </table>
         </div>
       )}
+      </div>
 
       {showLinkForm && <GenerateLinkModal entityId={entityId!} onClose={() => setShowLinkForm(false)} onCreated={() => { loadData(); setShowLinkForm(false); }} />}
       {showDepositForm && <DepositModal entityId={entityId!} onClose={() => setShowDepositForm(false)} onDeposited={() => { loadData(); setShowDepositForm(false); }} />}
@@ -178,6 +187,8 @@ export function AccessLinksPage() {
 }
 
 function GenerateLinkModal({ entityId, onClose, onCreated }: { entityId: string; onClose: () => void; onCreated: () => void }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(dialogRef, onClose);
   const [form, setForm] = useState({
     name: '',
     validFrom: new Date().toISOString().split('T')[0],
@@ -199,14 +210,14 @@ function GenerateLinkModal({ entityId, onClose, onCreated }: { entityId: string;
         targetShift: form.targetShift || null,
       });
       onCreated();
-    } catch (err) { console.error(err); }
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
     finally { setSaving(false); }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
-      <div className="bg-white rounded-xl w-full max-w-md p-6" onClick={e => e.stopPropagation()}>
-        <h2 className="text-lg font-bold mb-4">Generate Access Link</h2>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="generate-link-title" tabIndex={-1} className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 sm:max-w-md sm:rounded-2xl sm:p-6" onClick={e => e.stopPropagation()}>
+        <h2 id="generate-link-title" className="text-lg font-bold mb-4">Generate Access Link</h2>
         <form onSubmit={handleSubmit} className="space-y-3">
           <div>
             <label className="block text-sm font-medium mb-1">Link Name (optional)</label>
@@ -242,6 +253,8 @@ function GenerateLinkModal({ entityId, onClose, onCreated }: { entityId: string;
 }
 
 function DepositModal({ entityId, onClose, onDeposited }: { entityId: string; onClose: () => void; onDeposited: () => void }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(dialogRef, onClose);
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
   const [saving, setSaving] = useState(false);
@@ -256,14 +269,14 @@ function DepositModal({ entityId, onClose, onDeposited }: { entityId: string; on
         description: description || 'Credit deposit',
       });
       onDeposited();
-    } catch (err) { console.error(err); }
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
     finally { setSaving(false); }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
-      <div className="bg-white rounded-xl w-full max-w-md p-6" onClick={e => e.stopPropagation()}>
-        <h2 className="text-lg font-bold mb-4">Deposit Funds</h2>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="deposit-funds-title" tabIndex={-1} className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 sm:max-w-md sm:rounded-2xl sm:p-6" onClick={e => e.stopPropagation()}>
+        <h2 id="deposit-funds-title" className="text-lg font-bold mb-4">Deposit Funds</h2>
         <form onSubmit={handleSubmit} className="space-y-3">
           <div>
             <label className="block text-sm font-medium mb-1">Amount (GHS) *</label>

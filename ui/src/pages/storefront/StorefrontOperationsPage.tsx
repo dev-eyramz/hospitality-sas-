@@ -95,7 +95,7 @@ export function StorefrontOperationsPage() {
         <h1 className="text-2xl font-bold text-gray-900">Storefront operations</h1>
         <p className="text-sm text-gray-500 mt-1">Tenant-admin visibility and control for storefront customer orders, templates, team invites, members, meal orders, summary, and invoices.</p>
       </div>
-      {message && <div className={`rounded-lg border p-3 text-sm ${message.kind === 'ok' ? 'border-green-200 bg-green-50 text-green-800' : 'border-red-200 bg-red-50 text-red-700'}`}>{message.text}</div>}
+      {message && <div role={message.kind === 'ok' ? 'status' : 'alert'} className={`rounded-lg border p-3 text-sm ${message.kind === 'ok' ? 'border-green-200 bg-green-50 text-green-800' : 'border-red-200 bg-red-50 text-red-700'}`}>{message.text}</div>}
       {accounts.loading && <LoadingSpinner message="Loading storefront accounts..." />}
       {accounts.error && <ErrorBanner error={accounts.error} onRetry={accounts.refresh} />}
       {!accounts.loading && !accounts.error && (

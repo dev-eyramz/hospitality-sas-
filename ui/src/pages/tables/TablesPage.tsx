@@ -255,9 +255,9 @@ export function TablesPage() {
       {venueSelector}
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
-      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-3 sm:gap-4">
         <div className="stat-card"><p className="text-sm text-gray-500">Available</p><p className="text-2xl font-bold text-green-600 mt-1">{available}</p></div>
         <div className="stat-card"><p className="text-sm text-gray-500">Occupied</p><p className="text-2xl font-bold text-red-600 mt-1">{occupied}</p></div>
         <div className="stat-card"><p className="text-sm text-gray-500">Reserved</p><p className="text-2xl font-bold text-amber-600 mt-1">{reserved}</p></div>
@@ -401,7 +401,7 @@ export function TablesPage() {
       {showModal && (
         <Modal onClose={() => setShowModal(false)} title="Add Dining Table">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Label</label><input value={form.label} onChange={e => setForm({ ...form, label: e.target.value })} className="input-field" placeholder="e.g. Table 11" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Seat Capacity</label><input type="number" className="input-field" min={1} value={form.seatCapacity} onChange={e => setForm({ ...form, seatCapacity: e.target.value })} /></div>
             <div>
@@ -422,7 +422,7 @@ export function TablesPage() {
       {editTable && (
         <Modal onClose={() => setEditTable(null)} title="Edit Table">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Label</label><input value={editForm.label} onChange={e => setEditForm({ ...editForm, label: e.target.value })} className="input-field" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Seat Capacity</label><input type="number" className="input-field" min={1} value={editForm.seatCapacity} onChange={e => setEditForm({ ...editForm, seatCapacity: e.target.value })} /></div>
             <div>

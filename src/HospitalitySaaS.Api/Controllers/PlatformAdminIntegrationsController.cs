@@ -12,13 +12,13 @@ public record SetIntegrationActiveDto(bool IsActive);
 /// <summary>
 /// Platform-admin-only: configure which integrations (email, SMS,
 /// maps, webhooks, etc.) a tenant uses, and their credentials for
-/// each. Same [Authorize(Policy = "PlatformAdminOnly")] boundary as
+/// each. Same [Authorize(Policy = "PlatformAdminAccess")] boundary as
 /// PlatformAdminPaymentGatewaysController. Nested under a tenant id
 /// because every operation here is inherently tenant-scoped.
 /// </summary>
 [ApiController]
 [Route("api/v1/platform-admin/tenants/{tenantId:guid}/integrations")]
-[Authorize(Policy = "PlatformAdminOnly")]
+[Authorize(Policy = "PlatformAdminAccess")]
 public class PlatformAdminIntegrationsController : ControllerBase
 {
     private readonly PlatformAdminIntegrationService _service;

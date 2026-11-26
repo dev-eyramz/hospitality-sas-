@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { UserPlus, Search, Mail, Phone, Tag, Star, DollarSign, X } from 'lucide-react';
 import { customersApi, type CustomerDto } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
-import { LoadingSpinner, ErrorBanner, EmptyState } from '../../components/shared';
+import { LoadingSpinner, ErrorBanner, EmptyState, useDialogAccessibility } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
 
 const tagColors = ['bg-blue-100 text-blue-800', 'bg-green-100 text-green-800', 'bg-purple-100 text-purple-800', 'bg-amber-100 text-amber-800', 'bg-pink-100 text-pink-800'];
@@ -17,6 +17,8 @@ export function CustomersPage() {
 
   const [showModal, setShowModal] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerDto | null>(null);
+  const customerDialogRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(customerDialogRef, () => setSelectedCustomer(null), !!selectedCustomer);
   const [form, setForm] = useState({ firstName: '', lastName: '', email: '', phone: '', tags: '', notes: '' });
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -131,10 +133,10 @@ export function CustomersPage() {
 
       {/* Customer Detail Modal */}
       {selectedCustomer && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setSelectedCustomer(null)}>
-          <div className="bg-white rounded-xl shadow-xl max-w-lg w-full mx-4 p-6" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={() => setSelectedCustomer(null)}>
+          <div ref={customerDialogRef} role="dialog" aria-modal="true" aria-labelledby="customer-details-title" tabIndex={-1} className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl sm:max-w-lg sm:rounded-2xl sm:p-6" onClick={(e) => e.stopPropagation()}>
             <div className="flex justify-between items-start mb-4">
-              <h3 className="text-lg font-semibold">{selectedCustomer.firstName} {selectedCustomer.lastName}</h3>
+              <h3 id="customer-details-title" className="text-lg font-semibold">{selectedCustomer.firstName} {selectedCustomer.lastName}</h3>
               <button onClick={() => setSelectedCustomer(null)} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
             </div>
             <div className="space-y-3 text-sm">
@@ -152,7 +154,7 @@ export function CustomersPage() {
       {/* Add Customer Modal */}
       {showModal && (
         <Modal title="Add Customer" onClose={() => setShowModal(false)}>
-          {formError && <div className="mb-3 text-sm text-red-600 bg-red-50 p-2 rounded">{formError}</div>}
+          {formError && <div role="alert" className="mb-3 text-sm text-red-600 bg-red-50 p-2 rounded">{formError}</div>}
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <input placeholder="First name *" value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} className="input" />

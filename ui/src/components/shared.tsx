@@ -12,6 +12,7 @@ type DialogRequest = {
   placeholder?: string;
   initialValue?: string;
   required?: boolean;
+  inputType?: 'text' | 'number';
 };
 type DialogEntry = { request: DialogRequest; resolve: (value: boolean | string | null) => void };
 type ErrorNotice = { id: number; message: string };
@@ -37,6 +38,36 @@ export function showError(message: string) {
     errorNotices = errorNotices.filter(item => item.id !== notice.id);
     publishErrors();
   }, 9000);
+}
+
+export function useDialogAccessibility<T extends HTMLElement>(ref: React.RefObject<T | null>, onClose: () => void, active = true) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useLayoutEffect(() => {
+    if (!active) return;
+    const dialog = ref.current;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const focusable = () => dialog?.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    focusable()?.[0]?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); return; }
+      if (event.key !== 'Tab') return;
+      const items = focusable();
+      if (!items?.length) { event.preventDefault(); dialog?.focus(); return; }
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      if (event.shiftKey && (document.activeElement === first || !dialog?.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && (document.activeElement === last || !dialog?.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+      previouslyFocused?.focus();
+    };
+  }, [active]);
 }
 
 function requestDialog(options: Omit<DialogRequest, 'id'>) {
@@ -70,11 +101,12 @@ export function confirmAction(message: string, options?: { title?: string; confi
     comp: { title: 'Confirm order comp', button: 'Comp order' },
   };
   const inferred = firstWord ? labels[firstWord] : undefined;
-  return requestDialog({ kind: 'confirm', title: options?.title ?? inferred?.title ?? 'Please confirm', message, confirmLabel: options?.confirmLabel ?? inferred?.button ?? 'Continue', danger: options?.danger ?? true }).then(value => value === true);
+  const isDangerous = ['delete', 'remove', 'revoke', 'deactivate', 'cancel', 'void', 'replace', 'comp'].includes(firstWord ?? '');
+  return requestDialog({ kind: 'confirm', title: options?.title ?? inferred?.title ?? 'Please confirm', message, confirmLabel: options?.confirmLabel ?? inferred?.button ?? 'Continue', danger: options?.danger ?? isDangerous }).then(value => value === true);
 }
 
-export async function promptAction(message: string, options?: { title?: string; confirmLabel?: string; placeholder?: string; initialValue?: string; required?: boolean }) {
-  const value = await requestDialog({ kind: 'prompt', title: options?.title ?? 'Enter a value', message, confirmLabel: options?.confirmLabel ?? 'Continue', danger: false, placeholder: options?.placeholder, initialValue: options?.initialValue, required: options?.required });
+export async function promptAction(message: string, options?: { title?: string; confirmLabel?: string; placeholder?: string; initialValue?: string; required?: boolean; inputType?: 'text' | 'number' }) {
+  const value = await requestDialog({ kind: 'prompt', title: options?.title ?? 'Enter a value', message, confirmLabel: options?.confirmLabel ?? 'Continue', danger: false, placeholder: options?.placeholder, initialValue: options?.initialValue, required: options?.required, inputType: options?.inputType });
   return typeof value === 'string' ? value : null;
 }
 
@@ -82,8 +114,9 @@ export function DialogProvider({ children }: { children: React.ReactNode }) {
   const request = useSyncExternalStore(subscribeDialogs, getDialogSnapshot, () => null);
   const errors = useSyncExternalStore(subscribeErrors, getErrorSnapshot, () => []);
   const [value, setValue] = useState('');
+  const [promptError, setPromptError] = useState('');
   const dialogRef = useRef<HTMLFormElement>(null);
-  useEffect(() => { setValue(request?.initialValue ?? ''); }, [request?.id]);
+  useEffect(() => { setValue(request?.initialValue ?? ''); setPromptError(''); }, [request?.id]);
   useLayoutEffect(() => {
     if (!request) return;
     const dialog = dialogRef.current;
@@ -116,7 +149,7 @@ export function DialogProvider({ children }: { children: React.ReactNode }) {
     if (!request) return;
     if (request.kind === 'prompt') {
       const trimmed = value.trim();
-      if (request.required && !trimmed) return;
+      if (request.required && !trimmed) { setPromptError('Enter a value to continue.'); return; }
       finishDialog(trimmed);
     } else finishDialog(true);
   };
@@ -131,12 +164,15 @@ export function DialogProvider({ children }: { children: React.ReactNode }) {
   </div>}
   {request && (
     <div className="fixed inset-0 z-[100] flex items-end justify-center bg-slate-950/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" onMouseDown={event => { if (event.target === event.currentTarget) finishDialog(request.kind === 'confirm' ? false : null); }}>
-      <form ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={`dialog-title-${request.id}`} onSubmit={submit} className="w-full rounded-t-2xl border border-gray-200 bg-white p-5 shadow-2xl sm:max-w-md sm:rounded-2xl sm:p-6">
+      <form ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={`dialog-title-${request.id}`} onSubmit={submit} className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl border border-gray-200 bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl sm:max-w-md sm:rounded-2xl sm:p-6">
         <div className="flex items-start justify-between gap-4">
           <div><h2 id={`dialog-title-${request.id}`} className="text-lg font-semibold text-gray-900">{request.title}</h2><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-gray-600">{request.message}</p></div>
           <button type="button" onClick={() => finishDialog(request.kind === 'confirm' ? false : null)} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700" aria-label="Close dialog"><X size={18} /></button>
         </div>
-        {request.kind === 'prompt' && <input autoFocus value={value} onChange={event => setValue(event.target.value)} placeholder={request.placeholder} className="input-field mt-4" />}
+        {request.kind === 'prompt' && <>
+          <input autoFocus type={request.inputType ?? 'text'} value={value} onChange={event => { setValue(event.target.value); setPromptError(''); }} placeholder={request.placeholder} className="input-field mt-4" />
+          {promptError && <p role="alert" className="mt-2 text-sm text-red-700">{promptError}</p>}
+        </>}
         <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <button data-dialog-cancel type="button" onClick={() => finishDialog(request.kind === 'confirm' ? false : null)} className="btn-secondary">Cancel</button>
           <button type="submit" className={request.danger ? 'btn-danger' : 'btn-primary'}>{request.confirmLabel}</button>
@@ -144,6 +180,50 @@ export function DialogProvider({ children }: { children: React.ReactNode }) {
       </form>
     </div>
   )}</>;
+}
+
+export function Modal({ children, onClose, title, wide = false }: { children: React.ReactNode; onClose: () => void; title: string; wide?: boolean }) {
+  const dialogRef = useRef<HTMLElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const focusable = () => dialog?.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    focusable()?.[0]?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); return; }
+      if (event.key !== 'Tab') return;
+      const items = focusable();
+      if (!items?.length) { event.preventDefault(); dialog?.focus(); return; }
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      if (event.shiftKey && (document.activeElement === first || !dialog?.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && (document.activeElement === last || !dialog?.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+      previouslyFocused?.focus();
+    };
+  }, []);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+      <button type="button" className="absolute inset-0 bg-slate-950/55 backdrop-blur-[2px]" onClick={onClose} aria-label="Close dialog" />
+      <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="app-modal-title" tabIndex={-1} className={`relative max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl border border-gray-200 bg-white shadow-2xl sm:rounded-2xl ${wide ? 'sm:max-w-4xl' : 'sm:max-w-lg'}`}>
+        <header className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-gray-100 bg-white px-5 py-4 sm:px-6">
+          <h2 id="app-modal-title" className="text-lg font-semibold text-gray-900">{title}</h2>
+          <button type="button" onClick={onClose} className="rounded-lg p-2 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800" aria-label="Close dialog"><X size={18} /></button>
+        </header>
+        <div className="p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-6">{children}</div>
+      </section>
+    </div>
+  );
 }
 
 /** Centered loading spinner with optional message */

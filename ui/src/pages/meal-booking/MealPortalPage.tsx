@@ -1,3 +1,4 @@
+import { showError } from '../../components/shared';
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { UtensilsCrossed, Calendar, CheckCircle, AlertCircle, ShoppingCart } from 'lucide-react';
@@ -122,7 +123,7 @@ export default function MealPortalPage() {
       if (!res.ok) throw new Error('Failed to load menus');
       const data = await res.json();
       setSchedules(data);
-    } catch (err) { console.error(err); }
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
   }
 
   function addSelection(scheduleId: string, menuItemName: string, price: number) {
@@ -316,7 +317,7 @@ export default function MealPortalPage() {
       </div>
 
       <div className="max-w-2xl mx-auto p-4 space-y-6">
-        {error && <div className="bg-red-50 text-red-700 p-3 rounded-lg text-sm">{error}</div>}
+        {error && <div role="alert" className="bg-red-50 text-red-700 p-3 rounded-lg text-sm">{error}</div>}
 
         {/* Step indicator */}
         <div className="flex items-center gap-2 text-sm">

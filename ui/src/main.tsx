@@ -8,12 +8,12 @@ import './index.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <ThemeProvider>
-      <DialogProvider>
-        <BrowserRouter>
+    <BrowserRouter>
+      <ThemeProvider>
+        <DialogProvider>
           <App />
-        </BrowserRouter>
-      </DialogProvider>
-    </ThemeProvider>
+        </DialogProvider>
+      </ThemeProvider>
+    </BrowserRouter>
   </React.StrictMode>,
 )

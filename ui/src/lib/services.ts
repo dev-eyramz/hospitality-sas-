@@ -795,16 +795,17 @@ export const payrollApi = {
 
 // ─── Reports ───────────────────────────────────────────────────────
 export interface PnlReport {
-  revenue: number; taxCollected: number; tipsCollected: number;
-  laborCost: number; operatingMargin: number; operatingMarginPercentage: number;
+  revenue: number; laborCost: number; netBeforeCogsAndOverhead: number;
+  periodStart: string; periodEnd: string;
 }
 export interface HourlySalesPoint { hour: number; revenue: number; orderCount: number; }
-export interface StaffPerformanceLine { staffMemberId: string; staffName: string; ordersServed: number; revenueGenerated: number; tipsCollected: number; }
-export interface KitchenPerformanceReport { averagePrepMinutes: number; ticketsCompleted: number; slaBreaches: number; slaMinutes: number; }
+export interface StaffPerformanceLine { staffMemberId: string; staffName: string; ordersServed: number; tipsEarned: number; revenueServed: number; }
+export interface KitchenPerformanceReport { ticketCount: number; averageTicketMinutes: number; latePercent: number; slaMinutes: number; }
 export interface CustomerReport { totalCustomers: number; repeatCustomers: number; averageLifetimeValue: number; }
-export interface ComparisonReport { current: SalesSummary; previous: SalesSummary; revenueChangePercent: number; orderCountChangePercent: number; averageOrderValueChangePercent: number; }
+export interface ComparisonReport { current: SalesSummary; previous: SalesSummary; revenueChangePercent: number; }
 export interface CustomerLtvLine { customerId: string; customerName: string; lifetimeValue: number; visitCount: number; }
-export interface InventoryValuationReport { venueId: string; totalValue: number; itemCount: number; }
+export interface InventoryValuationLine { inventoryItemId: string; name: string; currentQuantity: number; unitCost: number | null; value: number | null; }
+export interface InventoryValuationReport { totalValue: number; itemsMissingCost: number; lines: InventoryValuationLine[]; }
 
 export const reportsApi = {
   salesSummary: (venueId: string, from: string, to: string) =>
@@ -1187,7 +1188,7 @@ export interface InAppNotificationDto {
   isRead: boolean; readAt: string | null; createdAt: string;
 }
 export interface InAppInboxPage { items: InAppNotificationDto[]; unreadCount: number; hasMore: boolean; }
-export interface NotificationPreferenceDto { category: string; channel: 'Email' | 'Push' | 'InApp'; isEnabled: boolean; }
+export interface NotificationPreferenceDto { category: string; channel: 'Email' | 'Push' | 'InApp' | number; isEnabled: boolean; }
 export interface PushDeviceDto { id: string; platform: string; provider: string; deviceLabel: string | null; isActive: boolean; lastSeenAt: string; }
 export interface NotificationTemplateDto {
   id: string; templateKey: string; channel: 'Email' | 'Push' | 'InApp'; locale: string; version: number;
@@ -1216,7 +1217,7 @@ export const notificationsApi = {
   listDevices: () => api.get<PushDeviceDto[]>('/notifications/devices'),
 
   getPreferences: () => api.get<NotificationPreferenceDto[]>('/notifications/preferences'),
-  setPreference: (category: string, channel: 'Email' | 'Push' | 'InApp', isEnabled: boolean) =>
+  setPreference: (category: string, channel: 'Email' | 'Push' | 'InApp' | number, isEnabled: boolean) =>
     api.put<void>('/notifications/preferences', { category, channel, isEnabled }),
 };
 
@@ -1385,7 +1386,7 @@ export interface TenantUsageSummaryDto { meterKey: string; displayName: string; 
 
 export const tenantSubscriptionApi = {
   plans: () => api.get<SubscriptionPlanDto[]>('/subscription/plans'),
-  get: () => api.get<TenantSubscriptionDto>('/subscription'),
+  get: async () => (await api.get<TenantSubscriptionDto | null>('/subscription')) ?? null,
   invoices: () => api.get<SubscriptionInvoiceDto[]>('/subscription/invoices'),
   entitlements: () => api.get<TenantEntitlementsResponse>('/subscription/entitlements'),
   modules: () => api.get<PlatformModuleDto[]>('/subscription/modules'),

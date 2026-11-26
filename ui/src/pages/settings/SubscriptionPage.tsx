@@ -4,7 +4,6 @@ import { tenantSubscriptionApi } from '../../lib/services';
 import type {
   SubscriptionInvoiceDto,
   TenantEntitlementsResponse,
-  TenantSubscriptionDto,
   TenantUsageSummaryDto,
 } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
@@ -18,21 +17,12 @@ const formatDate = (value: string | null) => value ? new Date(value).toLocaleDat
 const formatAmount = (amount: number, currency: string) =>
   new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount);
 
-async function getSubscriptionOrNull(): Promise<TenantSubscriptionDto | null> {
-  try {
-    return await tenantSubscriptionApi.get();
-  } catch (error) {
-    if (error instanceof Error && error.message === 'No active subscription') return null;
-    throw error;
-  }
-}
-
 export function SubscriptionPage() {
   const { user } = useAuth();
   const { data: plans, loading: plansLoading, error: plansError, refresh: refreshPlans } =
     useApi(() => tenantSubscriptionApi.plans());
   const { data: subscription, loading: subscriptionLoading, error: subscriptionError, refresh: refreshSubscription } =
-    useApi(getSubscriptionOrNull);
+    useApi(() => tenantSubscriptionApi.get());
   const { data: invoices, loading: invoicesLoading, error: invoicesError, refresh: refreshInvoices } =
     useApi(() => tenantSubscriptionApi.invoices());
   const { data: entitlements } = useApi(() => tenantSubscriptionApi.entitlements() as Promise<TenantEntitlementsResponse>);

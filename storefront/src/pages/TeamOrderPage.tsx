@@ -84,7 +84,7 @@ export function TeamOrderPage() {
         </select>
       </div>
 
-      {message && <p className={`text-sm mb-4 ${message.ok ? 'text-green-700' : 'text-red-600'}`}>{message.text}</p>}
+      {message && <p role={message.ok ? 'status' : 'alert'} className={`shop-message mb-4 text-sm ${message.ok ? '' : 'border-red-200 bg-red-50 text-red-700'}`}>{message.text}</p>}
 
       <section className="mb-8">
         {loading ? <p className="text-sm text-gray-500">Loading…</p>

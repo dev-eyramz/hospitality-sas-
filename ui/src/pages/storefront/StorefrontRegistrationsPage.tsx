@@ -250,7 +250,7 @@ function Documents({ registrationId }: { registrationId: string }) {
             ))}
           </ul>
         )}
-      {dlError && <p className="text-sm text-red-600 mt-1">{dlError}</p>}
+      {dlError && <p role="alert" className="text-sm text-red-600 mt-1">{dlError}</p>}
     </div>
   );
 }

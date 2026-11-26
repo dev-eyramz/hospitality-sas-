@@ -153,7 +153,7 @@ export function PayrollPage() {
   };
 
   const handleSubmitFiling = async (id: string) => {
-    const submissionReference = await promptAction('Submission reference for this filing?');
+    const submissionReference = await promptAction('Enter the authority or filing reference that confirms this payroll submission.', { title: 'Submit payroll filing', confirmLabel: 'Submit filing', placeholder: 'Submission reference', required: true });
     if (submissionReference === null) return;
     const trimmed = submissionReference.trim();
     if (!trimmed) { setFormError('Submission reference is required.'); return; }
@@ -177,7 +177,7 @@ export function PayrollPage() {
   return (
     <div className="space-y-6">
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
-      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
       {rulesErrorMessage && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{rulesErrorMessage}</div>}
 
       <section className="card p-6 space-y-4">
@@ -280,7 +280,7 @@ export function PayrollPage() {
       {showCreate && (
         <Modal onClose={() => setShowCreate(false)} title="New Payroll Run">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div className="grid grid-cols-2 gap-4">
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Period Start</label><input type="date" value={form.periodStart} onChange={e => setForm({ ...form, periodStart: e.target.value })} className="input-field" /></div>
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Period End</label><input type="date" value={form.periodEnd} onChange={e => setForm({ ...form, periodEnd: e.target.value })} className="input-field" /></div>
@@ -291,7 +291,7 @@ export function PayrollPage() {
                 <option value="">Select a currency</option>
                 {(runCurrencies ?? []).map(currency => <option key={currency} value={currency}>{currency}</option>)}
               </select>
-              {runCurrenciesError && <p className="mt-1 text-sm text-red-700">{String(runCurrenciesError)}</p>}
+              {runCurrenciesError && <p role="alert" className="mt-1 text-sm text-red-700">{String(runCurrenciesError)}</p>}
               <p className="mt-1 text-xs text-gray-500">Create separate runs for different currencies. FX uses approved rates effective on the period end.</p>
             </div>
             <div className="flex justify-end gap-3 pt-2">
@@ -305,7 +305,7 @@ export function PayrollPage() {
       {paymentRunId && (
         <Modal onClose={() => setPaymentRunId(null)} title="Record Payroll Payment">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Payment Date</label>
               <input type="date" value={paymentDate} onChange={event => setPaymentDate(event.target.value)} className="input-field" required />

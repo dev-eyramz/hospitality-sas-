@@ -153,7 +153,7 @@ public class OrdersController : ControllerBase
             {
                 canCancel = await _db.Set<UserAccountJobRole>()
                     .AnyAsync(assignment => assignment.UserAccountId == userId
-                        && assignment.JobRole == TenantJobRole.RestaurantOperations, ct);
+                        && assignment.JobRole == TenantJobRole.RestaurantOperations.ToString(), ct);
             }
             if (!canCancel)
                 return Forbid();

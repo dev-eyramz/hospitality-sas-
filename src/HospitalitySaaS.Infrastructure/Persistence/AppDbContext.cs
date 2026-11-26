@@ -27,6 +27,8 @@ public class AppDbContext : DbContext
     public DbSet<TimeClockEntry> TimeClockEntries => Set<TimeClockEntry>();
     public DbSet<TimeOffRequest> TimeOffRequests => Set<TimeOffRequest>();
     public DbSet<UserAccount> UserAccounts => Set<UserAccount>();
+    public DbSet<TenantCustomJobRole> TenantCustomJobRoles => Set<TenantCustomJobRole>();
+    public DbSet<TenantJobRolePermission> TenantJobRolePermissions => Set<TenantJobRolePermission>();
     public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
@@ -194,12 +196,26 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<UserAccount>().ToTable("user_accounts");
         modelBuilder.Entity<UserAccountJobRole>().ToTable("user_account_job_roles");
         modelBuilder.Entity<UserAccountJobRole>().HasKey(role => role.Id);
-        modelBuilder.Entity<UserAccountJobRole>().Property(role => role.JobRole).HasConversion<string>();
         modelBuilder.Entity<UserAccountJobRole>()
             .HasOne<UserAccount>()
             .WithMany(user => user.JobRoleAssignments)
             .HasForeignKey(role => role.UserAccountId)
             .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<TenantCustomJobRole>().ToTable("tenant_custom_job_roles");
+        modelBuilder.Entity<TenantCustomJobRole>().HasKey(role => role.Id);
+        modelBuilder.Entity<TenantCustomJobRole>().Property(role => role.RoleKey).HasColumnName("role_key");
+        modelBuilder.Entity<TenantCustomJobRole>().Property(role => role.Name).HasColumnName("name");
+        modelBuilder.Entity<TenantCustomJobRole>().Property(role => role.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<TenantCustomJobRole>().Property(role => role.CreatedByUserId).HasColumnName("created_by_user_id");
+        modelBuilder.Entity<TenantJobRolePermission>().ToTable("tenant_job_role_permissions");
+        modelBuilder.Entity<TenantJobRolePermission>().HasKey(permission => permission.Id);
+        modelBuilder.Entity<TenantJobRolePermission>().Property(permission => permission.RoleKey).HasColumnName("role_key");
+        modelBuilder.Entity<TenantJobRolePermission>().Property(permission => permission.Controller).HasColumnName("controller_name");
+        modelBuilder.Entity<TenantJobRolePermission>().Property(permission => permission.Action).HasColumnName("action_name");
+        modelBuilder.Entity<TenantJobRolePermission>().Property(permission => permission.HttpMethod).HasColumnName("http_method");
+        modelBuilder.Entity<TenantJobRolePermission>().Property(permission => permission.Allowed).HasColumnName("allowed");
+        modelBuilder.Entity<TenantJobRolePermission>().Property(permission => permission.UpdatedAt).HasColumnName("updated_at");
+        modelBuilder.Entity<TenantJobRolePermission>().Property(permission => permission.UpdatedByUserId).HasColumnName("updated_by_user_id");
         modelBuilder.Entity<ApiKey>().ToTable("api_keys");
         modelBuilder.Entity<RefreshToken>().ToTable("refresh_tokens");
         modelBuilder.Entity<PasswordResetToken>().ToTable("password_reset_tokens");
@@ -499,6 +515,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<PlatformAdmin>().Property(e => e.Id).HasColumnName("id");
         modelBuilder.Entity<PlatformAdmin>().Property(e => e.Email).HasColumnName("email");
         modelBuilder.Entity<PlatformAdmin>().Property(e => e.PasswordHash).HasColumnName("password_hash");
+        modelBuilder.Entity<PlatformAdmin>().Property(e => e.Role).HasColumnName("role");
         modelBuilder.Entity<PlatformAdmin>().Property(e => e.IsActive).HasColumnName("is_active");
         modelBuilder.Entity<PlatformAdmin>().Property(e => e.LastLoginAt).HasColumnName("last_login_at");
         modelBuilder.Entity<PlatformAdmin>().Property(e => e.CreatedAt).HasColumnName("created_at");

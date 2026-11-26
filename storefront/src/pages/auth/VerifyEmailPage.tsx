@@ -21,7 +21,7 @@ export function VerifyEmailPage() {
     <div className="max-w-sm mx-auto mt-16 p-6 text-center">
       {state === 'working' && <p className="text-gray-500">Confirming your email…</p>}
       {state === 'ok' && (<><p className="mb-4">Your email is confirmed.</p><Link to="/login" className="text-brand-600 font-medium">Log in</Link></>)}
-      {state === 'failed' && (<><p className="text-red-600 mb-4">{error}</p><Link to="/login" className="text-brand-600">Back to log in</Link></>)}
+      {state === 'failed' && (<><p role="alert" className="mb-4">{error}</p><Link to="/login" className="text-brand-600">Back to log in</Link></>)}
     </div>
   );
 }

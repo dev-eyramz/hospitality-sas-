@@ -62,6 +62,13 @@ function newIdempotencyKey() {
   return crypto.randomUUID();
 }
 
+function HotelField({ label, children, className = '' }: { label: string; children: React.ReactNode; className?: string }) {
+  return <label className={`block min-w-0 space-y-1.5 ${className}`}>
+    <span className="block text-xs font-semibold leading-4 text-gray-600">{label}</span>
+    {children}
+  </label>;
+}
+
 const tabs: { id: HotelTab; label: string; icon: typeof BedDouble }[] = [
   { id: 'reservations', label: 'Reservations', icon: CalendarCheck },
   { id: 'rooms', label: 'Rooms', icon: BedDouble },
@@ -578,7 +585,7 @@ export function HotelPmsPage() {
     });
   };
 
-  const deleteSeasonalRate = (rate: HotelSeasonalRateDto) => {
+  const deleteSeasonalRate = async (rate: HotelSeasonalRateDto) => {
     if (!await confirmAction(`Delete seasonal rate for ${rate.roomTypeName} (${rate.effectiveFrom} – ${rate.effectiveTo})?`)) return;
     void runAction(() => hotelPmsApi.deleteSeasonalRate(rate.id), 'Seasonal rate deleted.').then(success => {
       if (success && editingSeasonalRateId === rate.id) {
@@ -893,8 +900,26 @@ export function HotelPmsPage() {
     void runAction(() => hotelPmsApi.changeHousekeepingStatus(task.id, status), 'Housekeeping task updated.');
 
   const inputClass = 'input-field w-full';
-  const tabsClass = (selected: boolean) =>
-    `flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium ${selected ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-100'}`;
+  const tabDescriptions: Record<HotelTab, string> = {
+    reservations: 'Find availability, book stays, and manage arrivals and departures.',
+    rooms: 'Manage room types, room inventory, and room readiness.',
+    housekeeping: 'Review room-turn work and move each task through inspection.',
+    setup: 'Configure rate plans, seasonal pricing, charge codes, and policies.',
+    folios: 'Review guest charges, payments, deposits, approvals, and settlement.',
+    reports: 'Track occupancy, revenue, arrivals, departures, and night audit.',
+  };
+  const activeTab = visibleTabs.find(item => item.id === tab) ?? tabs[0]!;
+  const onTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const nextIndex = event.key === 'ArrowRight' ? (index + 1) % visibleTabs.length
+      : event.key === 'ArrowLeft' ? (index - 1 + visibleTabs.length) % visibleTabs.length
+        : event.key === 'Home' ? 0 : event.key === 'End' ? visibleTabs.length - 1 : -1;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const nextTab = visibleTabs[nextIndex];
+    if (!nextTab) return;
+    setTab(nextTab.id);
+    document.getElementById(`hotel-tab-${nextTab.id}`)?.focus();
+  };
   const chargeAccountOptions = glAccounts.filter(account => (
     chargeCodeForm.category === 'Tax' || chargeCodeForm.category === 'DepositLiability'
       ? account.accountType === 'Liability'
@@ -904,14 +929,18 @@ export function HotelPmsPage() {
     code.category === (chargeRuleForm.ruleType === 'Tax' ? 'Tax' : 'ServiceCharge'));
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-gray-900">Hotel PMS</h2>
-          <p className="mt-1 text-sm text-gray-500">Manage rooms, guest stays, and housekeeping.</p>
+    <div className="mx-auto w-full max-w-[1600px] space-y-5 sm:space-y-6">
+      <section className="card flex flex-col gap-4 border-slate-200/80 bg-gradient-to-br from-white to-slate-50 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-brand-700">Property operations</p>
+          <h2 className="mt-1 text-2xl font-bold tracking-tight text-gray-900 sm:text-3xl">Hotel PMS</h2>
+          <p className="mt-1 max-w-2xl text-sm text-gray-500">Manage reservations, rooms, guest accounts, folios, and daily operations in one workspace.</p>
         </div>
-        <VenueSelector value={venueId} onChange={setVenueId} />
-      </div>
+        <div className="w-full shrink-0 sm:w-72">
+          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-500">Property</label>
+          <VenueSelector value={venueId} onChange={setVenueId} />
+        </div>
+      </section>
 
       {error && (
         <div role="alert" className="flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-3">
@@ -929,14 +958,31 @@ export function HotelPmsPage() {
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2">
-        {visibleTabs.map(({ id, label, icon: Icon }) => (
-          <button key={id} className={tabsClass(tab === id)} onClick={() => setTab(id)}>
-            <Icon size={16} /> {label}
-          </button>
+      {venueId && !loading && <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4" aria-label="Property snapshot">
+        {[
+          { label: 'Rooms', value: String(rooms.length), note: 'in inventory', icon: BedDouble },
+          { label: 'Occupied', value: String(rooms.filter(room => room.status === 'Occupied').length), note: 'rooms in use', icon: CalendarCheck },
+          { label: 'Open stays', value: String(reservations.filter(item => ['Reserved', 'CheckedIn'].includes(item.status)).length), note: 'upcoming or in house', icon: ReceiptText },
+          { label: 'Housekeeping', value: String(tasks.filter(task => !['Inspected', 'Cancelled'].includes(task.status)).length), note: 'open tasks', icon: ClipboardCheck },
+        ].map(({ label, value, note, icon: Icon }) => (
+          <div key={label} className="card flex min-w-0 items-center gap-3 p-4 sm:p-5">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700"><Icon size={18} /></span>
+            <div className="min-w-0"><p className="truncate text-xs font-semibold uppercase tracking-wide text-gray-500">{label}</p><p className="mt-0.5 text-xl font-bold leading-tight text-gray-900">{value}</p><p className="truncate text-xs text-gray-500">{note}</p></div>
+          </div>
         ))}
+      </section>}
+
+      <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="workspace-tabs min-w-0 flex-1" role="tablist" aria-label="Hotel PMS sections">
+          {visibleTabs.map(({ id, label, icon: Icon }, index) => (
+            <button key={id} id={`hotel-tab-${id}`} role="tab" aria-selected={tab === id} aria-controls={`hotel-tabpanel-${id}`} tabIndex={tab === id ? 0 : -1}
+              className="workspace-tab" onClick={() => setTab(id)} onKeyDown={event => onTabKeyDown(event, index)}>
+              <Icon size={16} aria-hidden="true" /> {label}
+            </button>
+          ))}
+        </div>
         <button
-          className="ml-auto flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm text-gray-600 hover:bg-gray-100"
+          className="btn-secondary min-h-11 shrink-0 px-3 sm:mr-0.5"
           onClick={() => void load()}
           disabled={loading}
         >
@@ -944,18 +990,23 @@ export function HotelPmsPage() {
         </button>
       </div>
 
+      <div className="card flex min-w-0 flex-col gap-1 border-l-4 border-l-brand-500 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0"><h3 className="text-lg font-semibold text-gray-900">{activeTab.label}</h3><p className="mt-0.5 text-sm text-gray-500">{tabDescriptions[activeTab.id]}</p></div>
+        <p className="shrink-0 text-xs font-medium text-gray-500">{loading ? 'Updating property data…' : venueId ? 'Live property workspace' : 'Select a property to begin'}</p>
+      </div>
+
       {loading && <LoadingSpinner message="Loading hotel operations..." />}
 
       {!loading && tab === 'rooms' && (
-        <div className="grid gap-6 xl:grid-cols-2">
+        <div role="tabpanel" id="hotel-tabpanel-rooms" aria-labelledby="hotel-tab-rooms" tabIndex={0} className="grid min-w-0 gap-5 xl:grid-cols-2">
           <section className="card space-y-4">
             <h3 className="font-semibold text-gray-900">Room types</h3>
             {isManager && <div className="grid gap-3 sm:grid-cols-2">
-              <input className={inputClass} placeholder="Type name" value={roomTypeForm.name} onChange={event => setRoomTypeForm({ ...roomTypeForm, name: event.target.value })} />
-              <input className={inputClass} type="number" min="0" step="0.01" placeholder="Nightly rate" value={roomTypeForm.baseRate} onChange={event => setRoomTypeForm({ ...roomTypeForm, baseRate: event.target.value })} />
-              <input className={inputClass} type="number" min="1" placeholder="Capacity" value={roomTypeForm.capacity} onChange={event => setRoomTypeForm({ ...roomTypeForm, capacity: event.target.value })} />
-              <input className={inputClass} type="number" min="0" max="100" placeholder="Overbooking %" value={roomTypeForm.overbookingLimitPercent} onChange={event => setRoomTypeForm({ ...roomTypeForm, overbookingLimitPercent: event.target.value })} />
-              <input className={`${inputClass} sm:col-span-2`} placeholder="Amenities (comma separated)" value={roomTypeForm.amenities} onChange={event => setRoomTypeForm({ ...roomTypeForm, amenities: event.target.value })} />
+              <HotelField label="Room type name"><input className={inputClass} value={roomTypeForm.name} onChange={event => setRoomTypeForm({ ...roomTypeForm, name: event.target.value })} /></HotelField>
+              <HotelField label="Nightly base rate"><input className={inputClass} type="number" min="0" step="0.01" value={roomTypeForm.baseRate} onChange={event => setRoomTypeForm({ ...roomTypeForm, baseRate: event.target.value })} /></HotelField>
+              <HotelField label="Guest capacity"><input className={inputClass} type="number" min="1" value={roomTypeForm.capacity} onChange={event => setRoomTypeForm({ ...roomTypeForm, capacity: event.target.value })} /></HotelField>
+              <HotelField label="Overbooking limit (%)"><input className={inputClass} type="number" min="0" max="100" value={roomTypeForm.overbookingLimitPercent} onChange={event => setRoomTypeForm({ ...roomTypeForm, overbookingLimitPercent: event.target.value })} /></HotelField>
+              <HotelField label="Amenities, separated by commas" className="sm:col-span-2"><input className={inputClass} value={roomTypeForm.amenities} onChange={event => setRoomTypeForm({ ...roomTypeForm, amenities: event.target.value })} /></HotelField>
               <div className="flex gap-2 sm:col-span-2">
                 <button className="btn-primary flex items-center gap-2" onClick={() => void saveRoomType()} disabled={saving || !roomTypeForm.name.trim() || roomTypeForm.baseRate === ''}>
                   <Plus size={16} /> {editingRoomTypeId ? 'Save room type' : 'Add room type'}
@@ -986,18 +1037,18 @@ export function HotelPmsPage() {
           <section className="card space-y-4">
             <h3 className="font-semibold text-gray-900">Rooms</h3>
             {isManager && <div className="grid gap-3 sm:grid-cols-2">
-              <select className={inputClass} value={roomForm.roomTypeId} onChange={event => setRoomForm({ ...roomForm, roomTypeId: event.target.value })}>
+              <HotelField label="Room type"><select className={inputClass} value={roomForm.roomTypeId} onChange={event => setRoomForm({ ...roomForm, roomTypeId: event.target.value })}>
                 <option value="">Select room type</option>
                 {roomTypes.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
-              </select>
-              <input className={inputClass} placeholder="Room number" value={roomForm.roomNumber} onChange={event => setRoomForm({ ...roomForm, roomNumber: event.target.value })} />
-              <input className={inputClass} placeholder="Floor (optional)" value={roomForm.floor} onChange={event => setRoomForm({ ...roomForm, floor: event.target.value })} />
-              <input className={inputClass} placeholder="Features (comma separated)" value={roomForm.features} onChange={event => setRoomForm({ ...roomForm, features: event.target.value })} />
-              <select className={inputClass} value={roomForm.initialStatus} onChange={event => setRoomForm({ ...roomForm, initialStatus: event.target.value })}>
+              </select></HotelField>
+              <HotelField label="Room number"><input className={inputClass} value={roomForm.roomNumber} onChange={event => setRoomForm({ ...roomForm, roomNumber: event.target.value })} /></HotelField>
+              <HotelField label="Floor, optional"><input className={inputClass} value={roomForm.floor} onChange={event => setRoomForm({ ...roomForm, floor: event.target.value })} /></HotelField>
+              <HotelField label="Room features, separated by commas"><input className={inputClass} value={roomForm.features} onChange={event => setRoomForm({ ...roomForm, features: event.target.value })} /></HotelField>
+              <HotelField label="Initial room status"><select className={inputClass} value={roomForm.initialStatus} onChange={event => setRoomForm({ ...roomForm, initialStatus: event.target.value })}>
                 <option value="VacantDirty">Vacant dirty</option>
                 <option value="VacantClean">Vacant clean</option>
                 <option value="OutOfService">Out of service</option>
-              </select>
+              </select></HotelField>
               <button className="btn-primary flex items-center gap-2 sm:col-span-2" onClick={() => void createRoom()} disabled={saving || !roomForm.roomTypeId || !roomForm.roomNumber.trim()}>
                 <Plus size={16} /> Add room
               </button>
@@ -1027,17 +1078,17 @@ export function HotelPmsPage() {
       )}
 
       {!loading && tab === 'setup' && (
-        <div className="space-y-6">
+        <div role="tabpanel" id="hotel-tabpanel-setup" aria-labelledby="hotel-tab-setup" tabIndex={0} className="min-w-0 space-y-5">
           <section className="card space-y-4">
             <div>
               <h3 className="font-semibold text-gray-900">Rate plans and effective-dated rates</h3>
               <p className="mt-1 text-sm text-gray-500">A seasonal rate must cover every night in a quoted stay.</p>
             </div>
-            <div className="grid gap-3 md:grid-cols-3">
-              <input className={inputClass} placeholder="Plan code" value={ratePlanForm.code} onChange={event => setRatePlanForm({ ...ratePlanForm, code: event.target.value })} />
-              <input className={inputClass} placeholder="Plan name" value={ratePlanForm.name} onChange={event => setRatePlanForm({ ...ratePlanForm, name: event.target.value })} />
-              <input className={inputClass} type="date" aria-label="Rate plan effective from" value={ratePlanForm.effectiveFrom} onChange={event => setRatePlanForm({ ...ratePlanForm, effectiveFrom: event.target.value })} />
-              <input className={inputClass} type="date" aria-label="Rate plan effective to (optional)" value={ratePlanForm.effectiveTo} onChange={event => setRatePlanForm({ ...ratePlanForm, effectiveTo: event.target.value })} />
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <HotelField label="Plan code"><input className={inputClass} value={ratePlanForm.code} onChange={event => setRatePlanForm({ ...ratePlanForm, code: event.target.value })} /></HotelField>
+              <HotelField label="Plan name"><input className={inputClass} value={ratePlanForm.name} onChange={event => setRatePlanForm({ ...ratePlanForm, name: event.target.value })} /></HotelField>
+              <HotelField label="Effective from"><input className={inputClass} type="date" value={ratePlanForm.effectiveFrom} onChange={event => setRatePlanForm({ ...ratePlanForm, effectiveFrom: event.target.value })} /></HotelField>
+              <HotelField label="Effective to, optional"><input className={inputClass} type="date" value={ratePlanForm.effectiveTo} onChange={event => setRatePlanForm({ ...ratePlanForm, effectiveTo: event.target.value })} /></HotelField>
               <button className="btn-primary md:col-span-2" onClick={() => void createRatePlan()} disabled={
                 saving || !venueId || !ratePlanForm.code.trim() || !ratePlanForm.name.trim() ||
                 (['Fixed', 'PercentageOfStay'].includes(ratePlanForm.cancellationFeeType) && !ratePlanForm.cancellationFeeAmount) ||
@@ -1047,53 +1098,53 @@ export function HotelPmsPage() {
             </div>
             <div className="grid gap-3 rounded-lg border border-gray-100 p-3 md:grid-cols-3">
               <h4 className="font-medium md:col-span-3">Cancellation and no-show policy</h4>
-              <input className={inputClass} type="number" min="0" max="365" placeholder="Free cancellation days before check-in" value={ratePlanForm.freeCancellationDays} onChange={event => setRatePlanForm({ ...ratePlanForm, freeCancellationDays: event.target.value })} />
-              <select className={inputClass} value={ratePlanForm.cancellationFeeType} onChange={event => setRatePlanForm({ ...ratePlanForm, cancellationFeeType: event.target.value })}>
+              <HotelField label="Free cancellation days"><input className={inputClass} type="number" min="0" max="365" value={ratePlanForm.freeCancellationDays} onChange={event => setRatePlanForm({ ...ratePlanForm, freeCancellationDays: event.target.value })} /></HotelField>
+              <HotelField label="Cancellation fee"><select className={inputClass} value={ratePlanForm.cancellationFeeType} onChange={event => setRatePlanForm({ ...ratePlanForm, cancellationFeeType: event.target.value })}>
                 <option value="">No cancellation fee</option><option value="Fixed">Fixed amount</option>
                 <option value="FirstNight">First night</option><option value="FullStay">Full stay</option>
                 <option value="PercentageOfStay">Percentage of stay</option>
-              </select>
+              </select></HotelField>
               {['Fixed', 'PercentageOfStay'].includes(ratePlanForm.cancellationFeeType) && (
-                <input className={inputClass} type="number" min="0.01" step="0.01" placeholder={ratePlanForm.cancellationFeeType === 'Fixed' ? 'Cancellation fee amount' : 'Cancellation fee percent'} value={ratePlanForm.cancellationFeeAmount} onChange={event => setRatePlanForm({ ...ratePlanForm, cancellationFeeAmount: event.target.value })} />
+                <HotelField label={ratePlanForm.cancellationFeeType === 'Fixed' ? 'Cancellation fee amount' : 'Cancellation fee percent'}><input className={inputClass} type="number" min="0.01" step="0.01" value={ratePlanForm.cancellationFeeAmount} onChange={event => setRatePlanForm({ ...ratePlanForm, cancellationFeeAmount: event.target.value })} /></HotelField>
               )}
-              <select className={inputClass} value={ratePlanForm.noShowFeeType} onChange={event => setRatePlanForm({ ...ratePlanForm, noShowFeeType: event.target.value })}>
+              <HotelField label="No-show fee"><select className={inputClass} value={ratePlanForm.noShowFeeType} onChange={event => setRatePlanForm({ ...ratePlanForm, noShowFeeType: event.target.value })}>
                 <option value="">No no-show fee</option><option value="Fixed">Fixed amount</option>
                 <option value="FirstNight">First night</option><option value="FullStay">Full stay</option>
                 <option value="PercentageOfStay">Percentage of stay</option>
-              </select>
+              </select></HotelField>
               {['Fixed', 'PercentageOfStay'].includes(ratePlanForm.noShowFeeType) && (
-                <input className={inputClass} type="number" min="0.01" step="0.01" placeholder={ratePlanForm.noShowFeeType === 'Fixed' ? 'No-show fee amount' : 'No-show fee percent'} value={ratePlanForm.noShowFeeAmount} onChange={event => setRatePlanForm({ ...ratePlanForm, noShowFeeAmount: event.target.value })} />
+                <HotelField label={ratePlanForm.noShowFeeType === 'Fixed' ? 'No-show fee amount' : 'No-show fee percent'}><input className={inputClass} type="number" min="0.01" step="0.01" value={ratePlanForm.noShowFeeAmount} onChange={event => setRatePlanForm({ ...ratePlanForm, noShowFeeAmount: event.target.value })} /></HotelField>
               )}
               <p className="text-xs text-gray-500 md:col-span-3">Fees are configured per plan, evaluated in the venue time zone, and posted to Finance when assessed.</p>
             </div>
             <div className="grid gap-3 rounded-lg border border-gray-100 p-3 md:grid-cols-4">
               <h4 className="font-medium md:col-span-4">Reservation deposit requirement</h4>
-              <select className={inputClass} value={ratePlanForm.depositCalculationType} onChange={event => setRatePlanForm({ ...ratePlanForm, depositCalculationType: event.target.value })}>
+              <HotelField label="Deposit calculation"><select className={inputClass} value={ratePlanForm.depositCalculationType} onChange={event => setRatePlanForm({ ...ratePlanForm, depositCalculationType: event.target.value })}>
                 <option value="Fixed">Fixed amount</option><option value="PercentageOfStay">Percentage of stay</option>
-              </select>
-              <input className={inputClass} type="number" min="0.01" step="0.01" placeholder="Deposit amount / percent" value={ratePlanForm.depositAmount} onChange={event => setRatePlanForm({ ...ratePlanForm, depositAmount: event.target.value })} />
-              <select className={inputClass} value={ratePlanForm.depositCollectionTiming} onChange={event => setRatePlanForm({ ...ratePlanForm, depositCollectionTiming: event.target.value })}>
+              </select></HotelField>
+              <HotelField label={ratePlanForm.depositCalculationType === 'Fixed' ? 'Deposit amount' : 'Deposit percent'}><input className={inputClass} type="number" min="0.01" step="0.01" value={ratePlanForm.depositAmount} onChange={event => setRatePlanForm({ ...ratePlanForm, depositAmount: event.target.value })} /></HotelField>
+              <HotelField label="Deposit collection timing"><select className={inputClass} value={ratePlanForm.depositCollectionTiming} onChange={event => setRatePlanForm({ ...ratePlanForm, depositCollectionTiming: event.target.value })}>
                 <option value="AtBooking">Due at booking</option><option value="DaysBeforeCheckIn">Due before check-in</option>
                 <option value="AtCheckIn">Due at check-in</option>
-              </select>
+              </select></HotelField>
               {ratePlanForm.depositCollectionTiming === 'DaysBeforeCheckIn' && (
-                <input className={inputClass} type="number" min="0" max="365" placeholder="Days before check-in" value={ratePlanForm.depositDueDaysBeforeCheckIn} onChange={event => setRatePlanForm({ ...ratePlanForm, depositDueDaysBeforeCheckIn: event.target.value })} />
+                <HotelField label="Days before check-in"><input className={inputClass} type="number" min="0" max="365" value={ratePlanForm.depositDueDaysBeforeCheckIn} onChange={event => setRatePlanForm({ ...ratePlanForm, depositDueDaysBeforeCheckIn: event.target.value })} /></HotelField>
               )}
               <p className="text-xs text-gray-500 md:col-span-4">Leave the amount blank for no deposit. Collect a due deposit from the reservation list; it posts to a liability account until earned.</p>
             </div>
-            <div className="grid gap-3 rounded-lg border border-gray-100 p-3 md:grid-cols-3">
-              <select className={inputClass} value={seasonalRateForm.ratePlanId} disabled={!!editingSeasonalRateId} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, ratePlanId: event.target.value })}>
+            <div className="grid gap-3 rounded-lg border border-gray-100 p-3 sm:grid-cols-2 xl:grid-cols-3">
+              <HotelField label="Rate plan"><select className={inputClass} value={seasonalRateForm.ratePlanId} disabled={!!editingSeasonalRateId} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, ratePlanId: event.target.value })}>
                 <option value="">Select rate plan</option>
                 {ratePlans.map(plan => <option key={plan.id} value={plan.id}>{plan.code} · {plan.name}</option>)}
-              </select>
-              <select className={inputClass} value={seasonalRateForm.roomTypeId} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, roomTypeId: event.target.value })}>
+              </select></HotelField>
+              <HotelField label="Room type"><select className={inputClass} value={seasonalRateForm.roomTypeId} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, roomTypeId: event.target.value })}>
                 <option value="">Select room type</option>
                 {roomTypes.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
-              </select>
-              <input className={inputClass} type="number" min="0" step="0.01" placeholder="Nightly rate" value={seasonalRateForm.nightlyRate} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, nightlyRate: event.target.value })} />
-              <input className={inputClass} type="date" aria-label="Seasonal rate from" value={seasonalRateForm.effectiveFrom} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, effectiveFrom: event.target.value })} />
-              <input className={inputClass} type="date" aria-label="Seasonal rate through" value={seasonalRateForm.effectiveTo} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, effectiveTo: event.target.value })} />
-              <input className={inputClass} type="number" min="1" placeholder="Minimum nights" value={seasonalRateForm.minimumNights} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, minimumNights: event.target.value })} />
+              </select></HotelField>
+              <HotelField label="Nightly rate"><input className={inputClass} type="number" min="0" step="0.01" value={seasonalRateForm.nightlyRate} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, nightlyRate: event.target.value })} /></HotelField>
+              <HotelField label="Effective from"><input className={inputClass} type="date" value={seasonalRateForm.effectiveFrom} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, effectiveFrom: event.target.value })} /></HotelField>
+              <HotelField label="Effective through"><input className={inputClass} type="date" value={seasonalRateForm.effectiveTo} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, effectiveTo: event.target.value })} /></HotelField>
+              <HotelField label="Minimum nights"><input className={inputClass} type="number" min="1" value={seasonalRateForm.minimumNights} onChange={event => setSeasonalRateForm({ ...seasonalRateForm, minimumNights: event.target.value })} /></HotelField>
               <div className="md:col-span-3 flex gap-2">
                 <button className="btn-primary" onClick={() => void saveSeasonalRate()} disabled={saving || !seasonalRateForm.ratePlanId || !seasonalRateForm.roomTypeId || !seasonalRateForm.nightlyRate}>{editingSeasonalRateId ? 'Save seasonal rate' : 'Add seasonal rate'}</button>
                 {editingSeasonalRateId && <button className="btn-secondary" onClick={() => { setEditingSeasonalRateId(null); setSeasonalRateForm(current => ({ ...current, nightlyRate: '' })); }} disabled={saving}>Cancel edit</button>}
@@ -1126,18 +1177,18 @@ export function HotelPmsPage() {
               <h3 className="font-semibold text-gray-900">Charge codes and ledger mapping</h3>
               <p className="mt-1 text-sm text-gray-500">Only active ledger accounts of the required revenue or liability type are available.</p>
             </div>
-            <div className="grid gap-3 md:grid-cols-3">
-              <input className={inputClass} placeholder="Charge code" value={chargeCodeForm.code} onChange={event => setChargeCodeForm({ ...chargeCodeForm, code: event.target.value })} />
-              <input className={inputClass} placeholder="Description" value={chargeCodeForm.name} onChange={event => setChargeCodeForm({ ...chargeCodeForm, name: event.target.value })} />
-              <select className={inputClass} value={chargeCodeForm.category} onChange={event => setChargeCodeForm({ ...chargeCodeForm, category: event.target.value })}>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <HotelField label="Charge code"><input className={inputClass} value={chargeCodeForm.code} onChange={event => setChargeCodeForm({ ...chargeCodeForm, code: event.target.value })} /></HotelField>
+              <HotelField label="Description"><input className={inputClass} value={chargeCodeForm.name} onChange={event => setChargeCodeForm({ ...chargeCodeForm, name: event.target.value })} /></HotelField>
+              <HotelField label="Category"><select className={inputClass} value={chargeCodeForm.category} onChange={event => setChargeCodeForm({ ...chargeCodeForm, category: event.target.value })}>
                 <option value="RoomRevenue">Room revenue</option><option value="OtherRevenue">Other revenue</option>
                 <option value="ServiceCharge">Service charge</option><option value="Tax">Tax liability</option>
                 <option value="DepositLiability">Deposit liability</option>
-              </select>
-              <select className={inputClass} value={chargeCodeForm.glAccountId} onChange={event => setChargeCodeForm({ ...chargeCodeForm, glAccountId: event.target.value })}>
+              </select></HotelField>
+              <HotelField label="General ledger account"><select className={inputClass} value={chargeCodeForm.glAccountId} onChange={event => setChargeCodeForm({ ...chargeCodeForm, glAccountId: event.target.value })}>
                 <option value="">Select GL account</option>
                 {chargeAccountOptions.map(account => <option key={account.id} value={account.id}>{account.code} · {account.name}</option>)}
-              </select>
+              </select></HotelField>
               <label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={chargeCodeForm.isTaxable} onChange={event => setChargeCodeForm({ ...chargeCodeForm, isTaxable: event.target.checked })} /> Taxable</label>
               <label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={chargeCodeForm.requiresApprovalForAdjustment} onChange={event => setChargeCodeForm({ ...chargeCodeForm, requiresApprovalForAdjustment: event.target.checked })} /> Require adjustment approval</label>
               <button className="btn-primary md:col-span-3" onClick={() => void createChargeCode()} disabled={saving || !chargeCodeForm.code.trim() || !chargeCodeForm.name.trim() || !chargeCodeForm.glAccountId}>Add charge code</button>
@@ -1158,12 +1209,12 @@ export function HotelPmsPage() {
               <h3 className="font-semibold text-gray-900">Tax and service-charge rules</h3>
               <p className="mt-1 text-sm text-gray-500">Rules are effective-dated and ordered for later folio calculation.</p>
             </div>
-            <div className="grid gap-3 md:grid-cols-3">
-              <select className={inputClass} value={chargeRuleForm.chargeCodeId} onChange={event => setChargeRuleForm({ ...chargeRuleForm, chargeCodeId: event.target.value })}>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <HotelField label="Charge code"><select className={inputClass} value={chargeRuleForm.chargeCodeId} onChange={event => setChargeRuleForm({ ...chargeRuleForm, chargeCodeId: event.target.value })}>
                 <option value="">Select charge code</option>
                 {ruleChargeCodeOptions.map(code => <option key={code.id} value={code.id}>{code.code} · {code.name}</option>)}
-              </select>
-              <select className={inputClass} value={chargeRuleForm.ruleType} onChange={event => {
+              </select></HotelField>
+              <HotelField label="Rule type"><select className={inputClass} value={chargeRuleForm.ruleType} onChange={event => {
                 const ruleType = event.target.value as 'Tax' | 'ServiceCharge';
                 const compatibleCode = chargeCodes.find(code => code.category === (ruleType === 'Tax' ? 'Tax' : 'ServiceCharge'));
                 setChargeRuleForm(current => ({
@@ -1171,17 +1222,17 @@ export function HotelPmsPage() {
                 }));
               }}>
                 <option value="Tax">Tax</option><option value="ServiceCharge">Service charge</option>
-              </select>
-              <select className={inputClass} value={chargeRuleForm.calculationType} onChange={event => setChargeRuleForm({ ...chargeRuleForm, calculationType: event.target.value as 'Percentage' | 'FixedPerNight' })}>
+              </select></HotelField>
+              <HotelField label="Calculation method"><select className={inputClass} value={chargeRuleForm.calculationType} onChange={event => setChargeRuleForm({ ...chargeRuleForm, calculationType: event.target.value as 'Percentage' | 'FixedPerNight' })}>
                 <option value="Percentage">Percentage</option><option value="FixedPerNight">Fixed per night</option>
-              </select>
-              <select className={inputClass} value={chargeRuleForm.calculationBasis} onChange={event => setChargeRuleForm({ ...chargeRuleForm, calculationBasis: event.target.value as 'RoomRevenue' | 'PrecedingCharges' })}>
+              </select></HotelField>
+              <HotelField label="Calculation basis"><select className={inputClass} value={chargeRuleForm.calculationBasis} onChange={event => setChargeRuleForm({ ...chargeRuleForm, calculationBasis: event.target.value as 'RoomRevenue' | 'PrecedingCharges' })}>
                 <option value="RoomRevenue">Room revenue</option><option value="PrecedingCharges">Preceding charges</option>
-              </select>
-              <input className={inputClass} type="number" min="0" step="0.01" placeholder="Rate / amount" value={chargeRuleForm.rate} onChange={event => setChargeRuleForm({ ...chargeRuleForm, rate: event.target.value })} />
-              <input className={inputClass} type="number" min="1" placeholder="Sequence" value={chargeRuleForm.sequence} onChange={event => setChargeRuleForm({ ...chargeRuleForm, sequence: event.target.value })} />
-              <input className={inputClass} type="date" aria-label="Rule effective from" value={chargeRuleForm.effectiveFrom} onChange={event => setChargeRuleForm({ ...chargeRuleForm, effectiveFrom: event.target.value })} />
-              <input className={inputClass} type="date" aria-label="Rule effective to (optional)" value={chargeRuleForm.effectiveTo} onChange={event => setChargeRuleForm({ ...chargeRuleForm, effectiveTo: event.target.value })} />
+              </select></HotelField>
+              <HotelField label={chargeRuleForm.calculationType === 'Percentage' ? 'Rate (%)' : 'Amount per night'}><input className={inputClass} type="number" min="0" step="0.01" value={chargeRuleForm.rate} onChange={event => setChargeRuleForm({ ...chargeRuleForm, rate: event.target.value })} /></HotelField>
+              <HotelField label="Calculation order"><input className={inputClass} type="number" min="1" value={chargeRuleForm.sequence} onChange={event => setChargeRuleForm({ ...chargeRuleForm, sequence: event.target.value })} /></HotelField>
+              <HotelField label="Effective from"><input className={inputClass} type="date" value={chargeRuleForm.effectiveFrom} onChange={event => setChargeRuleForm({ ...chargeRuleForm, effectiveFrom: event.target.value })} /></HotelField>
+              <HotelField label="Effective to, optional"><input className={inputClass} type="date" value={chargeRuleForm.effectiveTo} onChange={event => setChargeRuleForm({ ...chargeRuleForm, effectiveTo: event.target.value })} /></HotelField>
               <label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={chargeRuleForm.isInclusive} onChange={event => setChargeRuleForm({ ...chargeRuleForm, isInclusive: event.target.checked })} /> Tax-inclusive</label>
               <button className="btn-primary md:col-span-3" onClick={() => void createChargeRule()} disabled={saving || !chargeRuleForm.chargeCodeId || !chargeRuleForm.rate}>Add rule</button>
             </div>
@@ -1199,49 +1250,49 @@ export function HotelPmsPage() {
       )}
 
       {!loading && tab === 'reservations' && (
-        <div className="space-y-6">
+        <div role="tabpanel" id="hotel-tabpanel-reservations" aria-labelledby="hotel-tab-reservations" tabIndex={0} className="min-w-0 space-y-5">
           <section className="card space-y-4">
             <h3 className="font-semibold text-gray-900">Book a room</h3>
-            <div className="grid gap-3 md:grid-cols-4">
-              <select className={inputClass} value={reservationForm.guestId} onChange={event => setReservationForm({ ...reservationForm, guestId: event.target.value })}>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <HotelField label="Guest"><select className={inputClass} value={reservationForm.guestId} onChange={event => setReservationForm({ ...reservationForm, guestId: event.target.value })}>
                 <option value="">Select guest</option>
                 {guests.map(guest => <option key={guest.id} value={guest.id}>{guest.firstName} {guest.lastName}</option>)}
-              </select>
-              <select className={inputClass} value={reservationForm.roomTypeId} onChange={event => setReservationForm({ ...reservationForm, roomTypeId: event.target.value })}>
+              </select></HotelField>
+              <HotelField label="Room type"><select className={inputClass} value={reservationForm.roomTypeId} onChange={event => setReservationForm({ ...reservationForm, roomTypeId: event.target.value })}>
                 <option value="">Any room type</option>
                 {roomTypes.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
-              </select>
-              <select className={inputClass} value={reservationForm.ratePlanId} onChange={event => setReservationForm({ ...reservationForm, ratePlanId: event.target.value })}>
+              </select></HotelField>
+              <HotelField label="Rate plan"><select className={inputClass} value={reservationForm.ratePlanId} onChange={event => setReservationForm({ ...reservationForm, ratePlanId: event.target.value })}>
                 <option value="">Base room rate</option>
                 {ratePlans.map(plan => <option key={plan.id} value={plan.id}>{plan.code} · {plan.name}</option>)}
-              </select>
-              <select className={inputClass} value={reservationForm.reservationGroupId} onChange={event => setReservationForm({ ...reservationForm, reservationGroupId: event.target.value })}>
+              </select></HotelField>
+              <HotelField label="Reservation group"><select className={inputClass} value={reservationForm.reservationGroupId} onChange={event => setReservationForm({ ...reservationForm, reservationGroupId: event.target.value })}>
                 <option value="">Individual booking</option>
                 {reservationGroups.map(group => <option key={group.id} value={group.id}>{group.code} · {group.name}</option>)}
-              </select>
-              <input className={inputClass} type="date" value={reservationForm.checkIn} onChange={event => setReservationForm({ ...reservationForm, checkIn: event.target.value })} />
-              <input className={inputClass} type="date" value={reservationForm.checkOut} onChange={event => setReservationForm({ ...reservationForm, checkOut: event.target.value })} />
-              <input className={inputClass} type="number" min="1" value={reservationForm.adults} aria-label="Adults" onChange={event => setReservationForm({ ...reservationForm, adults: event.target.value })} />
-              <input className={inputClass} type="number" min="0" value={reservationForm.children} aria-label="Children" onChange={event => setReservationForm({ ...reservationForm, children: event.target.value })} />
-              <select className={inputClass} value={reservationForm.roomId} onChange={event => setReservationForm({ ...reservationForm, roomId: event.target.value })}>
+              </select></HotelField>
+              <HotelField label="Check-in"><input className={inputClass} type="date" value={reservationForm.checkIn} onChange={event => setReservationForm({ ...reservationForm, checkIn: event.target.value })} /></HotelField>
+              <HotelField label="Check-out"><input className={inputClass} type="date" value={reservationForm.checkOut} onChange={event => setReservationForm({ ...reservationForm, checkOut: event.target.value })} /></HotelField>
+              <HotelField label="Adults"><input className={inputClass} type="number" min="1" value={reservationForm.adults} onChange={event => setReservationForm({ ...reservationForm, adults: event.target.value })} /></HotelField>
+              <HotelField label="Children"><input className={inputClass} type="number" min="0" value={reservationForm.children} onChange={event => setReservationForm({ ...reservationForm, children: event.target.value })} /></HotelField>
+              <HotelField label="Available room" className="sm:col-span-2 xl:col-span-3"><select className={inputClass} value={reservationForm.roomId} onChange={event => setReservationForm({ ...reservationForm, roomId: event.target.value })}>
                 <option value="">Select available room</option>
                 {availableRooms.map(room => <option key={`${room.roomId}-${room.roomTypeId || room.roomNumber}`} value={room.roomId}>
                   {room.isOverbookedSlot ? `Overbook (unassigned) · ${room.roomTypeName}` : `${room.roomNumber} · ${room.roomTypeName}`} · {room.currencyCode} {room.nightlyRate.toFixed(2)}/night
                   {room.stayTotal != null ? ` · stay ${room.currencyCode} ${room.stayTotal.toFixed(2)}` : ''} · capacity {room.capacity}
                   {room.isOverbookedSlot ? ` · ${room.overbookedCount ?? 0}/${room.overbookingLimit ?? 0} overbooked` : ''}
                 </option>)}
-              </select>
+              </select></HotelField>
               <button className="btn-primary flex items-center justify-center gap-2" onClick={() => void createReservation()} disabled={saving || !reservationForm.guestId || !reservationForm.roomId}>
                 <CalendarCheck size={16} /> {availableRooms.find(room => room.roomId === reservationForm.roomId)?.isOverbookedSlot ? 'Create overbook reservation' : 'Create reservation'}
               </button>
             </div>
             <details className="rounded-lg border border-gray-200 p-3">
               <summary className="cursor-pointer text-sm font-medium">Create a new guest profile</summary>
-              <div className="mt-3 grid gap-3 md:grid-cols-5">
-                <input className={inputClass} placeholder="First name" value={guestForm.firstName} onChange={event => setGuestForm({ ...guestForm, firstName: event.target.value })} />
-                <input className={inputClass} placeholder="Last name" value={guestForm.lastName} onChange={event => setGuestForm({ ...guestForm, lastName: event.target.value })} />
-                <input className={inputClass} type="email" placeholder="Email" value={guestForm.email} onChange={event => setGuestForm({ ...guestForm, email: event.target.value })} />
-                <input className={inputClass} placeholder="Phone" value={guestForm.phone} onChange={event => setGuestForm({ ...guestForm, phone: event.target.value })} />
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+                <HotelField label="First name"><input className={inputClass} value={guestForm.firstName} onChange={event => setGuestForm({ ...guestForm, firstName: event.target.value })} /></HotelField>
+                <HotelField label="Last name"><input className={inputClass} value={guestForm.lastName} onChange={event => setGuestForm({ ...guestForm, lastName: event.target.value })} /></HotelField>
+                <HotelField label="Email"><input className={inputClass} type="email" value={guestForm.email} onChange={event => setGuestForm({ ...guestForm, email: event.target.value })} /></HotelField>
+                <HotelField label="Phone"><input className={inputClass} value={guestForm.phone} onChange={event => setGuestForm({ ...guestForm, phone: event.target.value })} /></HotelField>
                 <button className="btn-primary" onClick={() => void createGuest()} disabled={saving || !guestForm.firstName.trim() || !guestForm.lastName.trim()}>Add guest</button>
               </div>
             </details>
@@ -1252,34 +1303,33 @@ export function HotelPmsPage() {
               <h3 className="font-semibold text-gray-900">Guest profiles</h3>
               <p className="mt-1 text-sm text-gray-500">Search guests, maintain non-sensitive preference data, and link corporate accounts.</p>
             </div>
-            <input className={inputClass} placeholder="Search name, email, or phone" value={guestSearch} onChange={event => setGuestSearch(event.target.value)} />
+            <HotelField label="Find a guest"><input className={inputClass} placeholder="Search name, email, or phone" value={guestSearch} onChange={event => setGuestSearch(event.target.value)} /></HotelField>
             <div className="grid gap-3 md:grid-cols-2">
-              <select className={inputClass} value={profileGuestId} onChange={event => setProfileGuestId(event.target.value)}>
+              <HotelField label="Guest profile"><select className={inputClass} value={profileGuestId} onChange={event => setProfileGuestId(event.target.value)}>
                 <option value="">Select guest profile</option>
                 {guests.map(guest => <option key={guest.id} value={guest.id}>{guest.firstName} {guest.lastName}{guest.email ? ` · ${guest.email}` : ''}</option>)}
-              </select>
-              <select className={inputClass} value={profileForm.corporateAccountId} onChange={event => setProfileForm({ ...profileForm, corporateAccountId: event.target.value })}>
+              </select></HotelField>
+              <HotelField label="Corporate account"><select className={inputClass} value={profileForm.corporateAccountId} onChange={event => setProfileForm({ ...profileForm, corporateAccountId: event.target.value })}>
                 <option value="">No corporate account</option>
                 {corporateAccounts.map(account => <option key={account.id} value={account.id}>{account.code} · {account.name}</option>)}
-              </select>
-              <textarea
+              </select></HotelField>
+              <HotelField label="Guest preferences (JSON)" className="md:col-span-2"><textarea
                 className={`${inputClass} min-h-24 md:col-span-2`}
-                aria-label="Guest preferences JSON"
                 value={profileForm.preferencesJson}
                 onChange={event => setProfileForm({ ...profileForm, preferencesJson: event.target.value })}
-              />
+              /></HotelField>
               <button className="btn-primary md:col-span-2" onClick={() => void saveGuestProfile()} disabled={saving || !profileGuestId}>Save guest profile</button>
             </div>
             {isManager && <details className="rounded-lg border border-gray-200 p-3">
               <summary className="cursor-pointer text-sm font-medium">Add corporate account</summary>
               <div className="mt-3 grid gap-3 md:grid-cols-3">
-                <input className={inputClass} placeholder="Account code" value={corporateAccountForm.code} onChange={event => setCorporateAccountForm({ ...corporateAccountForm, code: event.target.value })} />
-                <input className={inputClass} placeholder="Company name" value={corporateAccountForm.name} onChange={event => setCorporateAccountForm({ ...corporateAccountForm, name: event.target.value })} />
-                <input className={inputClass} type="email" placeholder="Billing email (optional)" value={corporateAccountForm.billingEmail} onChange={event => setCorporateAccountForm({ ...corporateAccountForm, billingEmail: event.target.value })} />
-                <select className={inputClass} aria-label="Corporate Finance customer" value={corporateAccountForm.customerId} onChange={event => setCorporateAccountForm({ ...corporateAccountForm, customerId: event.target.value })}>
+                <HotelField label="Account code"><input className={inputClass} value={corporateAccountForm.code} onChange={event => setCorporateAccountForm({ ...corporateAccountForm, code: event.target.value })} /></HotelField>
+                <HotelField label="Company name"><input className={inputClass} value={corporateAccountForm.name} onChange={event => setCorporateAccountForm({ ...corporateAccountForm, name: event.target.value })} /></HotelField>
+                <HotelField label="Billing email, optional"><input className={inputClass} type="email" value={corporateAccountForm.billingEmail} onChange={event => setCorporateAccountForm({ ...corporateAccountForm, billingEmail: event.target.value })} /></HotelField>
+                <HotelField label="Finance customer"><select className={inputClass} value={corporateAccountForm.customerId} onChange={event => setCorporateAccountForm({ ...corporateAccountForm, customerId: event.target.value })}>
                   <option value="">Link Finance customer later</option>
                   {customers.map(customer => <option key={customer.id} value={customer.id}>{customer.firstName} {customer.lastName}{customer.email ? ` · ${customer.email}` : ''}</option>)}
-                </select>
+                </select></HotelField>
                 <button className="btn-primary md:col-span-2" onClick={() => void createCorporateAccount()} disabled={saving || !corporateAccountForm.code.trim() || !corporateAccountForm.name.trim()}>Add corporate account</button>
               </div>
               <div className="mt-4 space-y-2 border-t border-gray-100 pt-3">
@@ -1300,12 +1350,12 @@ export function HotelPmsPage() {
             <details className="rounded-lg border border-gray-200 p-3">
               <summary className="cursor-pointer text-sm font-medium">Create reservation group</summary>
               <div className="mt-3 grid gap-3 md:grid-cols-4">
-                <input className={inputClass} placeholder="Group code" value={reservationGroupForm.code} onChange={event => setReservationGroupForm({ ...reservationGroupForm, code: event.target.value })} />
-                <input className={inputClass} placeholder="Group name" value={reservationGroupForm.name} onChange={event => setReservationGroupForm({ ...reservationGroupForm, name: event.target.value })} />
-                <select className={inputClass} value={reservationGroupForm.organizerGuestId} onChange={event => setReservationGroupForm({ ...reservationGroupForm, organizerGuestId: event.target.value })}>
+                <HotelField label="Group code"><input className={inputClass} value={reservationGroupForm.code} onChange={event => setReservationGroupForm({ ...reservationGroupForm, code: event.target.value })} /></HotelField>
+                <HotelField label="Group name"><input className={inputClass} value={reservationGroupForm.name} onChange={event => setReservationGroupForm({ ...reservationGroupForm, name: event.target.value })} /></HotelField>
+                <HotelField label="Group organizer"><select className={inputClass} value={reservationGroupForm.organizerGuestId} onChange={event => setReservationGroupForm({ ...reservationGroupForm, organizerGuestId: event.target.value })}>
                   <option value="">No organizer profile</option>
                   {guests.map(guest => <option key={guest.id} value={guest.id}>{guest.firstName} {guest.lastName}</option>)}
-                </select>
+                </select></HotelField>
                 <button className="btn-primary" onClick={() => void createReservationGroup()} disabled={saving || !reservationGroupForm.code.trim() || !reservationGroupForm.name.trim()}>Add group</button>
               </div>
             </details>
@@ -1313,14 +1363,14 @@ export function HotelPmsPage() {
               <summary className="cursor-pointer text-sm font-medium">Merge duplicate profiles</summary>
               <p className="mt-2 text-xs text-gray-500">The target survives; reservations move to it. Conflicting corporate links or preference values must be resolved first.</p>
               <div className="mt-3 grid gap-3 md:grid-cols-3">
-                <select className={inputClass} value={mergeForm.sourceGuestId} onChange={event => setMergeForm({ ...mergeForm, sourceGuestId: event.target.value })}>
+                <HotelField label="Duplicate profile"><select className={inputClass} value={mergeForm.sourceGuestId} onChange={event => setMergeForm({ ...mergeForm, sourceGuestId: event.target.value })}>
                   <option value="">Duplicate profile to merge</option>
                   {guests.map(guest => <option key={guest.id} value={guest.id}>{guest.firstName} {guest.lastName}{guest.email ? ` · ${guest.email}` : ''}</option>)}
-                </select>
-                <select className={inputClass} value={mergeForm.targetGuestId} onChange={event => setMergeForm({ ...mergeForm, targetGuestId: event.target.value })}>
+                </select></HotelField>
+                <HotelField label="Surviving profile"><select className={inputClass} value={mergeForm.targetGuestId} onChange={event => setMergeForm({ ...mergeForm, targetGuestId: event.target.value })}>
                   <option value="">Surviving profile</option>
                   {guests.map(guest => <option key={guest.id} value={guest.id}>{guest.firstName} {guest.lastName}{guest.email ? ` · ${guest.email}` : ''}</option>)}
-                </select>
+                </select></HotelField>
                 <button className="btn-secondary" onClick={() => void mergeGuestProfiles()} disabled={saving || !mergeForm.sourceGuestId || !mergeForm.targetGuestId || mergeForm.sourceGuestId === mergeForm.targetGuestId}>Merge profiles</button>
               </div>
             </details>}
@@ -1454,14 +1504,14 @@ export function HotelPmsPage() {
                 <button className="text-sm text-gray-500 hover:underline" onClick={() => setEditingReservation(null)}>Cancel edit</button>
               </div>
               <div className="grid gap-3 md:grid-cols-3">
-                <input className={inputClass} type="date" aria-label="Modified check-in" value={reservationEditForm.checkIn} onChange={event => setReservationEditForm({ ...reservationEditForm, checkIn: event.target.value })} />
-                <input className={inputClass} type="date" aria-label="Modified check-out" value={reservationEditForm.checkOut} onChange={event => setReservationEditForm({ ...reservationEditForm, checkOut: event.target.value })} />
-                <select className={inputClass} value={reservationEditForm.ratePlanId} onChange={event => setReservationEditForm({ ...reservationEditForm, ratePlanId: event.target.value })}>
+                <HotelField label="Check-in"><input className={inputClass} type="date" value={reservationEditForm.checkIn} onChange={event => setReservationEditForm({ ...reservationEditForm, checkIn: event.target.value })} /></HotelField>
+                <HotelField label="Check-out"><input className={inputClass} type="date" value={reservationEditForm.checkOut} onChange={event => setReservationEditForm({ ...reservationEditForm, checkOut: event.target.value })} /></HotelField>
+                <HotelField label="Rate plan"><select className={inputClass} value={reservationEditForm.ratePlanId} onChange={event => setReservationEditForm({ ...reservationEditForm, ratePlanId: event.target.value })}>
                   <option value="">Base room rate</option>
                   {ratePlans.map(plan => <option key={plan.id} value={plan.id}>{plan.code} · {plan.name}</option>)}
-                </select>
-                <input className={inputClass} type="number" min="1" aria-label="Modified adults" value={reservationEditForm.adults} onChange={event => setReservationEditForm({ ...reservationEditForm, adults: event.target.value })} />
-                <input className={inputClass} type="number" min="0" aria-label="Modified children" value={reservationEditForm.children} onChange={event => setReservationEditForm({ ...reservationEditForm, children: event.target.value })} />
+                </select></HotelField>
+                <HotelField label="Adults"><input className={inputClass} type="number" min="1" value={reservationEditForm.adults} onChange={event => setReservationEditForm({ ...reservationEditForm, adults: event.target.value })} /></HotelField>
+                <HotelField label="Children"><input className={inputClass} type="number" min="0" value={reservationEditForm.children} onChange={event => setReservationEditForm({ ...reservationEditForm, children: event.target.value })} /></HotelField>
                 <button className="btn-primary" onClick={() => void saveReservationEdit()} disabled={saving}>Save reservation changes</button>
               </div>
             </section>
@@ -1470,21 +1520,21 @@ export function HotelPmsPage() {
       )}
 
       {!loading && tab === 'housekeeping' && (
-        <section className="card space-y-4">
+        <section role="tabpanel" id="hotel-tabpanel-housekeeping" aria-labelledby="hotel-tab-housekeeping" tabIndex={0} className="card space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="font-semibold text-gray-900">Housekeeping tasks</h3>
               <p className="mt-1 text-sm text-gray-500">Checked-out stays open a room-turn task automatically.</p>
             </div>
-            {isManager && <div className="flex gap-2">
-              <select className="input-field" value={taskForm.roomId} onChange={event => setTaskForm({ ...taskForm, roomId: event.target.value })}>
+            {isManager && <div className="grid w-full gap-3 sm:w-auto sm:grid-cols-[minmax(9rem,1fr)_minmax(8rem,auto)_auto] sm:items-end">
+              <HotelField label="Room"><select className="input-field w-full" value={taskForm.roomId} onChange={event => setTaskForm({ ...taskForm, roomId: event.target.value })}>
                 <option value="">Select room</option>
                 {rooms.filter(room => room.status !== 'Occupied' && room.status !== 'OutOfService').map(room => <option key={room.id} value={room.id}>{room.roomNumber}</option>)}
-              </select>
-              <select className="input-field" value={taskForm.priority} onChange={event => setTaskForm({ ...taskForm, priority: event.target.value })}>
+              </select></HotelField>
+              <HotelField label="Priority"><select className="input-field w-full" value={taskForm.priority} onChange={event => setTaskForm({ ...taskForm, priority: event.target.value })}>
                 {['Low', 'Normal', 'High'].map(priority => <option key={priority}>{priority}</option>)}
-              </select>
-              <button className="btn-primary flex items-center gap-2" onClick={() => void createHousekeepingTask()} disabled={saving || !taskForm.roomId}><Plus size={16} /> Add task</button>
+              </select></HotelField>
+              <button className="btn-primary flex min-h-11 items-center gap-2" onClick={() => void createHousekeepingTask()} disabled={saving || !taskForm.roomId}><Plus size={16} /> Add task</button>
             </div>}
           </div>
           <div className="divide-y divide-gray-100">
@@ -1520,15 +1570,14 @@ export function HotelPmsPage() {
       )}
 
       {!loading && tab === 'folios' && (
-        <div className="space-y-6">
+        <div role="tabpanel" id="hotel-tabpanel-folios" aria-labelledby="hotel-tab-folios" tabIndex={0} className="min-w-0 space-y-5">
           <section className="card grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
             <div>
               <h3 className="font-semibold text-gray-900">Guest folio</h3>
               <p className="mt-1 text-sm text-gray-500">Charges and payments post through Finance. Deposits remain liabilities until applied or refunded.</p>
             </div>
-            <select
+            <HotelField label="Reservation folio" className="w-full md:w-80"><select
               className={inputClass}
-              aria-label="Select reservation folio"
               value={selectedFolioId}
               onChange={event => setSelectedFolioId(event.target.value)}
             >
@@ -1541,7 +1590,7 @@ export function HotelPmsPage() {
                   </option>
                 );
               })}
-            </select>
+            </select></HotelField>
           </section>
 
           {folioDetails && (
@@ -1575,7 +1624,7 @@ export function HotelPmsPage() {
                   </div>
                   {folioDetails.folio.status === 'Open' && (
                     <div className="flex gap-2">
-                      <input className={inputClass} placeholder="Window name" value={folioWindowForm.name} onChange={event => setFolioWindowForm({ name: event.target.value })} />
+                      <HotelField label="New window name" className="flex-1"><input className={inputClass} value={folioWindowForm.name} onChange={event => setFolioWindowForm({ name: event.target.value })} /></HotelField>
                       <button className="btn-secondary" onClick={createFolioWindow} disabled={saving || !folioWindowForm.name.trim()}>Add window</button>
                     </div>
                   )}
@@ -1595,18 +1644,18 @@ export function HotelPmsPage() {
                 {folioDetails.folio.status === 'Open' && (
                   <div className="grid gap-3 rounded-lg border border-gray-100 p-3 md:grid-cols-3">
                     <h4 className="font-medium md:col-span-3">Post charge</h4>
-                    <select className={inputClass} value={postChargeForm.folioWindowId} onChange={event => setPostChargeForm({ ...postChargeForm, folioWindowId: event.target.value })}>
+                    <HotelField label="Folio window"><select className={inputClass} value={postChargeForm.folioWindowId} onChange={event => setPostChargeForm({ ...postChargeForm, folioWindowId: event.target.value })}>
                       <option value="">Window (optional/default)</option>
                       {folioWindows.filter(window => window.status === 'Open').map(window => <option key={window.id} value={window.id}>{window.name}</option>)}
-                    </select>
-                    <select className={inputClass} value={postChargeForm.chargeCodeId} onChange={event => setPostChargeForm({ ...postChargeForm, chargeCodeId: event.target.value })}>
+                    </select></HotelField>
+                    <HotelField label="Charge code"><select className={inputClass} value={postChargeForm.chargeCodeId} onChange={event => setPostChargeForm({ ...postChargeForm, chargeCodeId: event.target.value })}>
                       <option value="">Charge code (optional)</option>
                       {chargeCodes.filter(code => code.isActive).map(code => <option key={code.id} value={code.id}>{code.code} · {code.name}</option>)}
-                    </select>
-                    <input className={inputClass} type="date" value={postChargeForm.businessDate} onChange={event => setPostChargeForm({ ...postChargeForm, businessDate: event.target.value })} />
-                    <input className={inputClass} placeholder="Description" value={postChargeForm.description} onChange={event => setPostChargeForm({ ...postChargeForm, description: event.target.value })} />
-                    <input className={inputClass} type="number" min="0.01" step="0.01" placeholder="Amount" value={postChargeForm.amount} onChange={event => setPostChargeForm({ ...postChargeForm, amount: event.target.value })} />
-                    <input className={inputClass} placeholder="Adjustment reason (optional)" value={postChargeForm.adjustmentReason} onChange={event => setPostChargeForm({ ...postChargeForm, adjustmentReason: event.target.value })} />
+                    </select></HotelField>
+                    <HotelField label="Business date"><input className={inputClass} type="date" value={postChargeForm.businessDate} onChange={event => setPostChargeForm({ ...postChargeForm, businessDate: event.target.value })} /></HotelField>
+                    <HotelField label="Charge description"><input className={inputClass} value={postChargeForm.description} onChange={event => setPostChargeForm({ ...postChargeForm, description: event.target.value })} /></HotelField>
+                    <HotelField label="Amount"><input className={inputClass} type="number" min="0.01" step="0.01" value={postChargeForm.amount} onChange={event => setPostChargeForm({ ...postChargeForm, amount: event.target.value })} /></HotelField>
+                    <HotelField label="Adjustment reason, optional"><input className={inputClass} value={postChargeForm.adjustmentReason} onChange={event => setPostChargeForm({ ...postChargeForm, adjustmentReason: event.target.value })} /></HotelField>
                     <div className="md:col-span-3">
                       <button className="btn-secondary" onClick={postFolioCharge} disabled={saving || !postChargeForm.description.trim() || Number(postChargeForm.amount) <= 0}>Post charge</button>
                     </div>
@@ -1701,35 +1750,35 @@ export function HotelPmsPage() {
                 <div className="grid gap-3 lg:grid-cols-3">
                   <div className="space-y-3 rounded-lg border border-gray-100 p-3">
                     <h4 className="font-medium">Apply advance deposit</h4>
-                    <select className={inputClass} value={depositApplicationForm.paymentId} onChange={event => setDepositApplicationForm({ ...depositApplicationForm, paymentId: event.target.value })}>
+                    <HotelField label="Unapplied deposit"><select className={inputClass} value={depositApplicationForm.paymentId} onChange={event => setDepositApplicationForm({ ...depositApplicationForm, paymentId: event.target.value })}>
                       <option value="">Select unapplied deposit</option>
                       {folioDetails.payments.filter(payment =>
                         payment.isDeposit && payment.amount > payment.refundedAmount + payment.appliedDepositAmount)
                         .map(payment => <option key={payment.id} value={payment.id}>
                           {payment.paymentMethod} · remaining {(payment.amount - payment.refundedAmount - payment.appliedDepositAmount).toFixed(2)}
                         </option>)}
-                    </select>
-                    <input className={inputClass} type="number" min="0.01" step="0.01" placeholder="Amount to apply" value={depositApplicationForm.amount} onChange={event => setDepositApplicationForm({ ...depositApplicationForm, amount: event.target.value })} />
+                    </select></HotelField>
+                    <HotelField label="Amount to apply"><input className={inputClass} type="number" min="0.01" step="0.01" value={depositApplicationForm.amount} onChange={event => setDepositApplicationForm({ ...depositApplicationForm, amount: event.target.value })} /></HotelField>
                     <button className="btn-secondary w-full" onClick={applyGuestDeposit} disabled={
                       saving || folioDetails.folio.status !== 'Open' || !depositApplicationForm.paymentId || Number(depositApplicationForm.amount) <= 0
                     }>Apply to receivable</button>
                   </div>
                   <div className="space-y-3 rounded-lg border border-gray-100 p-3">
                     <h4 className="font-medium">Collect folio payment</h4>
-                    <select className={inputClass} value={folioPaymentForm.folioWindowId} onChange={event => setFolioPaymentForm({ ...folioPaymentForm, folioWindowId: event.target.value })}>
+                    <HotelField label="Open folio window"><select className={inputClass} value={folioPaymentForm.folioWindowId} onChange={event => setFolioPaymentForm({ ...folioPaymentForm, folioWindowId: event.target.value })}>
                       <option value="">Select open window</option>
                       {folioWindows.filter(window => window.status === 'Open').map(window => <option key={window.id} value={window.id}>{window.name}</option>)}
-                    </select>
-                    <input className={inputClass} type="number" min="0.01" step="0.01" placeholder="Payment amount" value={folioPaymentForm.amount} onChange={event => setFolioPaymentForm({ ...folioPaymentForm, amount: event.target.value })} />
+                    </select></HotelField>
+                    <HotelField label="Payment amount"><input className={inputClass} type="number" min="0.01" step="0.01" value={folioPaymentForm.amount} onChange={event => setFolioPaymentForm({ ...folioPaymentForm, amount: event.target.value })} /></HotelField>
                     <div className="grid grid-cols-2 gap-2">
-                      <select className={inputClass} value={folioAssetAccountId} onChange={event => setFolioAssetAccountId(event.target.value)}>
+                      <HotelField label="Receipt account"><select className={inputClass} value={folioAssetAccountId} onChange={event => setFolioAssetAccountId(event.target.value)}>
                         <option value="">Receipt account</option>
                         {glAccounts.filter(account => account.accountType === 'Asset' && account.normalBalance === 'Debit')
                           .map(account => <option key={account.id} value={account.id}>{account.code}</option>)}
-                      </select>
-                      <select className={inputClass} value={folioPaymentForm.paymentMethod} onChange={event => setFolioPaymentForm({ ...folioPaymentForm, paymentMethod: event.target.value })}>
+                      </select></HotelField>
+                      <HotelField label="Payment method"><select className={inputClass} value={folioPaymentForm.paymentMethod} onChange={event => setFolioPaymentForm({ ...folioPaymentForm, paymentMethod: event.target.value })}>
                         {['Card', 'Cash', 'BankTransfer', 'Other'].map(method => <option key={method}>{method}</option>)}
-                      </select>
+                      </select></HotelField>
                     </div>
                     <button className="btn-secondary w-full" onClick={collectFolioPayment} disabled={
                       saving || folioDetails.folio.status !== 'Open' || !folioPaymentForm.folioWindowId ||
@@ -1738,16 +1787,16 @@ export function HotelPmsPage() {
                   </div>
                   {canFinance && <div className="space-y-3 rounded-lg border border-gray-100 p-3">
                     <h4 className="font-medium">Refund payment / release deposit</h4>
-                    <select className={inputClass} value={refundForm.paymentId} onChange={event => setRefundForm({ ...refundForm, paymentId: event.target.value })}>
+                    <HotelField label="Payment or deposit"><select className={inputClass} value={refundForm.paymentId} onChange={event => setRefundForm({ ...refundForm, paymentId: event.target.value })}>
                       <option value="">Select payment</option>
                       {folioDetails.payments.filter(payment =>
                         payment.status === 'Posted' && payment.amount > payment.refundedAmount)
                         .map(payment => <option key={payment.id} value={payment.id}>
                           {payment.isDeposit ? 'Deposit' : payment.paymentMethod} · refundable {(payment.amount - payment.refundedAmount - (payment.isDeposit ? payment.appliedDepositAmount : 0)).toFixed(2)}
                         </option>)}
-                    </select>
-                    <input className={inputClass} type="number" min="0.01" step="0.01" placeholder="Refund amount" value={refundForm.amount} onChange={event => setRefundForm({ ...refundForm, amount: event.target.value })} />
-                    <input className={inputClass} placeholder="Required refund reason" value={refundForm.reason} onChange={event => setRefundForm({ ...refundForm, reason: event.target.value })} />
+                    </select></HotelField>
+                    <HotelField label="Refund amount"><input className={inputClass} type="number" min="0.01" step="0.01" value={refundForm.amount} onChange={event => setRefundForm({ ...refundForm, amount: event.target.value })} /></HotelField>
+                    <HotelField label="Reason for refund"><input className={inputClass} value={refundForm.reason} onChange={event => setRefundForm({ ...refundForm, reason: event.target.value })} /></HotelField>
                     <button className="btn-secondary w-full" onClick={refundFolioPayment} disabled={
                       saving || folioDetails.folio.status !== 'Open' || !refundForm.paymentId ||
                       !refundForm.reason.trim() || Number(refundForm.amount) <= 0 || !folioAssetAccountId
@@ -1762,31 +1811,31 @@ export function HotelPmsPage() {
                   <p className="mt-1 text-sm text-gray-500">A different Owner/Manager must approve the request; approved entries post a reversing or adjustment journal.</p>
                 </div>
                 <div className="grid gap-3 md:grid-cols-3">
-                  <select className={inputClass} value={adjustmentForm.actionType} onChange={event => setAdjustmentForm(current => ({ ...current, actionType: event.target.value as 'Adjustment' | 'Void' }))}>
+                  <HotelField label="Action"><select className={inputClass} value={adjustmentForm.actionType} onChange={event => setAdjustmentForm(current => ({ ...current, actionType: event.target.value as 'Adjustment' | 'Void' }))}>
                     <option value="Adjustment">Adjustment</option><option value="Void">Void charge</option>
-                  </select>
+                  </select></HotelField>
                   {adjustmentForm.actionType === 'Adjustment' ? (
                     <>
-                      <select className={inputClass} value={adjustmentForm.folioWindowId} onChange={event => setAdjustmentForm({ ...adjustmentForm, folioWindowId: event.target.value })}>
+                      <HotelField label="Open folio window"><select className={inputClass} value={adjustmentForm.folioWindowId} onChange={event => setAdjustmentForm({ ...adjustmentForm, folioWindowId: event.target.value })}>
                         <option value="">Select open window</option>
                         {folioWindows.filter(window => window.status === 'Open').map(window => <option key={window.id} value={window.id}>{window.name}</option>)}
-                      </select>
-                      <select className={inputClass} value={adjustmentForm.chargeCodeId} onChange={event => setAdjustmentForm({ ...adjustmentForm, chargeCodeId: event.target.value })}>
+                      </select></HotelField>
+                      <HotelField label="Charge code"><select className={inputClass} value={adjustmentForm.chargeCodeId} onChange={event => setAdjustmentForm({ ...adjustmentForm, chargeCodeId: event.target.value })}>
                         <option value="">Select approved charge code</option>
                         {chargeCodes.filter(code => code.isActive && code.requiresApprovalForAdjustment && !['Tax', 'DepositLiability'].includes(code.category))
                           .map(code => <option key={code.id} value={code.id}>{code.code} · {code.name}</option>)}
-                      </select>
-                      <input className={inputClass} type="number" step="0.01" placeholder="Adjustment amount (+/-)" value={adjustmentForm.amount} onChange={event => setAdjustmentForm({ ...adjustmentForm, amount: event.target.value })} />
+                      </select></HotelField>
+                      <HotelField label="Adjustment amount"><input className={inputClass} type="number" step="0.01" placeholder="Enter amount (+/-)" value={adjustmentForm.amount} onChange={event => setAdjustmentForm({ ...adjustmentForm, amount: event.target.value })} /></HotelField>
                     </>
                   ) : (
-                    <select className={inputClass} value={adjustmentForm.chargeId} onChange={event => setAdjustmentForm({ ...adjustmentForm, chargeId: event.target.value })}>
+                    <HotelField label="Charge to void"><select className={inputClass} value={adjustmentForm.chargeId} onChange={event => setAdjustmentForm({ ...adjustmentForm, chargeId: event.target.value })}>
                       <option value="">Select posted charge to void</option>
                       {folioDetails.charges.filter(charge => !charge.voidedAt)
                         .map(charge => <option key={charge.id} value={charge.id}>{charge.description} · {charge.amount.toFixed(2)}</option>)}
-                    </select>
+                    </select></HotelField>
                   )}
-                  <input className={inputClass} placeholder="Description" value={adjustmentForm.description} onChange={event => setAdjustmentForm({ ...adjustmentForm, description: event.target.value })} />
-                  <input className={inputClass} placeholder="Required reason" value={adjustmentForm.reason} onChange={event => setAdjustmentForm({ ...adjustmentForm, reason: event.target.value })} />
+                  <HotelField label="Description"><input className={inputClass} placeholder="Describe the adjustment" value={adjustmentForm.description} onChange={event => setAdjustmentForm({ ...adjustmentForm, description: event.target.value })} /></HotelField>
+                  <HotelField label="Reason"><input className={inputClass} placeholder="Required for approval" value={adjustmentForm.reason} onChange={event => setAdjustmentForm({ ...adjustmentForm, reason: event.target.value })} /></HotelField>
                   <button className="btn-primary" onClick={requestFolioAdjustment} disabled={
                     saving || folioDetails.folio.status !== 'Open' || !adjustmentForm.description.trim() ||
                     !adjustmentForm.reason.trim() ||
@@ -1840,7 +1889,7 @@ export function HotelPmsPage() {
       )}
 
       {!loading && tab === 'reports' && (
-        <div className="space-y-6">
+        <div role="tabpanel" id="hotel-tabpanel-reports" aria-labelledby="hotel-tab-reports" tabIndex={0} className="min-w-0 space-y-5">
           <section className="card flex flex-wrap items-end justify-between gap-4">
             <div>
               <h3 className="font-semibold text-gray-900">Night audit and PMS reports</h3>

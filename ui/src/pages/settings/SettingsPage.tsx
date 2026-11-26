@@ -26,8 +26,8 @@ export function SettingsPage() {
       await taxRatesApi.set(venueId, category, ratePercentage);
       setSaveMessage('Tax rate saved successfully');
       refresh();
-    } catch {
-      setSaveMessage('Failed to save tax rate');
+    } catch (err) {
+      setSaveMessage(err instanceof Error ? err.message : 'Failed to save tax rate.');
     } finally {
       setSaving(false);
       setTimeout(() => setSaveMessage(null), 3000);
@@ -54,7 +54,7 @@ export function SettingsPage() {
       </div>
 
       {saveMessage && (
-        <div className={`rounded-lg p-3 text-sm ${saveMessage.includes('success') ? 'bg-green-50 text-green-800 border border-green-200' : 'bg-red-50 text-red-800 border border-red-200'}`}>
+        <div role={saveMessage.includes('success') ? 'status' : 'alert'} className={`rounded-lg p-3 text-sm ${saveMessage.includes('success') ? 'bg-green-50 text-green-800 border border-green-200' : 'bg-red-50 text-red-800 border border-red-200'}`}>
           {saveMessage}
         </div>
       )}

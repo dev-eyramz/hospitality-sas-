@@ -194,7 +194,7 @@ export function BrowsePage() {
   if (error) {
     return (
       <div className="max-w-md mx-auto mt-16 p-6 text-center text-gray-600">
-        <p>{error}</p>
+        <p role="alert">{error}</p>
       </div>
     );
   }
@@ -359,7 +359,7 @@ export function BrowsePage() {
                 Save this as a recurring order I can reorder later
               </label>
             )}
-            {orderError && <p className="text-sm text-red-600">{orderError}</p>}
+            {orderError && <p role="alert" className="text-sm">{orderError}</p>}
             <div className="flex items-center justify-between gap-3">
               <span className="text-sm text-gray-600">
                 {cartCount} item{cartCount !== 1 ? 's' : ''} · {cartTotal.toFixed(2)}

@@ -4,11 +4,23 @@ import { notificationsApi, type NotificationPreferenceDto } from '../../lib/serv
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner } from '../../components/shared';
 
-const CHANNEL_META: Record<NotificationPreferenceDto['channel'], { label: string; icon: React.ReactNode }> = {
+const CHANNEL_NAMES = ['Email', 'Push', 'InApp'] as const;
+type NotificationChannelName = typeof CHANNEL_NAMES[number];
+
+const CHANNEL_META: Record<NotificationChannelName, { label: string; icon: React.ReactNode }> = {
   Email: { label: 'Email', icon: <Mail size={14} /> },
   Push: { label: 'Push', icon: <Smartphone size={14} /> },
   InApp: { label: 'In-app', icon: <MonitorSmartphone size={14} /> },
 };
+
+function getChannelMeta(channel: NotificationPreferenceDto['channel']) {
+  const name = typeof channel === 'number'
+    ? CHANNEL_NAMES[channel]
+    : CHANNEL_NAMES.find(value => value.toLowerCase() === channel.toLowerCase());
+  return name
+    ? { ...CHANNEL_META[name], supported: true }
+    : { label: `Other channel (${String(channel)})`, icon: <Bell size={14} />, supported: false };
+}
 
 /**
  * One row per notification category, one toggle per channel — the
@@ -67,14 +79,14 @@ export function NotificationPreferencesPage() {
                 <div className="flex flex-wrap gap-6">
                   {channelPrefs.map(p => {
                     const key = `${p.category}:${p.channel}`;
-                    const meta = CHANNEL_META[p.channel];
+                    const meta = getChannelMeta(p.channel);
                     return (
                       <label key={key} className="flex items-center gap-2 cursor-pointer select-none">
                         <button
                           type="button"
                           role="switch"
                           aria-checked={p.isEnabled}
-                          disabled={savingKey === key}
+                          disabled={savingKey === key || !meta.supported}
                           onClick={() => handleToggle(p)}
                           className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${p.isEnabled ? 'bg-brand-600' : 'bg-gray-300'} ${savingKey === key ? 'opacity-60' : ''}`}
                         >

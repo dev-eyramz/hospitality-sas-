@@ -132,7 +132,7 @@ public class AuthService
             {
                 Id = Guid.NewGuid(),
                 TenantId = tenantId,
-                JobRole = TenantJobRole.GeneralStaff
+                JobRole = TenantJobRole.GeneralStaff.ToString()
             });
         }
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password);
@@ -175,7 +175,7 @@ public class AuthService
                 Id = Guid.NewGuid(),
                 TenantId = user.TenantId,
                 UserAccountId = user.Id,
-                JobRole = TenantJobRole.GeneralStaff
+                JobRole = TenantJobRole.GeneralStaff.ToString()
             });
         }
         await SaveChangesWithTenantSessionAsync(ct);
@@ -762,7 +762,7 @@ public class AuthService
     }
 
     private (string Token, DateTimeOffset ExpiresAt) IssueAccessToken(
-        UserAccount user, IReadOnlyCollection<TenantJobRole> jobRoles)
+        UserAccount user, IReadOnlyCollection<string> jobRoles)
     {
         var signingKey = _config["Jwt:SigningKey"]
             ?? throw new InvalidOperationException("Jwt:SigningKey is not configured.");
@@ -780,7 +780,7 @@ public class AuthService
             new(ClaimTypes.Role, user.Role.ToString()),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
         };
-        claims.AddRange(jobRoles.Select(role => new Claim("job_role", role.ToString())));
+        claims.AddRange(jobRoles.Select(role => new Claim("job_role", role)));
 
         // Lets endpoints verify "is this caller actually the staff
         // member they're claiming to act as" — see

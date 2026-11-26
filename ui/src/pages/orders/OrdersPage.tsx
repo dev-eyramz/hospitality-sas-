@@ -112,7 +112,7 @@ export function OrdersPage() {
   };
 
   const handleCancelOrder = async (orderId: string) => {
-    const reason = await promptAction('Reason for cancellation:');
+    const reason = await promptAction('Add a short reason so the cancellation is clear in the order history.', { title: 'Cancel order', confirmLabel: 'Cancel order', placeholder: 'Cancellation reason', required: true });
     if (!reason) return;
     setActionLoading(true);
     try {
@@ -170,7 +170,10 @@ export function OrdersPage() {
       ]);
       setOrderDetail(detail);
       setStaffMembers((staffList ?? []).map((s: any) => ({ id: s.id, firstName: s.firstName, lastName: s.lastName })));
-    } catch { setOrderDetail(null); }
+    } catch (err) {
+      setOrderDetail(null);
+      setFormError(err instanceof Error ? err.message : 'Could not load order details.');
+    }
     finally { setDetailLoading(false); }
   };
 
@@ -266,7 +269,7 @@ export function OrdersPage() {
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
-      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
       <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:grid-cols-3 sm:gap-4">
         <div className="stat-card"><p className="text-sm text-gray-500">Active Orders</p><p className="text-2xl font-bold mt-1">{activeCount}</p></div>
@@ -467,7 +470,7 @@ export function OrdersPage() {
       {showCreate && (
         <Modal onClose={() => setShowCreate(false)} title="New Order">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Type</label>

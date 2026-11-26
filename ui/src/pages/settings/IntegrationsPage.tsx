@@ -44,24 +44,41 @@ export function IntegrationsPage() {
         <p className="mt-1 text-sm text-gray-600">Manage service credentials, event delivery, customer messages, and provider balances.</p>
       </header>
 
-      <nav className="flex flex-wrap gap-2 border-b border-gray-200" aria-label="Integration settings">
-        {tabs.map(item => (
+      <div className="workspace-tabs" role="tablist" aria-label="Integration settings">
+        {tabs.map((item, index) => (
           <button
             key={item.id}
+            id={`integration-tab-${item.id}`}
             type="button"
-            aria-current={tab === item.id ? 'page' : undefined}
+            role="tab"
+            aria-selected={tab === item.id}
+            aria-controls="integration-tabpanel"
+            tabIndex={tab === item.id ? 0 : -1}
             onClick={() => setTab(item.id)}
-            className={`px-4 py-2 text-sm font-medium border-b-2 ${tab === item.id ? 'border-brand-600 text-brand-700' : 'border-transparent text-gray-500 hover:text-gray-800'}`}
+            onKeyDown={event => {
+              const nextIndex = event.key === 'ArrowRight' ? (index + 1) % tabs.length
+                : event.key === 'ArrowLeft' ? (index - 1 + tabs.length) % tabs.length
+                  : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1;
+              if (nextIndex < 0) return;
+              event.preventDefault();
+              const nextTab = tabs[nextIndex];
+              if (!nextTab) return;
+              setTab(nextTab.id);
+              document.getElementById(`integration-tab-${nextTab.id}`)?.focus();
+            }}
+            className="workspace-tab"
           >
             {item.label}
           </button>
         ))}
-      </nav>
+      </div>
 
-      {tab === 'api-keys' && user.role === 'Owner' && <ApiKeysPanel />}
-      {tab === 'webhooks' && <WebhooksPanel />}
-      {tab === 'templates' && <NotificationTemplatesPanel />}
-      {tab === 'payments' && <PaymentAccountsPanel />}
+      <div id="integration-tabpanel" role="tabpanel" aria-labelledby={`integration-tab-${tab}`} tabIndex={0} className="min-w-0">
+        {tab === 'api-keys' && user.role === 'Owner' && <ApiKeysPanel />}
+        {tab === 'webhooks' && <WebhooksPanel />}
+        {tab === 'templates' && <NotificationTemplatesPanel />}
+        {tab === 'payments' && <PaymentAccountsPanel />}
+      </div>
     </div>
   );
 }

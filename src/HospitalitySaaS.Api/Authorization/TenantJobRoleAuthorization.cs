@@ -34,8 +34,7 @@ public sealed class TenantJobRoleAuthorizationHandler : IAuthorizationHandler
         var tokenRole = context.User.FindFirstValue(ClaimTypes.Role);
         if (!Enum.TryParse<UserRole>(tokenRole, out var claimedRole) || !Enum.IsDefined(claimedRole))
         {
-            foreach (var requirement in permissionRequirements)
-                context.Succeed(requirement);
+            context.Fail();
             return;
         }
 
@@ -43,11 +42,20 @@ public sealed class TenantJobRoleAuthorizationHandler : IAuthorizationHandler
         var controllerAction = GetControllerAction(httpContext);
         if (context.User.HasClaim("auth_method", "api_key"))
         {
-            var apiKeyJobRoles = claimedRole == UserRole.Staff
-                ? new[] { TenantJobRole.GeneralStaff }
-                : [];
+            if (claimedRole == UserRole.Owner)
+            {
+                context.Fail();
+                return;
+            }
+            var apiKeyJobRoles = claimedRole switch
+            {
+                UserRole.Staff => new[] { TenantJobRole.GeneralStaff.ToString() },
+                UserRole.Manager => ["Manager"],
+                _ => []
+            };
+            var overrides = await LoadOverridesAsync(_db.CurrentTenantId, apiKeyJobRoles, controllerAction, GetCancellationToken(context));
             CompleteAuthorization(context, permissionRequirements, roleRequirements, claimedRole, apiKeyJobRoles,
-                controllerAction.Controller, controllerAction.Action, controllerAction.Method);
+                controllerAction, overrides);
             return;
         }
 
@@ -68,9 +76,31 @@ public sealed class TenantJobRoleAuthorizationHandler : IAuthorizationHandler
             return;
         }
 
-        CompleteAuthorization(context, permissionRequirements, roleRequirements, user.Role,
-            user.JobRoleAssignments.Select(assignment => assignment.JobRole).ToArray(),
-            controllerAction.Controller, controllerAction.Action, controllerAction.Method);
+        var jobRoles = user.JobRoleAssignments.Select(assignment => assignment.JobRole).ToList();
+        if (user.Role == UserRole.Manager)
+            jobRoles.Add("Manager");
+        var permissionOverrides = await LoadOverridesAsync(user.TenantId, jobRoles, controllerAction, GetCancellationToken(context));
+        CompleteAuthorization(context, permissionRequirements, roleRequirements, user.Role, jobRoles,
+            controllerAction, permissionOverrides);
+    }
+
+    private async Task<IReadOnlyDictionary<string, bool>> LoadOverridesAsync(
+        Guid tenantId,
+        IReadOnlyCollection<string> roleKeys,
+        (string Controller, string Action, string Method) controllerAction,
+        CancellationToken ct)
+    {
+        if (tenantId == Guid.Empty || roleKeys.Count == 0 || string.IsNullOrEmpty(controllerAction.Controller))
+            return new Dictionary<string, bool>(StringComparer.Ordinal);
+
+        return await _db.TenantJobRolePermissions.AsNoTracking()
+            .Where(permission =>
+                permission.TenantId == tenantId &&
+                roleKeys.Contains(permission.RoleKey) &&
+                permission.Controller == controllerAction.Controller &&
+                permission.Action == controllerAction.Action &&
+                permission.HttpMethod == controllerAction.Method)
+            .ToDictionaryAsync(permission => permission.RoleKey, permission => permission.Allowed, ct);
     }
 
     private static void CompleteAuthorization(
@@ -78,17 +108,30 @@ public sealed class TenantJobRoleAuthorizationHandler : IAuthorizationHandler
         IReadOnlyCollection<TenantJobRolePermissionRequirement> permissionRequirements,
         IReadOnlyCollection<RolesAuthorizationRequirement> roleRequirements,
         UserRole userRole,
-        IReadOnlyCollection<TenantJobRole> jobRoles,
-        string controller,
-        string action,
-        string method)
+        IReadOnlyCollection<string> jobRoles,
+        (string Controller, string Action, string Method) controllerAction,
+        IReadOnlyDictionary<string, bool> permissionOverrides)
     {
         var isOwner = userRole == UserRole.Owner;
-        var allowedByManagerRole = userRole == UserRole.Manager
-            && TenantJobRolePermissions.IsManagerAllowed(controller, action, method);
-        var allowedByJobRole = !isOwner && jobRoles.Any(role =>
-            TenantJobRolePermissions.IsAllowed(role, controller, action, method));
-        var hasPermission = isOwner || allowedByManagerRole || allowedByJobRole;
+        var hasExplicitDeny = !isOwner && permissionOverrides.Values.Any(allowed => !allowed);
+        var managerPermission = permissionOverrides.TryGetValue("Manager", out var managerOverride)
+            ? managerOverride
+            : TenantJobRolePermissions.IsManagerAllowed(controllerAction.Controller, controllerAction.Action, controllerAction.Method);
+        var allowedByManagerRole = userRole == UserRole.Manager && managerPermission;
+        var allowedByJobRole = !isOwner && jobRoles.Any(roleKey =>
+        {
+            if (string.Equals(roleKey, "Manager", StringComparison.Ordinal))
+                return false;
+            if (permissionOverrides.TryGetValue(roleKey, out var allowed))
+                return allowed;
+            return Enum.TryParse<TenantJobRole>(roleKey, ignoreCase: false, out var jobRole)
+                && Enum.IsDefined(jobRole)
+                && TenantJobRolePermissions.IsAllowed(jobRole, controllerAction.Controller, controllerAction.Action, controllerAction.Method);
+        });
+        var canViewOwnPermissionSummary = string.Equals(controllerAction.Controller, "TenantJobRolePermissions", StringComparison.Ordinal)
+            && string.Equals(controllerAction.Action, "MyPermissions", StringComparison.Ordinal)
+            && string.Equals(controllerAction.Method, "GET", StringComparison.Ordinal);
+        var hasPermission = isOwner || (!hasExplicitDeny && (allowedByManagerRole || allowedByJobRole || canViewOwnPermissionSummary));
         foreach (var requirement in permissionRequirements)
         {
             if (hasPermission)
@@ -99,10 +142,11 @@ public sealed class TenantJobRoleAuthorizationHandler : IAuthorizationHandler
 
         foreach (var requirement in roleRequirements)
         {
-            if ((isOwner && requirement.AllowedRoles.Contains(nameof(UserRole.Owner), StringComparer.Ordinal))
+            if (!hasExplicitDeny
+                && ((isOwner && requirement.AllowedRoles.Contains(nameof(UserRole.Owner), StringComparer.Ordinal))
                 || (allowedByManagerRole && requirement.AllowedRoles.Contains(nameof(UserRole.Manager), StringComparer.Ordinal))
                 || (allowedByJobRole && TenantJobRolePermissions.CanJobRoleSatisfyRoleRequirement(
-                    requirement.AllowedRoles.ToArray())))
+                    requirement.AllowedRoles.ToArray(), hasExplicitDeny))))
                 context.Succeed(requirement);
             else
                 context.Fail();
@@ -124,7 +168,7 @@ public sealed class TenantJobRoleAuthorizationHandler : IAuthorizationHandler
         var descriptor = endpoint?.Metadata.GetMetadata<ControllerActionDescriptor>();
         return descriptor is null
             ? (string.Empty, string.Empty, string.Empty)
-            : (descriptor.ControllerName, descriptor.ActionName, httpContext!.Request.Method);
+            : (descriptor.ControllerName, descriptor.ActionName, httpContext!.Request.Method.ToUpperInvariant());
     }
 }
 

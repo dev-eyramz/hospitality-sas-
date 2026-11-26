@@ -22,9 +22,11 @@ function decodeAdminJwt(token: string): PlatformAdminUser {
     throw new Error('Platform-admin access token is missing required user claims.');
   }
 
+  const role = payload.platform_admin_role;
   return {
     email,
     tokenType,
+    role: typeof role === 'string' ? (role as PlatformAdminUser['role']) : undefined,
   };
 }
 

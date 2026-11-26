@@ -105,7 +105,7 @@ export function ShiftsPage() {
       {venueSelector}
 
       {successMsg && <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800">{successMsg}</div>}
-      {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
 
       <div className="flex justify-between items-center">
         <div>
@@ -193,7 +193,7 @@ export function ShiftsPage() {
       {showModal && (
         <Modal onClose={() => setShowModal(false)} title="Assign Shift">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Staff Member</label>
               <select value={form.staffMemberId} onChange={e => setForm({ ...form, staffMemberId: e.target.value })} className="input-field">
@@ -353,7 +353,7 @@ export function ShiftSwapsPage() {
       {venueSelector}
 
       {successMsg && <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800">{successMsg}</div>}
-      {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
 
       <div className="flex justify-between items-center">
         <div>
@@ -441,7 +441,7 @@ export function ShiftSwapsPage() {
       {showModal && (
         <Modal onClose={() => setShowModal(false)} title="Request Shift Swap">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Shift Assignment ID</label>
               <input value={form.shiftAssignmentId} onChange={e => setForm({ ...form, shiftAssignmentId: e.target.value })} className="input-field" placeholder="The shift assignment to swap" />
@@ -471,7 +471,7 @@ export function ShiftSwapsPage() {
       {rejectSwap && (
         <Modal onClose={() => setRejectSwap(null)} title="Reject Swap">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Manager Notes (optional)</label><textarea value={rejectNotes} onChange={e => setRejectNotes(e.target.value)} className="input-field" rows={3} placeholder="Reason for rejection..." /></div>
             <div className="flex justify-end gap-3 pt-2">
               <button onClick={() => setRejectSwap(null)} className="btn-secondary">Cancel</button>

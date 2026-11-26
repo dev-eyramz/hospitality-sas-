@@ -218,7 +218,7 @@ export function RegisterPage() {
           I accept the Privacy Policy
         </label>
 
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {error && <p role="alert" className="text-sm">{error}</p>}
 
         <button type="submit" disabled={submitting}
           className="w-full bg-brand-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">

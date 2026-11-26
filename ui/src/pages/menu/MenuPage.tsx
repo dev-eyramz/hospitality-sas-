@@ -38,10 +38,13 @@ export function MenuItemsPage() {
     managedCategories?.find(category => category.id === item.menuCategoryId)?.name ?? item.category;
 
   const handleToggleAvailability = async (item: MenuItemDto) => {
+    setFormError(null);
     try {
       await menuItemsApi.setAvailability(item.id, !item.isAvailable);
       refresh();
-    } catch { /* refresh will show error */ }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to update menu availability.');
+    }
   };
 
   const handleCreate = async () => {
@@ -108,7 +111,7 @@ export function MenuItemsPage() {
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
-      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
       {loading ? <LoadingSpinner message="Loading menu..." />
         : error ? <ErrorBanner error={error} onRetry={refresh} />
@@ -158,7 +161,7 @@ export function MenuItemsPage() {
       {showModal && (
         <Modal onClose={() => setShowModal(false)} title="Add Menu Item">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Name</label><input value={newItem.name} onChange={e => setNewItem({ ...newItem, name: e.target.value })} className="input-field" /></div>
             <div className="grid grid-cols-2 gap-4">
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Managed Category</label><select value={newItem.menuCategoryId} onChange={e => setNewItem({ ...newItem, menuCategoryId: e.target.value })} className="input-field"><option value="">Uncategorized</option>{(managedCategories ?? []).map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div>
@@ -174,7 +177,7 @@ export function MenuItemsPage() {
       {editItem && (
         <Modal onClose={() => setEditItem(null)} title="Edit Menu Item">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Name</label><input value={editForm.name} onChange={e => setEditForm({ ...editForm, name: e.target.value })} className="input-field" /></div>
             <div className="grid grid-cols-2 gap-4">
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Managed Category</label><select value={editForm.menuCategoryId} onChange={e => setEditForm({ ...editForm, menuCategoryId: e.target.value })} className="input-field"><option value="">Uncategorized</option>{(managedCategories ?? []).map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div>

@@ -292,7 +292,7 @@ public class OAuthLoginService
             {
                 Id = Guid.NewGuid(),
                 TenantId = tenantId,
-                JobRole = TenantJobRole.GeneralStaff
+                JobRole = TenantJobRole.GeneralStaff.ToString()
             });
         }
         _db.Set<UserAccount>().Add(newUser);

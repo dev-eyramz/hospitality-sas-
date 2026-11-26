@@ -1,8 +1,9 @@
-import { confirmAction } from '../../components/shared';
+import { confirmAction, Modal as SharedModal, showError } from '../../components/shared';
 import { useState, useEffect } from 'react';
 import { api } from '../../lib/api';
-import type { TenantSummary, TenantDetail, TenantUsage, FeatureFlag, IntegrationConfig } from '../../lib/platformAdminTypes';
-import { Building2, Users, Plus, Eye, X, Check, AlertCircle, TrendingUp, Activity } from 'lucide-react';
+import type { TenantSummary, TenantDetail, TenantUsage, FeatureFlag, IntegrationConfig, PlatformAdminRole } from '../../lib/platformAdminTypes';
+import { usePlatformAdminAuth } from '../../hooks/usePlatformAdminAuth';
+import { Building2, Users, Plus, Eye, Check, AlertCircle, TrendingUp, Activity, Shield } from 'lucide-react';
 
 export function PlatformAdminDashboardPage() {
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
@@ -173,7 +174,7 @@ function OnboardTenantModal({ onClose, onDone }: { onClose: () => void; onDone: 
   return (
     <Modal title="Onboard New Tenant" onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4">
-        {error && <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm"><AlertCircle size={16} />{error}</div>}
+        {error && <div role="alert" className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm"><AlertCircle size={16} />{error}</div>}
         <div className="grid grid-cols-2 gap-4">
           <Input label="Tenant Name" value={form.tenantName} onChange={v => update('tenantName', v)} required />
           <Input label="Subdomain" value={form.subdomain} onChange={v => update('subdomain', v)} required />
@@ -234,7 +235,7 @@ function TenantDetailModal({ tenantId, onClose, onRefresh }: { tenantId: string;
   return (
     <Modal title={detail.name} onClose={onClose} wide>
       <div className="space-y-6">
-        <div className="grid grid-cols-2 gap-4 text-sm">
+        <div className="grid grid-cols-1 gap-3 text-sm min-[420px]:grid-cols-2 min-[420px]:gap-4">
           <div><span className="text-slate-400">Subdomain:</span> <span className="font-medium text-slate-700">{detail.subdomain}</span></div>
           <div><span className="text-slate-400">Plan:</span> <span className="font-medium text-slate-700">{detail.planTier}</span></div>
           <div><span className="text-slate-400">Status:</span> <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold ${statusColor(detail.status)}`}>{detail.status}</span></div>
@@ -246,7 +247,7 @@ function TenantDetailModal({ tenantId, onClose, onRefresh }: { tenantId: string;
         {usage && (
           <div className="bg-slate-50 rounded-xl p-4 border border-slate-200/60">
             <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-3 flex items-center gap-1.5"><Activity size={13} /> Usage (last 30 days)</h3>
-            <div className="grid grid-cols-3 gap-4 text-sm">
+            <div className="grid grid-cols-1 gap-3 text-sm min-[420px]:grid-cols-3 min-[420px]:gap-4">
               <div><span className="text-slate-400">Venues:</span> <span className="font-medium text-slate-700">{usage.venueCount}{usage.maxVenues ? ` / ${usage.maxVenues}` : ''}</span></div>
               <div><span className="text-slate-400">Staff:</span> <span className="font-medium text-slate-700">{usage.staffCount}{usage.maxStaff ? ` / ${usage.maxStaff}` : ''}</span></div>
               <div><span className="text-slate-400">Orders:</span> <span className="font-medium text-slate-700">{usage.ordersLast30Days}</span></div>
@@ -256,7 +257,7 @@ function TenantDetailModal({ tenantId, onClose, onRefresh }: { tenantId: string;
 
         <div>
           <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-3">Status</h3>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {['active', 'suspended', 'maintenance', 'offboarded'].map(s => (
               <button key={s} onClick={() => setStatus(s)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${detail.status === s ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
                 {s}
@@ -291,7 +292,19 @@ function TenantDetailModal({ tenantId, onClose, onRefresh }: { tenantId: string;
 
 import type { PlatformAdminSummary } from '../../lib/platformAdminTypes';
 
+const PLATFORM_ADMIN_ROLES: { value: PlatformAdminRole; label: string; description: string }[] = [
+  { value: 'SuperAdmin', label: 'Super Admin', description: 'Full platform access, including platform-admin role management.' },
+  { value: 'Admin', label: 'Admin', description: 'Full platform operations/config access; cannot manage platform-admin roles.' },
+  { value: 'SupportViewer', label: 'Support Viewer', description: 'Read-only platform access for support/audit visibility.' },
+];
+
+function platformAdminRoleLabel(role: PlatformAdminRole) {
+  return PLATFORM_ADMIN_ROLES.find(r => r.value === role)?.label ?? role;
+}
+
 export function PlatformAdminAdminsPage() {
+  const { admin: currentAdmin } = usePlatformAdminAuth();
+  const canManageAdmins = currentAdmin?.role === 'SuperAdmin' || currentAdmin?.role === undefined;
   const [admins, setAdmins] = useState<PlatformAdminSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
@@ -305,19 +318,37 @@ export function PlatformAdminAdminsPage() {
 
   const deactivate = async (id: string) => {
     if (!await confirmAction('Deactivate this admin?')) return;
-    await api.post(`/platform-admin/admins/${id}/deactivate`);
-    load();
+    try {
+      await api.post(`/platform-admin/admins/${id}/deactivate`);
+      load();
+    } catch (err: any) {
+      showError(err.message || 'Failed to deactivate admin');
+    }
+  };
+
+  const updateRole = async (id: string, role: PlatformAdminRole) => {
+    try {
+      await api.put(`/platform-admin/admins/${id}/role`, { role });
+      load();
+    } catch (err: any) {
+      showError(err.message || 'Failed to update admin role');
+    }
   };
 
   if (loading) return <div className="text-center py-12 text-slate-400">Loading...</div>;
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <p className="text-sm text-slate-500">{admins.length} admin(s)</p>
-        <button onClick={() => setShowCreate(true)} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-sm shadow-indigo-200 transition">
-          <Plus size={16} /> Create Admin
-        </button>
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <p className="text-sm text-slate-500">{admins.length} platform admin(s)</p>
+          <p className="text-xs text-slate-400 mt-1">Platform-admin access is separate from tenant staff roles and permissions.</p>
+        </div>
+        {canManageAdmins && (
+          <button onClick={() => setShowCreate(true)} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-sm shadow-indigo-200 transition">
+            <Plus size={16} /> Create Admin
+          </button>
+        )}
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm overflow-hidden">
@@ -325,6 +356,7 @@ export function PlatformAdminAdminsPage() {
           <thead className="bg-slate-50/80 border-b border-slate-200/60">
             <tr>
               <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Email</th>
+              <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Role</th>
               <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Status</th>
               <th className="text-left px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Created</th>
               <th className="text-right px-5 py-3.5 font-semibold text-slate-500 text-xs uppercase tracking-wide">Actions</th>
@@ -335,13 +367,28 @@ export function PlatformAdminAdminsPage() {
               <tr key={a.id} className="hover:bg-slate-50/50 transition-colors">
                 <td className="px-5 py-3.5 font-medium text-slate-800">{a.email}</td>
                 <td className="px-5 py-3.5">
+                  {canManageAdmins && a.isActive ? (
+                    <select
+                      value={a.role}
+                      onChange={e => updateRole(a.id, e.target.value as PlatformAdminRole)}
+                      className="text-xs border border-slate-200 rounded-lg px-2 py-1.5 bg-white text-slate-700"
+                    >
+                      {PLATFORM_ADMIN_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+                    </select>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-indigo-50 text-indigo-700">
+                      <Shield size={11} /> {platformAdminRoleLabel(a.role)}
+                    </span>
+                  )}
+                </td>
+                <td className="px-5 py-3.5">
                   <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold ${a.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
                     {a.isActive ? 'Active' : 'Inactive'}
                   </span>
                 </td>
                 <td className="px-5 py-3.5 text-slate-500">{new Date(a.createdAt).toLocaleDateString()}</td>
                 <td className="px-5 py-3.5 text-right">
-                  {a.isActive && (
+                  {canManageAdmins && a.isActive && (
                     <button onClick={() => deactivate(a.id)} className="text-red-600 hover:text-red-700 text-sm font-semibold">Deactivate</button>
                   )}
                 </td>
@@ -359,6 +406,7 @@ export function PlatformAdminAdminsPage() {
 function CreateAdminModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [role, setRole] = useState<PlatformAdminRole>('Admin');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -367,7 +415,7 @@ function CreateAdminModal({ onClose, onDone }: { onClose: () => void; onDone: ()
     setError('');
     setLoading(true);
     try {
-      await api.post('/platform-admin/admins', { email, password });
+      await api.post('/platform-admin/admins', { email, password, role });
       onDone();
     } catch (err: any) {
       setError(err.message);
@@ -376,12 +424,24 @@ function CreateAdminModal({ onClose, onDone }: { onClose: () => void; onDone: ()
     }
   };
 
+  const selectedRole = PLATFORM_ADMIN_ROLES.find(r => r.value === role);
+
   return (
     <Modal title="Create Platform Admin" onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4">
-        {error && <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm"><AlertCircle size={16} />{error}</div>}
+        {error && <div role="alert" className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm"><AlertCircle size={16} />{error}</div>}
         <Input label="Email" value={email} onChange={setEmail} type="email" required />
         <Input label="Password" value={password} onChange={setPassword} type="password" required />
+        <div>
+          <label className="block text-sm font-medium text-slate-700 mb-1">Platform Role</label>
+          <select value={role} onChange={e => setRole(e.target.value as PlatformAdminRole)} className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 bg-white">
+            {PLATFORM_ADMIN_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+          </select>
+          {selectedRole && <p className="text-xs text-slate-400 mt-1.5">{selectedRole.description}</p>}
+        </div>
+        <div className="bg-slate-50 border border-slate-200/60 rounded-xl p-3 text-xs text-slate-500">
+          Platform-admin roles control only the platform back office. They do not grant tenant staff permissions.
+        </div>
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} className="px-4 py-2.5 text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 text-sm font-medium">Cancel</button>
           <button type="submit" disabled={loading} className="px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold disabled:opacity-50 shadow-sm">
@@ -514,7 +574,7 @@ export function PlatformAdminPaymentGatewaysPage() {
       await api.delete(`/platform-admin/tenants/${selectedTenantId}/payment-gateways/${configId}`);
       loadConfigs();
     } catch (err: any) {
-      alert(err.message || 'Failed to delete');
+      showError(err.message || 'Failed to delete the gateway configuration.');
     }
   };
 
@@ -523,7 +583,7 @@ export function PlatformAdminPaymentGatewaysPage() {
       await api.post(`/platform-admin/tenants/${selectedTenantId}/payment-gateways/${configId}/active`, { isActive: !currentActive });
       loadConfigs();
     } catch (err: any) {
-      alert(err.message || 'Failed to update');
+      showError(err.message || 'Failed to update the gateway configuration.');
     }
   };
 
@@ -600,7 +660,7 @@ export function PlatformAdminPaymentGatewaysPage() {
       {showForm && (
         <Modal title={editId ? 'Edit Gateway Configuration' : 'Add Gateway Configuration'} onClose={() => setShowForm(false)}>
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-lg text-sm">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-lg text-sm">{formError}</div>}
             <div>
               <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Provider</label>
               <select value={form.provider} onChange={e => setForm(f => ({ ...f, provider: e.target.value }))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
@@ -736,7 +796,7 @@ export function PlatformAdminIntegrationsPage() {
       await api.delete(`/platform-admin/tenants/${selectedTenantId}/integrations/${configId}`);
       loadConfigs();
     } catch (err: any) {
-      alert(err.message || 'Failed to delete');
+      showError(err.message || 'Failed to delete the integration configuration.');
     }
   };
 
@@ -745,7 +805,7 @@ export function PlatformAdminIntegrationsPage() {
       await api.post(`/platform-admin/tenants/${selectedTenantId}/integrations/${configId}/active`, { isActive: !currentActive });
       loadConfigs();
     } catch (err: any) {
-      alert(err.message || 'Failed to update');
+      showError(err.message || 'Failed to update the integration configuration.');
     }
   };
 
@@ -819,7 +879,7 @@ export function PlatformAdminIntegrationsPage() {
       {showForm && (
         <Modal title={editId ? 'Edit Integration' : 'Add Integration'} onClose={() => setShowForm(false)}>
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-lg text-sm">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-lg text-sm">{formError}</div>}
             <div>
               <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Integration Type</label>
               <select value={form.integrationType} onChange={e => handleTypeChange(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white" disabled={!!editId}>
@@ -885,18 +945,7 @@ export function PlatformAdminSettingsPage() {
 // ============ SHARED COMPONENTS ============
 
 function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={onClose} />
-      <div className={`relative bg-white rounded-2xl shadow-xl ${wide ? 'max-w-2xl' : 'max-w-lg'} w-full max-h-[90vh] overflow-y-auto`}>
-        <div className="sticky top-0 bg-white px-6 py-4 border-b border-slate-100 flex items-center justify-between rounded-t-2xl">
-          <h2 className="text-base font-semibold text-slate-800">{title}</h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 transition-colors"><X size={18} /></button>
-        </div>
-        <div className="p-6">{children}</div>
-      </div>
-    </div>
-  );
+  return <SharedModal title={title} onClose={onClose} wide={wide}>{children}</SharedModal>;
 }
 
 function Input({ label, value, onChange, type = 'text', required, placeholder }: {

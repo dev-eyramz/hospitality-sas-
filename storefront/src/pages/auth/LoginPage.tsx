@@ -62,7 +62,7 @@ export function LoginPage() {
           type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
         <input className="w-full border rounded-lg px-3 py-2" placeholder="Password"
           type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {error && <p role="alert" className="text-sm">{error}</p>}
         <button type="submit" disabled={submitting}
           className="w-full bg-brand-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
           {submitting ? 'Logging in…' : 'Log in'}
@@ -119,7 +119,7 @@ function ForcedPasswordChange({ onDone }: { onDone: () => void }) {
           type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} required />
         <input className="w-full border rounded-lg px-3 py-2" placeholder="New password"
           type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required minLength={8} />
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {error && <p role="alert" className="text-sm">{error}</p>}
         <button type="submit" disabled={submitting}
           className="w-full bg-brand-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
           {submitting ? 'Saving…' : 'Set password'}

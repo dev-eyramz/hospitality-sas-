@@ -5,20 +5,17 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record CreatePlatformAdminDto(string Email, string Password);
+public record CreatePlatformAdminDto(string Email, string Password, string? Role);
+public record UpdatePlatformAdminRoleDto(string Role);
 
 /// <summary>
-/// Closes the gap PlatformAdminAuthController's bootstrap endpoint
-/// deliberately leaves open — see PlatformAdminManagementService's
-/// class doc comment. Every action here is itself audited (an admin
-/// creating or deactivating another admin is exactly the kind of
-/// event that needs a paper trail), via the same
-/// PlatformAdminAuditLogger every other controller in this back
-/// office uses.
+/// Platform-admin identity management. This is intentionally separated
+/// from tenant staff/user access control: platform admin roles only
+/// govern the platform back office, never tenant-scoped staff RBAC.
 /// </summary>
 [ApiController]
 [Route("api/v1/platform-admin/admins")]
-[Authorize(Policy = "PlatformAdminOnly")]
+[Authorize(Policy = "PlatformAdminAccess")]
 public class PlatformAdminAdminsController : ControllerBase
 {
     private readonly PlatformAdminManagementService _service;
@@ -37,13 +34,25 @@ public class PlatformAdminAdminsController : ControllerBase
         => Ok(await _service.ListAsync(ct));
 
     [HttpPost]
+    [Authorize(Policy = "PlatformAdminSuperOnly")]
     public async Task<IActionResult> Create([FromBody] CreatePlatformAdminDto dto, CancellationToken ct)
     {
-        var result = await _service.CreateAsync(CurrentAdminId, new CreatePlatformAdminRequest(dto.Email, dto.Password), ct);
+        var result = await _service.CreateAsync(CurrentAdminId, new CreatePlatformAdminRequest(dto.Email, dto.Password, dto.Role), ct);
         return result.Success ? CreatedAtAction(nameof(List), new { id = result.AdminId }) : Conflict(new { error = result.Error });
     }
 
+    [HttpPut("{id:guid}/role")]
+    [Authorize(Policy = "PlatformAdminSuperOnly")]
+    public async Task<IActionResult> UpdateRole(Guid id, [FromBody] UpdatePlatformAdminRoleDto dto, CancellationToken ct)
+    {
+        var result = await _service.UpdateRoleAsync(CurrentAdminId, id, new UpdatePlatformAdminRoleRequest(dto.Role), ct);
+        if (!result.Success)
+            return result.Error == "Platform admin not found." ? NotFound() : Conflict(new { error = result.Error });
+        return Ok();
+    }
+
     [HttpPost("{id:guid}/deactivate")]
+    [Authorize(Policy = "PlatformAdminSuperOnly")]
     public async Task<IActionResult> Deactivate(Guid id, CancellationToken ct)
     {
         var result = await _service.DeactivateAsync(CurrentAdminId, id, ct);

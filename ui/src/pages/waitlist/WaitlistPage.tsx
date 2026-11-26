@@ -148,7 +148,7 @@ export function WaitlistPage() {
     <div className="space-y-6">
       {venueSelector}
 
-      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="stat-card"><p className="text-sm text-gray-500">Waiting</p><p className="text-2xl font-bold text-amber-600 mt-1">{waiting}</p></div>
@@ -209,7 +209,7 @@ export function WaitlistPage() {
       {seatTarget && (
         <Modal onClose={() => setSeatTarget(null)} title={`Seat ${seatTarget.customerName}`}>
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Dining table</label>
               <select value={seatTableId} onChange={e => setSeatTableId(e.target.value)} className="input-field">
@@ -230,7 +230,7 @@ export function WaitlistPage() {
       {showModal && (
         <Modal onClose={() => setShowModal(false)} title="Add to Waitlist">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Customer Name</label><input value={form.customerName} onChange={e => setForm({ ...form, customerName: e.target.value })} className="input-field" placeholder="e.g. John Smith" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Phone (optional)</label><input value={form.customerPhone} onChange={e => setForm({ ...form, customerPhone: e.target.value })} className="input-field" placeholder="555-0100" /></div>
             <div className="grid grid-cols-2 gap-4">
@@ -248,7 +248,7 @@ export function WaitlistPage() {
       {editEntry && (
         <Modal onClose={() => setEditEntry(null)} title="Edit Waitlist Entry">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Customer Name</label><input value={editForm.customerName} onChange={e => setEditForm({ ...editForm, customerName: e.target.value })} className="input-field" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Phone</label><input value={editForm.customerPhone} onChange={e => setEditForm({ ...editForm, customerPhone: e.target.value })} className="input-field" /></div>
             <div className="grid grid-cols-2 gap-4">

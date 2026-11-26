@@ -62,13 +62,16 @@ export function ReservationsPage() {
   };
 
   const handleAction = async (id: string, action: 'confirm' | 'complete' | 'noShow' | 'cancel') => {
+    setFormError(null);
     try {
       if (action === 'confirm') await reservationsApi.confirm(id);
       else if (action === 'complete') await reservationsApi.complete(id);
       else if (action === 'noShow') await reservationsApi.noShow(id);
       else if (action === 'cancel') await reservationsApi.cancel(id);
       refresh();
-    } catch { /* refresh handles errors */ }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : `Failed to ${action.replace(/([A-Z])/g, ' $1').toLowerCase()} reservation.`);
+    }
   };
 
   const handleUpdate = async () => {
@@ -143,7 +146,7 @@ export function ReservationsPage() {
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
-      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
       {loading ? <LoadingSpinner message="Loading reservations..." />
         : error ? <ErrorBanner error={error} onRetry={refresh} />
@@ -220,7 +223,7 @@ export function ReservationsPage() {
       {showCreate && (
         <Modal onClose={() => setShowCreate(false)} title="New Reservation">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Customer Name *</label><input value={form.customerName} onChange={e => setForm({ ...form, customerName: e.target.value })} className="input-field" placeholder="John Smith" /></div>
             <div className="grid grid-cols-2 gap-4">
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Phone</label><input value={form.customerPhone} onChange={e => setForm({ ...form, customerPhone: e.target.value })} className="input-field" placeholder="+1 (555) 123-4567" /></div>
@@ -262,7 +265,7 @@ export function ReservationsPage() {
       {seatRes && (
         <Modal onClose={() => setSeatRes(null)} title={`Seat ${seatRes.customerName}`}>
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Dining table</label>
               <select value={seatTableId} onChange={e => setSeatTableId(e.target.value)} className="input-field">
@@ -282,7 +285,7 @@ export function ReservationsPage() {
       {editRes && (
         <Modal onClose={() => setEditRes(null)} title="Edit Reservation">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Customer Name</label><input value={editForm.customerName} onChange={e => setEditForm({ ...editForm, customerName: e.target.value })} className="input-field" /></div>
             <div className="grid grid-cols-2 gap-4">
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Phone</label><input value={editForm.customerPhone} onChange={e => setEditForm({ ...editForm, customerPhone: e.target.value })} className="input-field" /></div>

@@ -11,7 +11,7 @@ public record SetPaymentGatewayActiveDto(bool IsActive);
 /// <summary>
 /// Platform-admin-only: configure which payment gateway (Eganow,
 /// Hubtel, or Paystack) a tenant uses, and their credentials for it.
-/// Same [Authorize(Policy = "PlatformAdminOnly")] boundary as
+/// Same [Authorize(Policy = "PlatformAdminAccess")] boundary as
 /// PlatformAdminTenantsController — see that class's doc comment.
 /// Nested under a tenant id (not a flat /platform-admin/payment-gateways
 /// collection) because every operation here is inherently
@@ -19,7 +19,7 @@ public record SetPaymentGatewayActiveDto(bool IsActive);
 /// </summary>
 [ApiController]
 [Route("api/v1/platform-admin/tenants/{tenantId:guid}/payment-gateways")]
-[Authorize(Policy = "PlatformAdminOnly")]
+[Authorize(Policy = "PlatformAdminAccess")]
 public class PlatformAdminPaymentGatewaysController : ControllerBase
 {
     private readonly PlatformAdminPaymentGatewayService _service;

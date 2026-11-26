@@ -37,7 +37,7 @@ public class TenantSubscriptionController : ControllerBase
 
         var subscription = await service.GetSubscriptionAsync(tenantContext.TenantId.Value, ct);
         if (subscription is null)
-            return NotFound(new { error = "No active subscription", hasSubscription = false });
+            return NoContent();
         return Ok(subscription);
     }
 

@@ -279,6 +279,7 @@ try
     // earlier rounds' curl examples in the README don't send — see the
     // README's auth section for the updated getting-started flow.
     builder.Services.AddScoped<IAuthorizationHandler, TenantJobRoleAuthorizationHandler>();
+    builder.Services.AddSingleton<IAuthorizationHandler, HospitalitySaaS.Api.Security.PlatformAdminRoleAuthorizationHandler>();
     builder.Services.AddAuthorization(options =>
     {
         var tenantAccessPolicy = new AuthorizationPolicyBuilder()
@@ -295,6 +296,24 @@ try
         // tenant UserAccounts.
         options.AddPolicy("PlatformAdminOnly", policy =>
             policy.RequireClaim("token_type", "platform_admin"));
+
+        options.AddPolicy("PlatformAdminAccess", policy =>
+        {
+            policy.RequireClaim("token_type", "platform_admin");
+            policy.AddRequirements(new HospitalitySaaS.Api.Security.PlatformAdminRoleRequirement(allowReadOnly: true));
+        });
+
+        options.AddPolicy("PlatformAdminWrite", policy =>
+        {
+            policy.RequireClaim("token_type", "platform_admin");
+            policy.AddRequirements(new HospitalitySaaS.Api.Security.PlatformAdminRoleRequirement(allowReadOnly: false));
+        });
+
+        options.AddPolicy("PlatformAdminSuperOnly", policy =>
+        {
+            policy.RequireClaim("token_type", "platform_admin");
+            policy.RequireClaim("platform_admin_role", HospitalitySaaS.Domain.Entities.PlatformAdminRoles.SuperAdmin);
+        });
     });
 
     // --- Observability: structured logging is configured above;

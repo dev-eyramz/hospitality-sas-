@@ -1,5 +1,5 @@
-import { confirmAction } from '../../components/shared';
-import { useState, useEffect } from 'react';
+import { confirmAction, showError, useDialogAccessibility } from '../../components/shared';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Plus, Upload, Search, Edit2, Trash2, Save } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -20,7 +20,7 @@ export function EntityMembersPage() {
     try {
       const data = await api.get<EntityMember[]>(`/meal-booking/entities/${entityId}/members`);
       setMembers(data);
-    } catch (err) { console.error(err); }
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
     finally { setLoading(false); }
   }
 
@@ -29,7 +29,7 @@ export function EntityMembersPage() {
     try {
       await api.delete(`/meal-booking/entities/${entityId}/members/${id}`);
       setMembers(prev => prev.filter(m => m.id !== id));
-    } catch (err) { console.error(err); }
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
   }
 
   const filtered = members.filter(m => {
@@ -141,6 +141,8 @@ function Tag({ children }: { children: React.ReactNode }) {
 }
 
 function AddMemberModal({ entityId, onClose, onCreated }: { entityId: string; onClose: () => void; onCreated: (m: EntityMember) => void }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(dialogRef, onClose);
   const [form, setForm] = useState({ firstName: '', lastName: '', email: '', phone: '', externalId: '', department: '', shiftPattern: '', relationship: '', ageCategory: '' });
   const [saving, setSaving] = useState(false);
 
@@ -152,14 +154,14 @@ function AddMemberModal({ entityId, onClose, onCreated }: { entityId: string; on
       Object.keys(body).forEach(k => { if (!body[k]) delete body[k]; });
       const m = await api.post<EntityMember>(`/meal-booking/entities/${entityId}/members`, body);
       onCreated(m);
-    } catch (err) { console.error(err); }
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
     finally { setSaving(false); }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
-      <div className="bg-white rounded-xl w-full max-w-lg p-6" onClick={e => e.stopPropagation()}>
-        <h2 className="text-lg font-bold mb-4">Add Member</h2>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="add-member-dialog-title" tabIndex={-1} className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 sm:max-w-lg sm:rounded-2xl sm:p-6" onClick={e => e.stopPropagation()}>
+        <h2 id="add-member-dialog-title" className="text-lg font-bold mb-4">Add Member</h2>
         <form onSubmit={handleSubmit} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div><label className="block text-sm font-medium mb-1">First Name *</label>
@@ -198,6 +200,8 @@ function AddMemberModal({ entityId, onClose, onCreated }: { entityId: string; on
 }
 
 function BulkImportModal({ entityId, onClose, onImported }: { entityId: string; onClose: () => void; onImported: () => void }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(dialogRef, onClose);
   const [csv, setCsv] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -230,11 +234,11 @@ function BulkImportModal({ entityId, onClose, onImported }: { entityId: string; 
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
-      <div className="bg-white rounded-xl w-full max-w-lg p-6" onClick={e => e.stopPropagation()}>
-        <h2 className="text-lg font-bold mb-2">Bulk Import Members</h2>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="bulk-import-dialog-title" tabIndex={-1} className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 sm:max-w-lg sm:rounded-2xl sm:p-6" onClick={e => e.stopPropagation()}>
+        <h2 id="bulk-import-dialog-title" className="text-lg font-bold mb-2">Bulk Import Members</h2>
         <p className="text-sm text-gray-500 mb-4">Paste CSV data with headers: firstName, lastName, email, phone, externalId, department, shiftPattern</p>
-        {error && <div className="bg-red-50 text-red-700 p-3 rounded-lg mb-4 text-sm">{error}</div>}
+        {error && <div role="alert" className="bg-red-50 text-red-700 p-3 rounded-lg mb-4 text-sm">{error}</div>}
         <textarea value={csv} onChange={e => setCsv(e.target.value)} rows={10}
           className="w-full border rounded-lg px-3 py-2 text-sm font-mono"
           placeholder={"firstName,lastName,email,department\nJohn,Doe,john@example.com,Engineering\nJane,Smith,jane@example.com,Marketing"} />
@@ -250,6 +254,8 @@ function BulkImportModal({ entityId, onClose, onImported }: { entityId: string; 
 }
 
 function PreferencesModal({ memberId, member, onClose, onSaved }: { memberId: string; member?: EntityMember; onClose: () => void; onSaved: () => void }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(dialogRef, onClose);
   const prefs = member?.preferences;
   const [form, setForm] = useState({
     isVegetarian: prefs?.isVegetarian ?? false,
@@ -278,7 +284,7 @@ function PreferencesModal({ memberId, member, onClose, onSaved }: { memberId: st
       });
       onSaved();
       onClose();
-    } catch (err) { console.error(err); }
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
     finally { setSaving(false); }
   }
 
@@ -295,9 +301,9 @@ function PreferencesModal({ memberId, member, onClose, onSaved }: { memberId: st
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
-      <div className="bg-white rounded-xl w-full max-w-lg p-6 max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-        <h2 className="text-lg font-bold mb-4">Dietary Preferences{member ? ` — ${member.firstName} ${member.lastName}` : ''}</h2>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="preferences-dialog-title" tabIndex={-1} className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 sm:max-w-lg sm:rounded-2xl sm:p-6" onClick={e => e.stopPropagation()}>
+        <h2 id="preferences-dialog-title" className="text-lg font-bold mb-4">Dietary Preferences{member ? ` — ${member.firstName} ${member.lastName}` : ''}</h2>
         <div className="space-y-4">
           <div className="grid grid-cols-3 gap-2">
             {toggleFields.map(f => (

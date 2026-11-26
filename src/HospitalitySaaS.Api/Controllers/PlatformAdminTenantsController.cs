@@ -16,7 +16,7 @@ public record SetFeatureFlagDto(bool Enabled);
 /// suspending, and monitoring tenants from the application itself
 /// instead of hand-written SQL against the seed file.
 ///
-/// [Authorize(Policy = "PlatformAdminOnly")] (registered in
+/// [Authorize(Policy = "PlatformAdminAccess")] (registered in
 /// Program.cs) requires a token with the "token_type"="platform_admin"
 /// claim — a tenant user's Owner/Manager token, however privileged
 /// within its own tenant, cannot satisfy this. This is the actual
@@ -27,7 +27,7 @@ public record SetFeatureFlagDto(bool Enabled);
 /// CurrentAdminId and written to audit_logs by PlatformAdminAuditLogger
 /// inside the service layer — see PlatformAdminTenantService's class
 /// doc comment. CurrentAdminId throws if somehow called without a
-/// valid NameIdentifier claim, which [Authorize(Policy = "PlatformAdminOnly")]
+/// valid NameIdentifier claim, which [Authorize(Policy = "PlatformAdminAccess")]
 /// should make unreachable (that policy only accepts tokens
 /// PlatformAdminAuthService issues, and those always carry one) —
 /// failing loudly here is preferable to silently attributing an
@@ -35,7 +35,7 @@ public record SetFeatureFlagDto(bool Enabled);
 /// </summary>
 [ApiController]
 [Route("api/v1/platform-admin/tenants")]
-[Authorize(Policy = "PlatformAdminOnly")]
+[Authorize(Policy = "PlatformAdminAccess")]
 public class PlatformAdminTenantsController : ControllerBase
 {
     private readonly PlatformAdminTenantService _service;
@@ -147,7 +147,7 @@ public class PlatformAdminTenantsController : ControllerBase
 /// </summary>
 [ApiController]
 [Route("api/v1/platform-admin/audit-log")]
-[Authorize(Policy = "PlatformAdminOnly")]
+[Authorize(Policy = "PlatformAdminAccess")]
 public class PlatformAdminAuditLogController : ControllerBase
 {
     private readonly PlatformAdminTenantService _service;

@@ -17,11 +17,27 @@ namespace HospitalitySaaS.Domain.Entities;
 /// no path from "anonymous request" to "platform admin" beyond that
 /// single bootstrap moment.
 /// </summary>
+public static class PlatformAdminRoles
+{
+    public const string SuperAdmin = "SuperAdmin";
+    public const string Admin = "Admin";
+    public const string SupportViewer = "SupportViewer";
+
+    public static readonly string[] All = [SuperAdmin, Admin, SupportViewer];
+
+    public static bool IsValid(string? role) =>
+        All.Contains(role, StringComparer.Ordinal);
+
+    public static string Normalize(string? role) =>
+        IsValid(role) ? role! : SuperAdmin;
+}
+
 public class PlatformAdmin
 {
     public Guid Id { get; set; }
     public string Email { get; set; } = string.Empty;
     public string PasswordHash { get; set; } = string.Empty;
+    public string Role { get; set; } = PlatformAdminRoles.SuperAdmin;
     public bool IsActive { get; set; } = true;
     public DateTimeOffset? LastLoginAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }

@@ -89,7 +89,7 @@ export function TeamPage() {
           <Link to="/" className="text-brand-600">Back to menu</Link>
         </div>
       </div>
-      {error && <p className="text-sm text-red-600 mb-4">{error}</p>}
+      {error && <p role="alert" className="mb-4 text-sm">{error}</p>}
 
       {summary && (
         <section className="mb-8 grid grid-cols-1 gap-3 text-center sm:grid-cols-3">

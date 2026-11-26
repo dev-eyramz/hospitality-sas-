@@ -147,7 +147,7 @@ export function ReportsPage() {
         {reportType === 'ltv' && <label className="text-sm font-medium text-gray-700">Top customers<input type="number" min="1" max="100" value={ltvTop} onChange={e => setLtvTop(e.target.value)} className="input-field w-24 mt-1" /></label>}
       </div>
 
-      {actionError && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{actionError}</div>}
+      {actionError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{actionError}</div>}
       {actionMessage && <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800">{actionMessage}</div>}
 
       <div className="flex flex-wrap gap-2">
@@ -200,19 +200,22 @@ export function ReportsPage() {
 
             {reportType === 'labor' && labor.data && (
               <div className="card p-6"><h3 className="text-lg font-semibold mb-4">Labor Cost Analysis</h3>
-                <div className="grid grid-cols-3 gap-6">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 sm:gap-6">
                   <div><p className="text-sm text-gray-500">Labor Cost</p><p className="text-2xl font-bold">${labor.data.laborCost.toLocaleString()}</p></div>
                   <div><p className="text-sm text-gray-500">Revenue</p><p className="text-2xl font-bold">${labor.data.revenue.toLocaleString()}</p></div>
-                  <div><p className="text-sm text-gray-500">Labor Cost %</p><p className={`text-2xl font-bold ${labor.data.laborCostPercentage > 30 ? 'text-red-600' : 'text-brand-600'}`}>{labor.data.laborCostPercentage.toFixed(1)}%</p></div>
+                  <div><p className="text-sm text-gray-500">Labor Cost %</p><p className={`text-2xl font-bold ${labor.data.laborCostPercentage !== null && labor.data.laborCostPercentage > 30 ? 'text-red-600' : 'text-brand-600'}`}>{labor.data.laborCostPercentage === null ? '—' : `${labor.data.laborCostPercentage.toFixed(1)}%`}</p>{labor.data.laborCostPercentage === null && <p className="text-xs text-gray-500">Unavailable when revenue is zero.</p>}</div>
                 </div>
               </div>
             )}
 
             {reportType === 'pnl' && pnl.data && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-                {[['Revenue', pnl.data.revenue], ['Tax Collected', pnl.data.taxCollected], ['Tips Collected', pnl.data.tipsCollected], ['Labor Cost', pnl.data.laborCost], ['Operating Margin', pnl.data.operatingMargin], ['Margin %', pnl.data.operatingMarginPercentage]].map(([label, value]) => (
-                  <div key={String(label)} className="stat-card"><p className="text-sm text-gray-500">{label}</p><p className="text-xl font-bold mt-1">{String(label).includes('%') ? `${Number(value).toFixed(1)}%` : `$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</p></div>
-                ))}
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div className="stat-card"><p className="text-sm text-gray-500">Revenue</p><p className="mt-1 text-xl font-bold">${pnl.data.revenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p></div>
+                  <div className="stat-card"><p className="text-sm text-gray-500">Labor Cost</p><p className="mt-1 text-xl font-bold">${pnl.data.laborCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p></div>
+                  <div className="stat-card"><p className="text-sm text-gray-500">Net Before COGS &amp; Overhead</p><p className="mt-1 text-xl font-bold">${pnl.data.netBeforeCogsAndOverhead.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p></div>
+                </div>
+                <p className="text-xs text-gray-500">Period: {pnl.data.periodStart} to {pnl.data.periodEnd}. This report excludes cost of goods and overhead.</p>
               </div>
             )}
 
@@ -224,25 +227,25 @@ export function ReportsPage() {
 
             {reportType === 'staff' && staffPerf.data && (
               <div className="card overflow-hidden"><div className="p-6 border-b border-gray-100"><h3 className="text-lg font-semibold">Staff Performance</h3></div>
-                {staffPerf.data.length === 0 ? <div className="p-8 text-center text-sm text-gray-500">No staff performance data for this period.</div> : <table className="w-full"><thead><tr className="border-b border-gray-200 bg-gray-50"><th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Staff</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Orders</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Revenue</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Tips</th></tr></thead><tbody className="divide-y divide-gray-100">{staffPerf.data.map((s, i) => <tr key={i}><td className="px-6 py-4 font-medium">{s.staffName}</td><td className="px-6 py-4 text-right">{s.ordersServed}</td><td className="px-6 py-4 text-right">${s.revenueGenerated.toFixed(2)}</td><td className="px-6 py-4 text-right">${s.tipsCollected.toFixed(2)}</td></tr>)}</tbody></table>}
+                {staffPerf.data.length === 0 ? <div className="p-8 text-center text-sm text-gray-500">No staff performance data for this period.</div> : <table className="w-full"><thead><tr className="border-b border-gray-200 bg-gray-50"><th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Staff</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Orders</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Revenue</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Tips</th></tr></thead><tbody className="divide-y divide-gray-100">{staffPerf.data.map(s => <tr key={s.staffMemberId}><td className="px-6 py-4 font-medium">{s.staffName}</td><td className="px-6 py-4 text-right">{s.ordersServed}</td><td className="px-6 py-4 text-right">${s.revenueServed.toFixed(2)}</td><td className="px-6 py-4 text-right">${s.tipsEarned.toFixed(2)}</td></tr>)}</tbody></table>}
               </div>
             )}
 
             {reportType === 'kitchen' && kitchen.data && (
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                <div className="stat-card"><p className="text-sm text-gray-500">Avg Prep Time</p><p className="text-2xl font-bold mt-1">{kitchen.data.averagePrepMinutes.toFixed(1)} min</p></div>
-                <div className="stat-card"><p className="text-sm text-gray-500">Tickets Completed</p><p className="text-2xl font-bold mt-1">{kitchen.data.ticketsCompleted}</p></div>
-                <div className="stat-card"><p className="text-sm text-gray-500">SLA Breaches</p><p className={`text-2xl font-bold mt-1 ${kitchen.data.slaBreaches > 0 ? 'text-red-600' : 'text-green-700'}`}>{kitchen.data.slaBreaches}</p></div>
+                <div className="stat-card"><p className="text-sm text-gray-500">Average Ticket Time</p><p className="text-2xl font-bold mt-1">{kitchen.data.averageTicketMinutes.toFixed(1)} min</p></div>
+                <div className="stat-card"><p className="text-sm text-gray-500">Tickets</p><p className="text-2xl font-bold mt-1">{kitchen.data.ticketCount}</p></div>
+                <div className="stat-card"><p className="text-sm text-gray-500">Late Tickets</p><p className={`text-2xl font-bold mt-1 ${kitchen.data.latePercent > 0 ? 'text-red-600' : 'text-green-700'}`}>{kitchen.data.latePercent.toFixed(1)}%</p></div>
                 <div className="stat-card"><p className="text-sm text-gray-500">SLA Target</p><p className="text-2xl font-bold mt-1">{kitchen.data.slaMinutes} min</p></div>
               </div>
             )}
 
             {reportType === 'comparison' && comparison.data && (
               <div className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <div className="stat-card"><p className="text-sm text-gray-500">Revenue Change</p><p className={`text-2xl font-bold mt-1 ${comparison.data.revenueChangePercent >= 0 ? 'text-green-700' : 'text-red-600'}`}>{comparison.data.revenueChangePercent.toFixed(1)}%</p></div>
-                  <div className="stat-card"><p className="text-sm text-gray-500">Order Count Change</p><p className={`text-2xl font-bold mt-1 ${comparison.data.orderCountChangePercent >= 0 ? 'text-green-700' : 'text-red-600'}`}>{comparison.data.orderCountChangePercent.toFixed(1)}%</p></div>
-                  <div className="stat-card"><p className="text-sm text-gray-500">AOV Change</p><p className={`text-2xl font-bold mt-1 ${comparison.data.averageOrderValueChangePercent >= 0 ? 'text-green-700' : 'text-red-600'}`}>{comparison.data.averageOrderValueChangePercent.toFixed(1)}%</p></div>
+                  <div className="stat-card"><p className="text-sm text-gray-500">Current Period Orders</p><p className="mt-1 text-2xl font-bold">{comparison.data.current.orderCount}</p></div>
+                  <div className="stat-card"><p className="text-sm text-gray-500">Previous Period Orders</p><p className="mt-1 text-2xl font-bold">{comparison.data.previous.orderCount}</p></div>
                 </div>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {[{ label: 'Current Period', s: comparison.data.current }, { label: 'Previous Period', s: comparison.data.previous }].map(block => (
@@ -275,7 +278,7 @@ export function ReportsPage() {
             {reportType === 'valuation' && valuation.data && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="stat-card"><p className="text-sm text-gray-500">Total Inventory Value</p><p className="text-2xl font-bold mt-1">${valuation.data.totalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p></div>
-                <div className="stat-card"><p className="text-sm text-gray-500">Valued Items</p><p className="text-2xl font-bold mt-1">{valuation.data.itemCount}</p></div>
+                <div className="stat-card"><p className="text-sm text-gray-500">Items Missing Cost</p><p className={`text-2xl font-bold mt-1 ${valuation.data.itemsMissingCost ? 'text-amber-700' : ''}`}>{valuation.data.itemsMissingCost}</p><p className="mt-1 text-xs text-gray-500">{valuation.data.lines.length} active inventory items</p></div>
               </div>
             )}
           </div>

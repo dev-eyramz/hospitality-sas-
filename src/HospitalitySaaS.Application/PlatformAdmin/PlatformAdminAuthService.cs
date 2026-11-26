@@ -125,6 +125,7 @@ public class PlatformAdminAuthService
             new(ClaimTypes.Email, admin.Email),
             new(ClaimTypes.Role, "PlatformAdmin"),
             new("token_type", "platform_admin"),
+            new("platform_admin_role", PlatformAdminRoles.Normalize(admin.Role)),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
         };
 

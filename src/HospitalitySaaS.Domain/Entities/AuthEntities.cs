@@ -48,7 +48,30 @@ public class UserAccountJobRole : IMustHaveTenant
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }
     public Guid UserAccountId { get; set; }
-    public TenantJobRole JobRole { get; set; }
+    public string JobRole { get; set; } = string.Empty;
+}
+
+public class TenantCustomJobRole : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public string RoleKey { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; }
+    public Guid CreatedByUserId { get; set; }
+}
+
+public class TenantJobRolePermission : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public string RoleKey { get; set; } = string.Empty;
+    public string Controller { get; set; } = string.Empty;
+    public string Action { get; set; } = string.Empty;
+    public string HttpMethod { get; set; } = string.Empty;
+    public bool Allowed { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public Guid UpdatedByUserId { get; set; }
 }
 
 /// <summary>

@@ -11,7 +11,7 @@ namespace HospitalitySaaS.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/v1/platform-admin/subscriptions")]
-[Authorize(Policy = "PlatformAdminOnly")]
+[Authorize(Policy = "PlatformAdminAccess")]
 public class PlatformAdminSubscriptionsController : ControllerBase
 {
     // ── Plans ──────────────────────────────────────────────────────

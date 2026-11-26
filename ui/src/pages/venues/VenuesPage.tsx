@@ -1,9 +1,11 @@
-import { confirmAction } from '../../components/shared';
-import { useEffect, useRef, useState } from 'react';
+import { Modal, confirmAction } from '../../components/shared';
+import { useState } from 'react';
 import { Plus, Search, Building2, MapPin, Edit2, Trash2 } from 'lucide-react';
 import { venuesApi, type VenueDto } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState } from '../../components/shared';
+
+export { Modal } from '../../components/shared';
 
 const venueTypeColors: Record<string, string> = {
   Restaurant: 'bg-blue-100 text-blue-800',
@@ -94,7 +96,7 @@ export function VenuesPage() {
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
-      {formError && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
       {filtered.length === 0 ? (
         <EmptyState title="No venues found" description={search ? 'Try a different search term' : 'Create your first venue to get started'} />
@@ -132,7 +134,7 @@ export function VenuesPage() {
       {showModal && (
         <Modal onClose={() => setShowModal(false)} title="Add New Venue">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Venue Name</label>
               <input value={newVenue.name} onChange={e => setNewVenue({ ...newVenue, name: e.target.value })} className="input-field" placeholder="e.g. Acme Uptown" />
@@ -154,7 +156,7 @@ export function VenuesPage() {
       {editVenue && (
         <Modal onClose={() => setEditVenue(null)} title="Edit Venue">
           <div className="space-y-4">
-            {formError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Venue Name</label>
               <input value={editForm.name} onChange={e => setEditForm({ ...editForm, name: e.target.value })} className="input-field" />
@@ -190,57 +192,6 @@ export function VenuesPage() {
           </div>
         </Modal>
       )}
-    </div>
-  );
-}
-
-export function Modal({ children, onClose, title }: { children: React.ReactNode; onClose: () => void; title: string }) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const focusable = () => dialog?.querySelectorAll<HTMLElement>(
-      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-    );
-    focusable()?.[0]?.focus();
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        closeRef.current();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-      const items = focusable();
-      if (!items?.length) { event.preventDefault(); dialog?.focus(); return; }
-      const first = items[0]!;
-      const last = items[items.length - 1]!;
-      if (event.shiftKey && (document.activeElement === first || !dialog?.contains(document.activeElement))) {
-        event.preventDefault(); last.focus();
-      } else if (!event.shiftKey && (document.activeElement === last || !dialog?.contains(document.activeElement))) {
-        event.preventDefault(); first.focus();
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = previousOverflow;
-      previouslyFocused?.focus();
-    };
-  }, []);
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
-      <button type="button" className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={onClose} aria-label="Close dialog" />
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="app-dialog-title" tabIndex={-1} className="relative max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl sm:mx-4 sm:max-w-lg sm:rounded-2xl sm:p-6">
-        <h2 id="app-dialog-title" className="mb-4 text-xl font-semibold">{title}</h2>
-        {children}
-      </div>
     </div>
   );
 }

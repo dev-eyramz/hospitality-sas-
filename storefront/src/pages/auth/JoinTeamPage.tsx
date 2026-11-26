@@ -57,7 +57,7 @@ export function JoinTeamPage() {
           <input type="checkbox" className="mt-1" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
           I accept the terms of service and privacy policy.
         </label>
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {error && <p role="alert" className="text-sm">{error}</p>}
         <button disabled={busy || !accepted} className="w-full bg-brand-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
           {busy ? 'Joining…' : 'Join team'}
         </button>

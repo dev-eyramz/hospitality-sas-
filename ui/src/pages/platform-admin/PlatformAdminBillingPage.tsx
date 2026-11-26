@@ -158,16 +158,29 @@ export function PlatformAdminBillingPage() {
       )}
 
       {/* Tabs */}
-      <div className="flex gap-1 p-1 bg-slate-100 rounded-xl w-fit">
-        {tabs.map(tab => (
+      <div className="workspace-tabs" role="tablist" aria-label="Subscription billing sections">
+        {tabs.map((tab, index) => (
           <button
             key={tab.key}
+            id={`billing-tab-${tab.key}`}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.key}
+            aria-controls="billing-tabpanel"
+            tabIndex={activeTab === tab.key ? 0 : -1}
             onClick={() => setActiveTab(tab.key as any)}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-              activeTab === tab.key
-                ? 'bg-white text-indigo-700 shadow-sm'
-                : 'text-slate-500 hover:text-slate-700'
-            }`}
+            onKeyDown={event => {
+              const nextIndex = event.key === 'ArrowRight' ? (index + 1) % tabs.length
+                : event.key === 'ArrowLeft' ? (index - 1 + tabs.length) % tabs.length
+                  : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1;
+              if (nextIndex < 0) return;
+              event.preventDefault();
+              const nextTab = tabs[nextIndex];
+              if (!nextTab) return;
+              setActiveTab(nextTab.key as any);
+              document.getElementById(`billing-tab-${nextTab.key}`)?.focus();
+            }}
+            className="workspace-tab"
           >
             {tab.icon}
             {tab.label}
@@ -175,6 +188,7 @@ export function PlatformAdminBillingPage() {
         ))}
       </div>
 
+      <div id="billing-tabpanel" role="tabpanel" aria-labelledby={`billing-tab-${activeTab}`} tabIndex={0} className="min-w-0">
       {loading ? (
         <div className="flex items-center justify-center py-12">
           <RefreshCw className="animate-spin text-indigo-500" size={24} />
@@ -196,6 +210,7 @@ export function PlatformAdminBillingPage() {
           )}
         </>
       )}
+      </div>
     </div>
   );
 }
@@ -661,7 +676,7 @@ function ModulesTab({ modules, plans, subscriptions, tenantModuleSubs, onChanged
 
   return (
     <div className="space-y-6">
-      {msg && <div className={`p-3 rounded-lg text-sm ${msg.startsWith('Error') ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>{msg}</div>}
+      {msg && <div role={msg.startsWith('Error') ? 'alert' : 'status'} className={`p-3 rounded-lg text-sm ${msg.startsWith('Error') ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>{msg}</div>}
       <div className="bg-white rounded-xl border border-slate-200 p-6">
         <h3 className="text-lg font-semibold text-slate-800">Module catalog</h3>
         <p className="text-sm text-slate-500 mb-4">DB-backed modules/add-ons seeded from the billing matrix. Usage is tracked/reported; base/add-on charges only.</p>
