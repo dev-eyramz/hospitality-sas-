@@ -194,7 +194,10 @@ export function DeliveriesPage() {
         : <>
       <section className="card p-4">
         <div className="mb-3 flex items-center justify-between gap-3">
-          <div><h2 className="font-semibold">Rider applications</h2><p className="text-sm text-gray-500">Review riders requesting access to this tenant.</p></div>
+          <div>
+            <h2 className="font-semibold">Rider applications</h2>
+            <p className="text-sm text-gray-500">Approve riders here. To assign one manually, open a pending delivery, choose Assign Rider / Driver, then select an approved delivery rider.</p>
+          </div>
           <button onClick={() => void refreshRiders()} disabled={riderDataLoading} className="btn-secondary text-sm">{riderDataLoading ? 'Refreshing...' : 'Refresh'}</button>
         </div>
         {riderRequests.length === 0 ? <p className="text-sm text-gray-500">No pending applications.</p>
@@ -259,7 +262,7 @@ export function DeliveriesPage() {
                   <button onClick={() => void openDetail(d.id)} className="text-xs bg-gray-50 text-gray-700 px-3 py-1.5 rounded-sm hover:bg-gray-100 flex items-center gap-1"><Eye size={12} /> Details</button>
                   {d.status === 'Pending' && (
                     <button onClick={() => setAssignModal(d)} className="text-xs bg-blue-50 text-blue-700 px-3 py-1.5 rounded-sm hover:bg-blue-100">
-                      Assign Driver
+                      Assign Rider / Driver
                     </button>
                   )}
                   {transitions.map(s => (

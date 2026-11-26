@@ -352,6 +352,8 @@ public class DeliveryRiderService
         if (!await IsApprovedLinkAsync(tenantId, riderId, ct))
             return new RiderOperationResult(false, "Rider is not approved for this tenant.");
 
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var now = DateTimeOffset.UtcNow;
         var updated = await _db.Deliveries
             .Where(delivery => delivery.Id == deliveryId
                 && delivery.TenantId == tenantId
@@ -363,11 +365,31 @@ public class DeliveryRiderService
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(delivery => delivery.AssignedRiderId, riderId)
                 .SetProperty(delivery => delivery.Status, DeliveryStatus.Assigned)
-                .SetProperty(delivery => delivery.AssignedAt, DateTimeOffset.UtcNow), ct);
+                .SetProperty(delivery => delivery.AssignedAt, now), ct);
 
-        return updated == 1
-            ? new RiderOperationResult(true, null)
-            : new RiderOperationResult(false, "Delivery is not pending or has already been assigned.");
+        if (updated != 1)
+            return new RiderOperationResult(false, "Delivery is not pending or has already been assigned.");
+
+        var orderNumber = await _db.Deliveries.AsNoTracking()
+            .Where(delivery => delivery.Id == deliveryId && delivery.TenantId == tenantId)
+            .Select(delivery => delivery.Order!.OrderNumber)
+            .SingleAsync(ct);
+        var tenantName = await _db.Tenants.AsNoTracking()
+            .Where(tenant => tenant.Id == tenantId)
+            .Select(tenant => tenant.Name)
+            .SingleAsync(ct);
+
+        _db.DeliveryRiderNotifications.Add(new DeliveryRiderNotification
+        {
+            Id = Guid.NewGuid(),
+            RiderAccountId = riderId,
+            Title = "Delivery assigned",
+            Body = $"{tenantName} assigned you delivery for order #{orderNumber}.",
+            CreatedAt = now
+        });
+        await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return new RiderOperationResult(true, null);
     }
 
     public async Task<RiderOperationResult> ClaimDeliveryAsync(
