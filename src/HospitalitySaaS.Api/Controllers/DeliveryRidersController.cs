@@ -1,0 +1,104 @@
+using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
+using HospitalitySaaS.Api.Common;
+using HospitalitySaaS.Application.Deliveries;
+using HospitalitySaaS.Domain.Entities;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+
+namespace HospitalitySaaS.Api.Controllers;
+
+public record RegisterDeliveryRiderDto(
+    [property: Required, EmailAddress] string Email,
+    [property: MinLength(10)] string Password,
+    [property: Required] string FirstName,
+    [property: Required] string LastName,
+    [property: Required] string Phone,
+    [property: Required, MinLength(1), MaxLength(20)] IReadOnlyCollection<Guid> TenantIds);
+
+public record LoginDeliveryRiderDto([property: Required, EmailAddress] string Email, [property: Required] string Password);
+public record RiderClaimDeliveryDto(Guid TenantId);
+public record RiderUpdateDeliveryStatusDto(Guid TenantId, string Status, string? DriverNotes);
+public record TenantAssignRiderDto(Guid RiderId);
+public record ReviewRiderLinkDto(bool Approve);
+
+[ApiController]
+[Route("api/v1/riders")]
+public class DeliveryRidersController : ControllerBase
+{
+    private readonly DeliveryRiderService _service;
+
+    public DeliveryRidersController(DeliveryRiderService service) => _service = service;
+
+    [HttpGet("tenants")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetTenants(CancellationToken ct) =>
+        Ok(await _service.GetActiveTenantsAsync(ct));
+
+    [HttpPost("register")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> Register([FromBody] RegisterDeliveryRiderDto dto, CancellationToken ct)
+    {
+        var result = await _service.RegisterAsync(
+            dto.Email, dto.Password, dto.FirstName, dto.LastName, dto.Phone, dto.TenantIds, ct);
+        if (!result.Success)
+            return Conflict(new { error = result.Error });
+        return Ok(new { id = result.RiderId, token = result.Token, expiresAt = result.ExpiresAt });
+    }
+
+    [HttpPost("login")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> Login([FromBody] LoginDeliveryRiderDto dto, CancellationToken ct)
+    {
+        var result = await _service.LoginAsync(dto.Email, dto.Password, ct);
+        if (!result.Success)
+            return Unauthorized(new { error = result.Error });
+        return Ok(new { id = result.RiderId, token = result.Token, expiresAt = result.ExpiresAt });
+    }
+
+    [HttpGet("dashboard")]
+    [Authorize(Roles = "DeliveryRider")]
+    public async Task<IActionResult> Dashboard(CancellationToken ct)
+    {
+        if (!TryGetRiderId(out var riderId)) return Unauthorized();
+        return Ok(await _service.GetDashboardAsync(riderId, ct));
+    }
+
+    [HttpPost("deliveries/{deliveryId:guid}/claim")]
+    [Authorize(Roles = "DeliveryRider")]
+    public async Task<IActionResult> Claim(Guid deliveryId, [FromBody] RiderClaimDeliveryDto dto, CancellationToken ct)
+    {
+        if (!TryGetRiderId(out var riderId)) return Unauthorized();
+        var result = await _service.ClaimDeliveryAsync(riderId, dto.TenantId, deliveryId, ct);
+        return result.Success ? Ok() : Conflict(new { error = result.Error });
+    }
+
+    [HttpPost("deliveries/{deliveryId:guid}/status")]
+    [Authorize(Roles = "DeliveryRider")]
+    public async Task<IActionResult> UpdateStatus(
+        Guid deliveryId,
+        [FromBody] RiderUpdateDeliveryStatusDto dto,
+        CancellationToken ct)
+    {
+        if (!TryGetRiderId(out var riderId)) return Unauthorized();
+        if (!Enum.TryParse<DeliveryStatus>(dto.Status, true, out var status))
+            return BadRequest(new { error = $"Unknown delivery status '{dto.Status}'." });
+        var result = await _service.UpdateDeliveryStatusAsync(
+            riderId, dto.TenantId, deliveryId, status, dto.DriverNotes, ct);
+        return result.Success ? Ok() : Conflict(new { error = result.Error });
+    }
+
+    [HttpPost("notifications/{notificationId:guid}/read")]
+    [Authorize(Roles = "DeliveryRider")]
+    public async Task<IActionResult> MarkNotificationRead(Guid notificationId, CancellationToken ct)
+    {
+        if (!TryGetRiderId(out var riderId)) return Unauthorized();
+        return await _service.MarkNotificationReadAsync(riderId, notificationId, ct) ? Ok() : NotFound();
+    }
+
+    private bool TryGetRiderId(out Guid riderId) =>
+        Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out riderId);
+}

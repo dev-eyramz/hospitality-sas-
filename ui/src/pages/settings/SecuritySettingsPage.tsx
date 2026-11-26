@@ -154,7 +154,7 @@ export function SecuritySettingsPage() {
         <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 space-y-3">
           <p className="text-sm font-medium text-amber-900">Save these backup codes now — they won't be shown again.</p>
           <div className="grid grid-cols-2 gap-2 font-mono text-sm">
-            {backupCodes.map(c => <div key={c} className="bg-white rounded px-3 py-1.5 border border-amber-200">{c}</div>)}
+            {backupCodes.map(c => <div key={c} className="bg-white rounded-sm px-3 py-1.5 border border-amber-200">{c}</div>)}
           </div>
           <button onClick={() => setBackupCodes(null)} className="text-sm text-amber-700 font-medium">I've saved these codes</button>
         </div>

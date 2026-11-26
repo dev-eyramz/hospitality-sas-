@@ -9,8 +9,16 @@ using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record CreateSavedReportDto(string Name, ReportType ReportType, Guid? VenueId, string? Configuration);
-public record UpdateSavedReportDto(string? Name, ReportType? ReportType, Guid? VenueId, string? Configuration);
+public record CreateSavedReportDto(
+    string Name,
+    [property: System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))] ReportType ReportType,
+    Guid? VenueId,
+    string? Configuration);
+public record UpdateSavedReportDto(
+    string? Name,
+    [property: System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))] ReportType? ReportType,
+    Guid? VenueId,
+    string? Configuration);
 
 /// <summary>
 /// Owner/Manager only across the board — revenue, labor cost %, and

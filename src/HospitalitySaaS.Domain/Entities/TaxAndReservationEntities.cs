@@ -71,7 +71,22 @@ public class WaitlistEntry : IMustHaveTenant
 // to frequently-run queries with pre-set parameters.
 // =====================================================================
 
-public enum ReportType { SalesSummary, SalesByItem, LaborCost, LowStock, Custom }
+public enum ReportType
+{
+    SalesSummary,
+    SalesByItem,
+    LaborCost,
+    LowStock,
+    Custom,
+    Pnl,
+    SalesHourly,
+    StaffPerformance,
+    Kitchen,
+    Comparison,
+    Customers,
+    CustomerLtv,
+    InventoryValuation
+}
 
 public class SavedReport : IMustHaveTenant
 {

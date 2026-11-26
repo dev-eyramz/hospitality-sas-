@@ -1,4 +1,5 @@
 using System.Text.Json;
+using HospitalitySaaS.Application.Deliveries;
 using HospitalitySaaS.Application.Inventory;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Observability;
@@ -176,7 +177,7 @@ public class OrderService
         // day boundary.
         var orderDate = DateOnly.FromDateTime(DateTime.UtcNow);
         var orderNumber = await _db.Database
-            .SqlQuery<int>($"SELECT next_order_number({request.VenueId}, {orderDate})")
+            .SqlQuery<int>($"SELECT next_order_number({request.VenueId}, {orderDate}) AS \"Value\"")
             .SingleAsync(ct);
 
         var order = new Order
@@ -342,6 +343,21 @@ public class OrderService
         {
             case OrderStatus.Ready:
                 order.ReadyAt = DateTimeOffset.UtcNow;
+                if (order.FulfillmentType == FulfillmentType.Delivery
+                    && !await _db.Deliveries.AnyAsync(delivery => delivery.OrderId == order.Id, ct))
+                {
+                    _db.Deliveries.Add(new Delivery
+                    {
+                        Id = Guid.NewGuid(),
+                        TenantId = order.TenantId,
+                        OrderId = order.Id,
+                        VenueId = order.VenueId,
+                        DeliveryAddress = DeliveryService.FormatDeliveryAddress(order),
+                        DeliveryLatitude = order.DeliveryLatitude,
+                        DeliveryLongitude = order.DeliveryLongitude,
+                        CreatedAt = DateTimeOffset.UtcNow
+                    });
+                }
                 break;
             case OrderStatus.Completed:
                 order.CompletedAt = DateTimeOffset.UtcNow;

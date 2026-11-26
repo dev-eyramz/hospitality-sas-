@@ -200,6 +200,7 @@ public class Delivery : IMustHaveTenant
     public Guid OrderId { get; set; }
     public Guid VenueId { get; set; }
     public Guid? AssignedDriverId { get; set; }        // staff member who is delivering
+    public Guid? AssignedRiderId { get; set; }
     public DeliveryStatus Status { get; set; } = DeliveryStatus.Pending;
     public string? DeliveryAddress { get; set; }
     public decimal? DeliveryLatitude { get; set; }
@@ -212,5 +213,6 @@ public class Delivery : IMustHaveTenant
 
     public Order? Order { get; set; }
     public StaffMember? AssignedDriver { get; set; }
+    public DeliveryRiderAccount? AssignedRider { get; set; }
     public Venue? Venue { get; set; }
 }

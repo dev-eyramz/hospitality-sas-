@@ -930,7 +930,7 @@ export function HotelPmsPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-5 sm:space-y-6">
-      <section className="card flex flex-col gap-4 border-slate-200/80 bg-gradient-to-br from-white to-slate-50 sm:flex-row sm:items-center sm:justify-between">
+      <section className="card flex flex-col gap-4 border-slate-200/80 bg-linear-to-br from-white to-slate-50 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-brand-700">Property operations</p>
           <h2 className="mt-1 text-2xl font-bold tracking-tight text-gray-900 sm:text-3xl">Hotel PMS</h2>
@@ -946,15 +946,15 @@ export function HotelPmsPage() {
         <div role="alert" className="flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-3">
           <div className="min-w-0">
             <p className="text-sm font-medium text-red-800">Error</p>
-            <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-red-700">{error}</p>
+            <p className="mt-0.5 whitespace-pre-wrap wrap-break-word text-sm text-red-700">{error}</p>
           </div>
-          <button type="button" onClick={() => setError(null)} className="shrink-0 rounded px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-100" aria-label="Dismiss error">Dismiss</button>
+          <button type="button" onClick={() => setError(null)} className="shrink-0 rounded-sm px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-100" aria-label="Dismiss error">Dismiss</button>
         </div>
       )}
       {notice && (
         <div role="status" className="flex items-start justify-between gap-3 rounded-lg border border-green-200 bg-green-50 p-3">
-          <p className="min-w-0 whitespace-pre-wrap break-words text-sm text-green-700">{notice}</p>
-          <button type="button" onClick={() => setNotice(null)} className="shrink-0 rounded px-2 py-1 text-xs font-medium text-green-700 hover:bg-green-100" aria-label="Dismiss message">Dismiss</button>
+          <p className="min-w-0 whitespace-pre-wrap wrap-break-word text-sm text-green-700">{notice}</p>
+          <button type="button" onClick={() => setNotice(null)} className="shrink-0 rounded-sm px-2 py-1 text-xs font-medium text-green-700 hover:bg-green-100" aria-label="Dismiss message">Dismiss</button>
         </div>
       )}
 
@@ -1019,7 +1019,7 @@ export function HotelPmsPage() {
                 <div key={type.id} className="flex justify-between gap-3 py-3 text-sm">
                   <span>
                     {type.name} · sleeps {type.capacity}
-                    {(type.overbookingLimitPercent ?? 0) > 0 && <span className="ml-2 rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Overbook {type.overbookingLimitPercent}%</span>}
+                    {(type.overbookingLimitPercent ?? 0) > 0 && <span className="ml-2 rounded-sm bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Overbook {type.overbookingLimitPercent}%</span>}
                     {type.amenitiesJson !== '[]' && (
                       <span className="block text-xs text-gray-500">{displayStringList(type.amenitiesJson)}</span>
                     )}
@@ -1422,7 +1422,7 @@ export function HotelPmsPage() {
                     <tr key={reservation.id}>
                       <td className="py-3">{reservation.guestFirstName} {reservation.guestLastName}</td>
                       <td>
-                        {reservation.roomNumber || <span className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Unassigned{reservation.roomTypeName ? ` · ${reservation.roomTypeName}` : ' (overbook)'}</span>}
+                        {reservation.roomNumber || <span className="rounded-sm bg-amber-100 px-2 py-0.5 text-xs text-amber-800">Unassigned{reservation.roomTypeName ? ` · ${reservation.roomTypeName}` : ' (overbook)'}</span>}
                       </td>
                       <td>{reservation.checkIn} – {reservation.checkOut}</td>
                       <td>{reservationGroups.find(group => group.id === reservation.reservationGroupId)?.name || '—'}</td>
@@ -1846,7 +1846,7 @@ export function HotelPmsPage() {
                 </div>
                 <div className="space-y-2">
                   {folioDetails.adjustments.map(adjustment => (
-                    <div key={adjustment.id} className="flex flex-wrap items-center justify-between gap-3 rounded border border-gray-100 p-3 text-sm">
+                    <div key={adjustment.id} className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-gray-100 p-3 text-sm">
                       <div>
                         <p className="font-medium">{adjustment.actionType} · {adjustment.status} · {adjustment.description}</p>
                         <p className="text-xs text-gray-500">{adjustment.reason}{adjustment.decisionReason ? ` · ${adjustment.decisionReason}` : ''}</p>
@@ -1975,7 +1975,7 @@ export function HotelPmsPage() {
                 <section className="card space-y-2">
                   <h3 className="font-semibold text-gray-900">Manager flash report</h3>
                   <p className="text-sm text-gray-600">Open in-house balance {reportData.flash.openInHouseBalance.toFixed(2)} · {reportData.flash.activeHousekeepingTasks} active housekeeping tasks</p>
-                  <pre className="max-h-96 overflow-auto rounded bg-gray-50 p-3 text-xs">{JSON.stringify(reportData.flash.report, null, 2)}</pre>
+                  <pre className="max-h-96 overflow-auto rounded-sm bg-gray-50 p-3 text-xs">{JSON.stringify(reportData.flash.report, null, 2)}</pre>
                 </section>
               )}
               <section className="card space-y-3">

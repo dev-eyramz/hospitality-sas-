@@ -286,7 +286,7 @@ function Field({ k, v }: { k: string; v: string | null | undefined }) {
   return (
     <div>
       <dt className="text-xs text-gray-500">{k}</dt>
-      <dd className="text-gray-900 break-words">{v || '—'}</dd>
+      <dd className="text-gray-900 wrap-break-word">{v || '—'}</dd>
     </div>
   );
 }

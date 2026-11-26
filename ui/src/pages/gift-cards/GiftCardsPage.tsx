@@ -215,7 +215,7 @@ export function GiftCardsPage() {
               <div>
                 <p className="font-medium text-gray-700 mb-1">Transactions</p>
                 {detail.transactions?.length ? (
-                  <div className="space-y-1 max-h-48 overflow-auto border rounded p-2">
+                  <div className="space-y-1 max-h-48 overflow-auto border rounded-sm p-2">
                     {detail.transactions.map(tx => (
                       <div key={tx.id} className="flex justify-between gap-3 text-xs border-b border-gray-100 pb-1 last:border-0 last:pb-0">
                         <div>

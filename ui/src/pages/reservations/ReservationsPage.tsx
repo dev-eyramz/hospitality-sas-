@@ -11,6 +11,12 @@ const statusBadge: Record<string, string> = {
   Cancelled: 'bg-red-100 text-red-700', NoShow: 'bg-amber-100 text-amber-800',
 };
 
+function localDateTimeValue(value: string) {
+  const date = new Date(value);
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 16);
+}
+
 export function ReservationsPage() {
   const [venueId, setVenueId] = useState('');
   const { data: reservations, loading, error, refresh } = useApi(
@@ -164,8 +170,8 @@ export function ReservationsPage() {
           {availabilitySlots.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 text-xs max-h-48 overflow-auto">
               {availabilitySlots.map((slot, idx) => (
-                <div key={`${slot.slotTime}-${idx}`} className={`rounded border p-2 ${slot.fitsRequestedParty ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-gray-50'}`}>
-                  <div className="font-medium">{new Date(slot.slotTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+                <div key={`${slot.slotTime}-${idx}`} className={`rounded-sm border p-2 ${slot.fitsRequestedParty ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-gray-50'}`}>
+                  <div className="font-medium">{new Date(slot.slotTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}</div>
                   <div className="text-gray-600">Capacity left: {slot.remainingCapacity}</div>
                   <div className={slot.fitsRequestedParty ? 'text-green-700' : 'text-gray-500'}>{slot.fitsRequestedParty ? 'Fits party' : 'Too small'}</div>
                 </div>
@@ -204,7 +210,7 @@ export function ReservationsPage() {
                   <td className="px-6 py-4 flex gap-1">
                     <button onClick={() => setDetailId(r.id)} className="btn-ghost text-xs py-1.5 flex items-center gap-0.5"><Eye size={10} /></button>
                     {!['Completed', 'Cancelled', 'NoShow'].includes(r.status) && (
-                      <button onClick={() => { setEditRes({ id: r.id, customerName: r.customerName, customerPhone: r.customerPhone ?? '', partySize: r.partySize, reservationTime: r.reservationTime, notes: r.notes ?? '' }); setEditForm({ customerName: r.customerName, customerPhone: r.customerPhone ?? '', partySize: String(r.partySize), reservationTime: r.reservationTime.slice(0, 16), notes: r.notes ?? '' }); setFormError(null); }} className="btn-ghost text-xs py-1.5 flex items-center gap-0.5"><Edit2 size={10} /> Edit</button>
+                      <button onClick={() => { setEditRes({ id: r.id, customerName: r.customerName, customerPhone: r.customerPhone ?? '', partySize: r.partySize, reservationTime: r.reservationTime, notes: r.notes ?? '' }); setEditForm({ customerName: r.customerName, customerPhone: r.customerPhone ?? '', partySize: String(r.partySize), reservationTime: localDateTimeValue(r.reservationTime), notes: r.notes ?? '' }); setFormError(null); }} className="btn-ghost text-xs py-1.5 flex items-center gap-0.5"><Edit2 size={10} /> Edit</button>
                     )}
                     {r.status === 'Requested' && <button onClick={() => handleAction(r.id, 'confirm')} className="btn-primary text-xs py-1.5">Confirm</button>}
                     {r.status === 'Confirmed' && <button onClick={() => { setFormError(null); setSeatRes({ id: r.id, customerName: r.customerName }); setSeatTableId(''); }} className="btn-primary text-xs py-1.5 flex items-center gap-1"><Armchair size={12} /> Seat</button>}

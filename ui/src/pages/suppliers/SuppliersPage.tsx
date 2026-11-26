@@ -215,22 +215,22 @@ export function SuppliersPage() {
                       <td className="py-3 font-medium">{po.supplierName}</td>
                       <td className="py-3"><span className={`text-xs px-2 py-1 rounded-full ${poStatusBadge[po.status] || ''}`}>{po.status}</span></td>
                       <td className="py-3">${po.totalCost.toFixed(2)}</td>
-                      <td className="py-3">{new Date(po.expectedDeliveryDate).toLocaleDateString()}</td>
+                      <td className="py-3">{new Date(po.expectedDeliveryDate).toLocaleDateString(undefined, { timeZone: 'UTC' })}</td>
                       <td className="py-3">{po.receivedAt ? new Date(po.receivedAt).toLocaleDateString() : '—'}</td>
                       <td className="py-3">
                         <div className="flex flex-wrap gap-2">
                           {po.status === 'Draft' && (
-                            <button onClick={() => handleSubmit(po.id)} className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded hover:bg-blue-100">
+                            <button onClick={() => handleSubmit(po.id)} className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded-sm hover:bg-blue-100">
                               <Send size={12} className="inline mr-1" /> Submit
                             </button>
                           )}
                           {po.status === 'Submitted' && (
-                            <button onClick={() => handleReceive(po.id)} className="text-xs bg-green-50 text-green-700 px-2 py-1 rounded hover:bg-green-100">
+                            <button onClick={() => handleReceive(po.id)} className="text-xs bg-green-50 text-green-700 px-2 py-1 rounded-sm hover:bg-green-100">
                               <CheckCircle size={12} className="inline mr-1" /> Receive
                             </button>
                           )}
                           {(po.status === 'Draft' || po.status === 'Submitted') && (
-                            <button onClick={() => handleCancel(po.id)} className="text-xs bg-red-50 text-red-700 px-2 py-1 rounded hover:bg-red-100">
+                            <button onClick={() => handleCancel(po.id)} className="text-xs bg-red-50 text-red-700 px-2 py-1 rounded-sm hover:bg-red-100">
                               <XCircle size={12} className="inline mr-1" /> Cancel
                             </button>
                           )}

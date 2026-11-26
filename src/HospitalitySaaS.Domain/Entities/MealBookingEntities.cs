@@ -4,7 +4,7 @@ namespace HospitalitySaaS.Domain.Entities;
 /// Contract entity types. CORPORATE = institution with staff members;
 /// FAMILY = individual/family group.
 /// </summary>
-public enum ContractEntityType { Corporate, Family }
+public enum ContractEntityType { Corporate, Family, Other }
 
 /// <summary>
 /// Billing modes for contract entities.
@@ -22,7 +22,7 @@ public enum AllowancePeriod { Daily, Weekly, Monthly }
 /// <summary>
 /// Contract entity — links a tenant (restaurant/caterer) to a client
 /// that books meals. Either a corporate institution (staff meals)
-/// or a family/individual group.
+/// a family/individual group, or another tenant-defined customer.
 /// </summary>
 public class ContractEntity : IMustHaveTenant
 {

@@ -14,18 +14,18 @@ function getDefaultDates() {
 }
 
 const REPORT_OPTIONS = [
-  { key: 'sales', label: 'Sales Summary', requiresVenue: true, requiresDates: true, exportable: 'sales-summary' },
-  { key: 'items', label: 'Sales by Item', requiresVenue: true, requiresDates: true, exportable: 'sales-by-item' },
-  { key: 'labor', label: 'Labor Cost', requiresVenue: true, requiresDates: true, exportable: 'labor-cost' },
-  { key: 'pnl', label: 'P&L (Operating)', requiresVenue: true, requiresDates: true, exportable: 'pnl' },
-  { key: 'hourly', label: 'Hourly Sales', requiresVenue: true, requiresDates: true, exportable: 'sales-hourly' },
-  { key: 'staff', label: 'Staff Performance', requiresVenue: true, requiresDates: true, exportable: 'staff-performance' },
-  { key: 'kitchen', label: 'Kitchen Performance', requiresVenue: true, requiresDates: true, exportable: 'kitchen' },
-  { key: 'comparison', label: 'Period Comparison', requiresVenue: true, requiresDates: true, exportable: 'comparison' },
-  { key: 'customers', label: 'Customers', requiresVenue: false, requiresDates: false, exportable: 'customers' },
-  { key: 'ltv', label: 'Customer LTV', requiresVenue: false, requiresDates: false, exportable: 'customer-ltv' },
-  { key: 'stock', label: 'Low Stock', requiresVenue: true, requiresDates: false, exportable: 'low-stock' },
-  { key: 'valuation', label: 'Inventory Valuation', requiresVenue: true, requiresDates: false, exportable: 'inventory-valuation' },
+  { key: 'sales', savedType: 'SalesSummary', label: 'Sales Summary', requiresVenue: true, requiresDates: true, exportable: 'sales-summary' },
+  { key: 'items', savedType: 'SalesByItem', label: 'Sales by Item', requiresVenue: true, requiresDates: true, exportable: 'sales-by-item' },
+  { key: 'labor', savedType: 'LaborCost', label: 'Labor Cost', requiresVenue: true, requiresDates: true, exportable: 'labor-cost' },
+  { key: 'pnl', savedType: 'Pnl', label: 'P&L (Operating)', requiresVenue: true, requiresDates: true, exportable: 'pnl' },
+  { key: 'hourly', savedType: 'SalesHourly', label: 'Hourly Sales', requiresVenue: true, requiresDates: true, exportable: 'sales-hourly' },
+  { key: 'staff', savedType: 'StaffPerformance', label: 'Staff Performance', requiresVenue: true, requiresDates: true, exportable: 'staff-performance' },
+  { key: 'kitchen', savedType: 'Kitchen', label: 'Kitchen Performance', requiresVenue: true, requiresDates: true, exportable: 'kitchen' },
+  { key: 'comparison', savedType: 'Comparison', label: 'Period Comparison', requiresVenue: true, requiresDates: true, exportable: 'comparison' },
+  { key: 'customers', savedType: 'Customers', label: 'Customers', requiresVenue: false, requiresDates: false, exportable: 'customers' },
+  { key: 'ltv', savedType: 'CustomerLtv', label: 'Customer LTV', requiresVenue: false, requiresDates: false, exportable: 'customer-ltv' },
+  { key: 'stock', savedType: 'LowStock', label: 'Low Stock', requiresVenue: true, requiresDates: false, exportable: 'low-stock' },
+  { key: 'valuation', savedType: 'InventoryValuation', label: 'Inventory Valuation', requiresVenue: true, requiresDates: false, exportable: 'inventory-valuation' },
 ] as const;
 
 type ReportKey = typeof REPORT_OPTIONS[number]['key'];
@@ -101,7 +101,7 @@ export function ReportsPage() {
     try {
       await reportsApi.createSavedReport({
         name: saveName.trim(),
-        reportType,
+        reportType: REPORT_OPTIONS.find(r => r.key === reportType)!.savedType,
         venueId: needsVenue ? venueId || undefined : undefined,
         configuration: JSON.stringify({ from: dates.from, to: dates.to, slaMinutes: Number(slaMinutes) || 15, ltvTop: Number(ltvTop) || 20 }),
       });
@@ -122,7 +122,8 @@ export function ReportsPage() {
   };
 
   const handleLoadSaved = (r: { reportType: string; venueId: string | null; configuration: string | null }) => {
-    if (REPORT_OPTIONS.some(o => o.key === r.reportType)) setReportType(r.reportType as ReportKey);
+    const savedOption = REPORT_OPTIONS.find(o => o.savedType === r.reportType);
+    if (savedOption) setReportType(savedOption.key);
     if (r.venueId) setVenueId(r.venueId);
     if (r.configuration) {
       try {
@@ -186,7 +187,7 @@ export function ReportsPage() {
                 </div>
                 {items.data && items.data.length > 0 && (
                   <div className="card p-6"><h3 className="text-lg font-semibold mb-4">Revenue by Item (top 10)</h3>
-                    <ResponsiveContainer width="100%" height={300}><BarChart data={items.data.slice(0, 10)}><CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" /><XAxis dataKey="menuItemName" stroke="#94a3b8" fontSize={11} angle={-20} textAnchor="end" height={60} /><YAxis stroke="#94a3b8" fontSize={12} tickFormatter={v => `$${v}`} /><Tooltip formatter={(v: number) => [`$${v.toFixed(2)}`, 'Revenue']} /><Bar dataKey="revenue" fill="#3b82f6" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer>
+                    <ResponsiveContainer width="100%" height={300}><BarChart data={items.data.slice(0, 10)}><CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" /><XAxis dataKey="menuItemName" stroke="#94a3b8" fontSize={11} angle={-20} textAnchor="end" height={60} /><YAxis stroke="#94a3b8" fontSize={12} tickFormatter={v => `$${v}`} /><Tooltip formatter={value => [typeof value === 'number' ? `$${value.toFixed(2)}` : String(value ?? ''), 'Revenue']} /><Bar dataKey="revenue" fill="#3b82f6" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer>
                   </div>
                 )}
               </>
@@ -221,7 +222,7 @@ export function ReportsPage() {
 
             {reportType === 'hourly' && hourly.data && (
               <div className="card p-6"><h3 className="text-lg font-semibold mb-4">Hourly Sales</h3>
-                {hourly.data.length === 0 ? <p className="text-sm text-gray-500">No hourly sales data for this period.</p> : <ResponsiveContainer width="100%" height={320}><BarChart data={hourly.data}><CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" /><XAxis dataKey="hour" tickFormatter={h => `${h}:00`} /><YAxis yAxisId="left" tickFormatter={v => `$${v}`} /><YAxis yAxisId="right" orientation="right" /><Tooltip formatter={(v: number, n: string) => [n === 'revenue' ? `$${v.toFixed(2)}` : v, n === 'revenue' ? 'Revenue' : 'Orders']} /><Bar yAxisId="left" dataKey="revenue" fill="#3b82f6" radius={[6,6,0,0]} /><Bar yAxisId="right" dataKey="orderCount" fill="#10b981" radius={[6,6,0,0]} /></BarChart></ResponsiveContainer>}
+                {hourly.data.length === 0 ? <p className="text-sm text-gray-500">No hourly sales data for this period.</p> : <ResponsiveContainer width="100%" height={320}><BarChart data={hourly.data}><CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" /><XAxis dataKey="hour" tickFormatter={h => `${h}:00`} /><YAxis yAxisId="left" tickFormatter={v => `$${v}`} /><YAxis yAxisId="right" orientation="right" /><Tooltip formatter={(value, name) => [name === 'revenue' && typeof value === 'number' ? `$${value.toFixed(2)}` : value ?? '', name === 'revenue' ? 'Revenue' : 'Orders']} /><Bar yAxisId="left" dataKey="revenue" fill="#3b82f6" radius={[6,6,0,0]} /><Bar yAxisId="right" dataKey="orderCount" fill="#10b981" radius={[6,6,0,0]} /></BarChart></ResponsiveContainer>}
               </div>
             )}
 

@@ -4,6 +4,7 @@ import { Routes, Route, Link } from 'react-router-dom';
 import {
   Building2, Users, Calendar, ClipboardList, CreditCard, LinkIcon,
   Plus, TrendingUp, UtensilsCrossed, ChefHat, DollarSign,
+  FileText, Layers3,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import type { ContractEntity, EntityDashboard } from '../../lib/mealBookingTypes';
@@ -13,11 +14,15 @@ import { SchedulesPage } from './SchedulesPage';
 import { AccessLinksPage } from './AccessLinksPage';
 import { KitchenSummaryPage } from './KitchenSummaryPage';
 import { EntityFormModal } from './EntityFormModal';
+import { ContractMealPlansPage } from './ContractMealPlansPage';
+import { EntityInvoicesPage } from './EntityInvoicesPage';
 
 export default function MealBookingPage() {
   return (
     <Routes>
       <Route index element={<Dashboard />} />
+      <Route path="plans" element={<ContractMealPlansPage />} />
+      <Route path="entities/:entityId/invoices" element={<EntityInvoicesPage />} />
       <Route path="entities/:entityId/members" element={<EntityMembersPage />} />
       <Route path="entities/:entityId/orders" element={<EntityOrdersPage />} />
       <Route path="entities/:entityId/links" element={<AccessLinksPage />} />
@@ -71,6 +76,9 @@ function Dashboard() {
           <p className="text-gray-500">Manage corporate &amp; family meal contracts, members, and orders</p>
         </div>
         <div className="flex gap-2">
+          <Link to="plans" className="border border-gray-300 text-gray-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-gray-50">
+            <Layers3 className="w-4 h-4" /> Contract Plans
+          </Link>
           <Link to="kitchen" className="border border-gray-300 text-gray-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-gray-50">
             <ChefHat className="w-4 h-4" /> Kitchen Report
           </Link>
@@ -88,8 +96,8 @@ function Dashboard() {
               <Building2 className="w-4 h-4" /> {e.name}
               <span className={`text-xs px-2 py-0.5 rounded ${
                 selectedEntity?.id === e.id
-                  ? (e.entityType === 'CORPORATE' ? 'bg-blue-500 text-white' : 'bg-green-500 text-white')
-                  : (e.entityType === 'CORPORATE' ? 'bg-blue-100 text-blue-800' : 'bg-green-100 text-green-800')
+                  ? (e.entityType === 'CORPORATE' ? 'bg-blue-500 text-white' : e.entityType === 'FAMILY' ? 'bg-green-500 text-white' : 'bg-purple-500 text-white')
+                  : (e.entityType === 'CORPORATE' ? 'bg-blue-100 text-blue-800' : e.entityType === 'FAMILY' ? 'bg-green-100 text-green-800' : 'bg-purple-100 text-purple-800')
               }`}>{e.entityType}</span>
             </button>
           ))}
@@ -122,6 +130,7 @@ function Dashboard() {
             <h2 className="font-semibold text-lg mb-3">Entity Configuration</h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
               <div><span className="text-gray-500">Billing:</span> <span className="font-medium">{selectedEntity.billingMode}</span></div>
+              {selectedEntity.contractMealPlanName && <div><span className="text-gray-500">Plan:</span> <span className="font-medium">{selectedEntity.contractMealPlanName}</span></div>}
               <div><span className="text-gray-500">Credit Limit:</span> <span className="font-medium">{selectedEntity.currency} {selectedEntity.creditLimit.toFixed(2)}</span></div>
               <div><span className="text-gray-500">Allowance:</span> <span className="font-medium">{selectedEntity.currency} {selectedEntity.allowanceAmount} / {selectedEntity.allowancePeriod || 'N/A'}</span></div>
               <div><span className="text-gray-500">Cut-off:</span> <span className="font-medium">{selectedEntity.cutoffHoursBefore}h before</span></div>
@@ -163,6 +172,12 @@ function Dashboard() {
               <div><div className="font-semibold">Kitchen Summary</div><div className="text-sm text-gray-500">Production report</div></div>
             </Link>
           </div>
+          {selectedEntity.billingMode === 'POSTPAID' && (
+            <Link to={`entities/${selectedEntity.id}/invoices`} className="flex items-center gap-3 rounded-lg border bg-white p-4 transition hover:border-blue-300">
+              <FileText className="h-8 w-8 text-blue-600" />
+              <div><div className="font-semibold">Invoices</div><div className="text-sm text-gray-500">Generate and manually record Postpaid invoices</div></div>
+            </Link>
+          )}
 
           {/* Recent Orders */}
           <div className="bg-white rounded-lg border">

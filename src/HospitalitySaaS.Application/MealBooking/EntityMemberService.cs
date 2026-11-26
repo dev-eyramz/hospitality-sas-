@@ -11,10 +11,12 @@ namespace HospitalitySaaS.Application.MealBooking;
 public class EntityMemberService
 {
     private readonly AppDbContext _db;
+    private readonly TenantSessionCommandInterceptor _sessionInterceptor;
 
-    public EntityMemberService(AppDbContext db)
+    public EntityMemberService(AppDbContext db, TenantSessionCommandInterceptor sessionInterceptor)
     {
         _db = db;
+        _sessionInterceptor = sessionInterceptor;
     }
 
     // DTOs
@@ -120,7 +122,7 @@ public class EntityMemberService
         };
 
         _db.EntityMembers.Add(member);
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
 
         return ToDto(member);
     }
@@ -147,7 +149,7 @@ public class EntityMemberService
             member.PersonalAllowancePeriod = Enum.Parse<AllowancePeriod>(request.PersonalAllowancePeriod, ignoreCase: true);
 
         member.UpdatedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
 
         return ToDto(member);
     }
@@ -161,7 +163,7 @@ public class EntityMemberService
         if (member is null) return false;
 
         _db.EntityMembers.Remove(member);
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
         return true;
     }
 
@@ -198,7 +200,7 @@ public class EntityMemberService
         if (request.Notes is not null) prefs.Notes = request.Notes;
 
         prefs.UpdatedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
 
         return ToPrefsDto(prefs);
     }
@@ -228,7 +230,7 @@ public class EntityMemberService
         }).ToList();
 
         _db.EntityMembers.AddRange(newMembers);
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
 
         return newMembers.Select(ToDto).ToList();
     }

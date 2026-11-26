@@ -1,0 +1,49 @@
+using HospitalitySaaS.Application.MealBooking;
+using HospitalitySaaS.Domain.Entities;
+using Xunit;
+
+namespace HospitalitySaaS.Tests;
+
+public sealed class MealBookingContractTests
+{
+    [Fact]
+    public void ContractPlanValidationSupportsOtherDedicatedPostpaidCustomers()
+    {
+        var request = new ContractMealPlanService.SaveContractMealPlanRequest(
+            "Institution Postpaid", null, "OTHER", "POSTPAID", 2500, "GHS",
+            25, "DAILY", false, 14, 5, 20, "MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY");
+
+        Assert.Null(ContractMealPlanService.Validate(request));
+    }
+
+    [Fact]
+    public void ContractPlanValidationRejectsPayAsYouEatUntilOrderingIsImplemented()
+    {
+        var request = new ContractMealPlanService.SaveContractMealPlanRequest(
+            "Unsupported", null, "CORPORATE", "PAY_AS_YOU_EAT", 0, "GHS",
+            0, null, false, 14, null, null, "MONDAY");
+
+        Assert.Equal(
+            "Choose Prepaid or Postpaid. Pay-as-you-eat ordering is not available yet.",
+            ContractMealPlanService.Validate(request));
+    }
+
+    [Fact]
+    public void InvoiceLinesAggregateMatchingOrdersAndPreserveDifferentPrices()
+    {
+        var orders = new[]
+        {
+            new MealOrder { MealType = "LUNCH", MenuItemName = "Rice", Quantity = 2, UnitPrice = 10, TotalPrice = 20 },
+            new MealOrder { MealType = "LUNCH", MenuItemName = "Rice", Quantity = 1, UnitPrice = 10, TotalPrice = 10 },
+            new MealOrder { MealType = "LUNCH", MenuItemName = "Rice", Quantity = 1, UnitPrice = 12, TotalPrice = 12 },
+        };
+
+        var lines = ContractInvoiceService.BuildInvoiceLines(orders);
+
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(3, lines[0].Quantity);
+        Assert.Equal(10, lines[0].UnitPrice);
+        Assert.Equal(30, lines[0].Total);
+        Assert.Equal(12, lines[1].Total);
+    }
+}

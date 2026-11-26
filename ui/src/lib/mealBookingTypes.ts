@@ -1,10 +1,14 @@
 // Meal Booking Types
 
+export type ContractEntityType = 'CORPORATE' | 'FAMILY' | 'OTHER';
+
 export interface ContractEntity {
   id: string;
   tenantId: string;
+  contractMealPlanId: string | null;
+  contractMealPlanName: string | null;
   name: string;
-  entityType: 'CORPORATE' | 'FAMILY';
+  entityType: ContractEntityType;
   billingMode: 'PREPAID' | 'POSTPAID' | 'PAY_AS_YOU_EAT';
   creditLimit: number;
   creditBalance: number;
@@ -20,6 +24,42 @@ export interface ContractEntity {
   adminEmail: string | null;
   adminPhone: string | null;
   status: string;
+  createdAt: string;
+}
+
+export interface ContractMealPlan {
+  id: string;
+  tenantId: string;
+  name: string;
+  description: string | null;
+  entityType: ContractEntityType;
+  billingMode: 'PREPAID' | 'POSTPAID';
+  creditLimit: number;
+  currency: string;
+  allowanceAmount: number;
+  allowancePeriod: string | null;
+  allowExcessCopay: boolean;
+  cutoffHoursBefore: number;
+  mealTimesPerWeek: number | null;
+  mealTimesPerMonth: number | null;
+  activeDays: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ContractInvoice {
+  id: string;
+  invoiceNumber: string;
+  amount: number;
+  currency: string;
+  periodFrom: string | null;
+  periodTo: string | null;
+  status: string;
+  dueDate: string | null;
+  paidAt: string | null;
+  paymentReference: string | null;
+  lineItems: { description: string; quantity: number; unitPrice: number; total: number }[];
   createdAt: string;
 }
 

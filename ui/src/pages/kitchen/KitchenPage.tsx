@@ -234,7 +234,7 @@ export function KitchenPage() {
               <div className="space-y-2 mb-4">
                 {ticket.lines.map((line, i) => (
                   <div key={i} className="flex items-start gap-2">
-                    <span className="bg-gray-100 text-gray-700 text-xs font-bold px-1.5 py-0.5 rounded">{line.quantity}x</span>
+                    <span className="bg-gray-100 text-gray-700 text-xs font-bold px-1.5 py-0.5 rounded-sm">{line.quantity}x</span>
                     <div>
                       <p className="text-sm font-medium text-gray-900">{line.menuItemName}</p>
                       {line.notes && <p className="text-xs text-amber-600 italic">{line.notes}</p>}
@@ -302,7 +302,7 @@ export function KitchenPage() {
                       <p className="text-sm font-medium text-gray-900">{line.menuItemName}</p>
                       {line.notes && <p className="text-xs text-amber-600 italic">{line.notes}</p>}
                     </div>
-                    <span className="bg-gray-100 text-gray-700 text-xs font-bold px-2 py-0.5 rounded">{line.quantity}x</span>
+                    <span className="bg-gray-100 text-gray-700 text-xs font-bold px-2 py-0.5 rounded-sm">{line.quantity}x</span>
                   </div>
                 ))}
               </div>

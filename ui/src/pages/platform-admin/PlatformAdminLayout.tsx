@@ -62,7 +62,7 @@ export function PlatformAdminSidebar({ open, onClose }: { open: boolean; onClose
       >
         {/* Brand */}
         <div className="flex items-center gap-3 px-5 h-20 border-b border-white/10">
-          <div className="w-10 h-10 bg-white/15 backdrop-blur rounded-xl flex items-center justify-center border border-white/20">
+          <div className="w-10 h-10 bg-white/15 backdrop-blur-sm rounded-xl flex items-center justify-center border border-white/20">
             <Server size={20} className="text-indigo-200" />
           </div>
           <div>

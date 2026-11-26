@@ -89,7 +89,7 @@ export function EntityMembersPage() {
                 <td className="p-3">{m.department || m.relationship || <span className="text-gray-400">—</span>}</td>
                 <td className="p-3">{m.shiftPattern || <span className="text-gray-400">—</span>}</td>
                 <td className="p-3">
-                  <span className={`px-2 py-0.5 rounded text-xs ${m.isActive ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'}`}>
+                  <span className={`px-2 py-0.5 rounded-sm text-xs ${m.isActive ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'}`}>
                     {m.isActive ? 'Active' : 'Inactive'}
                   </span>
                 </td>
@@ -137,7 +137,7 @@ export function EntityMembersPage() {
 }
 
 function Tag({ children }: { children: React.ReactNode }) {
-  return <span className="px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded text-xs">{children}</span>;
+  return <span className="px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded-sm text-xs">{children}</span>;
 }
 
 function AddMemberModal({ entityId, onClose, onCreated }: { entityId: string; onClose: () => void; onCreated: (m: EntityMember) => void }) {
@@ -308,7 +308,7 @@ function PreferencesModal({ memberId, member, onClose, onSaved }: { memberId: st
           <div className="grid grid-cols-3 gap-2">
             {toggleFields.map(f => (
               <label key={f.key} className="flex items-center gap-2 text-sm cursor-pointer">
-                <input type="checkbox" checked={form[f.key] as boolean} onChange={e => setForm(p => ({ ...p, [f.key]: e.target.checked }))} className="rounded" />
+                <input type="checkbox" checked={form[f.key] as boolean} onChange={e => setForm(p => ({ ...p, [f.key]: e.target.checked }))} className="rounded-sm" />
                 {f.label}
               </label>
             ))}

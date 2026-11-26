@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { useDialogAccessibility } from '../../components/shared';
 import { useRef } from 'react';
-import type { ContractEntity } from '../../lib/mealBookingTypes';
+import type { ContractEntity, ContractEntityType, ContractMealPlan } from '../../lib/mealBookingTypes';
 
 interface Props {
   open: boolean;
@@ -11,28 +11,45 @@ interface Props {
   existing?: ContractEntity;
 }
 
-export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useDialogAccessibility(dialogRef, onClose, open);
-  const [form, setForm] = useState({
+function createEntityForm(existing?: ContractEntity) {
+  return {
     name: existing?.name || '',
     entityType: existing?.entityType || 'CORPORATE',
-    billingMode: existing?.billingMode || 'PREPAID',
+    billingMode: existing?.billingMode === 'POSTPAID' ? 'POSTPAID' : 'PREPAID',
     creditLimit: existing?.creditLimit ?? 5000,
     currency: existing?.currency || 'GHS',
     allowanceAmount: existing?.allowanceAmount ?? 25,
-    allowancePeriod: existing?.allowancePeriod || 'DAILY',
+    allowancePeriod: existing ? existing.allowancePeriod ?? '' : 'DAILY',
     allowExcessCopay: existing?.allowExcessCopay ?? false,
     cutoffHoursBefore: existing?.cutoffHoursBefore ?? 14,
     mealTimesPerWeek: existing?.mealTimesPerWeek ?? null,
     mealTimesPerMonth: existing?.mealTimesPerMonth ?? null,
     activeDays: existing?.activeDays || 'MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY',
+    contractMealPlanId: existing?.contractMealPlanId || '',
     adminName: existing?.adminName || '',
     adminEmail: existing?.adminEmail || '',
     adminPhone: existing?.adminPhone || '',
-  });
+  };
+}
+
+export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogAccessibility(dialogRef, onClose, open);
+  const [form, setForm] = useState(() => createEntityForm(existing));
+  const [plans, setPlans] = useState<ContractMealPlan[]>([]);
+  const [planError, setPlanError] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    setForm(createEntityForm(existing));
+    setError('');
+    setPlanError('');
+    api.get<ContractMealPlan[]>('/meal-booking/plans')
+      .then(data => setPlans(data.filter(plan => plan.isActive)))
+      .catch(err => setPlanError(err instanceof Error ? err.message : 'Unable to load contract plans.'));
+  }, [open, existing?.id]);
 
   if (!open) return null;
 
@@ -47,6 +64,8 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
     try {
       const body = {
         ...form,
+        contractMealPlanId: form.contractMealPlanId || null,
+        allowancePeriod: form.allowancePeriod || null,
         mealTimesPerWeek: form.mealTimesPerWeek || null,
         mealTimesPerMonth: form.mealTimesPerMonth || null,
         adminName: form.adminName || null,
@@ -54,7 +73,13 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
         adminPhone: form.adminPhone || null,
       };
       if (existing) {
-        const updated = await api.put<ContractEntity>(`/meal-booking/entities/${existing.id}`, body);
+        const updated = await api.put<ContractEntity>(`/meal-booking/entities/${existing.id}`, {
+          ...body,
+          clearContractMealPlan: !form.contractMealPlanId && Boolean(existing.contractMealPlanId),
+          clearAllowancePeriod: !form.allowancePeriod && Boolean(existing.allowancePeriod),
+          clearMealTimesPerWeek: form.mealTimesPerWeek === null && existing.mealTimesPerWeek !== null,
+          clearMealTimesPerMonth: form.mealTimesPerMonth === null && existing.mealTimesPerMonth !== null,
+        });
         onCreated(updated);
       } else {
         const created = await api.post<ContractEntity>('/meal-booking/entities', body);
@@ -70,6 +95,40 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
   const days = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
   const activeDaysList = form.activeDays.split(',');
 
+  function applyPlan(planId: string) {
+    const plan = plans.find(candidate => candidate.id === planId);
+    if (!plan) {
+      update('contractMealPlanId', '');
+      return;
+    }
+    setForm(current => ({
+      ...current,
+      contractMealPlanId: plan.id,
+      entityType: plan.entityType,
+      billingMode: plan.billingMode,
+      creditLimit: plan.creditLimit,
+      currency: plan.currency,
+      allowanceAmount: plan.allowanceAmount,
+      allowancePeriod: plan.allowancePeriod ?? '',
+      allowExcessCopay: plan.allowExcessCopay,
+      cutoffHoursBefore: plan.cutoffHoursBefore,
+      mealTimesPerWeek: plan.mealTimesPerWeek,
+      mealTimesPerMonth: plan.mealTimesPerMonth,
+      activeDays: plan.activeDays,
+    }));
+  }
+
+  function changeEntityType(entityType: ContractEntityType) {
+    setForm(current => ({
+      ...current,
+      entityType,
+      contractMealPlanId: plans.some(plan =>
+        plan.id === current.contractMealPlanId && plan.entityType === entityType)
+        ? current.contractMealPlanId
+        : '',
+    }));
+  }
+
   function toggleDay(day: string) {
     const list = activeDaysList.includes(day)
       ? activeDaysList.filter(d => d !== day)
@@ -84,7 +143,7 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
         {error && <div role="alert" className="bg-red-50 text-red-700 p-3 rounded-lg mb-4 text-sm">{error}</div>}
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Basic Info */}
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Entity Name *</label>
               <input required value={form.name} onChange={e => update('name', e.target.value)}
@@ -92,30 +151,44 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Entity Type *</label>
-              <select value={form.entityType} onChange={e => update('entityType', e.target.value as 'CORPORATE' | 'FAMILY')}
+                <select value={form.entityType} onChange={e => changeEntityType(e.target.value as ContractEntityType)}
                 className="w-full border rounded-lg px-3 py-2 text-sm">
                 <option value="CORPORATE">Corporate / Institutional</option>
-                <option value="FAMILY">Family / Individual</option>
+                  <option value="FAMILY">Family / Group</option>
+                  <option value="OTHER">Other dedicated customer</option>
               </select>
             </div>
+          </div>
+
+          <div className="rounded-lg border border-blue-100 bg-blue-50 p-4">
+            <label className="block text-sm font-medium text-gray-700 mb-1">Start from a contract plan</label>
+            <select value={form.contractMealPlanId} onChange={e => applyPlan(e.target.value)}
+              className="w-full border rounded-lg px-3 py-2 text-sm">
+              <option value="">Set terms manually</option>
+              {plans.filter(plan => plan.entityType === form.entityType).map(plan => (
+                <option key={plan.id} value={plan.id}>{plan.name} · {plan.billingMode}</option>
+              ))}
+            </select>
+            <p className="mt-1 text-xs text-gray-600">Plan terms are copied into this contract. Future plan edits will not change this contract.</p>
+            {planError && <p role="alert" className="mt-1 text-xs text-amber-700">Could not load plans: {planError}</p>}
           </div>
 
           {/* Billing */}
           <div className="bg-gray-50 rounded-lg p-4 space-y-4">
             <h3 className="font-semibold text-sm text-gray-900">Billing Configuration</h3>
-            <div className="grid grid-cols-3 gap-4">
+            <p className="text-xs text-amber-700">Allowance and co-pay are saved as contract terms but do not currently change order charges. The entity is billed the full order total; member co-pay is not collected.</p>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Billing Mode</label>
-                <select value={form.billingMode} onChange={e => update('billingMode', e.target.value as 'PREPAID' | 'POSTPAID' | 'PAY_AS_YOU_EAT')}
+                <select value={form.billingMode} onChange={e => update('billingMode', e.target.value as 'PREPAID' | 'POSTPAID')}
                   className="w-full border rounded-lg px-3 py-2 text-sm">
                   <option value="PREPAID">Prepaid</option>
                   <option value="POSTPAID">Postpaid / Invoiced</option>
-                  <option value="PAY_AS_YOU_EAT">Pay-As-You-Eat</option>
                 </select>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Credit Limit</label>
-                <input type="number" value={form.creditLimit} onChange={e => update('creditLimit', +e.target.value)}
+                <input type="number" min={form.billingMode === 'POSTPAID' ? 0.01 : 0} step="0.01" required={form.billingMode === 'POSTPAID'} value={form.creditLimit} onChange={e => update('creditLimit', +e.target.value)}
                   className="w-full border rounded-lg px-3 py-2 text-sm" />
               </div>
               <div>
@@ -124,7 +197,8 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
                   className="w-full border rounded-lg px-3 py-2 text-sm" />
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-4">
+            {form.billingMode === 'POSTPAID' && <p className="text-xs text-amber-700">Orders accrue against the credit limit. Invoices are generated and marked paid manually; no automatic payment is taken.</p>}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Allowance Amount</label>
                 <input type="number" step="0.01" value={form.allowanceAmount} onChange={e => update('allowanceAmount', +e.target.value)}
@@ -143,7 +217,7 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
               <div className="flex items-end">
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" checked={form.allowExcessCopay} onChange={e => update('allowExcessCopay', e.target.checked)}
-                    className="rounded" />
+                    className="rounded-sm" />
                   Allow excess co-pay
                 </label>
               </div>
@@ -153,19 +227,19 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
           {/* Ordering Config */}
           <div className="bg-gray-50 rounded-lg p-4 space-y-4">
             <h3 className="font-semibold text-sm text-gray-900">Ordering Configuration</h3>
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Cut-off (hours before)</label>
                 <input type="number" value={form.cutoffHoursBefore} onChange={e => update('cutoffHoursBefore', +e.target.value)}
                   className="w-full border rounded-lg px-3 py-2 text-sm" />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Meals / Week (cap)</label>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Meals / Member / Week (cap)</label>
                 <input type="number" value={form.mealTimesPerWeek ?? ''} onChange={e => update('mealTimesPerWeek', e.target.value ? +e.target.value : null)}
                   className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="Unlimited" />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Meals / Month (cap)</label>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Meals / Member / Month (cap)</label>
                 <input type="number" value={form.mealTimesPerMonth ?? ''} onChange={e => update('mealTimesPerMonth', e.target.value ? +e.target.value : null)}
                   className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="Unlimited" />
               </div>

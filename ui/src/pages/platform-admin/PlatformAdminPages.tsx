@@ -28,7 +28,7 @@ export function PlatformAdminDashboardPage() {
         <StatCard icon={<TrendingUp size={18} />} label="Total Staff" value={totalStaff} gradient="from-amber-500 to-amber-600" />
       </div>
 
-      <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm">
+      <div className="bg-white rounded-2xl border border-slate-200/60 shadow-xs">
         <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between">
           <div>
             <h2 className="text-base font-semibold text-slate-800">Recent Tenants</h2>
@@ -58,8 +58,8 @@ export function PlatformAdminDashboardPage() {
 
 function StatCard({ icon, label, value, gradient }: { icon: React.ReactNode; label: string; value: number; gradient: string }) {
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-5">
-      <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-white bg-gradient-to-br ${gradient} shadow-sm`}>{icon}</div>
+    <div className="bg-white rounded-2xl border border-slate-200/60 shadow-xs p-5">
+      <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-white bg-linear-to-br ${gradient} shadow-xs`}>{icon}</div>
       <p className="mt-4 text-2xl font-bold text-slate-800">{value}</p>
       <p className="text-xs text-slate-400 font-medium mt-0.5">{label}</p>
     </div>
@@ -97,12 +97,12 @@ export function PlatformAdminTenantsPage() {
     <div className="space-y-5">
       <div className="flex items-center justify-between">
         <p className="text-sm text-slate-500">{tenants.length} tenant(s)</p>
-        <button onClick={() => setShowOnboard(true)} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-sm shadow-indigo-200 transition">
+        <button onClick={() => setShowOnboard(true)} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-xs shadow-indigo-200 transition">
           <Plus size={16} /> Onboard Tenant
         </button>
       </div>
 
-      <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200/60 shadow-xs overflow-hidden">
         <table className="w-full text-sm">
           <thead className="bg-slate-50/80 border-b border-slate-200/60">
             <tr>
@@ -187,7 +187,7 @@ function OnboardTenantModal({ onClose, onDone }: { onClose: () => void; onDone: 
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} className="px-4 py-2.5 text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 text-sm font-medium">Cancel</button>
-          <button type="submit" disabled={loading} className="px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold disabled:opacity-50 shadow-sm">
+          <button type="submit" disabled={loading} className="px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold disabled:opacity-50 shadow-xs">
             {loading ? 'Creating...' : 'Onboard Tenant'}
           </button>
         </div>
@@ -259,7 +259,7 @@ function TenantDetailModal({ tenantId, onClose, onRefresh }: { tenantId: string;
           <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-3">Status</h3>
           <div className="flex flex-wrap gap-2">
             {['active', 'suspended', 'maintenance', 'offboarded'].map(s => (
-              <button key={s} onClick={() => setStatus(s)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${detail.status === s ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+              <button key={s} onClick={() => setStatus(s)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${detail.status === s ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
                 {s}
               </button>
             ))}
@@ -276,7 +276,7 @@ function TenantDetailModal({ tenantId, onClose, onRefresh }: { tenantId: string;
                 <div key={key} className="flex items-center justify-between py-1.5">
                   <span className="text-sm text-slate-600">{key.replace(/_/g, ' ')}</span>
                   <button onClick={() => toggleFlag(key, !enabled)} className={`w-10 h-5 rounded-full transition-colors ${enabled ? 'bg-indigo-500' : 'bg-slate-300'}`}>
-                    <span className={`block w-4 h-4 rounded-full bg-white shadow-sm transform transition-transform ${enabled ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                    <span className={`block w-4 h-4 rounded-full bg-white shadow-xs transform transition-transform ${enabled ? 'translate-x-5' : 'translate-x-0.5'}`} />
                   </button>
                 </div>
               );
@@ -345,13 +345,13 @@ export function PlatformAdminAdminsPage() {
           <p className="text-xs text-slate-400 mt-1">Platform-admin access is separate from tenant staff roles and permissions.</p>
         </div>
         {canManageAdmins && (
-          <button onClick={() => setShowCreate(true)} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-sm shadow-indigo-200 transition">
+          <button onClick={() => setShowCreate(true)} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-xs shadow-indigo-200 transition">
             <Plus size={16} /> Create Admin
           </button>
         )}
       </div>
 
-      <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200/60 shadow-xs overflow-hidden">
         <table className="w-full text-sm">
           <thead className="bg-slate-50/80 border-b border-slate-200/60">
             <tr>
@@ -444,7 +444,7 @@ function CreateAdminModal({ onClose, onDone }: { onClose: () => void; onDone: ()
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} className="px-4 py-2.5 text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 text-sm font-medium">Cancel</button>
-          <button type="submit" disabled={loading} className="px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold disabled:opacity-50 shadow-sm">
+          <button type="submit" disabled={loading} className="px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold disabled:opacity-50 shadow-xs">
             {loading ? 'Creating...' : 'Create Admin'}
           </button>
         </div>
@@ -470,7 +470,7 @@ export function PlatformAdminAuditLogPage() {
   return (
     <div className="space-y-5">
       <p className="text-sm text-slate-500">{entries.length} recent entries</p>
-      <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200/60 shadow-xs overflow-hidden">
         <table className="w-full text-sm">
           <thead className="bg-slate-50/80 border-b border-slate-200/60">
             <tr>
@@ -594,7 +594,7 @@ export function PlatformAdminPaymentGatewaysPage() {
         <select
           value={selectedTenantId}
           onChange={e => setSelectedTenantId(e.target.value)}
-          className="w-full max-w-md px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
+          className="w-full max-w-md px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-hidden focus:ring-2 focus:ring-indigo-500 bg-white"
         >
           <option value="">Choose a tenant...</option>
           {tenants.map(t => <option key={t.id} value={t.id}>{t.name} ({t.subdomain})</option>)}
@@ -602,13 +602,13 @@ export function PlatformAdminPaymentGatewaysPage() {
       </div>
 
       {selectedTenantId && (
-        <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm overflow-hidden">
+        <div className="bg-white rounded-2xl border border-slate-200/60 shadow-xs overflow-hidden">
           <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between">
             <div>
               <h2 className="text-base font-semibold text-slate-800">Payment Gateway Configurations</h2>
               <p className="text-xs text-slate-400 mt-0.5">Provider settings for this tenant</p>
             </div>
-            <button onClick={openAdd} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-sm shadow-indigo-200 transition">
+            <button onClick={openAdd} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-xs shadow-indigo-200 transition">
               <Plus size={16} /> Add Gateway
             </button>
           </div>
@@ -663,7 +663,7 @@ export function PlatformAdminPaymentGatewaysPage() {
             {formError && <div role="alert" className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-lg text-sm">{formError}</div>}
             <div>
               <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Provider</label>
-              <select value={form.provider} onChange={e => setForm(f => ({ ...f, provider: e.target.value }))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
+              <select value={form.provider} onChange={e => setForm(f => ({ ...f, provider: e.target.value }))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-hidden focus:ring-2 focus:ring-indigo-500 bg-white">
                 {PROVIDERS.map(p => <option key={p} value={p}>{p}</option>)}
               </select>
             </div>
@@ -818,7 +818,7 @@ export function PlatformAdminIntegrationsPage() {
         <select
           value={selectedTenantId}
           onChange={e => setSelectedTenantId(e.target.value)}
-          className="w-full max-w-md px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
+          className="w-full max-w-md px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-hidden focus:ring-2 focus:ring-indigo-500 bg-white"
         >
           <option value="">Choose a tenant...</option>
           {tenants.map(t => <option key={t.id} value={t.id}>{t.name} ({t.subdomain})</option>)}
@@ -826,13 +826,13 @@ export function PlatformAdminIntegrationsPage() {
       </div>
 
       {selectedTenantId && (
-        <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm overflow-hidden">
+        <div className="bg-white rounded-2xl border border-slate-200/60 shadow-xs overflow-hidden">
           <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between">
             <div>
               <h2 className="text-base font-semibold text-slate-800">Integration Configurations</h2>
               <p className="text-xs text-slate-400 mt-0.5">Email, SMS, Maps, Webhooks for this tenant</p>
             </div>
-            <button onClick={openAdd} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-sm shadow-indigo-200 transition">
+            <button onClick={openAdd} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-xs shadow-indigo-200 transition">
               <Plus size={16} /> Add Integration
             </button>
           </div>
@@ -882,13 +882,13 @@ export function PlatformAdminIntegrationsPage() {
             {formError && <div role="alert" className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-lg text-sm">{formError}</div>}
             <div>
               <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Integration Type</label>
-              <select value={form.integrationType} onChange={e => handleTypeChange(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white" disabled={!!editId}>
+              <select value={form.integrationType} onChange={e => handleTypeChange(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-hidden focus:ring-2 focus:ring-indigo-500 bg-white" disabled={!!editId}>
                 {INTEGRATION_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
               </select>
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Provider</label>
-              <select value={form.provider} onChange={e => setForm(f => ({ ...f, provider: e.target.value, configFields: {} }))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white" disabled={!!editId}>
+              <select value={form.provider} onChange={e => setForm(f => ({ ...f, provider: e.target.value, configFields: {} }))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-hidden focus:ring-2 focus:ring-indigo-500 bg-white" disabled={!!editId}>
                 {(PROVIDERS_BY_TYPE[form.integrationType] ?? []).map(p => <option key={p} value={p}>{p}</option>)}
               </select>
             </div>
@@ -920,13 +920,13 @@ export function PlatformAdminIntegrationsPage() {
 export function PlatformAdminSettingsPage() {
   return (
     <div className="space-y-5">
-      <div className="bg-white rounded-2xl border border-slate-200/60 shadow-sm p-6">
+      <div className="bg-white rounded-2xl border border-slate-200/60 shadow-xs p-6">
         <h2 className="text-base font-semibold text-slate-800 mb-1">Platform Settings</h2>
         <p className="text-sm text-slate-400 mb-5">Platform admin control center configuration.</p>
         <div className="space-y-0">
           <div className="flex items-center justify-between py-3 border-b border-slate-100">
             <span className="text-sm text-slate-600">API Base URL</span>
-            <span className="text-sm font-mono text-slate-500 bg-slate-50 px-2 py-0.5 rounded">/api/v1/platform-admin</span>
+            <span className="text-sm font-mono text-slate-500 bg-slate-50 px-2 py-0.5 rounded-sm">/api/v1/platform-admin</span>
           </div>
           <div className="flex items-center justify-between py-3 border-b border-slate-100">
             <span className="text-sm text-slate-600">Auth Scheme</span>
@@ -954,7 +954,7 @@ function Input({ label, value, onChange, type = 'text', required, placeholder }:
   return (
     <div>
       <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">{label}</label>
-      <input type={type} value={value} onChange={e => onChange(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent" required={required} placeholder={placeholder} />
+      <input type={type} value={value} onChange={e => onChange(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:border-transparent" required={required} placeholder={placeholder} />
     </div>
   );
 }
@@ -963,7 +963,7 @@ function Select({ label, value, onChange, options }: { label: string; value: str
   return (
     <div>
       <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">{label}</label>
-      <select value={value} onChange={e => onChange(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
+      <select value={value} onChange={e => onChange(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-hidden focus:ring-2 focus:ring-indigo-500 bg-white">
         {options.map(o => <option key={o} value={o}>{o}</option>)}
       </select>
     </div>

@@ -342,10 +342,10 @@ function WebhooksPanel() {
                           <tr key={`${attempt.id}-detail`}>
                             <td colSpan={6} className="bg-gray-50 px-5 py-4">
                               <div className="grid gap-3 md:grid-cols-2">
-                                <div><p className="text-xs font-semibold uppercase text-gray-500">Error</p><pre className="mt-1 whitespace-pre-wrap break-all rounded bg-white p-3 text-xs text-red-700">{attempt.error || '—'}</pre></div>
-                                <div><p className="text-xs font-semibold uppercase text-gray-500">Request headers (redacted)</p><pre className="mt-1 whitespace-pre-wrap break-all rounded bg-white p-3 text-xs">{attempt.requestHeadersJson || '—'}</pre></div>
-                                <div><p className="text-xs font-semibold uppercase text-gray-500">Request body snapshot</p><pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-white p-3 text-xs">{attempt.requestBodySnippet || '—'}</pre></div>
-                                <div><p className="text-xs font-semibold uppercase text-gray-500">Response body snippet</p><pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-white p-3 text-xs">{attempt.responseBodySnippet || '—'}</pre></div>
+                                <div><p className="text-xs font-semibold uppercase text-gray-500">Error</p><pre className="mt-1 whitespace-pre-wrap break-all rounded-sm bg-white p-3 text-xs text-red-700">{attempt.error || '—'}</pre></div>
+                                <div><p className="text-xs font-semibold uppercase text-gray-500">Request headers (redacted)</p><pre className="mt-1 whitespace-pre-wrap break-all rounded-sm bg-white p-3 text-xs">{attempt.requestHeadersJson || '—'}</pre></div>
+                                <div><p className="text-xs font-semibold uppercase text-gray-500">Request body snapshot</p><pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-sm bg-white p-3 text-xs">{attempt.requestBodySnippet || '—'}</pre></div>
+                                <div><p className="text-xs font-semibold uppercase text-gray-500">Response body snippet</p><pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-sm bg-white p-3 text-xs">{attempt.responseBodySnippet || '—'}</pre></div>
                               </div>
                             </td>
                           </tr>
@@ -565,8 +565,8 @@ function NotificationTemplatesPanel() {
       <section className="card p-5">
         <h3 className="font-semibold">{selected ? `Edit ${selected.templateKey}` : 'Create a tenant override'}</h3>
         <p className="mb-4 mt-1 text-xs text-gray-500">Saving creates an immutable new version; platform defaults remain read-only.</p>
-        {message && <p role="status" className="mb-3 rounded bg-green-50 p-2 text-sm text-green-800">{message}</p>}
-        {actionError && <p role="alert" className="mb-3 rounded bg-red-50 p-2 text-sm text-red-700">{actionError}</p>}
+        {message && <p role="status" className="mb-3 rounded-sm bg-green-50 p-2 text-sm text-green-800">{message}</p>}
+        {actionError && <p role="alert" className="mb-3 rounded-sm bg-red-50 p-2 text-sm text-red-700">{actionError}</p>}
         <form className="space-y-3" onSubmit={save}>
           <label className="block text-sm font-medium text-gray-700">Template key<input className={`${inputClass} mt-1`} required maxLength={100} value={form.templateKey} onChange={event => setForm(current => ({ ...current, templateKey: event.target.value }))} /></label>
           <div className="grid grid-cols-2 gap-3">

@@ -133,7 +133,7 @@ public class OperationalShiftsController : ControllerBase
 
         var hasAssignments = await _db.ShiftAssignments.AsNoTracking().AnyAsync(a => a.ShiftId == id, ct);
         if (hasAssignments)
-            return Conflict(new { error = "Cannot delete a shift with existing assignments. Cancel or reassign them first." });
+            return Conflict(new { error = "Cannot delete a shift template with assignment history; cancelling an assignment does not remove its record." });
 
         _db.OperationalShifts.Remove(shift);
         await _db.SaveChangesAsync(ct);

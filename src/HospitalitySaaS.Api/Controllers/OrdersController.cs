@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json.Serialization;
 using HospitalitySaaS.Api.Common;
 using HospitalitySaaS.Application.Kitchen;
 using HospitalitySaaS.Application.Ordering;
@@ -15,8 +16,8 @@ public record OrderLineDto(Guid MenuItemId, int Quantity, string? Notes);
 public record DeliveryAddressDto(string Street, string? City, string? Region, string? PostalCode, string? Country, string? Notes);
 public record PlaceOrderDto(
     Guid VenueId,
-    FulfillmentType FulfillmentType,
-    OrderChannel Channel,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] FulfillmentType FulfillmentType,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] OrderChannel Channel,
     List<OrderLineDto> Lines,
     Guid? DiningTableId,
     string? CustomerName,
@@ -24,7 +25,7 @@ public record PlaceOrderDto(
     DeliveryAddressDto? DeliveryAddress,
     Guid? ServedByStaffMemberId = null);
 
-public record UpdateOrderStatusDto(OrderStatus NewStatus);
+public record UpdateOrderStatusDto([property: JsonConverter(typeof(JsonStringEnumConverter))] OrderStatus NewStatus);
 public record CancelOrderDto(string Reason);
 public record SetTipDto(decimal TipAmount);
 public record UpdateOrderDto(

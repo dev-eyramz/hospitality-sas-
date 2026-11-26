@@ -141,7 +141,7 @@ export function EntityOrdersPage() {
                 <td className="p-3">{order.mealType}</td>
                 <td className="p-3">{order.quantity}</td>
                 <td className="p-3">
-                  <span className={`px-2 py-0.5 rounded text-xs ${statusColors[order.status] || 'bg-gray-100'}`}>
+                  <span className={`px-2 py-0.5 rounded-sm text-xs ${statusColors[order.status] || 'bg-gray-100'}`}>
                     {order.status.replace(/_/g, ' ')}
                   </span>
                 </td>
@@ -152,10 +152,10 @@ export function EntityOrdersPage() {
                   <div className="flex justify-end gap-1">
                     {order.status === 'PENDING_PREPARATION' && (
                       <>
-                        <button onClick={() => handleStatusUpdate(order.id, 'SERVED')} className="p-1 text-green-600 hover:bg-green-50 rounded" title="Mark Served">
+                        <button onClick={() => handleStatusUpdate(order.id, 'SERVED')} className="p-1 text-green-600 hover:bg-green-50 rounded-sm" title="Mark Served">
                           <CheckCircle className="w-4 h-4" />
                         </button>
-                        <button onClick={() => handleCancel(order.id)} className="p-1 text-red-600 hover:bg-red-50 rounded" title="Cancel">
+                        <button onClick={() => handleCancel(order.id)} className="p-1 text-red-600 hover:bg-red-50 rounded-sm" title="Cancel">
                           <XCircle className="w-4 h-4" />
                         </button>
                       </>

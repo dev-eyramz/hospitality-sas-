@@ -11,10 +11,12 @@ namespace HospitalitySaaS.Application.MealBooking;
 public class MealOrderService
 {
     private readonly AppDbContext _db;
+    private readonly TenantSessionCommandInterceptor _sessionInterceptor;
 
-    public MealOrderService(AppDbContext db)
+    public MealOrderService(AppDbContext db, TenantSessionCommandInterceptor sessionInterceptor)
     {
         _db = db;
+        _sessionInterceptor = sessionInterceptor;
     }
 
     // DTOs
@@ -64,7 +66,7 @@ public class MealOrderService
     {
         await using var transaction = await _db.Database.BeginTransactionAsync(ct);
         var entity = await _db.ContractEntities
-            .FromSqlInterpolated($"SELECT * FROM contract_entities WHERE id = {entityId} FOR UPDATE")
+            .FromSqlInterpolated($"SELECT * FROM contract_entities WHERE tenant_id = {_db.CurrentTenantId} AND id = {entityId} FOR UPDATE")
             .FirstOrDefaultAsync(ct)
             ?? throw new InvalidOperationException("Contract entity not found.");
 
@@ -75,8 +77,12 @@ public class MealOrderService
 
         if (!member.IsActive)
             throw new InvalidOperationException("Member is not active.");
-        if (entity.BillingMode != BillingMode.Prepaid)
-            throw new InvalidOperationException("Meal ordering currently requires Prepaid billing.");
+        if (entity.Status != "ACTIVE")
+            throw new InvalidOperationException("Contract entity is not active.");
+        if (entity.BillingMode == BillingMode.PayAsYouEat)
+            throw new InvalidOperationException("Pay-as-you-eat ordering is not available yet. Use Prepaid or Postpaid billing.");
+        if (request.Quantity is < 1 or > 1000)
+            throw new InvalidOperationException("Order quantity must be between 1 and 1000.");
 
         // Check cut-off time
         var cutoffTime = request.MealDate.ToDateTime(TimeOnly.MinValue).AddDays(-1)
@@ -91,7 +97,36 @@ public class MealOrderService
         if (existingOrder)
             throw new InvalidOperationException("Member already has an order for this date and meal type.");
 
+        var dayOffset = ((int)request.MealDate.DayOfWeek + 6) % 7;
+        var weekStart = request.MealDate.AddDays(-dayOffset);
+        if (entity.MealTimesPerWeek.HasValue)
+        {
+            var weeklyOrders = await _db.MealOrders.CountAsync(order =>
+                order.ContractEntityId == entityId
+                && order.MemberId == member.Id
+                && order.MealDate >= weekStart
+                && order.MealDate < weekStart.AddDays(7)
+                && order.Status != "CANCELLED", ct);
+            if (weeklyOrders >= entity.MealTimesPerWeek.Value)
+                throw new InvalidOperationException("The member has reached the contract's weekly meal limit.");
+        }
+        if (entity.MealTimesPerMonth.HasValue)
+        {
+            var monthStart = new DateOnly(request.MealDate.Year, request.MealDate.Month, 1);
+            var monthlyOrders = await _db.MealOrders.CountAsync(order =>
+                order.ContractEntityId == entityId
+                && order.MemberId == member.Id
+                && order.MealDate >= monthStart
+                && order.MealDate < monthStart.AddMonths(1)
+                && order.Status != "CANCELLED", ct);
+            if (monthlyOrders >= entity.MealTimesPerMonth.Value)
+                throw new InvalidOperationException("The member has reached the contract's monthly meal limit.");
+        }
+
         var dayOfWeek = request.MealDate.DayOfWeek.ToString().ToUpperInvariant();
+        if (!entity.ActiveDays.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Contains(dayOfWeek, StringComparer.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The selected day is not included in this contract.");
         var schedules = await _db.MealPlanSchedules.AsNoTracking()
             .Where(s => s.TenantId == entity.TenantId
                 && s.Status == "PUBLISHED"
@@ -114,6 +149,22 @@ public class MealOrderService
         var totalPrice = unitPrice * request.Quantity;
         if (entity.BillingMode == BillingMode.Prepaid && entity.CreditBalance < totalPrice)
             throw new InvalidOperationException("The contract entity does not have enough prepaid credit.");
+        if (entity.BillingMode == BillingMode.Postpaid)
+        {
+            var unbilledAmount = await _db.MealOrders
+                .Where(order => order.ContractEntityId == entityId
+                    && order.Status != "CANCELLED"
+                    && !_db.EntityInvoiceMealOrders.Any(link =>
+                        link.TenantId == entity.TenantId && link.MealOrderId == order.Id))
+                .SumAsync(order => (decimal?)order.TotalPrice, ct) ?? 0m;
+            var outstandingInvoices = await _db.EntityInvoices
+                .Where(invoice => invoice.TenantId == entity.TenantId
+                    && invoice.ContractEntityId == entityId
+                    && (invoice.Status == "PENDING" || invoice.Status == "OVERDUE"))
+                .SumAsync(invoice => (decimal?)invoice.Amount, ct) ?? 0m;
+            if (unbilledAmount + outstandingInvoices + totalPrice > entity.CreditLimit)
+                throw new InvalidOperationException("The order would exceed the postpaid contract credit limit.");
+        }
 
         // Determine financial allocation
         var entityCovered = totalPrice;
@@ -166,7 +217,7 @@ public class MealOrderService
             _db.CreditLedger.Add(ledgerEntry);
         }
 
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
         await transaction.CommitAsync(ct);
         return ToDto(order, member);
     }
@@ -229,7 +280,7 @@ public class MealOrderService
         }
         order.UpdatedAt = DateTimeOffset.UtcNow;
 
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
         return ToDto(order, order.Member!);
     }
 
@@ -238,14 +289,27 @@ public class MealOrderService
     /// </summary>
     public async Task<bool> CancelOrderAsync(Guid orderId, string? reason, CancellationToken ct)
     {
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
         var order = await _db.MealOrders
-            .Include(o => o.ContractEntity)
-            .FirstOrDefaultAsync(o => o.Id == orderId, ct);
+            .Include(o => o.Member)
+            .FirstOrDefaultAsync(o => o.TenantId == _db.CurrentTenantId && o.Id == orderId, ct);
         if (order is null) return false;
 
         if (order.Status == "SERVED" || order.Status == "CANCELLED")
             return false;
 
+        var entity = await _db.ContractEntities
+            .FromSqlInterpolated($"SELECT * FROM contract_entities WHERE tenant_id = {order.TenantId} AND id = {order.ContractEntityId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
+        if (entity is null)
+            return false;
+
+        var isInvoiced = await _db.EntityInvoiceMealOrders.AnyAsync(link =>
+            link.TenantId == order.TenantId && link.MealOrderId == order.Id, ct);
+        if (isInvoiced)
+            return false;
+
+        order.ContractEntity = entity;
         order.Status = "CANCELLED";
         order.CancelledAt = DateTimeOffset.UtcNow;
         order.CancellationReason = reason;
@@ -274,7 +338,8 @@ public class MealOrderService
             _db.CreditLedger.Add(ledgerEntry);
         }
 
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
+        await transaction.CommitAsync(ct);
         return true;
     }
 

@@ -2,6 +2,7 @@ using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
+using System.Linq;
 
 namespace HospitalitySaaS.Application.Deliveries;
 
@@ -24,6 +25,15 @@ public class DeliveryService
     {
         _db = db;
         _tenantContext = tenantContext;
+    }
+
+    public static string? FormatDeliveryAddress(Order order)
+    {
+        var regionAndPostalCode = string.Join(' ', new[] { order.DeliveryRegion, order.DeliveryPostalCode }
+            .Where(part => !string.IsNullOrWhiteSpace(part)));
+        var parts = new[] { order.DeliveryStreet, order.DeliveryCity, regionAndPostalCode }
+            .Where(part => !string.IsNullOrWhiteSpace(part));
+        return string.Join(", ", parts);
     }
 
     public async Task<DeliveryOperationResult> CreateAsync(CreateDeliveryRequest request, CancellationToken ct)
@@ -50,9 +60,7 @@ public class DeliveryService
             TenantId = _tenantContext.TenantId.Value,
             OrderId = request.OrderId,
             VenueId = request.VenueId,
-            DeliveryAddress = request.DeliveryAddress ?? (order.DeliveryStreet != null
-                ? $"{order.DeliveryStreet}, {order.DeliveryCity}, {order.DeliveryRegion} {order.DeliveryPostalCode}".Trim(',', ' ')
-                : null),
+            DeliveryAddress = request.DeliveryAddress ?? FormatDeliveryAddress(order),
             DeliveryLatitude = request.Latitude ?? order.DeliveryLatitude,
             DeliveryLongitude = request.Longitude ?? order.DeliveryLongitude,
             CreatedAt = DateTimeOffset.UtcNow
@@ -102,6 +110,15 @@ public class DeliveryService
         delivery.Status = newStatus;
         if (driverNotes is not null) delivery.DriverNotes = driverNotes;
 
+        if (newStatus == DeliveryStatus.Pending)
+        {
+            delivery.AssignedDriverId = null;
+            delivery.AssignedRiderId = null;
+            delivery.AssignedAt = null;
+            delivery.DepartedAt = null;
+            delivery.DeliveredAt = null;
+            delivery.DriverNotes = null;
+        }
         if (newStatus == DeliveryStatus.InTransit) delivery.DepartedAt = DateTimeOffset.UtcNow;
         if (newStatus == DeliveryStatus.Delivered) delivery.DeliveredAt = DateTimeOffset.UtcNow;
 

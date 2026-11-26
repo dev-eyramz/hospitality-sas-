@@ -148,7 +148,8 @@ export default function MealPortalPage() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'Failed to load preferences');
       }
-      const data = await res.json();
+      const body = await res.text();
+      const data = body ? JSON.parse(body) : null;
       if (data) {
         setPrefsForm({
           isVegetarian: !!data.isVegetarian,
@@ -378,7 +379,7 @@ export default function MealPortalPage() {
                     ['extraPortion', 'Extra portion'],
                   ] as [keyof MemberPreferences, string][]).map(([key, label]) => (
                     <label key={key} className="flex items-center gap-2">
-                      <input type="checkbox" checked={!!prefsForm[key]} onChange={e => setPrefsForm(f => ({ ...f, [key]: e.target.checked }))} className="rounded" />
+                      <input type="checkbox" checked={!!prefsForm[key]} onChange={e => setPrefsForm(f => ({ ...f, [key]: e.target.checked }))} className="rounded-sm" />
                       {label}
                     </label>
                   ))}
@@ -432,7 +433,7 @@ export default function MealPortalPage() {
                       <p className="text-sm text-gray-500">No previous orders found.</p>
                     ) : (
                       orderHistory.slice(0, 20).map(order => (
-                        <div key={order.id} className="flex items-center justify-between p-2 bg-gray-50 rounded text-sm">
+                        <div key={order.id} className="flex items-center justify-between p-2 bg-gray-50 rounded-sm text-sm">
                           <div>
                             <div className="font-medium">{order.menuItemName}{order.quantity && order.quantity > 1 ? ` x${order.quantity}` : ''}</div>
                             <div className="text-xs text-gray-500">{order.mealDate}{order.mealType ? ` · ${order.mealType}` : ''}</div>
@@ -514,7 +515,7 @@ export default function MealPortalPage() {
                         {['Vegetarian', 'No Onions', 'No Salt', 'Extra Portion'].map(pref => (
                           <label key={pref} className="flex items-center gap-1 text-xs cursor-pointer">
                             <input type="checkbox" checked={sel.preferences[pref] || false}
-                              onChange={e => updatePreference(i, pref, e.target.checked)} className="rounded w-3 h-3" />
+                              onChange={e => updatePreference(i, pref, e.target.checked)} className="rounded-sm w-3 h-3" />
                             {pref}
                           </label>
                         ))}
@@ -544,13 +545,13 @@ export default function MealPortalPage() {
             </div>
             <div className="space-y-2">
               {selections.map((sel, i) => (
-                <div key={i} className="flex items-center justify-between p-2 bg-gray-50 rounded">
+                <div key={i} className="flex items-center justify-between p-2 bg-gray-50 rounded-sm">
                   <div>
                     <span className="font-medium text-sm">{sel.menuItemName}</span>
                     {Object.keys(sel.preferences).length > 0 && (
                       <div className="flex gap-1 mt-1">
                         {Object.entries(sel.preferences).filter(([, v]) => v).map(([k]) => (
-                          <span key={k} className="px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded text-xs">{k}</span>
+                          <span key={k} className="px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded-sm text-xs">{k}</span>
                         ))}
                       </div>
                     )}
@@ -582,7 +583,7 @@ export default function MealPortalPage() {
               <div className="text-left space-y-2 mt-4">
                 <h3 className="font-semibold text-sm">Orders placed:</h3>
                 {myOrders.map(o => (
-                  <div key={o.id} className="flex items-center justify-between p-2 bg-green-50 rounded text-sm">
+                  <div key={o.id} className="flex items-center justify-between p-2 bg-green-50 rounded-sm text-sm">
                     <span>{o.menuItemName}</span>
                     <span className="font-medium">GHS {o.totalPrice.toFixed(2)}</span>
                   </div>

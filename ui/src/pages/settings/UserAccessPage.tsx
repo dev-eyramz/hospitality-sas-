@@ -280,7 +280,7 @@ export function UserAccessPage() {
                     checked={selected.includes(role.roleKey)}
                     onChange={() => toggleRole(account.id, role.roleKey)}
                     disabled={!account.isActive || !role.isAssignable}
-                    className="rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+                    className="rounded-sm border-gray-300 text-brand-600 focus:ring-brand-500"
                   />
                   {role.name}{role.isAssignable ? '' : ' · permission profile only'}
                 </label>

@@ -12,7 +12,7 @@ type EntitlementsContextValue = {
 };
 
 const EntitlementsContext = createContext<EntitlementsContextValue>({
-  loading: true, error: null, legacyAllowAll: true, entitlementUiMode: 'hide', entitlements: null, hasModule: () => true, refresh: async () => {},
+  loading: true, error: null, legacyAllowAll: false, entitlementUiMode: 'hide', entitlements: null, hasModule: () => false, refresh: async () => {},
 });
 
 export function EntitlementsProvider({ children }: { children: ReactNode }) {
@@ -26,10 +26,9 @@ export function EntitlementsProvider({ children }: { children: ReactNode }) {
       setError(null);
       const data = await tenantSubscriptionApi.entitlements();
       setEntitlements(data);
-    } catch (e: any) {
-      // Fail open in UI; API remains authoritative.
-      setError(e?.message || 'Failed to load entitlements');
-      setEntitlements({ tenantId: '', planKey: null, subscriptionStatus: null, legacyAllowAll: true, entitlementUiMode: 'hide', entitlements: [] });
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Failed to load subscription entitlements.');
+      setEntitlements({ tenantId: '', planKey: null, subscriptionStatus: null, legacyAllowAll: false, entitlementUiMode: 'hide', entitlements: [] });
     } finally {
       setLoading(false);
     }

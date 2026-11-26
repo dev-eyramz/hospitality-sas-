@@ -155,18 +155,18 @@ export function DialogProvider({ children }: { children: React.ReactNode }) {
   };
 
   return <>{children}
-  {errors.length > 0 && <div className="fixed bottom-4 right-4 z-[110] flex w-[min(26rem,calc(100vw-2rem))] flex-col gap-2" aria-live="assertive">
+  {errors.length > 0 && <div className="fixed bottom-4 right-4 z-110 flex w-[min(26rem,calc(100vw-2rem))] flex-col gap-2" aria-live="assertive">
     {errors.map(notice => <div key={notice.id} role="alert" className="dialog-error-toast flex items-start gap-3 rounded-xl border border-red-200 bg-white p-4 text-red-900 shadow-xl">
       <AlertCircle className="mt-0.5 shrink-0 text-red-600" size={18} />
-      <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm leading-5">{notice.message}</p>
+      <p className="min-w-0 flex-1 whitespace-pre-wrap wrap-break-word text-sm leading-5">{notice.message}</p>
       <button type="button" onClick={() => { errorNotices = errorNotices.filter(item => item.id !== notice.id); publishErrors(); }} className="rounded-md p-1 text-red-700 hover:bg-red-50" aria-label="Dismiss error"><X size={16} /></button>
     </div>)}
   </div>}
   {request && (
-    <div className="fixed inset-0 z-[100] flex items-end justify-center bg-slate-950/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" onMouseDown={event => { if (event.target === event.currentTarget) finishDialog(request.kind === 'confirm' ? false : null); }}>
+    <div className="fixed inset-0 z-100 flex items-end justify-center bg-slate-950/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" onMouseDown={event => { if (event.target === event.currentTarget) finishDialog(request.kind === 'confirm' ? false : null); }}>
       <form ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={`dialog-title-${request.id}`} onSubmit={submit} className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl border border-gray-200 bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl sm:max-w-md sm:rounded-2xl sm:p-6">
         <div className="flex items-start justify-between gap-4">
-          <div><h2 id={`dialog-title-${request.id}`} className="text-lg font-semibold text-gray-900">{request.title}</h2><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-gray-600">{request.message}</p></div>
+          <div><h2 id={`dialog-title-${request.id}`} className="text-lg font-semibold text-gray-900">{request.title}</h2><p className="mt-2 whitespace-pre-wrap wrap-break-word text-sm leading-6 text-gray-600">{request.message}</p></div>
           <button type="button" onClick={() => finishDialog(request.kind === 'confirm' ? false : null)} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700" aria-label="Close dialog"><X size={18} /></button>
         </div>
         {request.kind === 'prompt' && <>
@@ -243,7 +243,7 @@ export function ErrorBanner({ error, onRetry, className }: { error: string; onRe
       <AlertCircle size={18} className="text-red-500 mt-0.5 shrink-0" aria-hidden="true" />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-red-800">Something went wrong</p>
-        <p className="mt-1 text-sm text-red-700 whitespace-pre-wrap break-words">{error}</p>
+        <p className="mt-1 text-sm text-red-700 whitespace-pre-wrap wrap-break-word">{error}</p>
       </div>
       {onRetry && (
         <button type="button" onClick={onRetry} className="shrink-0 inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1.5 text-sm font-medium text-red-700 hover:bg-red-100">
@@ -313,7 +313,7 @@ export function VenueSelector({ value, onChange, className }: { value?: string; 
     return (
       <div role="alert" className="inline-flex flex-wrap items-center gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
         <AlertCircle size={14} className="shrink-0 text-red-500" aria-hidden="true" />
-        <span className="break-words">{error}</span>
+        <span className="wrap-break-word">{error}</span>
         <button type="button" onClick={load} className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-100">
           <RefreshCw size={12} /> Retry
         </button>

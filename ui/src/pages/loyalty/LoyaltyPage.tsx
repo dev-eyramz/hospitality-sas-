@@ -150,15 +150,15 @@ export function LoyaltyPage() {
                 </div>
               </div>
               <div className="mt-3 grid grid-cols-3 gap-2 text-xs text-center">
-                <div className="bg-gray-50 p-2 rounded">
+                <div className="bg-gray-50 p-2 rounded-sm">
                   <p className="font-semibold text-gray-900">{p.pointsPerDollar}</p>
                   <p className="text-gray-500">pts/$</p>
                 </div>
-                <div className="bg-gray-50 p-2 rounded">
+                <div className="bg-gray-50 p-2 rounded-sm">
                   <p className="font-semibold text-gray-900">{p.pointsPerReward}</p>
                   <p className="text-gray-500">pts/reward</p>
                 </div>
-                <div className="bg-gray-50 p-2 rounded">
+                <div className="bg-gray-50 p-2 rounded-sm">
                   <p className="font-semibold text-gray-900">${p.rewardAmount}</p>
                   <p className="text-gray-500">reward</p>
                 </div>
@@ -194,13 +194,13 @@ export function LoyaltyPage() {
                       <td className="py-3 text-green-600">{a.lifetimePointsEarned}</td>
                       <td className="py-3 text-amber-600">{a.lifetimePointsRedeemed}</td>
                       <td className="py-3 flex gap-2">
-                        <button onClick={() => handleEarnPoints(a.id)} className="text-xs bg-green-50 text-green-700 px-2 py-1 rounded hover:bg-green-100">
+                        <button onClick={() => handleEarnPoints(a.id)} className="text-xs bg-green-50 text-green-700 px-2 py-1 rounded-sm hover:bg-green-100">
                           <TrendingUp size={12} className="inline mr-1" /> Earn
                         </button>
-                        <button onClick={() => handleRedeemPoints(a.id)} className="text-xs bg-amber-50 text-amber-700 px-2 py-1 rounded hover:bg-amber-100">
+                        <button onClick={() => handleRedeemPoints(a.id)} className="text-xs bg-amber-50 text-amber-700 px-2 py-1 rounded-sm hover:bg-amber-100">
                           <Gift size={12} className="inline mr-1" /> Redeem
                         </button>
-                        <button onClick={() => setTxAccountId(txAccountId === a.id ? null : a.id)} className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded hover:bg-blue-100">
+                        <button onClick={() => setTxAccountId(txAccountId === a.id ? null : a.id)} className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded-sm hover:bg-blue-100">
                           <History size={12} className="inline mr-1" /> Transactions
                         </button>
                       </td>

@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Truck, MapPin, UserCheck, Clock, CheckCircle, XCircle, Plus, Eye } from 'lucide-react';
-import { deliveriesApi, type DeliveryDto } from '../../lib/services';
+import { deliveriesApi, type ApprovedDeliveryRiderDto, type DeliveryDto, type DeliveryRiderRequestDto } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector, useDialogAccessibility } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
@@ -32,7 +32,13 @@ export function DeliveriesPage() {
   const [assignModal, setAssignModal] = useState<DeliveryDto | null>(null);
   const assignDialogRef = useRef<HTMLDivElement>(null);
   useDialogAccessibility(assignDialogRef, () => setAssignModal(null), !!assignModal);
-  const [driverId, setDriverId] = useState('');
+  const [riderId, setRiderId] = useState('');
+  const [assignmentType, setAssignmentType] = useState<'rider' | 'staff'>('rider');
+  const [staffDriverId, setStaffDriverId] = useState('');
+  const [approvedRiders, setApprovedRiders] = useState<ApprovedDeliveryRiderDto[]>([]);
+  const [riderRequests, setRiderRequests] = useState<DeliveryRiderRequestDto[]>([]);
+  const [riderDataLoading, setRiderDataLoading] = useState(false);
+  const [riderDataError, setRiderDataError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -40,6 +46,41 @@ export function DeliveriesPage() {
   const [createForm, setCreateForm] = useState({ orderId: '', deliveryAddress: '' });
   const [detail, setDetail] = useState<DeliveryDto | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+
+  const refreshRiders = useCallback(async () => {
+    if (!venueId) {
+      setApprovedRiders([]);
+      setRiderRequests([]);
+      return;
+    }
+    setRiderDataLoading(true);
+    setRiderDataError(null);
+    try {
+      const [riders, requests] = await Promise.all([
+        deliveriesApi.approvedRiders(),
+        deliveriesApi.riderRequests(),
+      ]);
+      setApprovedRiders(riders);
+      setRiderRequests(requests);
+    } catch (err) {
+      setRiderDataError(err instanceof Error ? err.message : 'Could not load rider applications.');
+    } finally {
+      setRiderDataLoading(false);
+    }
+  }, [venueId]);
+
+  useEffect(() => {
+    void refreshRiders();
+  }, [refreshRiders]);
+
+  useEffect(() => {
+    if (!venueId) return;
+    const timer = window.setInterval(() => {
+      refresh();
+      void refreshRiders();
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [venueId, refresh, refreshRiders]);
 
   const handleCreate = async () => {
     if (!venueId || !createForm.orderId.trim()) return;
@@ -76,19 +117,40 @@ export function DeliveriesPage() {
     }
   };
 
-  const handleAssignDriver = async () => {
+  const handleAssignRider = async () => {
+    const driverId = assignmentType === 'rider' ? riderId : staffDriverId.trim();
     if (!assignModal || !driverId) return;
     setActionLoading(true);
     setFormError(null);
     try {
-      await deliveriesApi.assignDriver(assignModal.id, driverId);
+      if (assignmentType === 'rider') await deliveriesApi.assignRider(assignModal.id, driverId);
+      else await deliveriesApi.assignDriver(assignModal.id, driverId);
       setAssignModal(null);
-      setDriverId('');
+      setRiderId('');
+      setStaffDriverId('');
       setMsg('Driver assigned successfully');
       setTimeout(() => setMsg(null), 3000);
       refresh();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to assign driver');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleReviewRider = async (request: DeliveryRiderRequestDto, approve: boolean) => {
+    setActionLoading(true);
+    setRiderDataError(null);
+    try {
+      const result = await deliveriesApi.reviewRiderRequest(request.id, approve);
+      setMsg(approve
+        ? result.smsSent
+          ? `${request.riderName} approved and notified by SMS.`
+          : `${request.riderName} approved. In-app notification sent${result.smsError ? `; SMS issue: ${result.smsError}` : '; SMS is not configured'}.`
+        : `${request.riderName}'s application was declined.`);
+      await refreshRiders();
+    } catch (err) {
+      setRiderDataError(err instanceof Error ? err.message : 'Could not review rider application.');
     } finally {
       setActionLoading(false);
     }
@@ -125,10 +187,30 @@ export function DeliveriesPage() {
 
       {msg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{msg}</div>}
       {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
+      {riderDataError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{riderDataError}</div>}
 
       {loading ? <LoadingSpinner message="Loading deliveries..." />
         : error ? <ErrorBanner error={error} onRetry={refresh} />
         : <>
+      <section className="card p-4">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <div><h2 className="font-semibold">Rider applications</h2><p className="text-sm text-gray-500">Review riders requesting access to this tenant.</p></div>
+          <button onClick={() => void refreshRiders()} disabled={riderDataLoading} className="btn-secondary text-sm">{riderDataLoading ? 'Refreshing...' : 'Refresh'}</button>
+        </div>
+        {riderRequests.length === 0 ? <p className="text-sm text-gray-500">No pending applications.</p>
+          : <div className="divide-y divide-gray-100">
+            {riderRequests.map(request => (
+              <div key={request.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div><p className="font-medium">{request.riderName}</p><p className="text-sm text-gray-600">{request.email} · {request.phone}</p><p className="text-xs text-gray-400">Applied {new Date(request.requestedAt).toLocaleString()}</p></div>
+                <div className="flex gap-2">
+                  <button disabled={actionLoading} onClick={() => void handleReviewRider(request, true)} className="btn-primary text-sm">Approve</button>
+                  <button disabled={actionLoading} onClick={() => void handleReviewRider(request, false)} className="btn-secondary text-sm">Decline</button>
+                </div>
+              </div>
+            ))}
+          </div>}
+      </section>
+
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <div className="card p-4"><p className="text-sm text-gray-500">Total</p><p className="text-2xl font-bold">{allDeliveries.length}</p></div>
         <div className="card p-4"><p className="text-sm text-gray-500">Active</p><p className="text-2xl font-bold text-amber-600">{active.length}</p></div>
@@ -174,15 +256,15 @@ export function DeliveriesPage() {
                   </span>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button onClick={() => void openDetail(d.id)} className="text-xs bg-gray-50 text-gray-700 px-3 py-1.5 rounded hover:bg-gray-100 flex items-center gap-1"><Eye size={12} /> Details</button>
+                  <button onClick={() => void openDetail(d.id)} className="text-xs bg-gray-50 text-gray-700 px-3 py-1.5 rounded-sm hover:bg-gray-100 flex items-center gap-1"><Eye size={12} /> Details</button>
                   {d.status === 'Pending' && (
-                    <button onClick={() => setAssignModal(d)} className="text-xs bg-blue-50 text-blue-700 px-3 py-1.5 rounded hover:bg-blue-100">
+                    <button onClick={() => setAssignModal(d)} className="text-xs bg-blue-50 text-blue-700 px-3 py-1.5 rounded-sm hover:bg-blue-100">
                       Assign Driver
                     </button>
                   )}
                   {transitions.map(s => (
                     <button key={s} onClick={() => handleStatusChange(d, s)} disabled={actionLoading}
-                      className={`text-xs px-3 py-1.5 rounded hover:opacity-80 ${s === 'Failed' ? 'bg-red-50 text-red-700 hover:bg-red-100' : 'bg-green-50 text-green-700 hover:bg-green-100'}`}>
+                      className={`text-xs px-3 py-1.5 rounded-sm hover:opacity-80 ${s === 'Failed' ? 'bg-red-50 text-red-700 hover:bg-red-100' : 'bg-green-50 text-green-700 hover:bg-green-100'}`}>
                       → {s}
                     </button>
                   ))}
@@ -236,11 +318,26 @@ export function DeliveriesPage() {
       {assignModal && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={() => setAssignModal(null)}>
           <div ref={assignDialogRef} role="dialog" aria-modal="true" aria-labelledby="assign-driver-title" tabIndex={-1} className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl sm:max-w-sm sm:rounded-2xl sm:p-6" onClick={(e) => e.stopPropagation()}>
-            <h3 id="assign-driver-title" className="text-lg font-semibold mb-4">Assign Driver — Order #{assignModal.orderNumber}</h3>
-            <input placeholder="Staff member ID (driver)" value={driverId} onChange={(e) => setDriverId(e.target.value)} className="input mb-3" />
+            <h3 id="assign-driver-title" className="text-lg font-semibold mb-4">Assign Rider — Order #{assignModal.orderNumber}</h3>
+            <label htmlFor="delivery-assignment-type" className="mb-1 block text-sm font-medium">Driver type</label>
+            <select id="delivery-assignment-type" value={assignmentType} onChange={e => setAssignmentType(e.target.value as 'rider' | 'staff')} className="input-field mb-3">
+              <option value="rider">Approved delivery rider</option>
+              <option value="staff">Existing staff driver</option>
+            </select>
+            {assignmentType === 'rider' ? <>
+              <label htmlFor="delivery-rider-select" className="mb-1 block text-sm font-medium">Approved rider</label>
+              <select id="delivery-rider-select" value={riderId} onChange={e => setRiderId(e.target.value)} className="input-field mb-3">
+                <option value="">Select a rider</option>
+                {approvedRiders.map(rider => <option key={rider.id} value={rider.id}>{rider.name} · {rider.phone}</option>)}
+              </select>
+              {approvedRiders.length === 0 && <p className="mb-3 text-sm text-gray-500">No approved riders yet. Approve a rider application first.</p>}
+            </> : <div className="mb-3">
+              <label htmlFor="delivery-staff-driver-id" className="mb-1 block text-sm font-medium">Staff member ID</label>
+              <input id="delivery-staff-driver-id" placeholder="Staff member ID" value={staffDriverId} onChange={e => setStaffDriverId(e.target.value)} className="input-field" />
+            </div>}
             <div className="flex justify-end gap-2">
               <button onClick={() => setAssignModal(null)} className="btn-secondary">Cancel</button>
-              <button onClick={handleAssignDriver} disabled={actionLoading || !driverId} className="btn-primary">
+              <button onClick={handleAssignRider} disabled={actionLoading || !(assignmentType === 'rider' ? riderId : staffDriverId.trim())} className="btn-primary">
                 {actionLoading ? 'Assigning...' : 'Assign'}
               </button>
             </div>

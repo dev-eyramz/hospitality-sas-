@@ -347,7 +347,7 @@ export function PayrollPage() {
                   <tr key={filing.id}>
                     <td className="px-4 py-2 font-medium">{filing.filingType}</td>
                     <td className="px-4 py-2 text-gray-600">{filing.periodStart} – {filing.periodEnd}</td>
-                    <td className="px-4 py-2"><span className={`px-2 py-0.5 rounded text-xs font-medium ${statusBadge[filing.status] ?? 'bg-gray-100 text-gray-700'}`}>{filing.status}</span></td>
+                    <td className="px-4 py-2"><span className={`px-2 py-0.5 rounded-sm text-xs font-medium ${statusBadge[filing.status] ?? 'bg-gray-100 text-gray-700'}`}>{filing.status}</span></td>
                     <td className="px-4 py-2 text-gray-600">{filing.submissionReference || '—'}</td>
                     <td className="px-4 py-2 text-right">
                       {filing.status !== 'Submitted' && filing.status !== 'Paid' && (

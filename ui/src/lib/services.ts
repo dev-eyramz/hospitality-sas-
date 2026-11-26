@@ -116,6 +116,9 @@ export interface StaffMemberDto {
   id: string; firstName: string; lastName: string; email: string | null;
   employmentStatus: string; employmentType: string; hireDate: string | null;
 }
+export interface StaffRoleOptionDto {
+  id: string; title: string; functionalGroup: string;
+}
 export interface StaffMemberDetailDto extends StaffMemberDto {
   venueId: string;
   staffRoleId: string;
@@ -141,6 +144,9 @@ export interface TerminateRequest { terminationDate: string; reason: string; }
 export const staffApi = {
   list: (params?: { venueId?: string; status?: string }) =>
     api.get<StaffMemberDto[]>('/staff-members', stripUndefined(params)),
+
+  roles: () =>
+    api.get<StaffRoleOptionDto[]>('/staff-members/roles'),
 
   get: (id: string) =>
     api.get<StaffMemberDetailDto>(`/staff-members/${id}`),
@@ -206,10 +212,10 @@ export const shiftAssignmentsApi = {
     api.post<{ id: string; overtimeWarning: boolean }>('/shift-assignments', data),
 
   update: (id: string, newStatus: string) =>
-    api.put<void>(`/shift-assignments/${id}`, { newStatus }),
+    api.put<void>(`/shift-assignments/${id}`, { status: newStatus }),
 
   cancel: (id: string) =>
-    api.delete<void>(`/shift-assignments/${id}`),
+    api.post<void>(`/shift-assignments/${id}/cancel`),
 };
 
 export interface OperationalShiftDto {
@@ -1160,10 +1166,62 @@ export const suppliersApi = {
 export interface DeliveryDto {
   id: string; orderId: string; orderNumber: string; status: string;
   deliveryAddress: string | null; driverName: string | null;
-  assignedDriverId: string | null; assignedAt: string | null;
+  assignedDriverId: string | null; assignedRiderId: string | null; assignedAt: string | null;
   departedAt: string | null; deliveredAt: string | null;
   driverNotes: string | null; createdAt: string;
 }
+
+export interface DeliveryRiderTenantDto {
+  id: string; name: string; subdomain: string; venues: string[];
+}
+export interface DeliveryRiderLinkDto {
+  id: string; tenantId: string; tenantName: string; status: string;
+  requestedAt: string; reviewedAt: string | null;
+}
+export interface DeliveryRiderRequestDto {
+  id: string; riderName: string; email: string; phone: string; requestedAt: string;
+}
+export interface ApprovedDeliveryRiderDto {
+  id: string; name: string; email: string; phone: string;
+}
+export interface RiderDeliveryDto {
+  id: string; tenantId: string; tenantName: string; orderNumber: number;
+  status: string; deliveryAddress: string | null; createdAt: string;
+}
+export interface DeliveryRiderNotificationDto {
+  id: string; title: string; body: string; isRead: boolean; createdAt: string;
+}
+export interface DeliveryRiderDashboardDto {
+  trips: number; ordersLoading: number; ordersFulfilled: number; ordersPending: number;
+  tenantLinks: DeliveryRiderLinkDto[]; deliveries: RiderDeliveryDto[];
+  notifications: DeliveryRiderNotificationDto[];
+}
+
+export const deliveryRidersApi = {
+  tenants: () =>
+    api.get<DeliveryRiderTenantDto[]>('/riders/tenants'),
+
+  register: (data: {
+    email: string; password: string; firstName: string; lastName: string;
+    phone: string; tenantIds: string[];
+  }) =>
+    api.postUnauthenticated<{ id: string; token: string; expiresAt: string }>('/riders/register', data),
+
+  login: (email: string, password: string) =>
+    api.postUnauthenticated<{ id: string; token: string; expiresAt: string }>('/riders/login', { email, password }),
+
+  dashboard: () =>
+    api.get<DeliveryRiderDashboardDto>('/riders/dashboard'),
+
+  claim: (deliveryId: string, tenantId: string) =>
+    api.post<void>(`/riders/deliveries/${deliveryId}/claim`, { tenantId }),
+
+  updateStatus: (deliveryId: string, tenantId: string, status: string, driverNotes?: string) =>
+    api.post<void>(`/riders/deliveries/${deliveryId}/status`, { tenantId, status, driverNotes }),
+
+  markNotificationRead: (notificationId: string) =>
+    api.post<void>(`/riders/notifications/${notificationId}/read`),
+};
 
 export const deliveriesApi = {
   list: (venueId: string, params?: { status?: string; driverId?: string }) =>
@@ -1177,6 +1235,18 @@ export const deliveriesApi = {
 
   assignDriver: (id: string, driverId: string) =>
     api.post<void>(`/deliveries/${id}/assign`, { driverId }),
+
+  assignRider: (id: string, riderId: string) =>
+    api.post<void>(`/deliveries/${id}/assign-rider`, { riderId }),
+
+  approvedRiders: () =>
+    api.get<ApprovedDeliveryRiderDto[]>('/deliveries/riders'),
+
+  riderRequests: () =>
+    api.get<DeliveryRiderRequestDto[]>('/deliveries/rider-links'),
+
+  reviewRiderRequest: (linkId: string, approve: boolean) =>
+    api.post<{ smsSent: boolean | null; smsError: string | null }>(`/deliveries/rider-links/${linkId}/review`, { approve }),
 
   updateStatus: (id: string, status: string, driverNotes?: string) =>
     api.post<void>(`/deliveries/${id}/status`, { status, driverNotes }),
@@ -1304,6 +1374,12 @@ export interface TenantPaymentAccountDto {
   lastSyncedAt: string | null;
 }
 
+interface TenantPaymentAccountResponseDto {
+  configured: boolean;
+  account: TenantPaymentAccountDto | null;
+  message: string | null;
+}
+
 export interface TenantPaymentTransferDto {
   id: string;
   amount: number;
@@ -1319,7 +1395,10 @@ export interface TenantPaymentTransferDto {
 }
 
 export const tenantPaymentAccountsApi = {
-  get: () => api.get<TenantPaymentAccountDto>('/payment-accounts'),
+  get: async () => {
+    const response = await api.get<TenantPaymentAccountResponseDto>('/payment-accounts');
+    return response.account;
+  },
   sync: () => api.post<TenantPaymentAccountDto>('/payment-accounts/sync'),
   transfer: (data: { amount: number; fromAccountType: string; toAccountType: string }) =>
     api.post<TenantPaymentTransferDto>('/payment-accounts/transfer', data),

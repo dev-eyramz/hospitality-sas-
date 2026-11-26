@@ -31,8 +31,8 @@ public record CreatePayrollJurisdictionDto(
     string? TaxRulesJson);
 public record CreateStaffPayrollProfileDto(
     Guid PayrollJurisdictionId,
-    PayrollTaxResidency TaxResidency,
-    PayrollTaxCategory TaxCategory,
+    [property: System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))] PayrollTaxResidency TaxResidency,
+    [property: System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))] PayrollTaxCategory TaxCategory,
     bool IsJuniorStaff,
     DateOnly EffectiveFrom,
     DateOnly? EffectiveTo);
@@ -40,8 +40,8 @@ public record CloseStaffPayrollProfileDto(DateOnly EffectiveTo);
 public record CreatePayrollDeductionTypeDto(
     string Code,
     string Name,
-    PayrollDeductionCalculationType CalculationType,
-    PayrollDeductionBasis CalculationBasis,
+    [property: System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))] PayrollDeductionCalculationType CalculationType,
+    [property: System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))] PayrollDeductionBasis CalculationBasis,
     Guid? JurisdictionId,
     bool IsEmployeeDeduction,
     bool IsEmployerContribution,
@@ -180,7 +180,7 @@ public class PayrollController : ControllerBase
                 jurisdiction.EffectiveTo,
                 jurisdiction.RulesVersion,
                 jurisdiction.SourceUrl,
-                jurisdiction.Status,
+                Status = jurisdiction.Status.ToString(),
                 jurisdiction.IsActive,
                 jurisdiction.TaxRulesJson
             })

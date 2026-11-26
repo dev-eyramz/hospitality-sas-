@@ -67,7 +67,7 @@ export function OrdersPage() {
   );
 
   const activeCount = filtered.filter(o => !['Completed', 'Cancelled'].includes(o.status)).length;
-  const totalRevenue = filtered.reduce((s, o) => s + o.total, 0);
+  const totalRevenue = filtered.filter(o => o.status !== 'Cancelled').reduce((s, o) => s + o.total, 0);
 
   const handlePlaceOrder = async () => {
     if (!venueId) return;

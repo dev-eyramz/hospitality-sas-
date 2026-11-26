@@ -100,8 +100,8 @@ export function OrderSplitsPanel({ order }: { order: OrderDetail }) {
         )}
       </div>
 
-      {message && <p role="status" className="rounded bg-green-50 p-2 text-sm text-green-800">{message}</p>}
-      {actionError && <p role="alert" className="rounded bg-red-50 p-2 text-sm text-red-700">{actionError}</p>}
+      {message && <p role="status" className="rounded-sm bg-green-50 p-2 text-sm text-green-800">{message}</p>}
+      {actionError && <p role="alert" className="rounded-sm bg-red-50 p-2 text-sm text-red-700">{actionError}</p>}
 
       {mode === 'list' && (!splits?.length ? (
         <p className="rounded-lg bg-gray-50 p-3 text-sm text-gray-500">No split checks have been created for this order.</p>
@@ -143,7 +143,7 @@ export function OrderSplitsPanel({ order }: { order: OrderDetail }) {
                   <input className="input-field mt-1" maxLength={80} value={label} onChange={event => setLabels(current => current.map((item, currentIndex) => currentIndex === index ? event.target.value : item))} />
                 </label>
               ))}
-              <div className="overflow-x-auto rounded border border-gray-200 bg-white">
+              <div className="overflow-x-auto rounded-sm border border-gray-200 bg-white">
                 <table className="min-w-full text-left text-sm">
                   <thead className="bg-gray-50 text-xs uppercase text-gray-500"><tr><th className="px-3 py-2">Item</th><th className="px-3 py-2">Order qty</th>{labels.map((label, index) => <th key={index} className="px-3 py-2">{label || `Check ${index + 1}`}</th>)}</tr></thead>
                   <tbody className="divide-y divide-gray-100">

@@ -138,11 +138,11 @@ function AuditLogsViewer() {
                   <div className="mt-3 grid gap-3 lg:grid-cols-2">
                     <div>
                       <h4 className="mb-1 text-xs font-semibold uppercase text-gray-500">Before</h4>
-                      <pre className="max-h-80 overflow-auto rounded bg-gray-50 p-3 text-xs">{prettyJson(entry.oldData)}</pre>
+                      <pre className="max-h-80 overflow-auto rounded-sm bg-gray-50 p-3 text-xs">{prettyJson(entry.oldData)}</pre>
                     </div>
                     <div>
                       <h4 className="mb-1 text-xs font-semibold uppercase text-gray-500">After</h4>
-                      <pre className="max-h-80 overflow-auto rounded bg-gray-50 p-3 text-xs">{prettyJson(entry.newData)}</pre>
+                      <pre className="max-h-80 overflow-auto rounded-sm bg-gray-50 p-3 text-xs">{prettyJson(entry.newData)}</pre>
                     </div>
                   </div>
                   <p className="mt-2 break-all text-xs text-gray-500">

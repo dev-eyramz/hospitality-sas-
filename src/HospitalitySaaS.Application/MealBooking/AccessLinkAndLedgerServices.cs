@@ -12,10 +12,12 @@ namespace HospitalitySaaS.Application.MealBooking;
 public class AccessLinkService
 {
     private readonly AppDbContext _db;
+    private readonly TenantSessionCommandInterceptor _sessionInterceptor;
 
-    public AccessLinkService(AppDbContext db)
+    public AccessLinkService(AppDbContext db, TenantSessionCommandInterceptor sessionInterceptor)
     {
         _db = db;
+        _sessionInterceptor = sessionInterceptor;
     }
 
     // DTOs
@@ -60,7 +62,7 @@ public class AccessLinkService
         };
 
         _db.EntityAccessLinks.Add(link);
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
 
         return ToDto(link);
     }
@@ -107,7 +109,7 @@ public class AccessLinkService
         // Increment usage
         link.CurrentUses++;
         link.UpdatedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
 
         return (true, link.ContractEntityId, null);
     }
@@ -122,7 +124,7 @@ public class AccessLinkService
 
         link.IsActive = false;
         link.UpdatedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
         return true;
     }
 
@@ -137,7 +139,7 @@ public class AccessLinkService
         l.Id, l.ContractEntityId, l.Token, l.Name,
         l.ValidFrom, l.ValidTo, l.MaxUses, l.CurrentUses,
         l.TargetShift, l.AllowedMealTypes, l.IsActive,
-        $"/meal-portal/order?token={l.Token}",
+        $"/meal-portal?token={l.Token}",
         l.CreatedAt
     );
 }
@@ -149,10 +151,12 @@ public class AccessLinkService
 public class CreditLedgerService
 {
     private readonly AppDbContext _db;
+    private readonly TenantSessionCommandInterceptor _sessionInterceptor;
 
-    public CreditLedgerService(AppDbContext db)
+    public CreditLedgerService(AppDbContext db, TenantSessionCommandInterceptor sessionInterceptor)
     {
         _db = db;
+        _sessionInterceptor = sessionInterceptor;
     }
 
     // DTOs
@@ -211,7 +215,7 @@ public class CreditLedgerService
         };
 
         _db.CreditLedger.Add(entry);
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
 
         return new LedgerEntryDto(
             entry.Id, entry.ContractEntityId, entry.TransactionType,

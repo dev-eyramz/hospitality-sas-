@@ -152,6 +152,8 @@ public class TenantResolutionMiddleware
         // Auth endpoints resolve tenant from the request body (subdomain field)
         // rather than from the URL, so they're tenant-exempt at the middleware level.
         path.StartsWithSegments("/api/v1/auth") ||
+        path.StartsWithSegments("/api/v1/riders") ||
+        path.StartsWithSegments("/rider") ||
         // The platform-owner back office is deliberately cross-tenant —
         // there's no subdomain to resolve, and its controllers are
         // gated by the PlatformAdminOnly claim-based policy instead

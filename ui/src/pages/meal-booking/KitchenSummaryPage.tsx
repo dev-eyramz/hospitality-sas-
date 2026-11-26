@@ -126,7 +126,7 @@ export function KitchenSummaryPage() {
                       <td className="p-3">
                         <div className="flex flex-wrap gap-1">
                           {Object.entries(line.preferenceCounts).map(([pref, count]) => (
-                            <span key={pref} className="px-2 py-0.5 bg-gray-100 rounded text-xs">
+                            <span key={pref} className="px-2 py-0.5 bg-gray-100 rounded-sm text-xs">
                               {pref.replace(/_/g, ' ')}: {count}
                             </span>
                           ))}

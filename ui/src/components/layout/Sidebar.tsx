@@ -4,7 +4,7 @@ import {
   Clock, CalendarOff, Package, UtensilsCrossed, ChefHat, ShoppingCart,
   CreditCard, Wallet, CalendarCheck, UsersRound, Armchair, BarChart3,
   Settings, ClipboardList, LogOut, ChevronDown, X, Menu, Timer, ShieldCheck,
-  UserCircle, Award, Gift, Truck, Percent, Soup, Bell, BookOpen, UserCheck, Store, BedDouble, ExternalLink, Plug, Receipt, Tag, Layers, BadgePercent, ShoppingBag, Lock as LockIcon, Sun, Moon, Monitor
+  UserCircle, Award, Gift, Truck, Percent, Soup, Bell, BookOpen, UserCheck, Store, BedDouble, Plug, Receipt, Tag, Layers, BadgePercent, ShoppingBag, Sun, Moon, Monitor
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
@@ -76,7 +76,7 @@ const navItems: NavItem[] = [
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { user, logout } = useAuth();
-  const { hasModule, entitlementUiMode } = useEntitlements();
+  const { loading: entitlementsLoading, hasModule } = useEntitlements();
   const location = useLocation();
   const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
   const [permissionControllers, setPermissionControllers] = useState<string[]>([]);
@@ -102,8 +102,6 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     if (activeGroup) setExpandedGroups(previous => previous.includes(activeGroup.label) ? previous : [...previous, activeGroup.label]);
   }, [location.pathname]);
 
-  const isLocked = (moduleKey?: string) => !!moduleKey && !hasModule(moduleKey);
-
   const toggleGroup = (label: string) => {
     setExpandedGroups(prev =>
       prev.includes(label) ? prev.filter(g => g !== label) : [...prev, label]
@@ -124,7 +122,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   };
 
   const filteredItems = navItems.filter(item => {
-    if (item.moduleKey && !hasModule(item.moduleKey) && entitlementUiMode !== 'lock') return false;
+    if (item.moduleKey && (entitlementsLoading || !hasModule(item.moduleKey))) return false;
     if (!user) return false;
     if (user.role === 'Owner') return true;
     if (item.permissionControllers) {
@@ -172,18 +170,16 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                   </button>
                   {expandedGroups.includes(item.label) && (
                     <div className="ml-11 mt-1 space-y-1">
-                      {item.children.filter(child => entitlementUiMode === 'lock' || !isLocked(child.moduleKey)).map(child => (
+                      {item.children.filter(child => !child.moduleKey || (!entitlementsLoading && hasModule(child.moduleKey))).map(child => (
                         <NavLink
                           key={child.to}
                           to={child.to}
                           onClick={onClose}
                           className={`flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors ${
-                            isActive(child.to) ? 'bg-brand-600/20 text-brand-400' : isLocked(child.moduleKey) ? 'text-gray-500 hover:text-gray-300 hover:bg-gray-800' : 'text-gray-400 hover:text-white hover:bg-gray-800'
+                            isActive(child.to) ? 'bg-brand-600/20 text-brand-400' : 'text-gray-400 hover:text-white hover:bg-gray-800'
                           }`}
-                          title={isLocked(child.moduleKey) ? 'Locked by subscription plan' : undefined}
                         >
                           <span>{child.label}</span>
-                          {isLocked(child.moduleKey) && <LockIcon size={12} className="text-amber-400/80" />}
                         </NavLink>
                       ))}
                     </div>
@@ -194,13 +190,11 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                   to={item.to}
                   onClick={onClose}
                   className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                    isActive(item.to) ? 'bg-brand-600 text-white' : isLocked(item.moduleKey) ? 'text-gray-500 hover:bg-gray-800 hover:text-gray-300' : 'text-gray-400 hover:bg-gray-800 hover:text-white'
+                    isActive(item.to) ? 'bg-brand-600 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'
                   }`}
-                  title={isLocked(item.moduleKey) ? 'Locked by subscription plan' : undefined}
                 >
                   {item.icon}
                   <span className="flex-1">{item.label}</span>
-                  {isLocked(item.moduleKey) && <LockIcon size={14} className="text-amber-400/80" />}
                 </NavLink>
               )}
             </div>
@@ -254,10 +248,6 @@ export function Header({ onMenuToggle }: { onMenuToggle: () => void }) {
           <Timer size={14} className="text-gray-500" />
           <span className="text-sm text-gray-600">{new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
         </div>
-        <a href="/swagger" target="_blank" rel="noreferrer" className="hidden items-center gap-1.5 text-sm text-gray-600 hover:text-brand-600 md:flex" aria-label="Open API documentation">
-          <ExternalLink size={16} />
-          <span className="hidden sm:inline">API docs</span>
-        </a>
         <label className="theme-control" title="Choose appearance">
           <span className="sr-only">Appearance</span>
           {preference === 'system' ? <Monitor size={16} aria-hidden="true" /> : preference === 'dark' ? <Moon size={16} aria-hidden="true" /> : <Sun size={16} aria-hidden="true" />}

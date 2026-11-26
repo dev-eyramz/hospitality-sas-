@@ -145,7 +145,7 @@ export function CustomersPage() {
               <p className="flex items-center gap-2"><DollarSign size={14} className="text-gray-400" /> Lifetime Value: <span className="font-semibold">${selectedCustomer.lifetimeValue.toFixed(2)}</span></p>
               <p className="flex items-center gap-2"><Star size={14} className="text-gray-400" /> Visits: <span className="font-semibold">{selectedCustomer.visitCount}</span></p>
               {selectedCustomer.tags && <p className="flex items-center gap-2"><Tag size={14} className="text-gray-400" /> {selectedCustomer.tags}</p>}
-              {selectedCustomer.notes && <p className="text-gray-600 bg-gray-50 p-2 rounded">{selectedCustomer.notes}</p>}
+              {selectedCustomer.notes && <p className="text-gray-600 bg-gray-50 p-2 rounded-sm">{selectedCustomer.notes}</p>}
             </div>
           </div>
         </div>
@@ -154,7 +154,7 @@ export function CustomersPage() {
       {/* Add Customer Modal */}
       {showModal && (
         <Modal title="Add Customer" onClose={() => setShowModal(false)}>
-          {formError && <div role="alert" className="mb-3 text-sm text-red-600 bg-red-50 p-2 rounded">{formError}</div>}
+          {formError && <div role="alert" className="mb-3 text-sm text-red-600 bg-red-50 p-2 rounded-sm">{formError}</div>}
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <input placeholder="First name *" value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} className="input" />

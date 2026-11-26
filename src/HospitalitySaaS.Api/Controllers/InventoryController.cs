@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using HospitalitySaaS.Api.Common;
 using HospitalitySaaS.Application.Inventory;
 using HospitalitySaaS.Domain.Entities;
@@ -11,10 +12,24 @@ using HospitalitySaaS.Api.Security;
 namespace HospitalitySaaS.Api.Controllers;
 
 public record InventoryItemDto(Guid Id, string Name, string Unit, decimal CurrentQuantity, decimal ReorderThreshold, Guid? InventoryCategoryId);
-public record CreateInventoryItemDto(Guid VenueId, string Name, StockUnit Unit, decimal ReorderThreshold, Guid? InventoryCategoryId = null);
-public record AdjustStockDto(StockMovementType MovementType, decimal QuantityDelta, string? Notes);
+public record CreateInventoryItemDto(
+    Guid VenueId,
+    string Name,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] StockUnit Unit,
+    decimal ReorderThreshold,
+    Guid? InventoryCategoryId = null);
+public record AdjustStockDto(
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] StockMovementType MovementType,
+    decimal QuantityDelta,
+    string? Notes);
 public record RecordWasteDto(decimal Quantity, string Reason);
-public record UpdateInventoryItemDto(string? Name, StockUnit? Unit, decimal? ReorderThreshold, decimal? UnitCost, Guid? InventoryCategoryId, bool ClearInventoryCategory = false);
+public record UpdateInventoryItemDto(
+    string? Name,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] StockUnit? Unit,
+    decimal? ReorderThreshold,
+    decimal? UnitCost,
+    Guid? InventoryCategoryId,
+    bool ClearInventoryCategory = false);
 
 [ApiController]
 [Route("api/v1/inventory-items")]

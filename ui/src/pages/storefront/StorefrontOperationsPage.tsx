@@ -104,7 +104,7 @@ export function StorefrontOperationsPage() {
             <h2 className="font-semibold text-gray-900 flex items-center gap-2"><Store size={16}/> Customer accounts</h2>
             <div className="max-h-[70vh] overflow-auto divide-y divide-gray-100">
               {(accounts.data || []).map(a => (
-                <button key={a.id} onClick={() => setSelectedId(a.id)} className={`w-full text-left py-3 px-2 rounded ${selectedId === a.id ? 'bg-brand-50' : 'hover:bg-gray-50'}`}>
+                <button key={a.id} onClick={() => setSelectedId(a.id)} className={`w-full text-left py-3 px-2 rounded-sm ${selectedId === a.id ? 'bg-brand-50' : 'hover:bg-gray-50'}`}>
                   <div className="text-sm font-medium text-gray-900">{accountLabel(a)}</div>
                   <div className="text-xs text-gray-500">{a.entityType}{a.teamKind ? ` · ${a.teamKind}` : ''} · {a.status} · {a.email}</div>
                 </button>

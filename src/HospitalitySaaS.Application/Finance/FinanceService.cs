@@ -125,24 +125,35 @@ public sealed partial class FinanceService
         if (!IsSupportedPurchaseOrderReceiveFinanceMode(poReceiveFinanceMode))
             return Failure("Purchase order receive finance mode must be Manual or AutoDraftAp.");
 
-        var accountsToValidate = new[]
-        {
-            request.RealizedFxGainAccountId,
-            request.RealizedFxLossAccountId
-        }.Where(id => id is not null).Select(id => id!.Value).Distinct().ToArray();
+        var gainAccountId = request.RealizedFxGainAccountId;
+        var lossAccountId = request.RealizedFxLossAccountId;
+        var accountsToValidate = new[] { gainAccountId, lossAccountId }
+            .Where(id => id is not null)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToArray();
         if (accountsToValidate.Length > 0)
         {
-            var accounts = await _db.ChartOfAccounts.AsNoTracking()
-                .Where(account => accountsToValidate.Contains(account.Id) && account.IsActive)
+            var accountQuery = _db.ChartOfAccounts.AsNoTracking();
+            if (gainAccountId is Guid gainIdForQuery && lossAccountId is Guid lossIdForQuery)
+                accountQuery = accountQuery.Where(account =>
+                    account.Id == gainIdForQuery || account.Id == lossIdForQuery);
+            else if (gainAccountId is Guid onlyGainId)
+                accountQuery = accountQuery.Where(account => account.Id == onlyGainId);
+            else if (lossAccountId is Guid onlyLossId)
+                accountQuery = accountQuery.Where(account => account.Id == onlyLossId);
+
+            var accounts = await accountQuery
+                .Where(account => account.IsActive)
                 .ToListAsync(ct);
             if (accounts.Count != accountsToValidate.Length)
                 return Failure("FX gain and loss mappings must reference active tenant accounts.");
             if (accounts.Any(account => account.VenueId is not null))
                 return Failure("Tenant FX gain and loss mappings must use tenant-wide accounts.");
-            if (request.RealizedFxGainAccountId is Guid gainId &&
+            if (gainAccountId is Guid gainId &&
                 accounts.Single(account => account.Id == gainId).AccountType != "Revenue")
                 return Failure("The realized FX gain mapping must be a Revenue account.");
-            if (request.RealizedFxLossAccountId is Guid lossId &&
+            if (lossAccountId is Guid lossId &&
                 accounts.Single(account => account.Id == lossId).AccountType != "Expense")
                 return Failure("The realized FX loss mapping must be an Expense account.");
         }

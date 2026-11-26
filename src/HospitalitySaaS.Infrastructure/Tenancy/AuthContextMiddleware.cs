@@ -59,6 +59,22 @@ public class AuthContextMiddleware
 
         if (context.User.Identity?.IsAuthenticated == true)
         {
+            if (context.User.FindFirst("entity_type")?.Value == "DeliveryRider")
+            {
+                if (tenantContext.TenantId is null
+                    && context.Request.Path.StartsWithSegments("/api/v1/riders")
+                    && context.User.IsInRole("DeliveryRider"))
+                {
+                    await _next(context);
+                    return;
+                }
+
+                _logger.LogWarning("Rejected delivery-rider token outside the rider portal");
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsync("Delivery-rider tokens are only valid for rider portal endpoints.");
+                return;
+            }
+
             // Platform-admin tokens (see PlatformAdminAuthService) carry
             // "token_type"="platform_admin" instead of a tenant_id claim
             // — there's no tenant to cross-check against. Safe to skip

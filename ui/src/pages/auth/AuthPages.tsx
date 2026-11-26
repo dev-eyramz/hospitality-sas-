@@ -213,19 +213,23 @@ export function LoginPage() {
               Don't have an account?{' '}
               <a href="/register" className="font-medium text-brand-600 hover:text-brand-500">Create one</a>
             </p>
+            <p className="text-center text-sm text-gray-600">
+              Delivering for a business?{' '}
+              <a href="/rider" className="font-medium text-brand-600 hover:text-brand-500">Rider sign in or registration</a>
+            </p>
           </form>
           </>
           )}
         </div>
       </div>
 
-      <div className="hidden lg:flex lg:flex-1 bg-gradient-to-br from-brand-600 to-brand-800 items-center justify-center p-12">
+      <div className="hidden lg:flex lg:flex-1 bg-linear-to-br from-brand-600 to-brand-800 items-center justify-center p-12">
         <div className="max-w-md text-white">
           <h3 className="text-3xl font-bold mb-4">Manage your hospitality business with confidence</h3>
           <p className="text-brand-100 text-lg mb-8">From staff scheduling to kitchen management, HospitalityOS brings everything together in one powerful platform.</p>
           <div className="grid grid-cols-2 gap-4">
             {['Staff Scheduling', 'Order Management', 'Kitchen Display', 'Payroll & Reports'].map(f => (
-              <div key={f} className="bg-white/10 rounded-lg p-3 text-sm font-medium backdrop-blur-sm">{f}</div>
+              <div key={f} className="bg-white/10 rounded-lg p-3 text-sm font-medium backdrop-blur-xs">{f}</div>
             ))}
           </div>
         </div>

@@ -97,8 +97,8 @@ public class TeamOrderService
     {
         var caller = await LoadCallerAsync(accountId, ct);
         if (caller is null) return new(false, NotATeamMember, null);
-        if (caller.Entity.BillingMode != BillingMode.Prepaid)
-            return new(false, "Storefront meal ordering currently requires Prepaid billing.", null);
+        if (caller.Entity.BillingMode == BillingMode.PayAsYouEat)
+            return new(false, "Pay-as-you-eat ordering is not available yet. Use Prepaid or Postpaid billing.", null);
 
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         if (req.MealDate < today || req.MealDate > today.AddDays(MaxDaysAhead))

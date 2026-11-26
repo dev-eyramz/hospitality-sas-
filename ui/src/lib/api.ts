@@ -1,7 +1,7 @@
 const API_BASE = '/api/v1';
 
 type TokenExpiredCallback = () => void;
-type AuthTokenType = 'tenant' | 'platformAdmin';
+type AuthTokenType = 'tenant' | 'platformAdmin' | 'rider';
 
 function isPagedResult(value: unknown): value is {
   items: unknown[];
@@ -36,8 +36,14 @@ class ApiClient {
     }
   }
 
+  setRiderToken(token: string | null) {
+    if (token) localStorage.setItem('rider_token', token);
+    else localStorage.removeItem('rider_token');
+  }
+
   getToken(type: AuthTokenType = 'tenant'): string | null {
-    return localStorage.getItem(type === 'platformAdmin' ? 'platform_admin_token' : 'auth_token');
+    if (type === 'platformAdmin') return localStorage.getItem('platform_admin_token');
+    return localStorage.getItem(type === 'rider' ? 'rider_token' : 'auth_token');
   }
 
   setOnTokenExpired(cb: TokenExpiredCallback | null, type: AuthTokenType = 'tenant') {
@@ -46,11 +52,19 @@ class ApiClient {
   }
 
   private getAuthTokenType(path: string): AuthTokenType {
-    return path.startsWith('/platform-admin/') ? 'platformAdmin' : 'tenant';
+    if (path.startsWith('/platform-admin/')) return 'platformAdmin';
+    return path.startsWith('/riders/') ? 'rider' : 'tenant';
   }
 
   private isPublicAuthRequest(path: string): boolean {
+    if (/^\/auth\/oauth\/[^/]+\/(?:authorize-url|callback)$/.test(path)) {
+      return true;
+    }
+
     return [
+      '/riders/tenants',
+      '/riders/register',
+      '/riders/login',
       '/auth/register',
       '/auth/login',
       '/auth/refresh',
@@ -59,7 +73,6 @@ class ApiClient {
       '/auth/reset-password',
       '/auth/verify-email',
       '/auth/resend-verification',
-      '/auth/oauth/',
       '/auth/mfa/verify-login',
     ].some((route) => path.startsWith(route));
   }
@@ -68,7 +81,7 @@ class ApiClient {
     const hostname = window.location.hostname;
     const isLocalhost = hostname === 'localhost' || hostname === '127.0.0.1';
     const subdomain = isLocalhost ? localStorage.getItem('tenant_subdomain') : null;
-    return subdomain && !path.startsWith('/platform-admin/')
+    return subdomain && !path.startsWith('/platform-admin/') && !path.startsWith('/riders/')
       ? { 'X-Tenant-ID': subdomain }
       : {};
   }
@@ -99,6 +112,7 @@ class ApiClient {
     // Auto-logout on 401 (token expired or invalid)
     if (response.status === 401 && !publicAuthRequest) {
       if (tokenType === 'platformAdmin') this.setPlatformAdminToken(null);
+      else if (tokenType === 'rider') this.setRiderToken(null);
       else this.setToken(null);
       this.onTokenExpired[tokenType]?.();
       throw new Error('Session expired. Please log in again.');

@@ -5,9 +5,11 @@ import { taxRatesApi, type TaxRateDto } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, VenueSelector } from '../../components/shared';
 import { useTheme, type ThemePreference } from '../../hooks/useTheme';
+import { useEntitlements } from '../../hooks/useEntitlements';
 
 export function SettingsPage() {
   const { preference, setPreference } = useTheme();
+  const { loading: entitlementsLoading, hasModule } = useEntitlements();
   const [venueId, setVenueId] = useState('');
   const { data: taxRates, loading, error, refresh } = useApi(
     () => taxRatesApi.list(venueId),
@@ -18,6 +20,7 @@ export function SettingsPage() {
   const [newRate, setNewRate] = useState('');
   const [addMode, setAddMode] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const showIntegrations = !entitlementsLoading && hasModule('integrations_api_webhooks');
 
   const handleSaveRate = async (category: string | null, ratePercentage: number) => {
     setSaving(true);
@@ -99,10 +102,12 @@ export function SettingsPage() {
           <div><h3 className="text-lg font-semibold">More business settings</h3><p className="text-sm text-gray-500">Manage integrations and tenant billing from their dedicated workspaces.</p></div>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Link to="/settings/integrations" className="rounded-lg border border-gray-200 p-4 transition-colors hover:border-brand-300 hover:bg-brand-50">
-            <div className="flex items-center gap-2 font-semibold text-gray-900"><Plug size={18} className="text-brand-600" /> Integrations &amp; operations</div>
-            <p className="mt-2 text-sm text-gray-600">API keys, webhooks, notification templates, and payment-provider balances.</p>
-          </Link>
+          {showIntegrations && (
+            <Link to="/settings/integrations" className="rounded-lg border border-gray-200 p-4 transition-colors hover:border-brand-300 hover:bg-brand-50">
+              <div className="flex items-center gap-2 font-semibold text-gray-900"><Plug size={18} className="text-brand-600" /> Integrations &amp; operations</div>
+              <p className="mt-2 text-sm text-gray-600">API keys, webhooks, notification templates, and payment-provider balances.</p>
+            </Link>
+          )}
           <Link to="/settings/billing" className="rounded-lg border border-gray-200 p-4 transition-colors hover:border-brand-300 hover:bg-brand-50">
             <div className="flex items-center gap-2 font-semibold text-gray-900"><Receipt size={18} className="text-brand-600" /> Subscription &amp; billing</div>
             <p className="mt-2 text-sm text-gray-600">Compare plans, manage subscription payment, and review invoices.</p>

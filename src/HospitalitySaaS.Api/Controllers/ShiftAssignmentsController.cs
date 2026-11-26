@@ -4,10 +4,11 @@ using HospitalitySaaS.Domain.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using HospitalitySaaS.Api.Security;
+using System.Text.Json.Serialization;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record UpdateAssignmentStatusDto(AssignmentStatus Status);
+public record UpdateAssignmentStatusDto([property: JsonConverter(typeof(JsonStringEnumConverter))] AssignmentStatus Status);
 
 [ApiController]
 [Route("api/v1/shift-assignments")]
@@ -58,7 +59,8 @@ public class ShiftAssignmentsController : ControllerBase
             .Select(a => new
             {
                 a.Id, a.ShiftId, a.StaffMemberId, Status = a.Status.ToString(),
-                ShiftStartsAt = a.Shift!.StartsAt, ShiftEndsAt = a.Shift.EndsAt, VenueId = a.Shift.VenueId
+                StartsAt = a.Shift!.StartsAt, EndsAt = a.Shift.EndsAt, Label = a.Shift.Label,
+                VenueId = a.Shift.VenueId, a.CreatedAt
             })
             .ToPagedResultAsync(page, ct);
 

@@ -11,10 +11,12 @@ namespace HospitalitySaaS.Application.MealBooking;
 public class MealPlanScheduleService
 {
     private readonly AppDbContext _db;
+    private readonly TenantSessionCommandInterceptor _sessionInterceptor;
 
-    public MealPlanScheduleService(AppDbContext db)
+    public MealPlanScheduleService(AppDbContext db, TenantSessionCommandInterceptor sessionInterceptor)
     {
         _db = db;
+        _sessionInterceptor = sessionInterceptor;
     }
 
     // DTOs
@@ -108,7 +110,7 @@ public class MealPlanScheduleService
         };
 
         _db.MealPlanSchedules.Add(schedule);
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
 
         return ToDto(schedule);
     }
@@ -131,7 +133,7 @@ public class MealPlanScheduleService
         if (request.Status is not null) schedule.Status = request.Status;
 
         schedule.UpdatedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
 
         return ToDto(schedule);
     }
@@ -146,7 +148,7 @@ public class MealPlanScheduleService
 
         schedule.Status = "PUBLISHED";
         schedule.UpdatedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
         return true;
     }
 
@@ -159,7 +161,7 @@ public class MealPlanScheduleService
         if (schedule is null) return false;
 
         _db.MealPlanSchedules.Remove(schedule);
-        await _db.SaveChangesAsync(ct);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
         return true;
     }
 

@@ -3,6 +3,7 @@ using HospitalitySaaS.Application.Files;
 using HospitalitySaaS.Application.Staff;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -14,14 +15,23 @@ public record StaffMemberDto(
     Guid Id, string FirstName, string LastName, string? Email,
     string EmploymentStatus, string EmploymentType, DateOnly? HireDate);
 
+public record StaffRoleOptionDto(Guid Id, string Title, string FunctionalGroup);
+
 public record CreateStaffMemberDto(
     Guid VenueId, Guid StaffRoleId, string FirstName, string LastName, string? Email,
-    EmploymentType EmploymentType, DateOnly? HireDate);
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] EmploymentType EmploymentType,
+    DateOnly? HireDate);
 
-public record SetCompensationDto(PayType PayType, decimal? HourlyRate, decimal? AnnualSalary, DateOnly EffectiveFrom);
+public record SetCompensationDto(
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] PayType PayType,
+    decimal? HourlyRate,
+    decimal? AnnualSalary,
+    DateOnly EffectiveFrom);
 public record TerminateStaffMemberDto(DateOnly TerminationDate, string Reason);
 public record UpdateStaffMemberDto(
-    string? FirstName, string? LastName, string? Email, EmploymentType? EmploymentType, DateOnly? HireDate,
+    string? FirstName, string? LastName, string? Email,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] EmploymentType? EmploymentType,
+    DateOnly? HireDate,
     string? Phone, string? AddressLine1, string? AddressLine2, string? City, string? Region, string? PostalCode);
 public record RehireStaffMemberDto(DateOnly RehireDate);
 
@@ -59,6 +69,19 @@ public class StaffMembersController : ControllerBase
             .ToPagedResultAsync(page, ct);
 
         return Ok(result);
+    }
+
+    [HttpGet("roles")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> ListRoles(CancellationToken ct)
+    {
+        var roles = await _db.StaffRoles.AsNoTracking()
+            .OrderBy(role => role.Title)
+            .Select(role => new { role.Id, role.Title, role.FunctionalGroup })
+            .ToListAsync(ct);
+
+        return Ok(roles.Select(role => new StaffRoleOptionDto(
+            role.Id, role.Title, role.FunctionalGroup.ToString())));
     }
 
     [HttpGet("{id:guid}")]

@@ -6,54 +6,55 @@ import { reportsApi, ordersApi, kitchenApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, VenueSelector } from '../../components/shared';
 import { useAuth } from '../../hooks/useAuth';
+import { useEntitlements } from '../../hooks/useEntitlements';
 
-const jobWorkspaces: Record<string, { title: string; to: string; description: string }[]> = {
+const jobWorkspaces: Record<string, { title: string; to: string; description: string; moduleKey: string }[]> = {
   GeneralStaff: [
-    { title: 'Open orders', to: '/orders', description: 'Take and progress customer orders.' },
-    { title: 'Time clock', to: '/time-clock', description: 'Clock in, manage breaks, and review your time.' },
+    { title: 'Open orders', to: '/orders', description: 'Take and progress customer orders.', moduleKey: 'pos_orders' },
+    { title: 'Time clock', to: '/time-clock', description: 'Clock in, manage breaks, and review your time.', moduleKey: 'time_scheduling_attendance' },
   ],
   FrontDesk: [
-    { title: 'Hotel front desk', to: '/hotel', description: 'Manage arrivals, deposits, check-ins, and guest folios.' },
-    { title: 'Room readiness', to: '/hotel', description: 'Review room availability and guest arrivals.' },
+    { title: 'Hotel front desk', to: '/hotel', description: 'Manage arrivals, deposits, check-ins, and guest folios.', moduleKey: 'hotel_pms' },
+    { title: 'Room readiness', to: '/hotel', description: 'Review room availability and guest arrivals.', moduleKey: 'hotel_pms' },
   ],
   Housekeeping: [
-    { title: 'Housekeeping queue', to: '/hotel', description: 'Work room-cleaning tasks and update room status.' },
+    { title: 'Housekeeping queue', to: '/hotel', description: 'Work room-cleaning tasks and update room status.', moduleKey: 'hotel_pms' },
   ],
   Finance: [
-    { title: 'Finance operations', to: '/finance', description: 'Post journals, settle invoices, and reconcile bank activity.' },
-    { title: 'Hotel folios', to: '/hotel', description: 'Review folio balances, settlements, and night audits.' },
+    { title: 'Finance operations', to: '/finance', description: 'Post journals, settle invoices, and reconcile bank activity.', moduleKey: 'finance_accounting' },
+    { title: 'Hotel folios', to: '/hotel', description: 'Review folio balances, settlements, and night audits.', moduleKey: 'hotel_pms' },
   ],
   PayrollHr: [
-    { title: 'Payroll operations', to: '/payroll', description: 'Process payroll, payslips, filings, and payment journals.' },
-    { title: 'Staff records', to: '/staff', description: 'Maintain employee and compensation records.' },
+    { title: 'Payroll operations', to: '/payroll', description: 'Process payroll, payslips, filings, and payment journals.', moduleKey: 'payroll_compliance' },
+    { title: 'Staff records', to: '/staff', description: 'Maintain employee and compensation records.', moduleKey: 'staff_hr_access' },
   ],
   RestaurantOperations: [
-    { title: 'Orders', to: '/orders', description: 'Manage open service orders.' },
-    { title: 'Dining floor', to: '/tables', description: 'Manage tables, reservations, and waitlist activity.' },
+    { title: 'Orders', to: '/orders', description: 'Manage open service orders.', moduleKey: 'pos_orders' },
+    { title: 'Dining floor', to: '/tables', description: 'Manage tables, reservations, and waitlist activity.', moduleKey: 'tables_reservations' },
   ],
   KitchenManager: [
-    { title: 'Kitchen display', to: '/kitchen', description: 'Manage kitchen tickets and station setup.' },
+    { title: 'Kitchen display', to: '/kitchen', description: 'Manage kitchen tickets and station setup.', moduleKey: 'kitchen_kds' },
   ],
   KitchenStaff: [
-    { title: 'Kitchen ticket queue', to: '/kitchen', description: 'Start, complete, and bump kitchen tickets.' },
+    { title: 'Kitchen ticket queue', to: '/kitchen', description: 'Start, complete, and bump kitchen tickets.', moduleKey: 'kitchen_kds' },
   ],
   InventoryPurchasing: [
-    { title: 'Inventory', to: '/inventory', description: 'Manage stock levels, counts, and adjustments.' },
-    { title: 'Purchasing', to: '/suppliers', description: 'Manage suppliers and purchasing workflows.' },
+    { title: 'Inventory', to: '/inventory', description: 'Manage stock levels, counts, and adjustments.', moduleKey: 'inventory_stock' },
+    { title: 'Purchasing', to: '/suppliers', description: 'Manage suppliers and purchasing workflows.', moduleKey: 'procurement_suppliers' },
   ],
   Server: [
-    { title: 'Service orders', to: '/orders', description: 'Take orders and progress service.' },
-    { title: 'Dining floor', to: '/tables', description: 'Review table assignments and service sections.' },
+    { title: 'Service orders', to: '/orders', description: 'Take orders and progress service.', moduleKey: 'pos_orders' },
+    { title: 'Dining floor', to: '/tables', description: 'Review table assignments and service sections.', moduleKey: 'tables_reservations' },
   ],
   Host: [
-    { title: 'Reservations', to: '/reservations', description: 'Confirm and seat upcoming reservations.' },
-    { title: 'Waitlist', to: '/waitlist', description: 'Manage guest wait times and seating.' },
+    { title: 'Reservations', to: '/reservations', description: 'Confirm and seat upcoming reservations.', moduleKey: 'tables_reservations' },
+    { title: 'Waitlist', to: '/waitlist', description: 'Manage guest wait times and seating.', moduleKey: 'tables_reservations' },
   ],
   Bartender: [
-    { title: 'Bar orders', to: '/orders', description: 'Prepare and progress bar orders.' },
+    { title: 'Bar orders', to: '/orders', description: 'Prepare and progress bar orders.', moduleKey: 'pos_orders' },
   ],
   Cashier: [
-    { title: 'Payments', to: '/payments', description: 'Take and reconcile customer payments.' },
+    { title: 'Payments', to: '/payments', description: 'Take and reconcile customer payments.', moduleKey: 'pos_orders' },
   ],
 };
 
@@ -66,10 +67,12 @@ function getDateRange(daysBack: number) {
 
 export function DashboardPage() {
   const { user } = useAuth();
+  const { loading: entitlementsLoading, hasModule } = useEntitlements();
   const isJobRoleUser = user?.role === 'Staff' && user.jobRoles.length > 0;
   const [venueId, setVenueId] = useState('');
   const navigate = useNavigate();
   const dates = getDateRange(7);
+  const showModuleLink = (moduleKey: string) => !entitlementsLoading && hasModule(moduleKey);
 
   const { data: salesSummary, loading: salesLoading, error: salesError, refresh } = useApi(
     () => reportsApi.salesSummary(venueId, dates.from, dates.to),
@@ -104,7 +107,7 @@ export function DashboardPage() {
   if (isJobRoleUser) {
     const workspaceLinks = [...new Map(
       user.jobRoles.flatMap(role => jobWorkspaces[role] ?? []).map(item => [item.to + item.title, item]),
-    ).values()];
+    ).values()].filter(item => showModuleLink(item.moduleKey));
     return (
       <div className="space-y-6">
         <div>
@@ -207,7 +210,7 @@ export function DashboardPage() {
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                 <XAxis dataKey="menuItemName" stroke="#94a3b8" fontSize={11} angle={-15} textAnchor="end" height={50} />
                 <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={v => `$${v}`} />
-                <Tooltip formatter={(v: number) => [`$${v.toFixed(2)}`, 'Revenue']} />
+                <Tooltip formatter={value => [typeof value === 'number' ? `$${value.toFixed(2)}` : String(value ?? ''), 'Revenue']} />
                 <Bar dataKey="revenue" fill="#3b82f6" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
@@ -248,7 +251,7 @@ export function DashboardPage() {
         <div className="lg:col-span-2 card">
           <div className="p-6 border-b border-gray-100 flex items-center justify-between">
             <h3 className="text-lg font-semibold">Recent Orders</h3>
-            <button onClick={() => navigate('/orders')} className="text-sm text-brand-600 hover:text-brand-700 font-medium">View all</button>
+            {showModuleLink('pos_orders') && <button onClick={() => navigate('/orders')} className="text-sm text-brand-600 hover:text-brand-700 font-medium">View all</button>}
           </div>
           {orders.length === 0 ? (
             <div className="p-8 text-center text-sm text-gray-500">No orders yet</div>
@@ -299,10 +302,10 @@ export function DashboardPage() {
           <div className="mt-6">
             <h4 className="text-sm font-medium text-gray-700 mb-3">Quick Actions</h4>
             <div className="grid grid-cols-2 gap-2">
-              <button onClick={() => navigate('/orders')} className="btn-secondary text-xs py-2">New Order</button>
-              <button onClick={() => navigate('/staff')} className="btn-secondary text-xs py-2">Add Staff</button>
-              <button onClick={() => navigate('/kitchen')} className="btn-secondary text-xs py-2">View Kitchen</button>
-              <button onClick={() => navigate('/reports')} className="btn-secondary text-xs py-2">Run Report</button>
+              {showModuleLink('pos_orders') && <button onClick={() => navigate('/orders')} className="btn-secondary text-xs py-2">New Order</button>}
+              {showModuleLink('staff_hr_access') && <button onClick={() => navigate('/staff')} className="btn-secondary text-xs py-2">Add Staff</button>}
+              {showModuleLink('kitchen_kds') && <button onClick={() => navigate('/kitchen')} className="btn-secondary text-xs py-2">View Kitchen</button>}
+              {showModuleLink('reporting_analytics') && <button onClick={() => navigate('/reports')} className="btn-secondary text-xs py-2">Run Report</button>}
             </div>
           </div>
         </div>

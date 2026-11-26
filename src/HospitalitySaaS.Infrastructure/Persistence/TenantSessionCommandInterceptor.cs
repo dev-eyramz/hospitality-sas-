@@ -81,22 +81,20 @@ public class TenantSessionCommandInterceptor : DbCommandInterceptor
 
     public async Task SetLocalSessionVariablesAsync(DbConnection connection, CancellationToken ct = default)
     {
-        if (_tenantContext.TenantId is null)
-            return;
-
+        var commandText = BuildSessionVariablesCommand();
+        if (commandText is null) return;
         using var cmd = connection.CreateCommand();
-        var sb = new System.Text.StringBuilder();
-        sb.Append($"SET LOCAL app.current_tenant_id = '{_tenantContext.TenantId:D}';\n");
-        sb.Append($"SET LOCAL app.correlation_id = '{_auditContext.CorrelationId:D}';\n");
-        sb.Append($"SET LOCAL app.request_id = '{_auditContext.RequestId:D}';\n");
-        if (_auditContext.ClientIp is not null)
-            sb.Append($"SET LOCAL app.current_ip = '{EscapeLiteral(_auditContext.ClientIp)}';\n");
-        if (_auditContext.DeviceInfo is not null)
-            sb.Append($"SET LOCAL app.device_info = '{EscapeLiteral(_auditContext.DeviceInfo)}';\n");
-        if (_auditContext.ActorUserId is not null)
-            sb.Append($"SET LOCAL app.current_user_id = '{_auditContext.ActorUserId:D}';\n");
-        cmd.CommandText = sb.ToString();
+        cmd.CommandText = commandText;
         await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    public void SetLocalSessionVariables(DbConnection connection)
+    {
+        var commandText = BuildSessionVariablesCommand();
+        if (commandText is null) return;
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = commandText;
+        cmd.ExecuteNonQuery();
     }
 
     public override InterceptionResult<DbDataReader> ReaderExecuting(
@@ -178,4 +176,22 @@ public class TenantSessionCommandInterceptor : DbCommandInterceptor
     }
 
     private static string EscapeLiteral(string value) => value.Replace("'", "''");
+
+    private string? BuildSessionVariablesCommand()
+    {
+        if (_tenantContext.TenantId is null)
+            return null;
+
+        var statements = new System.Text.StringBuilder();
+        statements.Append($"SET LOCAL app.current_tenant_id = '{_tenantContext.TenantId:D}';\n");
+        statements.Append($"SET LOCAL app.correlation_id = '{_auditContext.CorrelationId:D}';\n");
+        statements.Append($"SET LOCAL app.request_id = '{_auditContext.RequestId:D}';\n");
+        if (_auditContext.ClientIp is not null)
+            statements.Append($"SET LOCAL app.current_ip = '{EscapeLiteral(_auditContext.ClientIp)}';\n");
+        if (_auditContext.DeviceInfo is not null)
+            statements.Append($"SET LOCAL app.device_info = '{EscapeLiteral(_auditContext.DeviceInfo)}';\n");
+        if (_auditContext.ActorUserId is not null)
+            statements.Append($"SET LOCAL app.current_user_id = '{_auditContext.ActorUserId:D}';\n");
+        return statements.ToString();
+    }
 }

@@ -1,0 +1,10 @@
+DROP TRIGGER IF EXISTS trg_delivery_rider_tenant_link ON deliveries;
+DROP FUNCTION IF EXISTS assert_delivery_rider_tenant_link();
+ALTER TABLE deliveries DROP CONSTRAINT IF EXISTS ck_deliveries_single_driver;
+DROP INDEX IF EXISTS idx_deliveries_tenant_rider;
+ALTER TABLE deliveries DROP COLUMN IF EXISTS assigned_rider_id;
+DROP INDEX IF EXISTS idx_deliveries_tenant_order;
+CREATE INDEX idx_deliveries_tenant_order ON deliveries (tenant_id, order_id);
+DROP TABLE IF EXISTS delivery_rider_notifications;
+DROP TABLE IF EXISTS delivery_rider_tenant_links;
+DROP TABLE IF EXISTS delivery_rider_accounts;

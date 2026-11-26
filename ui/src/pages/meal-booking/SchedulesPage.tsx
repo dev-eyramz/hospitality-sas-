@@ -66,7 +66,7 @@ export function SchedulesPage() {
                 <h3 className="font-semibold">{s.name}</h3>
                 <div className="text-sm text-gray-500">{s.mealType} {s.shiftPattern ? `• ${s.shiftPattern}` : ''}</div>
               </div>
-              <span className={`px-2 py-0.5 rounded text-xs ${statusColors[s.status] || 'bg-gray-100'}`}>{s.status}</span>
+              <span className={`px-2 py-0.5 rounded-sm text-xs ${statusColors[s.status] || 'bg-gray-100'}`}>{s.status}</span>
             </div>
             <div className="text-sm space-y-1 mb-3">
               <div className="text-gray-500"><Calendar className="w-3.5 h-3.5 inline mr-1" />{s.validFrom} → {s.validTo}</div>
@@ -79,7 +79,7 @@ export function SchedulesPage() {
                 <div className="text-xs text-gray-500 mb-1">Menu Items:</div>
                 <div className="flex flex-wrap gap-1">
                   {s.menuItems.slice(0, 5).map((item, i) => (
-                    <span key={i} className="px-2 py-0.5 bg-gray-100 rounded text-xs">{item.name} — GHS {item.price.toFixed(2)}</span>
+                    <span key={i} className="px-2 py-0.5 bg-gray-100 rounded-sm text-xs">{item.name} — GHS {item.price.toFixed(2)}</span>
                   ))}
                   {s.menuItems.length > 5 && <span className="text-xs text-gray-400">+{s.menuItems.length - 5} more</span>}
                 </div>
@@ -87,14 +87,14 @@ export function SchedulesPage() {
             )}
             <div className="flex gap-2">
               {s.status === 'DRAFT' && (
-                <button onClick={() => handlePublish(s.id)} className="flex-1 text-xs bg-green-600 text-white py-1.5 rounded hover:bg-green-700 flex items-center justify-center gap-1">
+                <button onClick={() => handlePublish(s.id)} className="flex-1 text-xs bg-green-600 text-white py-1.5 rounded-sm hover:bg-green-700 flex items-center justify-center gap-1">
                   <Send className="w-3 h-3" /> Publish
                 </button>
               )}
-              <button onClick={() => { setEditing(s); setShowForm(true); }} className="flex-1 text-xs border py-1.5 rounded hover:bg-gray-50 flex items-center justify-center gap-1">
+              <button onClick={() => { setEditing(s); setShowForm(true); }} className="flex-1 text-xs border py-1.5 rounded-sm hover:bg-gray-50 flex items-center justify-center gap-1">
                 <Edit2 className="w-3 h-3" /> Edit
               </button>
-              <button onClick={() => handleDelete(s.id)} className="text-xs border py-1.5 px-3 rounded hover:bg-red-50 text-red-600">
+              <button onClick={() => handleDelete(s.id)} className="text-xs border py-1.5 px-3 rounded-sm hover:bg-red-50 text-red-600">
                 <Trash2 className="w-3 h-3" />
               </button>
             </div>

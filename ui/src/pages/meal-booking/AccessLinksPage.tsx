@@ -55,7 +55,7 @@ export function AccessLinksPage() {
       </div>
 
       {/* Balance Card */}
-      <div className="bg-gradient-to-r from-blue-600 to-blue-700 rounded-xl p-6 text-white">
+      <div className="bg-linear-to-r from-blue-600 to-blue-700 rounded-xl p-6 text-white">
         <div className="flex items-center justify-between">
           <div>
             <div className="text-sm opacity-80">Available Credit Balance</div>
@@ -110,11 +110,11 @@ export function AccessLinksPage() {
                     <td className="p-3 text-xs">{link.validFrom} → {link.validTo}</td>
                     <td className="p-3">{link.currentUses}{link.maxUses ? ` / ${link.maxUses}` : ''}</td>
                     <td className="p-3">
-                      {link.targetShift && <span className="text-xs bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded mr-1">{link.targetShift}</span>}
+                      {link.targetShift && <span className="text-xs bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded-sm mr-1">{link.targetShift}</span>}
                       <span className="text-xs text-gray-500">{link.allowedMealTypes}</span>
                     </td>
                     <td className="p-3">
-                      <span className={`px-2 py-0.5 rounded text-xs ${link.isActive ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'}`}>
+                      <span className={`px-2 py-0.5 rounded-sm text-xs ${link.isActive ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'}`}>
                         {link.isActive ? 'Active' : 'Inactive'}
                       </span>
                     </td>

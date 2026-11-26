@@ -123,7 +123,7 @@ export function SubscriptionPage() {
                   >
                     <span className="flex items-start justify-between gap-2">
                       <span className="text-lg font-semibold text-gray-900">{plan.displayName}</span>
-                      <span className="rounded bg-gray-100 px-2 py-1 text-xs text-gray-600">{plan.planKey}</span>
+                      <span className="rounded-sm bg-gray-100 px-2 py-1 text-xs text-gray-600">{plan.planKey}</span>
                     </span>
                     {plan.description && <span className="mt-2 block text-sm text-gray-600">{plan.description}</span>}
                     <span className="mt-4 block text-2xl font-bold text-gray-900">{price === null ? 'Annual unavailable' : formatAmount(price, plan.currency)}</span>
@@ -169,7 +169,7 @@ export function SubscriptionPage() {
           <h3 className="font-semibold">Module entitlements</h3>
           <p className="text-xs text-gray-500">Modules included by your plan/add-ons. Unentitled module APIs are hard-blocked.</p>
         </div>
-        {entitlements?.legacyAllowAll && <p className="text-sm text-amber-700 bg-amber-50 rounded p-2">Legacy/unscoped subscription state detected; entitlements are not hard-blocked until plan/module mappings are configured.</p>}
+        {entitlements?.legacyAllowAll && <p className="text-sm text-amber-700 bg-amber-50 rounded-sm p-2">Legacy/unscoped subscription state detected; entitlements are not hard-blocked until plan/module mappings are configured.</p>}
         <div className="flex flex-wrap gap-2">
           {(entitlements?.entitlements ?? []).map(e => (
             <span key={e.moduleKey} className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-1 text-xs text-gray-700">

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus, Search, Edit2, UserX, Eye, DollarSign, RotateCcw, Upload } from 'lucide-react';
 import { Modal } from '../venues/VenuesPage';
-import { staffApi, type StaffMemberDto, type StaffMemberDetailDto, type CompensationRecord } from '../../lib/services';
+import { staffApi, venuesApi, type StaffMemberDto, type StaffMemberDetailDto, type StaffRoleOptionDto, type VenueDto, type CompensationRecord } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState } from '../../components/shared';
 
@@ -13,13 +13,15 @@ const statusBadge: Record<string, string> = {
 
 export function StaffPage() {
   const { data: staff, loading, error, refresh } = useApi(() => staffApi.list());
+  const { data: venues, loading: venuesLoading, error: venuesError } = useApi(() => venuesApi.list());
+  const { data: staffRoles, loading: rolesLoading, error: rolesError } = useApi(() => staffApi.roles());
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [showModal, setShowModal] = useState(false);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [newStaff, setNewStaff] = useState({ firstName: '', lastName: '', email: '', employmentType: 'FullTime' });
+  const [newStaff, setNewStaff] = useState({ venueId: '', staffRoleId: '', firstName: '', lastName: '', email: '', employmentType: 'FullTime' });
   const [editMember, setEditMember] = useState<StaffMemberDto | null>(null);
   const [editForm, setEditForm] = useState({ firstName: '', lastName: '', email: '', employmentType: '' });
   const [saving, setSaving] = useState(false);
@@ -37,6 +39,14 @@ export function StaffPage() {
   const [rehireDate, setRehireDate] = useState(new Date().toISOString().slice(0, 10));
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [detailSaving, setDetailSaving] = useState(false);
+
+  useEffect(() => {
+    setNewStaff(current => ({
+      ...current,
+      venueId: current.venueId || venues?.[0]?.id || '',
+      staffRoleId: current.staffRoleId || staffRoles?.[0]?.id || '',
+    }));
+  }, [venues, staffRoles]);
 
   const filtered = (staff ?? []).filter(s => {
     const matchesSearch = `${s.firstName} ${s.lastName} ${s.email ?? ''}`.toLowerCase().includes(search.toLowerCase());
@@ -72,19 +82,23 @@ export function StaffPage() {
 
   const handleCreate = async () => {
     if (!newStaff.firstName.trim() || !newStaff.lastName.trim()) return;
+    if (!newStaff.venueId || !newStaff.staffRoleId) {
+      setFormError('Choose a venue and staff role before adding this member.');
+      return;
+    }
     setCreating(true);
     setFormError(null);
     try {
       await staffApi.create({
-        venueId: '00000000-0000-0000-0000-000000000000',
-        staffRoleId: '00000000-0000-0000-0000-000000000000',
+        venueId: newStaff.venueId,
+        staffRoleId: newStaff.staffRoleId,
         firstName: newStaff.firstName,
         lastName: newStaff.lastName,
         email: newStaff.email || undefined,
         employmentType: newStaff.employmentType,
       });
       setShowModal(false);
-      setNewStaff({ firstName: '', lastName: '', email: '', employmentType: 'FullTime' });
+      setNewStaff({ venueId: venues?.[0]?.id ?? '', staffRoleId: staffRoles?.[0]?.id ?? '', firstName: '', lastName: '', email: '', employmentType: 'FullTime' });
       flash('Staff member added');
       refresh();
     } catch (err) {
@@ -239,7 +253,7 @@ export function StaffPage() {
                   <td className="px-6 py-4 text-sm text-gray-500">{s.email || 'No email'}</td>
                   <td className="px-6 py-4 text-sm text-gray-700">{s.employmentType}</td>
                   <td className="px-6 py-4"><span className={`badge ${statusBadge[s.employmentStatus] ?? 'bg-gray-100 text-gray-700'}`}>{s.employmentStatus}</span></td>
-                  <td className="px-6 py-4 text-sm text-gray-500">{s.hireDate ? new Date(s.hireDate).toLocaleDateString() : '—'}</td>
+                  <td className="px-6 py-4 text-sm text-gray-500">{s.hireDate ? new Date(`${s.hireDate}T00:00:00`).toLocaleDateString() : '—'}</td>
                   <td className="px-6 py-4 flex gap-1 flex-wrap">
                     <button onClick={() => setDetailId(s.id)} className="btn-ghost text-xs py-1.5 flex items-center gap-1"><Eye size={12} /> View</button>
                     <button onClick={() => { setEditMember(s); setEditForm({ firstName: s.firstName, lastName: s.lastName, email: s.email ?? '', employmentType: s.employmentType }); setFormError(null); }} className="btn-ghost text-xs py-1.5 flex items-center gap-1"><Edit2 size={12} /> Edit</button>
@@ -258,6 +272,22 @@ export function StaffPage() {
         <Modal onClose={() => setShowModal(false)} title="Add Staff Member">
           <div className="space-y-4">
             {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {venuesError && <ErrorBanner error={venuesError} />}
+            {rolesError && <ErrorBanner error={rolesError} />}
+            <div className="grid grid-cols-2 gap-4">
+              <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Venue</label>
+                <select value={newStaff.venueId} onChange={e => setNewStaff({ ...newStaff, venueId: e.target.value })} className="input-field" disabled={venuesLoading || !venues?.length}>
+                  <option value="">Select a venue</option>
+                  {venues?.map((venue: VenueDto) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
+                </select>
+              </div>
+              <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Staff Role</label>
+                <select value={newStaff.staffRoleId} onChange={e => setNewStaff({ ...newStaff, staffRoleId: e.target.value })} className="input-field" disabled={rolesLoading || !staffRoles?.length}>
+                  <option value="">Select a role</option>
+                  {staffRoles?.map((role: StaffRoleOptionDto) => <option key={role.id} value={role.id}>{role.title} · {role.functionalGroup}</option>)}
+                </select>
+              </div>
+            </div>
             <div className="grid grid-cols-2 gap-4">
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">First Name</label><input value={newStaff.firstName} onChange={e => setNewStaff({ ...newStaff, firstName: e.target.value })} className="input-field" /></div>
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Last Name</label><input value={newStaff.lastName} onChange={e => setNewStaff({ ...newStaff, lastName: e.target.value })} className="input-field" /></div>
@@ -270,7 +300,7 @@ export function StaffPage() {
             </div>
             <div className="flex justify-end gap-3 pt-2">
               <button onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button>
-              <button onClick={handleCreate} disabled={creating} className="btn-primary">{creating ? 'Adding...' : 'Add Staff Member'}</button>
+              <button onClick={handleCreate} disabled={creating || venuesLoading || rolesLoading || !venues?.length || !staffRoles?.length} className="btn-primary">{creating ? 'Adding...' : 'Add Staff Member'}</button>
             </div>
           </div>
         </Modal>

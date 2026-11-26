@@ -388,6 +388,7 @@ try
     builder.Services.AddScoped<HotelGuestProfileService>();
     builder.Services.AddScoped<HotelReservationGroupService>();
     builder.Services.AddScoped<DeliveryService>();
+    builder.Services.AddScoped<DeliveryRiderService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.PlatformAdmin.PlatformAdminAuditLogger>();
     builder.Services.AddScoped<HospitalitySaaS.Application.PlatformAdmin.PlatformAdminAuthService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.PlatformAdmin.PlatformAdminTenantService>();
@@ -432,6 +433,8 @@ try
 
     // --- Meal Booking ---
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.ContractEntityService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.ContractMealPlanService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.ContractInvoiceService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.EntityMemberService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.MealPlanScheduleService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.MealOrderService>();

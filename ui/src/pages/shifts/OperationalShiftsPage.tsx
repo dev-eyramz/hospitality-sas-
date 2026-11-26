@@ -83,7 +83,7 @@ export function OperationalShiftsPage() {
   };
 
   const remove = async (shift: OperationalShiftDto) => {
-    if (!await confirmAction(`Delete "${shift.label}"? Templates with assigned staff cannot be deleted.`)) return;
+    if (!await confirmAction(`Delete "${shift.label}"? Shift templates with assignment history cannot be deleted.`)) return;
     setMessage('');
     setFormError('');
     try {

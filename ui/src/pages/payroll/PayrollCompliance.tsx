@@ -519,7 +519,7 @@ export function PayrollCompliance() {
             <p><span className="text-gray-500">Period:</span> {String(filingDetail.periodStart ?? filingDetail.PeriodStart ?? '')} – {String(filingDetail.periodEnd ?? filingDetail.PeriodEnd ?? '')}</p>
             <p><span className="text-gray-500">Status:</span> {String(filingDetail.status ?? filingDetail.Status ?? '')}</p>
             {(filingDetail.submissionReference ?? filingDetail.SubmissionReference) && <p><span className="text-gray-500">Reference:</span> {String(filingDetail.submissionReference ?? filingDetail.SubmissionReference)}</p>}
-            <pre className="max-h-56 overflow-auto rounded bg-gray-50 p-2 text-xs whitespace-pre-wrap">{JSON.stringify(filingDetail, null, 2)}</pre>
+            <pre className="max-h-56 overflow-auto rounded-sm bg-gray-50 p-2 text-xs whitespace-pre-wrap">{JSON.stringify(filingDetail, null, 2)}</pre>
           </div>
         )}
       </details>

@@ -2,18 +2,86 @@ using System.Linq.Expressions;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace HospitalitySaaS.Infrastructure.Persistence;
 
 public class AppDbContext : DbContext
 {
     private readonly ITenantContext _tenantContext;
+    private readonly TenantSessionCommandInterceptor? _sessionInterceptor;
 
-    public AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext tenantContext)
+    public AppDbContext(
+        DbContextOptions<AppDbContext> options,
+        ITenantContext tenantContext,
+        TenantSessionCommandInterceptor? sessionInterceptor = null)
         : base(options)
     {
         _tenantContext = tenantContext;
+        _sessionInterceptor = sessionInterceptor;
     }
+
+    public override int SaveChanges() => SaveChanges(true);
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        if (!RequiresTenantSession())
+            return base.SaveChanges(acceptAllChangesOnSuccess);
+
+        using var transaction = Database.CurrentTransaction is null
+            ? Database.BeginTransaction()
+            : null;
+
+        try
+        {
+            _sessionInterceptor!.SetLocalSessionVariables(Database.GetDbConnection());
+            _sessionInterceptor.SkipPrependForNextCommand();
+            var result = base.SaveChanges(acceptAllChangesOnSuccess);
+            transaction?.Commit();
+            return result;
+        }
+        catch
+        {
+            transaction?.Rollback();
+            throw;
+        }
+    }
+
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) =>
+        SaveChangesAsync(true, cancellationToken);
+
+    public override async Task<int> SaveChangesAsync(
+        bool acceptAllChangesOnSuccess,
+        CancellationToken cancellationToken = default)
+    {
+        if (!RequiresTenantSession())
+            return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+
+        await using var transaction = Database.CurrentTransaction is null
+            ? await Database.BeginTransactionAsync(cancellationToken)
+            : null;
+
+        try
+        {
+            await _sessionInterceptor!.SetLocalSessionVariablesAsync(Database.GetDbConnection(), cancellationToken);
+            _sessionInterceptor.SkipPrependForNextCommand();
+            var result = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+            if (transaction is not null)
+                await transaction.CommitAsync(cancellationToken);
+            return result;
+        }
+        catch
+        {
+            if (transaction is not null)
+                await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    private bool RequiresTenantSession() =>
+        _tenantContext.TenantId is not null
+        && _sessionInterceptor is not null
+        && ChangeTracker.HasChanges();
 
     public Guid CurrentTenantId => _tenantContext.TenantId ?? Guid.Empty;
 
@@ -84,6 +152,9 @@ public class AppDbContext : DbContext
     public DbSet<PurchaseOrder> PurchaseOrders => Set<PurchaseOrder>();
     public DbSet<PurchaseOrderLine> PurchaseOrderLines => Set<PurchaseOrderLine>();
     public DbSet<Delivery> Deliveries => Set<Delivery>();
+    public DbSet<DeliveryRiderAccount> DeliveryRiderAccounts => Set<DeliveryRiderAccount>();
+    public DbSet<DeliveryRiderTenantLink> DeliveryRiderTenantLinks => Set<DeliveryRiderTenantLink>();
+    public DbSet<DeliveryRiderNotification> DeliveryRiderNotifications => Set<DeliveryRiderNotification>();
     public DbSet<SavedReport> SavedReports => Set<SavedReport>();
     public DbSet<PlatformAdmin> PlatformAdmins => Set<PlatformAdmin>();
     public DbSet<TenantFeatureFlag> TenantFeatureFlags => Set<TenantFeatureFlag>();
@@ -109,6 +180,7 @@ public class AppDbContext : DbContext
     public DbSet<TenantAccountTransfer> TenantAccountTransfers => Set<TenantAccountTransfer>();
     // Meal booking entities
     public DbSet<ContractEntity> ContractEntities => Set<ContractEntity>();
+    public DbSet<ContractMealPlan> ContractMealPlans => Set<ContractMealPlan>();
     public DbSet<EntityMember> EntityMembers => Set<EntityMember>();
     public DbSet<MemberPreferences> MemberPreferences => Set<MemberPreferences>();
     public DbSet<MealPlanSchedule> MealPlanSchedules => Set<MealPlanSchedule>();
@@ -116,6 +188,7 @@ public class AppDbContext : DbContext
     public DbSet<CreditLedgerEntry> CreditLedger => Set<CreditLedgerEntry>();
     public DbSet<EntityAccessLink> EntityAccessLinks => Set<EntityAccessLink>();
     public DbSet<EntityInvoice> EntityInvoices => Set<EntityInvoice>();
+    public DbSet<EntityInvoiceMealOrder> EntityInvoiceMealOrders => Set<EntityInvoiceMealOrder>();
     // Storefront customer accounts (058)
     public DbSet<CustomerAccount> CustomerAccounts => Set<CustomerAccount>();
     public DbSet<CustomerAccountDocument> CustomerAccountDocuments => Set<CustomerAccountDocument>();
@@ -295,6 +368,12 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<PurchaseOrder>().ToTable("purchase_orders");
         modelBuilder.Entity<PurchaseOrderLine>().ToTable("purchase_order_lines");
         modelBuilder.Entity<Delivery>().ToTable("deliveries");
+        modelBuilder.Entity<Delivery>().HasOne(d => d.AssignedRider).WithMany()
+            .HasForeignKey(d => d.AssignedRiderId).OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<DeliveryRiderAccount>().ToTable("delivery_rider_accounts");
+        modelBuilder.Entity<DeliveryRiderTenantLink>().ToTable("delivery_rider_tenant_links");
+        modelBuilder.Entity<DeliveryRiderTenantLink>().Property(link => link.Status).HasConversion<string>();
+        modelBuilder.Entity<DeliveryRiderNotification>().ToTable("delivery_rider_notifications");
         modelBuilder.Entity<SavedReport>().ToTable("saved_reports");
         // ─── Notification Entities ───────────────────────────────────────────
         modelBuilder.Entity<PushDeviceToken>().ToTable("push_device_tokens");
@@ -560,7 +639,9 @@ public class AppDbContext : DbContext
 
         modelBuilder.Entity<Venue>().Property(v => v.VenueType).HasConversion<string>();
         modelBuilder.Entity<StaffRole>().Property(r => r.FunctionalGroup).HasConversion<string>();
-        modelBuilder.Entity<ShiftAssignment>().Property(a => a.Status).HasConversion<string>();
+        modelBuilder.Entity<ShiftAssignment>().Property(a => a.Status).HasConversion(
+            status => status == AssignmentStatus.NoShow ? "no_show" : status.ToString().ToLowerInvariant(),
+            status => status == "no_show" ? AssignmentStatus.NoShow : Enum.Parse<AssignmentStatus>(status, true));
         modelBuilder.Entity<ShiftSwapRequest>().Property(s => s.Status).HasConversion<string>();
         modelBuilder.Entity<TimeOffRequest>().Property(t => t.Status).HasConversion<string>();
         modelBuilder.Entity<UserAccount>().Property(u => u.Role).HasConversion<string>();
@@ -808,6 +889,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<ContractEntity>().ToTable("contract_entities");
         modelBuilder.Entity<ContractEntity>().Property(e => e.Id).HasColumnName("id");
         modelBuilder.Entity<ContractEntity>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.ContractMealPlanId).HasColumnName("contract_meal_plan_id");
         modelBuilder.Entity<ContractEntity>().Property(e => e.Name).HasColumnName("name");
         modelBuilder.Entity<ContractEntity>().Property(e => e.EntityType).HasConversion<string>().HasColumnName("entity_type");
         modelBuilder.Entity<ContractEntity>().Property(e => e.BillingMode).HasConversion<string>().HasColumnName("billing_mode");
@@ -828,6 +910,33 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<ContractEntity>().Property(e => e.Metadata).HasColumnType("jsonb");
         modelBuilder.Entity<ContractEntity>().Property(e => e.CreatedAt).HasColumnName("created_at");
         modelBuilder.Entity<ContractEntity>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        modelBuilder.Entity<ContractEntity>()
+            .HasOne(e => e.ContractMealPlan).WithMany(plan => plan.ContractEntities)
+            .HasForeignKey(e => new { e.TenantId, e.ContractMealPlanId })
+            .HasPrincipalKey(plan => new { plan.TenantId, plan.Id })
+            .OnDelete(DeleteBehavior.NoAction);
+
+        // ContractMealPlan
+        modelBuilder.Entity<ContractMealPlan>().ToTable("contract_meal_plans");
+        modelBuilder.Entity<ContractMealPlan>().HasAlternateKey(plan => new { plan.TenantId, plan.Id });
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.Id).HasColumnName("id");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.Name).HasColumnName("name");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.Description).HasColumnName("description");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.EntityType).HasConversion<string>().HasColumnName("entity_type");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.BillingMode).HasConversion<string>().HasColumnName("billing_mode");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.CreditLimit).HasColumnName("credit_limit");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.Currency).HasColumnName("currency");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.AllowanceAmount).HasColumnName("allowance_amount");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.AllowancePeriod).HasConversion<string>().HasColumnName("allowance_period");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.AllowExcessCopay).HasColumnName("allow_excess_copay");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.CutoffHoursBefore).HasColumnName("cutoff_hours_before");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.MealTimesPerWeek).HasColumnName("meal_times_per_week");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.MealTimesPerMonth).HasColumnName("meal_times_per_month");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.ActiveDays).HasColumnName("active_days");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.IsActive).HasColumnName("is_active");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<ContractMealPlan>().Property(plan => plan.UpdatedAt).HasColumnName("updated_at");
 
         // EntityMember
         modelBuilder.Entity<EntityMember>().ToTable("entity_members");
@@ -884,7 +993,11 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<MealPlanSchedule>().Property(e => e.ActiveDays).HasColumnName("active_days");
         modelBuilder.Entity<MealPlanSchedule>().Property(e => e.MealType).HasColumnName("meal_type");
         modelBuilder.Entity<MealPlanSchedule>().Property(e => e.ShiftPattern).HasColumnName("shift_pattern");
-        modelBuilder.Entity<MealPlanSchedule>().Property(e => e.MenuItems).HasColumnType("jsonb");
+        modelBuilder.Entity<MealPlanSchedule>().Property(e => e.MenuItems)
+            .HasColumnType("jsonb")
+            .HasConversion(
+                v => System.Text.Json.JsonSerializer.Serialize(v, (System.Text.Json.JsonSerializerOptions?)null),
+                v => System.Text.Json.JsonSerializer.Deserialize<List<ScheduleMenuItem>>(v, (System.Text.Json.JsonSerializerOptions?)null) ?? new List<ScheduleMenuItem>());
         modelBuilder.Entity<MealPlanSchedule>().Property(e => e.Status).HasColumnName("status");
         modelBuilder.Entity<MealPlanSchedule>().Property(e => e.Metadata).HasColumnType("jsonb");
         modelBuilder.Entity<MealPlanSchedule>().Property(e => e.CreatedAt).HasColumnName("created_at");
@@ -903,7 +1016,11 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<MealOrder>().Property(e => e.Quantity).HasColumnName("quantity");
         modelBuilder.Entity<MealOrder>().Property(e => e.UnitPrice).HasColumnName("unit_price");
         modelBuilder.Entity<MealOrder>().Property(e => e.TotalPrice).HasColumnName("total_price");
-        modelBuilder.Entity<MealOrder>().Property(e => e.Preferences).HasColumnType("jsonb");
+        modelBuilder.Entity<MealOrder>().Property(e => e.Preferences)
+            .HasColumnType("jsonb")
+            .HasConversion(
+                v => System.Text.Json.JsonSerializer.Serialize(v, (System.Text.Json.JsonSerializerOptions?)null),
+                v => System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(v, (System.Text.Json.JsonSerializerOptions?)null));
         modelBuilder.Entity<MealOrder>().Property(e => e.Status).HasColumnName("status");
         modelBuilder.Entity<MealOrder>().Property(e => e.CutoffTime).HasColumnName("cutoff_time");
         modelBuilder.Entity<MealOrder>().Property(e => e.ServedAt).HasColumnName("served_at");
@@ -954,6 +1071,7 @@ public class AppDbContext : DbContext
 
         // EntityInvoice
         modelBuilder.Entity<EntityInvoice>().ToTable("entity_invoices");
+        modelBuilder.Entity<EntityInvoice>().HasAlternateKey(invoice => new { invoice.TenantId, invoice.Id });
         modelBuilder.Entity<EntityInvoice>().Property(e => e.Id).HasColumnName("id");
         modelBuilder.Entity<EntityInvoice>().Property(e => e.ContractEntityId).HasColumnName("contract_entity_id");
         modelBuilder.Entity<EntityInvoice>().Property(e => e.TenantId).HasColumnName("tenant_id");
@@ -962,7 +1080,11 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<EntityInvoice>().Property(e => e.Currency).HasColumnName("currency");
         modelBuilder.Entity<EntityInvoice>().Property(e => e.PeriodFrom).HasColumnName("period_from");
         modelBuilder.Entity<EntityInvoice>().Property(e => e.PeriodTo).HasColumnName("period_to");
-        modelBuilder.Entity<EntityInvoice>().Property(e => e.LineItems).HasColumnType("jsonb");
+        modelBuilder.Entity<EntityInvoice>().Property(e => e.LineItems)
+            .HasColumnType("jsonb")
+            .HasConversion(
+                v => System.Text.Json.JsonSerializer.Serialize(v, (System.Text.Json.JsonSerializerOptions?)null),
+                v => System.Text.Json.JsonSerializer.Deserialize<List<InvoiceLineItem>>(v, (System.Text.Json.JsonSerializerOptions?)null) ?? new List<InvoiceLineItem>());
         modelBuilder.Entity<EntityInvoice>().Property(e => e.Status).HasColumnName("status");
         modelBuilder.Entity<EntityInvoice>().Property(e => e.DueDate).HasColumnName("due_date");
         modelBuilder.Entity<EntityInvoice>().Property(e => e.PaidAt).HasColumnName("paid_at");
@@ -971,6 +1093,24 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<EntityInvoice>().Property(e => e.CreatedAt).HasColumnName("created_at");
         modelBuilder.Entity<EntityInvoice>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
         modelBuilder.Entity<EntityInvoice>().HasOne(e => e.ContractEntity).WithMany(c => c.Invoices).HasForeignKey(e => e.ContractEntityId);
+
+        // EntityInvoiceMealOrder
+        modelBuilder.Entity<EntityInvoiceMealOrder>().ToTable("entity_invoice_meal_orders");
+        modelBuilder.Entity<EntityInvoiceMealOrder>().HasKey(link => new { link.TenantId, link.InvoiceId, link.MealOrderId });
+        modelBuilder.Entity<EntityInvoiceMealOrder>().Property(link => link.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<EntityInvoiceMealOrder>().Property(link => link.InvoiceId).HasColumnName("invoice_id");
+        modelBuilder.Entity<EntityInvoiceMealOrder>().Property(link => link.MealOrderId).HasColumnName("meal_order_id");
+        modelBuilder.Entity<EntityInvoiceMealOrder>()
+            .HasOne(link => link.Invoice).WithMany(invoice => invoice.MealOrderLinks)
+            .HasForeignKey(link => new { link.TenantId, link.InvoiceId })
+            .HasPrincipalKey(invoice => new { invoice.TenantId, invoice.Id })
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<EntityInvoiceMealOrder>()
+            .HasOne(link => link.MealOrder).WithMany()
+            .HasForeignKey(link => new { link.TenantId, link.MealOrderId })
+            .HasPrincipalKey(order => new { order.TenantId, order.Id })
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<MealOrder>().HasAlternateKey(order => new { order.TenantId, order.Id });
 
         // CustomerAccount (058) — storefront self-service login identity
         modelBuilder.Entity<CustomerAccount>().ToTable("customer_accounts");

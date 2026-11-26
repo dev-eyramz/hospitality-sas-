@@ -12,6 +12,10 @@ const statusBadge: Record<string, string> = {
   Rejected: 'bg-red-100 text-red-700', Cancelled: 'bg-gray-100 text-gray-700',
 };
 
+function formatDateOnly(value: string) {
+  return new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString();
+}
+
 export function TimeOffPage() {
   const { user } = useAuth();
   const [venueId, setVenueId] = useState('');
@@ -168,7 +172,7 @@ export function TimeOffPage() {
                 return (
                   <tr key={req.id} className="hover:bg-gray-50">
                     <td className="px-6 py-4 text-sm font-medium">{staffMember ? `${staffMember.firstName} ${staffMember.lastName}` : req.staffMemberId.slice(0, 8)}</td>
-                    <td className="px-6 py-4 text-sm text-gray-600">{new Date(req.startsAt).toLocaleDateString()} &mdash; {new Date(req.endsAt).toLocaleDateString()}</td>
+                    <td className="px-6 py-4 text-sm text-gray-600">{formatDateOnly(req.startsAt)} &mdash; {formatDateOnly(req.endsAt)}</td>
                     <td className="px-6 py-4 text-sm text-gray-500">{req.reason || '—'}</td>
                     <td className="px-6 py-4"><span className={`badge ${statusBadge[req.status] ?? 'bg-gray-100 text-gray-700'}`}>{req.status}</span></td>
                     <td className="px-6 py-4 text-right">

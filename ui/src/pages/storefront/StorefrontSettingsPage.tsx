@@ -62,7 +62,7 @@ export function StorefrontSettingsPage() {
         <div>
           <label className={label}>Brand colour</label>
           <div className="flex items-center gap-3">
-            <input type="color" value={form.primaryColor ?? '#2563eb'} onChange={text('primaryColor')} className="h-10 w-14 border rounded" />
+            <input type="color" value={form.primaryColor ?? '#2563eb'} onChange={text('primaryColor')} className="h-10 w-14 border rounded-sm" />
             <input className={input} placeholder="#2563eb" maxLength={7} value={form.primaryColor ?? ''} onChange={text('primaryColor')} />
           </div>
         </div>

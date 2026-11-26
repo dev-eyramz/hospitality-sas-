@@ -2,6 +2,8 @@ using HospitalitySaaS.Api.Common;
 using HospitalitySaaS.Application.Deliveries;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using HospitalitySaaS.Api.Security;
@@ -19,11 +21,13 @@ public class DeliveriesController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly DeliveryService _service;
+    private readonly DeliveryRiderService _riderService;
 
-    public DeliveriesController(AppDbContext db, DeliveryService service)
+    public DeliveriesController(AppDbContext db, DeliveryService service, DeliveryRiderService riderService)
     {
         _db = db;
         _service = service;
+        _riderService = riderService;
     }
 
     [HttpGet]
@@ -37,6 +41,7 @@ public class DeliveriesController : ControllerBase
         var query = _db.Deliveries.AsNoTracking()
             .Include(d => d.Order)
             .Include(d => d.AssignedDriver)
+            .Include(d => d.AssignedRider)
             .Where(d => d.VenueId == venueId);
 
         if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<DeliveryStatus>(status, true, out var parsedStatus))
@@ -55,8 +60,11 @@ public class DeliveriesController : ControllerBase
                 d.DeliveryAddress,
                 DriverName = d.AssignedDriver != null
                     ? d.AssignedDriver.FirstName + " " + d.AssignedDriver.LastName
-                    : null,
+                    : d.AssignedRider != null
+                        ? d.AssignedRider.FirstName + " " + d.AssignedRider.LastName
+                        : null,
                 d.AssignedDriverId,
+                d.AssignedRiderId,
                 d.AssignedAt, d.DepartedAt, d.DeliveredAt, d.DriverNotes, d.CreatedAt
             })
             .ToPagedResultAsync(page, ct);
@@ -70,6 +78,7 @@ public class DeliveriesController : ControllerBase
         var delivery = await _db.Deliveries.AsNoTracking()
             .Include(d => d.Order)
             .Include(d => d.AssignedDriver)
+            .Include(d => d.AssignedRider)
             .FirstOrDefaultAsync(d => d.Id == id, ct);
         if (delivery is null) return NotFound();
 
@@ -82,8 +91,11 @@ public class DeliveriesController : ControllerBase
             delivery.DeliveryLatitude, delivery.DeliveryLongitude,
             DriverName = delivery.AssignedDriver != null
                 ? delivery.AssignedDriver.FirstName + " " + delivery.AssignedDriver.LastName
-                : null,
+                : delivery.AssignedRider != null
+                    ? delivery.AssignedRider.FirstName + " " + delivery.AssignedRider.LastName
+                    : null,
             delivery.AssignedDriverId,
+            delivery.AssignedRiderId,
             delivery.DriverNotes,
             delivery.AssignedAt, delivery.DepartedAt, delivery.DeliveredAt, delivery.CreatedAt
         });
@@ -111,6 +123,37 @@ public class DeliveriesController : ControllerBase
             return BadRequest(new { error = $"Unknown delivery status '{dto.Status}'." });
 
         var result = await _service.UpdateStatusAsync(id, newStatus, dto.DriverNotes, ct);
+        return result.Success ? Ok() : Conflict(new { error = result.Error });
+    }
+
+    [HttpGet("rider-links")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> RiderRequests(CancellationToken ct) =>
+        Ok(await _riderService.GetTenantRequestsAsync(_db.CurrentTenantId, ct));
+
+    [HttpGet("riders")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> ApprovedRiders(CancellationToken ct) =>
+        Ok(await _riderService.GetApprovedRidersAsync(_db.CurrentTenantId, ct));
+
+    [HttpPost("rider-links/{linkId:guid}/review")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> ReviewRiderLink(Guid linkId, [FromBody] ReviewRiderLinkDto dto, CancellationToken ct)
+    {
+        if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var reviewerId))
+            return Unauthorized();
+        var result = await _riderService.ReviewTenantLinkAsync(
+            _db.CurrentTenantId, linkId, reviewerId, dto.Approve, ct);
+        return result.Success
+            ? Ok(new { smsSent = result.SmsSent, smsError = result.Error })
+            : Conflict(new { error = result.Error });
+    }
+
+    [HttpPost("{id:guid}/assign-rider")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> AssignRider(Guid id, [FromBody] TenantAssignRiderDto dto, CancellationToken ct)
+    {
+        var result = await _riderService.AssignRiderAsync(_db.CurrentTenantId, id, dto.RiderId, ct);
         return result.Success ? Ok() : Conflict(new { error = result.Error });
     }
 }

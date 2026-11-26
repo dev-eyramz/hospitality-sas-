@@ -39,7 +39,7 @@ public class ContractEntitiesController : ControllerBase
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Get(Guid id, CancellationToken ct)
     {
-        var entity = await _service.GetAsync(id, ct);
+        var entity = await _service.GetAsync(RequireTenantId(), id, ct);
         if (entity is null) return NotFound();
         return Ok(entity);
     }
@@ -48,25 +48,39 @@ public class ContractEntitiesController : ControllerBase
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> Create([FromBody] ContractEntityService.CreateEntityRequest request, CancellationToken ct)
     {
-        var tenantId = RequireTenantId();
-        var entity = await _service.CreateAsync(tenantId, request, ct);
-        return CreatedAtAction(nameof(Get), new { id = entity.Id }, entity);
+        try
+        {
+            var tenantId = RequireTenantId();
+            var entity = await _service.CreateAsync(tenantId, request, ct);
+            return CreatedAtAction(nameof(Get), new { id = entity.Id }, entity);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
     }
 
     [HttpPut("{id:guid}")]
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> Update(Guid id, [FromBody] ContractEntityService.UpdateEntityRequest request, CancellationToken ct)
     {
-        var entity = await _service.UpdateAsync(id, request, ct);
-        if (entity is null) return NotFound();
-        return Ok(entity);
+        try
+        {
+            var entity = await _service.UpdateAsync(RequireTenantId(), id, request, ct);
+            if (entity is null) return NotFound();
+            return Ok(entity);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
     }
 
     [HttpDelete("{id:guid}")]
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
     {
-        var deleted = await _service.DeleteAsync(id, ct);
+        var deleted = await _service.DeleteAsync(RequireTenantId(), id, ct);
         if (!deleted) return NotFound();
         return NoContent();
     }
@@ -74,7 +88,7 @@ public class ContractEntitiesController : ControllerBase
     [HttpGet("{id:guid}/dashboard")]
     public async Task<IActionResult> GetDashboard(Guid id, CancellationToken ct)
     {
-        var dashboard = await _service.GetDashboardAsync(id, ct);
+        var dashboard = await _service.GetDashboardAsync(RequireTenantId(), id, ct);
         if (dashboard is null) return NotFound();
         return Ok(dashboard);
     }

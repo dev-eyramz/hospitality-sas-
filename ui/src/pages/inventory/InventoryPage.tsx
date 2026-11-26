@@ -253,7 +253,7 @@ export function InventoryPage() {
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search inventory..." className="input-field pl-10" />
           </div>
           <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer">
-            <input type="checkbox" checked={lowStockOnly} onChange={e => setLowStockOnly(e.target.checked)} className="rounded border-gray-300 text-brand-600 focus:ring-brand-500" />
+            <input type="checkbox" checked={lowStockOnly} onChange={e => setLowStockOnly(e.target.checked)} className="rounded-sm border-gray-300 text-brand-600 focus:ring-brand-500" />
             Low stock only
           </label>
         </div>

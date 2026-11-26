@@ -32,7 +32,7 @@ export function PlatformAdminLoginPage() {
         </div>
         <div className="relative z-10">
           <div className="flex items-center gap-3 mb-8">
-            <div className="w-12 h-12 bg-white/10 backdrop-blur rounded-xl flex items-center justify-center border border-white/20">
+            <div className="w-12 h-12 bg-white/10 backdrop-blur-sm rounded-xl flex items-center justify-center border border-white/20">
               <Server size={24} className="text-indigo-300" />
             </div>
             <div>
@@ -70,7 +70,7 @@ export function PlatformAdminLoginPage() {
       <div className="flex-1 flex items-center justify-center px-6">
         <div className="max-w-sm w-full">
           <div className="text-center mb-8 lg:text-left">
-            <div className="w-14 h-14 bg-indigo-500/20 backdrop-blur rounded-2xl flex items-center justify-center mx-auto lg:mx-0 border border-indigo-400/20 mb-4">
+            <div className="w-14 h-14 bg-indigo-500/20 backdrop-blur-sm rounded-2xl flex items-center justify-center mx-auto lg:mx-0 border border-indigo-400/20 mb-4">
               <Shield size={28} className="text-indigo-300" />
             </div>
             <h1 className="text-2xl font-bold text-white">Sign in</h1>
@@ -91,7 +91,7 @@ export function PlatformAdminLoginPage() {
                 type="email"
                 value={email}
                 onChange={e => setEmail(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
+                className="w-full px-3.5 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
                 placeholder="admin@company.com"
                 required
               />
@@ -103,7 +103,7 @@ export function PlatformAdminLoginPage() {
                 type="password"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
+                className="w-full px-3.5 py-2.5 bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
                 placeholder="Enter your password"
                 required
               />

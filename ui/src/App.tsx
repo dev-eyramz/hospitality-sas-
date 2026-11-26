@@ -2,61 +2,65 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { PlatformAdminAuthProvider, usePlatformAdminAuth } from './hooks/usePlatformAdminAuth';
 import { AppLayout } from './components/layout/AppLayout';
-import { LoginPage, RegisterPage, OAuthCallbackPage } from './pages/auth/AuthPages';
-import { DashboardPage } from './pages/dashboard/DashboardPage';
-import { VenuesPage } from './pages/venues/VenuesPage';
-import { StaffPage } from './pages/staff/StaffPage';
-import { ShiftsPage, ShiftSwapsPage } from './pages/shifts/ShiftsPages';
-import { OperationalShiftsPage } from './pages/shifts/OperationalShiftsPage';
-import { TimeClockPage } from './pages/time-clock/TimeClockPage';
-import { TimeOffPage } from './pages/time-off/TimeOffPage';
-import { InventoryPage } from './pages/inventory/InventoryPage';
-import { InventoryCategoriesPage, MenuCategoriesPage } from './pages/catalog/CategoriesPages';
-import { MenuItemsPage } from './pages/menu/MenuPage';
-import { KitchenPage } from './pages/kitchen/KitchenPage';
-import { OrdersPage } from './pages/orders/OrdersPage';
-import { PromotionsPage } from './pages/promotions/PromotionsPage';
-import { PaymentsPage } from './pages/payments/PaymentsPage';
-import { PayrollPage } from './pages/payroll/PayrollPage';
-import { ReservationsPage } from './pages/reservations/ReservationsPage';
-import { WaitlistPage } from './pages/waitlist/WaitlistPage';
-import { TablesPage } from './pages/tables/TablesPage';
-import { ReportsPage } from './pages/reports/ReportsPage';
-import { SettingsPage } from './pages/settings/SettingsPage';
-import { CustomersPage } from './pages/customers/CustomersPage';
-import { LoyaltyPage } from './pages/loyalty/LoyaltyPage';
-import { GiftCardsPage } from './pages/gift-cards/GiftCardsPage';
-import { DeliveriesPage } from './pages/deliveries/DeliveriesPage';
-import { SuppliersPage } from './pages/suppliers/SuppliersPage';
-import { FinancePage } from './pages/finance/FinancePage';
-import { HotelPmsPage } from './pages/hotel/HotelPmsPage';
-import { TaxRatesPage } from './pages/tax-rates/TaxRatesPage';
-import MealBookingPage from './pages/meal-booking/MealBookingPage';
-import MealPortalPage from './pages/meal-booking/MealPortalPage';
-import { SecuritySettingsPage } from './pages/settings/SecuritySettingsPage';
-import { NotificationPreferencesPage } from './pages/settings/NotificationPreferencesPage';
-import { UserAccessPage } from './pages/settings/UserAccessPage';
-import { IntegrationsPage } from './pages/settings/IntegrationsPage';
-import { SubscriptionPage } from './pages/settings/SubscriptionPage';
-import { AuditLogsPage } from './pages/audit/AuditLogsPage';
-import { StorefrontRegistrationsPage } from './pages/storefront/StorefrontRegistrationsPage';
-import { StorefrontOperationsPage } from './pages/storefront/StorefrontOperationsPage';
-import { StorefrontSettingsPage } from './pages/storefront/StorefrontSettingsPage';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { PlatformAdminLayout } from './pages/platform-admin/PlatformAdminLayout';
-import { PlatformAdminLoginPage } from './pages/platform-admin/PlatformAdminLoginPage';
-import { PlatformAdminBillingPage } from './pages/platform-admin/PlatformAdminBillingPage';
-import { PlatformAdminPaymentAccountsPage } from './pages/platform-admin/PlatformAdminPaymentAccountsPage';
-import {
-  PlatformAdminDashboardPage,
-  PlatformAdminTenantsPage,
-  PlatformAdminAdminsPage,
-  PlatformAdminAuditLogPage,
-  PlatformAdminPaymentGatewaysPage,
-  PlatformAdminIntegrationsPage,
-  PlatformAdminSettingsPage,
-} from './pages/platform-admin/PlatformAdminPages';
-import type { ReactNode } from 'react';
 import { ModuleGate } from './components/entitlements/ModuleGate';
+
+const LoginPage = lazy(() => import('./pages/auth/AuthPages').then(module => ({ default: module.LoginPage })));
+const RegisterPage = lazy(() => import('./pages/auth/AuthPages').then(module => ({ default: module.RegisterPage })));
+const OAuthCallbackPage = lazy(() => import('./pages/auth/AuthPages').then(module => ({ default: module.OAuthCallbackPage })));
+const DashboardPage = lazy(() => import('./pages/dashboard/DashboardPage').then(module => ({ default: module.DashboardPage })));
+const VenuesPage = lazy(() => import('./pages/venues/VenuesPage').then(module => ({ default: module.VenuesPage })));
+const StaffPage = lazy(() => import('./pages/staff/StaffPage').then(module => ({ default: module.StaffPage })));
+const ShiftsPage = lazy(() => import('./pages/shifts/ShiftsPages').then(module => ({ default: module.ShiftsPage })));
+const ShiftSwapsPage = lazy(() => import('./pages/shifts/ShiftsPages').then(module => ({ default: module.ShiftSwapsPage })));
+const OperationalShiftsPage = lazy(() => import('./pages/shifts/OperationalShiftsPage').then(module => ({ default: module.OperationalShiftsPage })));
+const TimeClockPage = lazy(() => import('./pages/time-clock/TimeClockPage').then(module => ({ default: module.TimeClockPage })));
+const TimeOffPage = lazy(() => import('./pages/time-off/TimeOffPage').then(module => ({ default: module.TimeOffPage })));
+const InventoryPage = lazy(() => import('./pages/inventory/InventoryPage').then(module => ({ default: module.InventoryPage })));
+const InventoryCategoriesPage = lazy(() => import('./pages/catalog/CategoriesPages').then(module => ({ default: module.InventoryCategoriesPage })));
+const MenuCategoriesPage = lazy(() => import('./pages/catalog/CategoriesPages').then(module => ({ default: module.MenuCategoriesPage })));
+const MenuItemsPage = lazy(() => import('./pages/menu/MenuPage').then(module => ({ default: module.MenuItemsPage })));
+const KitchenPage = lazy(() => import('./pages/kitchen/KitchenPage').then(module => ({ default: module.KitchenPage })));
+const OrdersPage = lazy(() => import('./pages/orders/OrdersPage').then(module => ({ default: module.OrdersPage })));
+const PromotionsPage = lazy(() => import('./pages/promotions/PromotionsPage').then(module => ({ default: module.PromotionsPage })));
+const PaymentsPage = lazy(() => import('./pages/payments/PaymentsPage').then(module => ({ default: module.PaymentsPage })));
+const PayrollPage = lazy(() => import('./pages/payroll/PayrollPage').then(module => ({ default: module.PayrollPage })));
+const ReservationsPage = lazy(() => import('./pages/reservations/ReservationsPage').then(module => ({ default: module.ReservationsPage })));
+const WaitlistPage = lazy(() => import('./pages/waitlist/WaitlistPage').then(module => ({ default: module.WaitlistPage })));
+const TablesPage = lazy(() => import('./pages/tables/TablesPage').then(module => ({ default: module.TablesPage })));
+const ReportsPage = lazy(() => import('./pages/reports/ReportsPage').then(module => ({ default: module.ReportsPage })));
+const SettingsPage = lazy(() => import('./pages/settings/SettingsPage').then(module => ({ default: module.SettingsPage })));
+const CustomersPage = lazy(() => import('./pages/customers/CustomersPage').then(module => ({ default: module.CustomersPage })));
+const LoyaltyPage = lazy(() => import('./pages/loyalty/LoyaltyPage').then(module => ({ default: module.LoyaltyPage })));
+const GiftCardsPage = lazy(() => import('./pages/gift-cards/GiftCardsPage').then(module => ({ default: module.GiftCardsPage })));
+const DeliveriesPage = lazy(() => import('./pages/deliveries/DeliveriesPage').then(module => ({ default: module.DeliveriesPage })));
+const DeliveryRiderPortalPage = lazy(() => import('./pages/deliveries/DeliveryRiderPortalPage').then(module => ({ default: module.DeliveryRiderPortalPage })));
+const SuppliersPage = lazy(() => import('./pages/suppliers/SuppliersPage').then(module => ({ default: module.SuppliersPage })));
+const FinancePage = lazy(() => import('./pages/finance/FinancePage').then(module => ({ default: module.FinancePage })));
+const HotelPmsPage = lazy(() => import('./pages/hotel/HotelPmsPage').then(module => ({ default: module.HotelPmsPage })));
+const TaxRatesPage = lazy(() => import('./pages/tax-rates/TaxRatesPage').then(module => ({ default: module.TaxRatesPage })));
+const MealBookingPage = lazy(() => import('./pages/meal-booking/MealBookingPage'));
+const MealPortalPage = lazy(() => import('./pages/meal-booking/MealPortalPage'));
+const SecuritySettingsPage = lazy(() => import('./pages/settings/SecuritySettingsPage').then(module => ({ default: module.SecuritySettingsPage })));
+const NotificationPreferencesPage = lazy(() => import('./pages/settings/NotificationPreferencesPage').then(module => ({ default: module.NotificationPreferencesPage })));
+const UserAccessPage = lazy(() => import('./pages/settings/UserAccessPage').then(module => ({ default: module.UserAccessPage })));
+const IntegrationsPage = lazy(() => import('./pages/settings/IntegrationsPage').then(module => ({ default: module.IntegrationsPage })));
+const SubscriptionPage = lazy(() => import('./pages/settings/SubscriptionPage').then(module => ({ default: module.SubscriptionPage })));
+const AuditLogsPage = lazy(() => import('./pages/audit/AuditLogsPage').then(module => ({ default: module.AuditLogsPage })));
+const StorefrontRegistrationsPage = lazy(() => import('./pages/storefront/StorefrontRegistrationsPage').then(module => ({ default: module.StorefrontRegistrationsPage })));
+const StorefrontOperationsPage = lazy(() => import('./pages/storefront/StorefrontOperationsPage').then(module => ({ default: module.StorefrontOperationsPage })));
+const StorefrontSettingsPage = lazy(() => import('./pages/storefront/StorefrontSettingsPage').then(module => ({ default: module.StorefrontSettingsPage })));
+const PlatformAdminLoginPage = lazy(() => import('./pages/platform-admin/PlatformAdminLoginPage').then(module => ({ default: module.PlatformAdminLoginPage })));
+const PlatformAdminBillingPage = lazy(() => import('./pages/platform-admin/PlatformAdminBillingPage').then(module => ({ default: module.PlatformAdminBillingPage })));
+const PlatformAdminPaymentAccountsPage = lazy(() => import('./pages/platform-admin/PlatformAdminPaymentAccountsPage').then(module => ({ default: module.PlatformAdminPaymentAccountsPage })));
+const PlatformAdminDashboardPage = lazy(() => import('./pages/platform-admin/PlatformAdminPages').then(module => ({ default: module.PlatformAdminDashboardPage })));
+const PlatformAdminTenantsPage = lazy(() => import('./pages/platform-admin/PlatformAdminPages').then(module => ({ default: module.PlatformAdminTenantsPage })));
+const PlatformAdminAdminsPage = lazy(() => import('./pages/platform-admin/PlatformAdminPages').then(module => ({ default: module.PlatformAdminAdminsPage })));
+const PlatformAdminAuditLogPage = lazy(() => import('./pages/platform-admin/PlatformAdminPages').then(module => ({ default: module.PlatformAdminAuditLogPage })));
+const PlatformAdminPaymentGatewaysPage = lazy(() => import('./pages/platform-admin/PlatformAdminPages').then(module => ({ default: module.PlatformAdminPaymentGatewaysPage })));
+const PlatformAdminIntegrationsPage = lazy(() => import('./pages/platform-admin/PlatformAdminPages').then(module => ({ default: module.PlatformAdminIntegrationsPage })));
+const PlatformAdminSettingsPage = lazy(() => import('./pages/platform-admin/PlatformAdminPages').then(module => ({ default: module.PlatformAdminSettingsPage })));
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useAuth();
@@ -86,8 +90,10 @@ export default function App() {
   return (
     <AuthProvider>
       <PlatformAdminAuthProvider>
+        <Suspense fallback={<div role="status" className="p-6 text-center text-sm text-gray-500">Loading page…</div>}>
         <Routes>
           {/* Public auth routes */}
+          <Route path="/rider" element={<DeliveryRiderPortalPage />} />
           <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
           <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />
           <Route path="/meal-portal" element={<MealPortalPage />} />
@@ -160,6 +166,7 @@ export default function App() {
         {/* Catch-all redirect */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+        </Suspense>
       </PlatformAdminAuthProvider>
     </AuthProvider>
   );

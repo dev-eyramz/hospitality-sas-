@@ -144,13 +144,13 @@ export function PlatformAdminBillingPage() {
       {error && (
         <div role="alert" className="p-4 bg-red-50 border border-red-200 rounded-xl">
           <p className="text-sm font-medium text-red-800">Could not load some billing data</p>
-          <p className="mt-1 text-sm text-red-700 whitespace-pre-wrap break-words">{error}</p>
+          <p className="mt-1 text-sm text-red-700 whitespace-pre-wrap wrap-break-word">{error}</p>
         </div>
       )}
       {actionError && (
         <div role="alert" className="p-4 bg-red-50 border border-red-200 rounded-xl">
           <p className="text-sm font-medium text-red-800">Action failed</p>
-          <p className="mt-1 text-sm text-red-700 whitespace-pre-wrap break-words">{actionError}</p>
+          <p className="mt-1 text-sm text-red-700 whitespace-pre-wrap wrap-break-word">{actionError}</p>
         </div>
       )}
       {actionMessage && (
@@ -558,7 +558,7 @@ function PlansTab({ plans, modules, onCreated }: { plans: SubscriptionPlan[]; mo
                 </div>
               </div>
               <div className="mt-4 text-xs text-slate-400">
-                Plan key: <code className="bg-slate-100 px-1.5 py-0.5 rounded">{plan.planKey}</code>
+                Plan key: <code className="bg-slate-100 px-1.5 py-0.5 rounded-sm">{plan.planKey}</code>
               </div>
             </div>
           ))}

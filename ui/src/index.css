@@ -1,17 +1,192 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
 
-:root {
-  color-scheme: light;
-  --app-bg: #f5f7fb;
-  --surface: #ffffff;
-  --surface-muted: #f8fafc;
-  --text-primary: #172033;
-  --text-secondary: #566176;
-  --text-muted: #758096;
-  --border: #e4e9f1;
-  --shadow-soft: 0 1px 2px rgb(18 31 53 / 4%), 0 8px 24px rgb(18 31 53 / 3%);
+@theme {
+  --color-brand-50: #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-200: #bfdbfe;
+  --color-brand-300: #93c5fd;
+  --color-brand-400: #60a5fa;
+  --color-brand-500: #3b82f6;
+  --color-brand-600: #2563eb;
+  --color-brand-700: #1d4ed8;
+  --color-brand-800: #1e40af;
+  --color-brand-900: #1e3a8a;
+  --color-brand-950: #172554;
+}
+
+/*
+  The default border color has changed to `currentcolor` in Tailwind CSS v4,
+  so we've added these compatibility styles to make sure everything still
+  looks the same as it did with Tailwind CSS v3.
+
+  If we ever want to remove these styles, we need to add an explicit border
+  color utility to any element that depends on these defaults.
+*/
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentcolor);
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-gray-400);
+  }
+}
+
+@utility btn-primary {
+  @apply inline-flex items-center justify-center rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-brand-700 focus:outline-hidden focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed;
+  box-shadow: 0 2px 5px rgb(37 99 235 / 15%);
+}
+
+@utility btn-secondary {
+  @apply inline-flex items-center justify-center rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-gray-900 shadow-xs ring-1 ring-gray-200 hover:bg-gray-50 focus:outline-hidden focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed;
+}
+
+@utility btn-danger {
+  @apply inline-flex items-center justify-center rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-red-700 focus:outline-hidden focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+}
+
+@utility btn-ghost {
+  @apply inline-flex items-center justify-center rounded-xl px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-100 focus:outline-hidden focus:ring-2 focus:ring-brand-500 transition-colors;
+}
+
+@utility input-field {
+  @apply block w-full rounded-xl border-0 bg-white py-2.5 px-3.5 text-gray-900 shadow-xs ring-1 ring-inset ring-gray-200 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-brand-600 sm:text-sm sm:leading-6;
+  min-height: 42px;
+  min-width: 0;
+  max-width: 100%;
+  main label:has(&) {
+    display: block;
+    min-width: 0;
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+}
+
+@utility card {
+  @apply bg-white rounded-2xl border border-gray-200;
+  box-shadow: var(--shadow-soft);
+  min-width: 0;
+  &:not(.overflow-hidden):not(.overflow-x-auto) {
+    padding: 1.25rem;
+  }
+  @media (max-width: 640px) {
+    &:not(.overflow-hidden):not(.overflow-x-auto) {
+      padding: 1rem;
+    }
+  }
+}
+
+@layer components {
+  .grid > * { min-width: 0; }
+}
+
+@utility badge {
+  @apply inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold;
+}
+
+@utility stat-card {
+  @apply card p-5 sm:p-6;
+}
+
+@utility workspace-tabs {
+  display: flex;
+  min-width: 0;
+  gap: 0.25rem;
+  overflow-x: auto;
+  padding: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--surface-muted);
+  scrollbar-width: thin;
+}
+
+@utility workspace-tab {
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 0.75rem;
+  padding: 0.6rem 0.85rem;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
+  &:hover {
+    background: var(--surface);
+    color: var(--text-primary);
+  }
+  &[aria-selected='true'] {
+    border-color: var(--border);
+    background: var(--surface);
+    color: #1d4ed8;
+    box-shadow: 0 1px 3px rgb(18 31 53 / 8%);
+  }
+  &[aria-pressed='true'] {
+    border-color: var(--border);
+    background: var(--surface);
+    color: #1d4ed8;
+    box-shadow: 0 1px 3px rgb(18 31 53 / 8%);
+  }
+}
+
+@utility theme-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text-secondary);
+  background: var(--surface);
+  transition:
+    border-color 0.18s ease,
+    background 0.18s ease;
+  &:hover {
+    border-color: #b8c4d6;
+  }
+  & select {
+    max-width: 82px;
+    border: 0;
+    outline: 0;
+    color: inherit;
+    background: transparent;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+}
+
+@layer utilities {
+  :root {
+    color-scheme: light;
+    --app-bg: #f5f7fb;
+    --surface: #ffffff;
+    --surface-muted: #f8fafc;
+    --text-primary: #172033;
+    --text-secondary: #566176;
+    --text-muted: #758096;
+    --border: #e4e9f1;
+    --shadow-soft: 0 1px 2px rgb(18 31 53 / 4%), 0 8px 24px rgb(18 31 53 / 3%);
+  }
 }
 
 @layer base {
@@ -39,104 +214,6 @@
     outline-offset: 2px;
   }
   ::selection { background: rgb(37 99 235 / 18%); }
-}
-
-@layer components {
-  .btn-primary {
-    @apply inline-flex items-center justify-center rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed;
-    box-shadow: 0 2px 5px rgb(37 99 235 / 15%);
-  }
-  .btn-secondary {
-    @apply inline-flex items-center justify-center rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-gray-900 shadow-sm ring-1 ring-gray-200 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed;
-  }
-  .btn-danger {
-    @apply inline-flex items-center justify-center rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
-  }
-  .btn-ghost {
-    @apply inline-flex items-center justify-center rounded-xl px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-brand-500 transition-colors;
-  }
-  .input-field {
-    @apply block w-full rounded-xl border-0 bg-white py-2.5 px-3.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-200 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-brand-600 sm:text-sm sm:leading-6;
-    min-height: 42px;
-    min-width: 0;
-    max-width: 100%;
-  }
-  .card {
-    @apply bg-white rounded-2xl border border-gray-200;
-    box-shadow: var(--shadow-soft);
-    min-width: 0;
-  }
-  .card:not(.overflow-hidden):not(.overflow-x-auto) { padding: 1.25rem; }
-  .grid > * { min-width: 0; }
-  main label:has(.input-field) {
-    display: block;
-    min-width: 0;
-    color: var(--text-secondary);
-    font-size: .8125rem;
-    font-weight: 600;
-    line-height: 1.4;
-  }
-  .badge { @apply inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold; }
-  .stat-card { @apply card p-5 sm:p-6; }
-  .workspace-tabs {
-    display: flex;
-    min-width: 0;
-    gap: .25rem;
-    overflow-x: auto;
-    padding: .3rem;
-    border: 1px solid var(--border);
-    border-radius: 1rem;
-    background: var(--surface-muted);
-    scrollbar-width: thin;
-  }
-  .workspace-tab {
-    display: inline-flex;
-    flex: 0 0 auto;
-    min-height: 42px;
-    align-items: center;
-    justify-content: center;
-    gap: .5rem;
-    border: 1px solid transparent;
-    border-radius: .75rem;
-    padding: .6rem .85rem;
-    color: var(--text-secondary);
-    font-size: .875rem;
-    font-weight: 600;
-    transition: background-color .16s ease, color .16s ease, box-shadow .16s ease;
-  }
-  .workspace-tab:hover { background: var(--surface); color: var(--text-primary); }
-  .workspace-tab[aria-selected="true"], .workspace-tab[aria-pressed="true"] {
-    border-color: var(--border);
-    background: var(--surface);
-    color: #1d4ed8;
-    box-shadow: 0 1px 3px rgb(18 31 53 / 8%);
-  }
-  .theme-control {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    min-height: 38px;
-    padding: 0 10px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    color: var(--text-secondary);
-    background: var(--surface);
-    transition: border-color .18s ease, background .18s ease;
-  }
-  .theme-control:hover { border-color: #b8c4d6; }
-  .theme-control select {
-    max-width: 82px;
-    border: 0;
-    outline: 0;
-    color: inherit;
-    background: transparent;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  @media (max-width: 640px) {
-    .card:not(.overflow-hidden):not(.overflow-x-auto) { padding: 1rem; }
-  }
 }
 
 /* Consistent page rhythm for the utility-class based feature screens. */
