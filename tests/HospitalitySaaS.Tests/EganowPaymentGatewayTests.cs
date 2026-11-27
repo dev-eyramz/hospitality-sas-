@@ -172,6 +172,26 @@ public class EganowPaymentGatewayTests
         Assert.Contains("Insufficient collection balance", result.Error);
     }
 
+    [Fact]
+    public async Task BalanceParsingKeepsAvailableSeparateAndNullWhenNotProvided()
+    {
+        var responseBody = """{"collection":{"currentBalance":120.5,"availableBalance":80.25},"payout":{"currentBalance":45.75}}""";
+        var gateway = CreateGateway(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/api/auth/token" => JsonResponse("""{"developerJwtToken":"test-token"}"""),
+            "/api/transactions/get-balances" => JsonResponse(responseBody),
+            _ => throw new InvalidOperationException($"Unexpected request path: {request.RequestUri.AbsolutePath}")
+        });
+
+        var balances = await gateway.GetAccountBalancesAsync(CancellationToken.None);
+
+        Assert.NotNull(balances);
+        Assert.Equal(120.5m, balances.CollectionBalance);
+        Assert.Equal(80.25m, balances.CollectionAvailableBalance);
+        Assert.Equal(45.75m, balances.PayoutBalance);
+        Assert.Null(balances.PayoutAvailableBalance);
+    }
+
     private static EganowPaymentGateway CreateGateway(Func<HttpRequestMessage, HttpResponseMessage> responder)
     {
         var config = new PluggableGatewayConfig(

@@ -6,7 +6,6 @@ import type {
   FinanceAccountDto,
   NotificationTemplateDto,
   TenantPaymentAccountDto,
-  TenantPaymentAccountMappingDto,
   TenantPaymentPayoutDto,
   TenantPaymentSettlementDto,
   TenantPaymentTransferDto,

@@ -1,0 +1,223 @@
+using HospitalitySaaS.Application.Payments;
+using HospitalitySaaS.Application.PlatformAdmin;
+using HospitalitySaaS.Domain.Entities;
+using HospitalitySaaS.Infrastructure.Persistence;
+using HospitalitySaaS.Infrastructure.Tenancy;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace HospitalitySaaS.Api.BackgroundServices;
+
+/// <summary>
+/// Reconciles pending collection and payout transactions every 25 seconds.
+/// Each tenant is processed through the normal app_user connection with
+/// tenant context set from the database, preserving query filters and RLS.
+/// </summary>
+public class PaymentStatusPoller : BackgroundService
+{
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ILogger<PaymentStatusPoller> _logger;
+    private readonly Dictionary<Guid, int> _tenantPaymentOffsets = new();
+    private readonly Dictionary<Guid, int> _tenantPayoutOffsets = new();
+    private Guid? _lastTenantId;
+    private int _platformInvoiceOffset;
+    private int _platformPayoutOffset;
+
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(25);
+    private static readonly TimeSpan PaymentExpiryWindow = TimeSpan.FromMinutes(15);
+    private const int BatchSize = 25;
+    private const int PlatformInvoiceBatchSize = 5;
+    private const int PlatformPayoutBatchSize = 5;
+
+    public PaymentStatusPoller(IServiceScopeFactory scopeFactory, ILogger<PaymentStatusPoller> logger)
+    {
+        _scopeFactory = scopeFactory;
+        _logger = logger;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        _logger.LogInformation("PaymentStatusPoller started. Polling every {Interval}s.", PollInterval.TotalSeconds);
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await ReconcilePendingTransactionsAsync(stoppingToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Payment status reconciliation cycle failed.");
+            }
+
+            await Task.Delay(PollInterval, stoppingToken);
+        }
+    }
+
+    private async Task ReconcilePendingTransactionsAsync(CancellationToken ct)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<AppDbContext>();
+        var tenantContext = services.GetRequiredService<ITenantContext>() as TenantContext
+            ?? throw new InvalidOperationException("Payment reconciliation requires the standard tenant context.");
+        var paymentService = services.GetRequiredService<PaymentService>();
+        var paymentAccountsService = services.GetRequiredService<TenantPaymentAccountsService>();
+        var platformSubscriptionService = services.GetRequiredService<PlatformSubscriptionService>();
+        var remaining = BatchSize;
+
+        var pendingInvoiceQuery = db.PlatformSubscriptionInvoices.AsNoTracking()
+            .Where(invoice => invoice.Status == "pending");
+        var pendingInvoiceCount = await pendingInvoiceQuery.CountAsync(ct);
+        var invoiceOffset = pendingInvoiceCount == 0 ? 0 : _platformInvoiceOffset % pendingInvoiceCount;
+        List<Guid> pendingInvoices = [];
+        if (pendingInvoiceCount > 0)
+        {
+            pendingInvoices = await pendingInvoiceQuery
+                .OrderBy(invoice => invoice.CreatedAt)
+                .ThenBy(invoice => invoice.Id)
+                .Skip(invoiceOffset)
+                .Take(Math.Min(Math.Min(PlatformInvoiceBatchSize, remaining), pendingInvoiceCount - invoiceOffset))
+                .Select(invoice => invoice.Id)
+                .ToListAsync(ct);
+        }
+        if (pendingInvoiceCount > 0 && pendingInvoices.Count > 0)
+            _platformInvoiceOffset = (invoiceOffset + pendingInvoices.Count) % pendingInvoiceCount;
+        foreach (var invoiceId in pendingInvoices)
+        {
+            await RunStatusCheckAsync(
+                "platform subscription invoice",
+                invoiceId,
+                () => platformSubscriptionService.RefreshInvoiceStatusAsync(invoiceId, ct));
+            remaining--;
+        }
+
+        var pendingPlatformPayoutQuery = db.Set<PlatformPaymentPayout>().AsNoTracking()
+            .Where(payout => payout.Status == "pending");
+        var pendingPlatformPayoutCount = await pendingPlatformPayoutQuery.CountAsync(ct);
+        var platformPayoutOffset = pendingPlatformPayoutCount == 0 ? 0 : _platformPayoutOffset % pendingPlatformPayoutCount;
+        List<Guid> pendingPlatformPayouts = [];
+        if (pendingPlatformPayoutCount > 0)
+        {
+            pendingPlatformPayouts = await pendingPlatformPayoutQuery
+                .OrderBy(payout => payout.CreatedAt)
+                .ThenBy(payout => payout.Id)
+                .Skip(platformPayoutOffset)
+                .Take(Math.Min(Math.Min(PlatformPayoutBatchSize, remaining), pendingPlatformPayoutCount - platformPayoutOffset))
+                .Select(payout => payout.Id)
+                .ToListAsync(ct);
+        }
+        if (pendingPlatformPayoutCount > 0 && pendingPlatformPayouts.Count > 0)
+            _platformPayoutOffset = (platformPayoutOffset + pendingPlatformPayouts.Count) % pendingPlatformPayoutCount;
+        foreach (var payoutId in pendingPlatformPayouts)
+        {
+            await RunStatusCheckAsync(
+                "platform payout",
+                payoutId,
+                () => platformSubscriptionService.RefreshPlatformPayoutAsync(payoutId, ct));
+            remaining--;
+        }
+
+        if (remaining <= 0)
+            return;
+
+        db.ChangeTracker.Clear();
+        var tenantIds = await db.Tenants.AsNoTracking()
+            .OrderBy(tenant => tenant.Id)
+            .Select(tenant => tenant.Id)
+            .ToListAsync(ct);
+        if (tenantIds.Count == 0)
+            return;
+
+        var startIndex = _lastTenantId is Guid lastTenantId
+            ? tenantIds.FindIndex(tenantId => tenantId.CompareTo(lastTenantId) > 0)
+            : 0;
+        if (startIndex < 0)
+            startIndex = 0;
+
+        for (var offset = 0; offset < tenantIds.Count && remaining > 0; offset++)
+        {
+            var tenantId = tenantIds[(startIndex + offset) % tenantIds.Count];
+            tenantContext.Set(tenantId, "payment-status-poller");
+            db.ChangeTracker.Clear();
+            _lastTenantId = tenantId;
+
+            var pendingPaymentQuery = db.Payments.AsNoTracking()
+                .Where(payment => payment.Status == PaymentRecordStatus.Pending);
+            var pendingPaymentCount = await pendingPaymentQuery.CountAsync(ct);
+            if (pendingPaymentCount > 0)
+            {
+                var paymentOffset = _tenantPaymentOffsets.GetValueOrDefault(tenantId) % pendingPaymentCount;
+                var payment = await pendingPaymentQuery
+                    .OrderBy(payment => payment.CreatedAt)
+                    .ThenBy(payment => payment.Id)
+                    .Skip(paymentOffset)
+                    .Select(payment => new { payment.Id, payment.CreatedAt })
+                    .FirstOrDefaultAsync(ct);
+                if (payment is not null)
+                {
+                    _tenantPaymentOffsets[tenantId] = (paymentOffset + 1) % pendingPaymentCount;
+                    var result = await paymentService.RefreshPaymentStatusAsync(payment.Id, ct);
+                    if (!result.Success)
+                        _logger.LogWarning("Could not reconcile tenant payment {PaymentId}: {Error}", payment.Id, result.Error);
+                    else if (result.Status?.Status == nameof(PaymentRecordStatus.Pending)
+                        && payment.CreatedAt < DateTimeOffset.UtcNow - PaymentExpiryWindow)
+                    {
+                        var expired = await paymentService.FailExpiredPaymentAsync(
+                            payment.Id,
+                            "Payment remained pending after 15 minutes and was expired during status reconciliation.",
+                            ct);
+                        if (!expired.Success)
+                            _logger.LogWarning("Could not expire tenant payment {PaymentId}: {Error}", payment.Id, expired.Error);
+                    }
+                    remaining--;
+                }
+            }
+
+            if (remaining <= 0)
+                break;
+
+            db.ChangeTracker.Clear();
+            var pendingPayoutQuery = db.Set<TenantPaymentPayout>().AsNoTracking()
+                .Where(payout => payout.Status == "pending");
+            var pendingPayoutCount = await pendingPayoutQuery.CountAsync(ct);
+            if (pendingPayoutCount > 0)
+            {
+                var payoutOffset = _tenantPayoutOffsets.GetValueOrDefault(tenantId) % pendingPayoutCount;
+                var payoutId = await pendingPayoutQuery
+                    .OrderBy(payout => payout.CreatedAt)
+                    .ThenBy(payout => payout.Id)
+                    .Skip(payoutOffset)
+                    .Select(payout => (Guid?)payout.Id)
+                    .FirstOrDefaultAsync(ct);
+                if (payoutId is Guid pendingPayoutId)
+                {
+                    _tenantPayoutOffsets[tenantId] = (payoutOffset + 1) % pendingPayoutCount;
+                    var payoutResult = await paymentAccountsService.RefreshPayoutAsync(tenantId, pendingPayoutId, ct);
+                    if (!payoutResult.Success)
+                        _logger.LogWarning("Could not reconcile tenant payout {PayoutId}: {Error}", pendingPayoutId, payoutResult.Error);
+                    remaining--;
+                }
+            }
+        }
+    }
+
+    private async Task RunStatusCheckAsync<T>(
+        string transactionType,
+        Guid transactionId,
+        Func<Task<(bool Success, string? Error, T Result)>> statusCheck)
+    {
+        try
+        {
+            var result = await statusCheck();
+            if (!result.Success)
+                _logger.LogWarning("Could not reconcile {TransactionType} {TransactionId}: {Error}",
+                    transactionType, transactionId, result.Error);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Could not reconcile {TransactionType} {TransactionId}.", transactionType, transactionId);
+        }
+    }
+}

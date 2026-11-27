@@ -2,6 +2,7 @@ using System.Text;
 using System.Threading.RateLimiting;
 using EFCore.NamingConventions;
 using HospitalitySaaS.Api.Authorization;
+using HospitalitySaaS.Api.BackgroundServices;
 using Microsoft.AspNetCore.RateLimiting;
 using HospitalitySaaS.Application.Auth;
 using HospitalitySaaS.Application.Customers;
