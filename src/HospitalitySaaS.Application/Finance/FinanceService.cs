@@ -40,7 +40,8 @@ public sealed record CreateJournalDraftRequest(
     DateOnly JournalDate,
     Guid? VenueId,
     string? Description,
-    IReadOnlyList<JournalLineRequest> Lines);
+    IReadOnlyList<JournalLineRequest> Lines,
+    Guid? SourceId = null);
 
 public sealed record FinanceSettingsView(
     string BaseCurrencyCode,
@@ -494,6 +495,16 @@ public sealed partial class FinanceService
         CancellationToken ct) =>
         CreateJournalDraftAsync(request, "payroll_payment", ct);
 
+    public Task<FinanceOperationResult> CreateEganowJournalDraftAsync(
+        CreateJournalDraftRequest request,
+        string transactionType,
+        CancellationToken ct)
+    {
+        if (transactionType is not ("collection" or "refund" or "payout" or "internal_transfer"))
+            return Task.FromResult(Failure("Unsupported Eganow journal transaction type."));
+        return CreateJournalDraftAsync(request, $"eganow_{transactionType}", ct);
+    }
+
     private async Task<FinanceOperationResult> CreateJournalDraftAsync(
         CreateJournalDraftRequest request,
         string sourceType,
@@ -524,7 +535,7 @@ public sealed partial class FinanceService
             !await _db.Venues.AnyAsync(venue => venue.Id == venueId, ct))
             return Failure("Venue not found in this tenant.");
 
-        var requestHash = ComputeRequestHash(request);
+        var requestHash = ComputeRequestHash(request, sourceType);
         var existing = await _db.JournalEntries.AsNoTracking()
             .FirstOrDefaultAsync(entry => entry.IdempotencyKey == request.IdempotencyKey, ct);
         if (existing is not null)
@@ -558,6 +569,7 @@ public sealed partial class FinanceService
             VenueId = request.VenueId,
             JournalDate = request.JournalDate,
             SourceType = sourceType,
+            SourceId = request.SourceId,
             Description = request.Description?.Trim(),
             Status = "Draft",
             CreatedAt = DateTimeOffset.UtcNow,
@@ -838,7 +850,7 @@ public sealed partial class FinanceService
                    journalDate <= reconciliation.StatementTo, ct);
     }
 
-    private static string ComputeRequestHash(CreateJournalDraftRequest request)
+    private static string ComputeRequestHash(CreateJournalDraftRequest request, string sourceType)
     {
         var lines = request.Lines
             .OrderBy(line => line.AccountId)
@@ -856,6 +868,8 @@ public sealed partial class FinanceService
         {
             request.JournalDate,
             request.VenueId,
+            request.SourceId,
+            sourceType,
             Description = request.Description?.Trim(),
             Lines = lines
         });

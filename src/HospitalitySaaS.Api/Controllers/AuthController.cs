@@ -1,5 +1,7 @@
 using System.Security.Claims;
+using System.ComponentModel.DataAnnotations;
 using HospitalitySaaS.Application.Auth;
+using HospitalitySaaS.Application.Files;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
@@ -10,13 +12,16 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record RegisterDto(string Email, string Password, Guid? StaffMemberId, string? Subdomain);
+public record InviteUserDto([property: Required, EmailAddress, StringLength(254)] string Email, Guid? StaffMemberId);
 public record LoginDto(string Email, string Password, string? Subdomain);
 public record RefreshDto(string RefreshToken);
 public record LogoutDto(string RefreshToken);
 public record ChangePasswordDto(string CurrentPassword, string NewPassword);
 public record ForgotPasswordDto(string Email, string? Subdomain);
-public record ResetPasswordDto(string Token, string NewPassword, string? Subdomain);
+public record ResetPasswordDto(
+    [property: Required, StringLength(200, MinimumLength = 32)] string Token,
+    [property: Required, StringLength(128, MinimumLength = 12)] string NewPassword,
+    string? Subdomain);
 public record VerifyEmailDto(string Token, string? Subdomain);
 public record ChangeRoleDto(string NewRole);
 public record UpdateUserAccountDto(string? Email, string? Role);
@@ -34,19 +39,30 @@ public record UpdateUserJobRolesDto(IReadOnlyCollection<string> JobRoles);
 [Route("api/v1/auth")]
 public class AuthController : ControllerBase
 {
+    private static readonly HashSet<string> ProfilePhotoContentTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+        "image/gif"
+    };
+
     private readonly AuthService _authService;
     private readonly AppDbContext _db;
+    private readonly FileUploadService _fileUploadService;
     private readonly ITenantContext _tenantContext;
     private readonly TenantSessionCommandInterceptor _sessionInterceptor;
 
     public AuthController(
         AuthService authService,
         AppDbContext db,
+        FileUploadService fileUploadService,
         ITenantContext tenantContext,
         TenantSessionCommandInterceptor sessionInterceptor)
     {
         _authService = authService;
         _db = db;
+        _fileUploadService = fileUploadService;
         _tenantContext = tenantContext;
         _sessionInterceptor = sessionInterceptor;
     }
@@ -73,26 +89,27 @@ public class AuthController : ControllerBase
         return true;
     }
 
-    /// <summary>
-    /// Deliberately unauthenticated — this is how a tenant's first
-    /// user gets created, and the ONLY way anyone signs up at all. It
-    /// does NOT accept a role in the request; AuthService decides that
-    /// (first account for a tenant becomes Owner, every subsequent one
-    /// is Staff) — see AuthService.RegisterAsync's doc comment for why
-    /// that matters. Rate-limited (see class doc comment) — that was
-    /// the one piece of hardening explicitly called out as missing
-    /// here before; email verification is still not built.
-    /// </summary>
+    /// <summary>Anonymous account creation is disabled; owners may delegate staff invitations through tenant permissions.</summary>
     [HttpPost("register")]
     [AllowAnonymous]
     [EnableRateLimiting("auth")]
-    public async Task<IActionResult> Register([FromBody] RegisterDto dto, CancellationToken ct)
+    public IActionResult Register()
     {
-        if (!await TryResolveTenantAsync(dto.Subdomain, ct))
-            return BadRequest(new { error = "Invalid or missing tenant subdomain." });
+        return StatusCode(StatusCodes.Status403Forbidden, new
+        {
+            error = "Self-service registration is disabled. Ask your tenant owner for an invitation."
+        });
+    }
 
-        var result = await _authService.RegisterAsync(new RegisterRequest(dto.Email, dto.Password, dto.StaffMemberId), ct);
-        return result.Success ? Ok(new { id = result.UserId }) : Conflict(new { error = result.Error });
+    [HttpPost("users")]
+    [Authorize]
+    public async Task<IActionResult> InviteUser([FromBody] InviteUserDto dto, CancellationToken ct)
+    {
+        var result = await _authService.InviteUserAsync(
+            new InviteUserRequest(dto.Email, dto.StaffMemberId), ct);
+        return result.Success
+            ? StatusCode(StatusCodes.Status201Created, new { id = result.UserId, invitationSent = true })
+            : Conflict(new { error = result.Error });
     }
 
     [HttpPost("login")]
@@ -290,10 +307,41 @@ public class AuthController : ControllerBase
             user.IsActive,
             user.IsEmailVerified,
             user.StaffMemberId,
+            ProfilePhotoUrl = user.ProfilePhotoUrl,
             user.LastLoginAt,
             user.CreatedAt,
             JobRoles = user.JobRoleAssignments.Select(role => role.JobRole).OrderBy(role => role).ToArray()
         });
+    }
+
+    [HttpPost("me/photo")]
+    [Authorize]
+    [RequestSizeLimit(10 * 1024 * 1024)]
+    public async Task<IActionResult> UploadMyProfilePhoto([FromForm] IFormFile file, CancellationToken ct)
+    {
+        if (file is null || file.Length == 0)
+            return BadRequest(new { error = "No file was uploaded." });
+        if (!ProfilePhotoContentTypes.Contains(file.ContentType))
+            return BadRequest(new { error = "Profile photos must be JPEG, PNG, WebP, or GIF images." });
+
+        var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (userIdClaim is null || !Guid.TryParse(userIdClaim, out var userId))
+            return Unauthorized();
+
+        var user = await _db.Set<UserAccount>().FirstOrDefaultAsync(account => account.Id == userId, ct);
+        if (user is null)
+            return NotFound();
+
+        await using var stream = file.OpenReadStream();
+        var result = await _fileUploadService.UploadAsync(
+            userId, file.FileName, file.ContentType, file.Length, stream, ct);
+        if (!result.Success)
+            return BadRequest(new { error = result.Error });
+
+        user.ProfilePhotoUrl = result.Url;
+        await _db.SaveChangesAsync(ct);
+
+        return Ok(new { profilePhotoUrl = user.ProfilePhotoUrl });
     }
 
     [HttpPost("users/{id:guid}/role")]
@@ -310,7 +358,7 @@ public class AuthController : ControllerBase
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> ListUsers(CancellationToken ct)
     {
-        var users = await _db.Set<UserAccount>().AsNoTracking()
+        var users = await TenantUserAccounts.AsNoTracking()
             .Include(user => user.JobRoleAssignments)
             .OrderByDescending(u => u.CreatedAt)
             .ToListAsync(ct);
@@ -318,7 +366,7 @@ public class AuthController : ControllerBase
         return Ok(users.Select(u => new
             {
                 u.Id, u.Email, Role = u.Role.ToString(), u.IsActive,
-                u.StaffMemberId, u.LastLoginAt, u.CreatedAt,
+                u.StaffMemberId, ProfilePhotoUrl = u.ProfilePhotoUrl, u.LastLoginAt, u.CreatedAt,
                 JobRoles = u.JobRoleAssignments.Select(role => role.JobRole).OrderBy(role => role).ToArray()
             }));
     }
@@ -327,7 +375,7 @@ public class AuthController : ControllerBase
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> GetUser(Guid id, CancellationToken ct)
     {
-        var user = await _db.Set<UserAccount>().AsNoTracking()
+        var user = await TenantUserAccounts.AsNoTracking()
             .Include(account => account.JobRoleAssignments)
             .FirstOrDefaultAsync(u => u.Id == id, ct);
         if (user is null)
@@ -336,7 +384,7 @@ public class AuthController : ControllerBase
         return Ok(new
         {
             user.Id, user.Email, Role = user.Role.ToString(), user.IsActive,
-            user.StaffMemberId, user.LastLoginAt, user.CreatedAt,
+            user.StaffMemberId, ProfilePhotoUrl = user.ProfilePhotoUrl, user.LastLoginAt, user.CreatedAt,
             JobRoles = user.JobRoleAssignments.Select(role => role.JobRole).OrderBy(role => role).ToArray()
         });
     }
@@ -345,12 +393,18 @@ public class AuthController : ControllerBase
     [Authorize(Roles = "Owner")]
     public async Task<IActionResult> UpdateUser(Guid id, [FromBody] UpdateUserAccountDto dto, CancellationToken ct)
     {
-        var user = await _db.Set<UserAccount>().FirstOrDefaultAsync(u => u.Id == id, ct);
+        var user = await TenantUserAccounts.FirstOrDefaultAsync(u => u.Id == id, ct);
         if (user is null)
             return NotFound();
 
         if (dto.Email is not null)
-            user.Email = dto.Email;
+        {
+            var email = dto.Email.Trim();
+            if (await _db.PlatformAdmins.AsNoTracking()
+                    .AnyAsync(admin => admin.Email.ToLower() == email.ToLower(), ct))
+                return Conflict(new { error = "Platform-admin accounts cannot be assigned as tenant users." });
+            user.Email = email;
+        }
         if (dto.Role is not null)
         {
             if (!Enum.TryParse<UserRole>(dto.Role, false, out var role) || !Enum.IsDefined(role))
@@ -379,7 +433,7 @@ public class AuthController : ControllerBase
     [Authorize(Roles = "Owner")]
     public async Task<IActionResult> UpdateJobRoles(Guid id, [FromBody] UpdateUserJobRolesDto dto, CancellationToken ct)
     {
-        var user = await _db.Set<UserAccount>().FirstOrDefaultAsync(account => account.Id == id, ct);
+        var user = await TenantUserAccounts.FirstOrDefaultAsync(account => account.Id == id, ct);
         if (user is null)
             return NotFound();
         if (dto.JobRoles is null)
@@ -437,11 +491,15 @@ public class AuthController : ControllerBase
         await _db.SaveChangesAsync(ct);
     }
 
+    private IQueryable<UserAccount> TenantUserAccounts =>
+        _db.Set<UserAccount>().Where(account =>
+            !_db.PlatformAdmins.Any(admin => admin.Email.ToLower() == account.Email.ToLower()));
+
     [HttpDelete("users/{id:guid}")]
     [Authorize(Roles = "Owner")]
     public async Task<IActionResult> DeactivateUser(Guid id, CancellationToken ct)
     {
-        var user = await _db.Set<UserAccount>().FirstOrDefaultAsync(u => u.Id == id, ct);
+        var user = await TenantUserAccounts.FirstOrDefaultAsync(u => u.Id == id, ct);
         if (user is null)
             return NotFound();
 

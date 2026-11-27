@@ -37,6 +37,7 @@ using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Serilog;
 using Serilog.Formatting.Compact;
+using Microsoft.AspNetCore.DataProtection;
 
 // Two-stage Serilog initialization (the documented, standard pattern):
 // a minimal "bootstrap" logger exists before the host is built, so a
@@ -51,6 +52,10 @@ Log.Logger = new LoggerConfiguration()
 try
 {
     var builder = WebApplication.CreateBuilder(args);
+    var dataProtection = builder.Services.AddDataProtection();
+    var dataProtectionKeyRingPath = builder.Configuration["DataProtection:KeyRingPath"];
+    if (!string.IsNullOrWhiteSpace(dataProtectionKeyRingPath))
+        dataProtection.PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeyRingPath));
 
     builder.Host.UseSerilog((context, services, configuration) => configuration
         .ReadFrom.Configuration(context.Configuration)
@@ -132,7 +137,15 @@ try
     // singleton-hosted-service's own construction time. Registered as
     // scoped (via the typed-HttpClient registration below) rather
     // than singleton for exactly that reason.
-    builder.Services.AddHttpClient<HospitalitySaaS.Infrastructure.Outbox.WebhookOutboxEventSender>();
+    builder.Services.AddHttpClient<HospitalitySaaS.Infrastructure.Outbox.WebhookOutboxEventSender>()
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseProxy = false,
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectCallback = HospitalitySaaS.Infrastructure.Outbox.WebhookDestinationPolicy.ConnectAsync
+        });
     builder.Services.AddScoped<IOutboxEventSender>(sp =>
         sp.GetRequiredService<HospitalitySaaS.Infrastructure.Outbox.WebhookOutboxEventSender>());
 
@@ -185,6 +198,7 @@ try
     builder.Services.AddScoped<IPushSenderFactory, PushSenderFactory>();
     builder.Services.AddScoped<IBackgroundEmailSenderResolver, BackgroundEmailSenderResolver>();
     builder.Services.AddScoped<IOutboxEventSender, HospitalitySaaS.Infrastructure.Notifications.UnifiedNotificationDispatcher>();
+    builder.Services.AddScoped<IOutboxEventSender, HospitalitySaaS.Api.Outbox.PaymentSettlementOutboxEventSender>();
     builder.Services.AddSingleton<IOutboxEventSender, HospitalitySaaS.Api.Realtime.UserNotificationRealtimeSender>();
 
     builder.Services.AddScoped<HospitalitySaaS.Application.Notifications.InAppNotificationService>();
@@ -425,10 +439,10 @@ try
     builder.Services.AddHttpClient("PaystackGateway");
     builder.Services.AddScoped<IPaymentGatewayFactory, PaymentGatewayFactory>();
     builder.Services.AddScoped<TenantPaymentAccountsService>();
+    builder.Services.AddScoped<PaymentAccountingService>();
     builder.Services.AddScoped<PaymentService>();
-    // Background worker that polls every 21s for pending payments older
-    // than 15 minutes and either resolves them (if the provider confirms
-    // success/failure) or expires them. See PaymentStatusPoller.
+    // Reconciles pending tenant and platform collections/payouts every
+    // 25 seconds. Provider bearer tokens are separately cached for 50 minutes.
     builder.Services.AddHostedService<PaymentStatusPoller>();
 
     // --- Meal Booking ---

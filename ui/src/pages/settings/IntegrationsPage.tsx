@@ -1,11 +1,16 @@
 import { confirmAction } from '../../components/shared';
-import { useState, type FormEvent } from 'react';
-import { apiKeysApi, notificationTemplatesApi, tenantPaymentAccountsApi, webhooksApi } from '../../lib/services';
+import { useEffect, useState, type FormEvent } from 'react';
+import { apiKeysApi, financeApi, notificationTemplatesApi, paymentsApi, tenantPaymentAccountsApi, venuesApi, webhooksApi } from '../../lib/services';
 import type {
   ApiKeyDto,
+  FinanceAccountDto,
   NotificationTemplateDto,
   TenantPaymentAccountDto,
+  TenantPaymentAccountMappingDto,
+  TenantPaymentPayoutDto,
+  TenantPaymentSettlementDto,
   TenantPaymentTransferDto,
+  VenueDto,
   WebhookDeliveryAttemptDto,
   WebhookSubscriptionDto,
 } from '../../lib/services';
@@ -34,14 +39,14 @@ export function IntegrationsPage() {
     ...(user.role === 'Owner' ? [{ id: 'api-keys' as const, label: 'API keys' }] : []),
     { id: 'webhooks', label: 'Webhooks' },
     { id: 'templates', label: 'Notification templates' },
-    { id: 'payments', label: 'Payment accounts' },
+    { id: 'payments', label: 'Transactions' },
   ];
 
   return (
     <div className="space-y-6">
       <header>
         <h2 className="text-2xl font-bold text-gray-900">Integrations &amp; operations</h2>
-        <p className="mt-1 text-sm text-gray-600">Manage service credentials, event delivery, customer messages, and provider balances.</p>
+        <p className="mt-1 text-sm text-gray-600">Manage service credentials, event delivery, customer messages, collections, payouts, and reconciliation.</p>
       </header>
 
       <div className="workspace-tabs" role="tablist" aria-label="Integration settings">
@@ -625,12 +630,91 @@ function NotificationTemplatesPanel() {
 
 function PaymentAccountsPanel() {
   const { data: account, loading, error, refresh } = useApi(() => tenantPaymentAccountsApi.get());
+  const { data: collections, loading: collectionsLoading, error: collectionsError, refresh: refreshCollections } =
+    useApi(() => paymentsApi.list());
   const { data: transfers, loading: transfersLoading, error: transfersError, refresh: refreshTransfers } =
     useApi(() => tenantPaymentAccountsApi.transfers());
+  const { data: partners, loading: partnersLoading, error: partnersError, refresh: refreshPartners } =
+    useApi(() => tenantPaymentAccountsApi.payoutPartners());
+  const { data: payouts, loading: payoutsLoading, error: payoutsError, refresh: refreshPayouts } =
+    useApi(() => tenantPaymentAccountsApi.payouts());
+  const { data: settlements, loading: settlementsLoading, error: settlementsError, refresh: refreshSettlements } =
+    useApi(() => tenantPaymentAccountsApi.settlements());
+  const { data: venues, loading: venuesLoading, error: venuesError } =
+    useApi(() => venuesApi.list());
+  const { data: accountingMapping, error: accountingMappingError, refresh: refreshAccountingMapping } =
+    useApi(() => tenantPaymentAccountsApi.accountingMapping());
+  const { data: financeAccounts, loading: financeAccountsLoading } =
+    useApi(() => financeApi.accounts());
   const [amount, setAmount] = useState('');
+  const [payoutAmount, setPayoutAmount] = useState('');
+  const [payoutNarration, setPayoutNarration] = useState('');
+  const [payoutIdempotencyKey, setPayoutIdempotencyKey] = useState('');
+  const [payoutVenueId, setPayoutVenueId] = useState('');
+  const [accountType, setAccountType] = useState<'bank' | 'momo'>('momo');
+  const [settlementMode, setSettlementMode] = useState<'immediate' | 'accumulate'>('accumulate');
+  const [partnerCode, setPartnerCode] = useState('');
+  const [accountName, setAccountName] = useState('');
+  const [accountNumber, setAccountNumber] = useState('');
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const [message, setMessage] = useState('');
+  const [mappingForm, setMappingForm] = useState({
+    collectionAssetAccountId: '',
+    collectionCounterAccountId: '',
+    payoutAssetAccountId: '',
+    payoutCounterAccountId: '',
+    refundAccountId: '',
+    providerFeeExpenseAccountId: '',
+  });
+  const [mappingBusy, setMappingBusy] = useState(false);
+
+  useEffect(() => {
+    if (!account) return;
+    if (account.payoutAccountType === 'bank' || account.payoutAccountType === 'momo')
+      setAccountType(account.payoutAccountType);
+    if (account.settlementMode === 'immediate' || account.settlementMode === 'accumulate')
+      setSettlementMode(account.settlementMode);
+    if (account.payoutPartnerCode) setPartnerCode(account.payoutPartnerCode);
+    if (account.payoutAccountName) setAccountName(account.payoutAccountName);
+  }, [account]);
+
+  useEffect(() => {
+    if (!accountingMapping) return;
+    setMappingForm({
+      collectionAssetAccountId: accountingMapping.collectionAssetAccountId,
+      collectionCounterAccountId: accountingMapping.collectionCounterAccountId,
+      payoutAssetAccountId: accountingMapping.payoutAssetAccountId,
+      payoutCounterAccountId: accountingMapping.payoutCounterAccountId,
+      refundAccountId: accountingMapping.refundAccountId,
+      providerFeeExpenseAccountId: accountingMapping.providerFeeExpenseAccountId,
+    });
+  }, [accountingMapping]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void Promise.all([
+        refreshCollections(),
+        refreshPayouts(),
+        refreshTransfers(),
+        refreshSettlements(),
+        refresh(),
+      ]);
+    }, 25_000);
+    return () => window.clearInterval(timer);
+  }, [refresh, refreshCollections, refreshPayouts, refreshTransfers, refreshSettlements]);
+
+  const availablePartners = partners?.filter(partner =>
+    partner.transType.toLowerCase() === (accountType === 'bank' ? 'bank' : 'momo')) ?? [];
+  const selectedPayoutVenueId = payoutVenueId || (venues?.length === 1 ? venues[0]?.id ?? '' : '');
+  const mappingFields = [
+    { key: 'collectionAssetAccountId', label: 'Collection clearing asset', accepts: (account: FinanceAccountDto) => account.accountType === 'Asset' && account.normalBalance === 'Debit' },
+    { key: 'collectionCounterAccountId', label: 'Collectibles / receivable counter-account', accepts: (account: FinanceAccountDto) => account.accountType === 'Asset' && account.normalBalance === 'Debit' || ['Liability', 'Revenue'].includes(account.accountType) && account.normalBalance === 'Credit' },
+    { key: 'payoutAssetAccountId', label: 'Payout clearing asset', accepts: (account: FinanceAccountDto) => account.accountType === 'Asset' && account.normalBalance === 'Debit' },
+    { key: 'payoutCounterAccountId', label: 'Payout / payable counter-account', accepts: (account: FinanceAccountDto) => account.accountType === 'Expense' && account.normalBalance === 'Debit' || account.accountType === 'Liability' && account.normalBalance === 'Credit' },
+    { key: 'refundAccountId', label: 'Refund / contra-revenue account', accepts: (account: FinanceAccountDto) => account.accountType === 'Expense' && account.normalBalance === 'Debit' || account.accountType === 'Revenue' && account.normalBalance === 'Credit' },
+    { key: 'providerFeeExpenseAccountId', label: 'Provider fee expense account', accepts: (account: FinanceAccountDto) => account.accountType === 'Expense' && account.normalBalance === 'Debit' },
+  ] as const;
 
   const sync = async () => {
     setBusy(true);
@@ -639,7 +723,7 @@ function PaymentAccountsPanel() {
     try {
       await tenantPaymentAccountsApi.sync();
       setMessage('Balances synchronized from the payment provider.');
-      await Promise.all([refresh(), refreshTransfers()]);
+      await Promise.all([refresh(), refreshTransfers(), refreshPayouts(), refreshSettlements()]);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not synchronize provider balances.');
     } finally {
@@ -654,7 +738,8 @@ function PaymentAccountsPanel() {
       setActionError('Enter an amount greater than zero.');
       return;
     }
-    if (!await confirmAction(`Transfer GHS ${value.toFixed(2)} from Collection to Payout? This submits a real provider transfer.`)) return;
+    const currency = account?.collectionCurrency ?? '';
+    if (!await confirmAction(`Transfer ${new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(value)} from Collection to Payout? This submits a real provider transfer.`)) return;
     setBusy(true);
     setActionError('');
     setMessage('');
@@ -670,7 +755,7 @@ function PaymentAccountsPanel() {
       } else {
         setActionError(`Transfer ${result.status}: ${result.failureReason || 'the provider did not complete the transfer.'}`);
       }
-      await Promise.all([refresh(), refreshTransfers()]);
+      await Promise.all([refresh(), refreshTransfers(), refreshSettlements()]);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not transfer funds.');
     } finally {
@@ -678,37 +763,365 @@ function PaymentAccountsPanel() {
     }
   };
 
+  const savePayoutDestination = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setActionError('');
+    setMessage('');
+    try {
+      await tenantPaymentAccountsApi.updatePayoutDestination({
+        partnerCode,
+        accountType,
+        accountName: accountName.trim(),
+        accountNumber: accountNumber.trim(),
+        settlementMode,
+      });
+      setAccountNumber('');
+      setMessage('External payout destination saved. The full account number is not shown again.');
+      await refresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not save payout destination.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const initiatePayout = async (event: FormEvent) => {
+    event.preventDefault();
+    const value = Number(payoutAmount);
+    if (!Number.isFinite(value) || value <= 0) {
+      setActionError('Enter a payout amount greater than zero.');
+      return;
+    }
+    if (!selectedPayoutVenueId) {
+      setActionError('Select a venue for this payout.');
+      return;
+    }
+    const currency = account?.payoutCurrency ?? '';
+    const formattedAmount = new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(value);
+    const destination = `${account?.payoutAccountName ?? 'saved payout destination'} (${account?.payoutAccountNumberMasked ?? 'account on file'})`;
+    if (!await confirmAction(`Send ${formattedAmount} to ${destination}? This submits a real payout to the external bank or mobile-money account.`)) return;
+
+    const idempotencyKey = payoutIdempotencyKey || crypto.randomUUID();
+    setPayoutIdempotencyKey(idempotencyKey);
+    setBusy(true);
+    setActionError('');
+    setMessage('');
+    try {
+      const payout = await tenantPaymentAccountsApi.initiatePayout({
+        idempotencyKey,
+        amount: value,
+        narration: payoutNarration.trim() || null,
+        venueId: selectedPayoutVenueId,
+      });
+      setPayoutAmount('');
+      setPayoutNarration('');
+      setPayoutIdempotencyKey('');
+      setMessage(`Payout ${payout.status}. Provider reference: ${payout.eganowReferenceNo || payout.transactionId}.`);
+      await Promise.all([refresh(), refreshPayouts(), refreshSettlements()]);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not initiate payout.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const refreshPayout = async (payout: TenantPaymentPayoutDto) => {
+    setBusy(true);
+    setActionError('');
+    try {
+      const result = await tenantPaymentAccountsApi.refreshPayout(payout.id);
+      setMessage(`Payout status: ${result.status}.`);
+      await Promise.all([refreshPayouts(), refresh(), refreshSettlements()]);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not refresh payout status.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const refreshCollection = async (paymentId: string) => {
+    setBusy(true);
+    setActionError('');
+    try {
+      const result = await paymentsApi.refresh(paymentId);
+      setMessage(`Collection status: ${result.status}.`);
+      await Promise.all([refreshCollections(), refresh(), refreshSettlements()]);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not refresh collection status.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveAccountingMapping = async (event: FormEvent) => {
+    event.preventDefault();
+    setMappingBusy(true);
+    setActionError('');
+    setMessage('');
+    try {
+      await tenantPaymentAccountsApi.updateAccountingMapping(mappingForm);
+      await refreshAccountingMapping();
+      const result = await tenantPaymentAccountsApi.reconcileAccounting();
+      setMessage(`${result.draftsCreated} draft journal${result.draftsCreated === 1 ? '' : 's'} created for review.`);
+      if (result.errors.length)
+        setActionError(result.errors.join(' '));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not save payment accounting mappings.');
+    } finally {
+      setMappingBusy(false);
+    }
+  };
+
   const accountError = error === 'No payment account configured. Sync balances first.';
   const shownAccount: TenantPaymentAccountDto | null = account;
+  const hasPayoutDestination = Boolean(shownAccount?.payoutPartnerCode
+    && shownAccount.payoutAccountType && shownAccount.payoutAccountName
+    && shownAccount.payoutAccountNumberMasked);
 
   return (
     <section className="space-y-5">
       <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-        Balance sync contacts the configured payment provider. Transfers move real funds between provider accounts; confirm each transfer before submitting it.
+        Customer collections charge card or mobile money and credit the Eganow Collection account. Internal transfers move funds from Collection to Payout; external payouts debit Payout and send to the saved bank or mobile-money destination. Confirm each live money movement before submitting it.
         Provider/gateway credentials and platform payment configuration are managed by Platform Admins only.
       </div>
       {message && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">{message}</p>}
       {actionError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{actionError}</p>}
+      {venuesError && <ErrorBanner error={venuesError} />}
+      {accountingMappingError && <ErrorBanner error={accountingMappingError} onRetry={refreshAccountingMapping} />}
       {loading && !shownAccount ? <LoadingSpinner message="Loading payment account..." /> : error && !accountError ? <ErrorBanner error={error} onRetry={refresh} /> : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div><h3 className="font-semibold text-gray-900">Provider balances</h3><p className="text-sm text-gray-500">{shownAccount ? `${shownAccount.provider} · Last synced ${formatDate(shownAccount.lastSyncedAt)}` : 'No cached balances yet. Sync to fetch provider account balances.'}</p></div>
+            <div><h3 className="font-semibold text-gray-900">Collection and payout balances</h3><p className="text-sm text-gray-500">{shownAccount ? `${shownAccount.provider} · Last synced ${formatDate(shownAccount.lastSyncedAt)}` : 'No cached balances yet. Sync to fetch provider account balances.'}</p></div>
             <button type="button" className={secondaryButtonClass} disabled={busy} onClick={sync}>{busy ? 'Working…' : 'Sync balances'}</button>
           </div>
           {shownAccount && (
             <div className="grid gap-4 md:grid-cols-2">
-              <BalanceCard title="Collection account" accountId={shownAccount.collectionAccountId} balance={shownAccount.collectionBalance} currency={shownAccount.collectionCurrency} />
-              <BalanceCard title="Payout account" accountId={shownAccount.payoutAccountId} balance={shownAccount.payoutBalance} currency={shownAccount.payoutCurrency} />
+              <BalanceCard title="Collection account" accountId={shownAccount.collectionAccountId} current={shownAccount.collectionBalance} available={shownAccount.collectionAvailableBalance} currency={shownAccount.collectionCurrency} />
+              <BalanceCard title="Payout account" accountId={shownAccount.payoutAccountId} current={shownAccount.payoutBalance} available={shownAccount.payoutAvailableBalance} currency={shownAccount.payoutCurrency} />
             </div>
           )}
+          <div className="card overflow-hidden">
+            <div className="border-b border-gray-200 px-5 py-4">
+              <h3 className="font-semibold">Collections</h3>
+              <p className="mt-1 text-xs text-gray-500">Pending transactions are checked automatically every 25 seconds; this list refreshes on the same interval.</p>
+            </div>
+            {collectionsError ? <ErrorBanner error={collectionsError} onRetry={refreshCollections} /> : collectionsLoading ? <LoadingSpinner message="Loading collections..." /> : !collections?.length ? <p className="p-5 text-sm text-gray-500">Customer collections appear here when an order is paid.</p> : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="bg-gray-50 text-xs uppercase text-gray-500"><tr><th className="px-5 py-3">Transaction</th><th className="px-5 py-3">Order</th><th className="px-5 py-3">Amount</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Created</th><th className="px-5 py-3">Action</th></tr></thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {collections.map(payment => (
+                      <tr key={payment.id}>
+                        <td className="px-5 py-3 font-mono text-xs">{payment.providerPaymentIntentId || payment.id}</td>
+                        <td className="px-5 py-3 font-mono text-xs">{payment.orderId}</td>
+                        <td className="px-5 py-3">{new Intl.NumberFormat(undefined, { style: 'currency', currency: payment.currency }).format(payment.amount)}</td>
+                        <td className="px-5 py-3">{payment.status}{payment.failureReason ? `: ${payment.failureReason}` : ''}</td>
+                        <td className="px-5 py-3">{formatDate(payment.createdAt)}</td>
+                        <td className="px-5 py-3">{payment.status === 'Pending' && <button type="button" className="text-indigo-700 hover:underline" disabled={busy} onClick={() => refreshCollection(payment.id)}>Check status</button>}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
           {shownAccount && (
             <form onSubmit={transfer} className="card flex flex-wrap items-end gap-4 p-5">
-              <div className="flex-1"><h4 className="font-semibold">Move funds to payout</h4><p className="text-xs text-gray-500">Collection → Payout is required before provider payouts and refunds.</p></div>
-              <label className="text-sm font-medium text-gray-700">Amount (GHS)<input type="number" min="0.01" step="0.01" required className={`${inputClass} mt-1`} value={amount} onChange={event => setAmount(event.target.value)} /></label>
+              <div className="flex-1"><h4 className="font-semibold">Move funds to payout</h4><p className="text-xs text-gray-500">Collection → Payout is required before external payouts.</p></div>
+              <label className="text-sm font-medium text-gray-700">Amount ({shownAccount.collectionCurrency})<input type="number" min="0.01" step="0.01" required className={`${inputClass} mt-1`} value={amount} onChange={event => setAmount(event.target.value)} /></label>
               <button className={buttonClass} disabled={busy || !amount}>{busy ? 'Submitting…' : 'Transfer funds'}</button>
             </form>
           )}
         </>
+      )}
+      <form onSubmit={saveAccountingMapping} className="card space-y-4 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="font-semibold text-gray-900">Accounting mappings</h3>
+            <p className="mt-1 text-sm text-gray-600">Confirmed collections, refunds, payouts, and Collection → Payout transfers create balanced draft journals for Finance review. Drafts are never auto-posted.</p>
+            <p className="mt-1 text-xs text-gray-500">The provider fee account is reserved for fee amounts returned by Eganow; fees are not estimated.</p>
+          </div>
+          <button type="submit" className={buttonClass} disabled={mappingBusy || financeAccountsLoading || mappingFields.some(field => !mappingForm[field.key])}>
+            {mappingBusy ? 'Saving…' : 'Save mappings'}
+          </button>
+        </div>
+        {financeAccountsLoading ? <LoadingSpinner message="Loading chart of accounts..." /> : (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {mappingFields.map(field => {
+              const options = (financeAccounts ?? []).filter(account =>
+                account.isActive && account.venueId === null && field.accepts(account));
+              return (
+                <label key={field.key} className="text-sm font-medium text-gray-700">
+                  {field.label}
+                  <select
+                    className={`${inputClass} mt-1`}
+                    required
+                    value={mappingForm[field.key]}
+                    onChange={event => setMappingForm(current => ({ ...current, [field.key]: event.target.value }))}
+                  >
+                    <option value="">Select a Finance account</option>
+                    {options.map(account => (
+                      <option key={account.id} value={account.id}>{account.code} · {account.name}</option>
+                    ))}
+                  </select>
+                </label>
+              );
+            })}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-gray-500">Current and available values are displayed only when Eganow supplies each value separately.</p>
+          <button
+            type="button"
+            className={secondaryButtonClass}
+            disabled={mappingBusy || !accountingMapping}
+            onClick={async () => {
+              setMappingBusy(true);
+              setActionError('');
+              try {
+                const result = await tenantPaymentAccountsApi.reconcileAccounting();
+                setMessage(`${result.draftsCreated} draft journal${result.draftsCreated === 1 ? '' : 's'} created for review.`);
+                if (result.errors.length) setActionError(result.errors.join(' '));
+              } catch (err) {
+                setActionError(err instanceof Error ? err.message : 'Could not reconcile transaction journals.');
+              } finally {
+                setMappingBusy(false);
+              }
+            }}
+          >
+            Reconcile accounting
+          </button>
+        </div>
+        {accountingMapping && <p className="text-xs text-gray-500">Mappings last saved {formatDate(accountingMapping.updatedAt)}. Review generated drafts in Finance.</p>}
+      </form>
+      <div className="card space-y-4 p-5">
+        <div>
+          <h3 className="font-semibold text-gray-900">External payout destination</h3>
+          <p className="mt-1 text-sm text-gray-500">
+            {hasPayoutDestination
+              ? `Saved ${shownAccount?.payoutAccountType} destination: ${shownAccount?.payoutAccountName} · ${shownAccount?.payoutAccountNumberMasked} · ${shownAccount?.payoutPartnerCode}`
+              : 'Configure the owner’s bank or mobile-money account before requesting a payout.'}
+          </p>
+        </div>
+        {partnersError && <ErrorBanner error={partnersError} onRetry={refreshPartners} />}
+        <form onSubmit={savePayoutDestination} className="grid gap-4 md:grid-cols-2 xl:grid-cols-5 xl:items-end">
+          <label className="text-sm font-medium text-gray-700">
+            Destination type
+            <select className={`${inputClass} mt-1`} value={accountType} onChange={event => {
+              const next = event.target.value as 'bank' | 'momo';
+              setAccountType(next);
+              setPartnerCode('');
+            }}>
+              <option value="momo">Mobile money</option>
+              <option value="bank">Bank</option>
+            </select>
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Provider / bank
+            <select className={`${inputClass} mt-1`} required value={partnerCode} onChange={event => setPartnerCode(event.target.value)}>
+              <option value="">{partnersLoading ? 'Loading partners…' : 'Select provider'}</option>
+              {availablePartners.map(partner => (
+                <option key={partner.paypartnerCode} value={partner.paypartnerCode}>
+                  {partner.name || partner.paypartnerCode}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Account holder
+            <input className={`${inputClass} mt-1`} required maxLength={120} value={accountName} onChange={event => setAccountName(event.target.value)} />
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Account number
+            <input className={`${inputClass} mt-1`} required={!hasPayoutDestination} autoComplete="off" value={accountNumber} onChange={event => setAccountNumber(event.target.value)} placeholder={hasPayoutDestination ? 'Leave blank to keep saved number' : 'Bank or mobile-money number'} />
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Settlement
+            <select className={`${inputClass} mt-1`} value={settlementMode} onChange={event => setSettlementMode(event.target.value as 'immediate' | 'accumulate')}>
+              <option value="immediate">Pay out each confirmed collection</option>
+              <option value="accumulate">Accumulate in Collection</option>
+            </select>
+          </label>
+          <button className={buttonClass} disabled={busy || partnersLoading || !partnerCode || !accountName.trim() || (!hasPayoutDestination && !accountNumber.trim())}>
+            {busy ? 'Saving…' : 'Save destination'}
+          </button>
+        </form>
+        <p className="text-xs text-gray-500">
+          Immediate settlement automatically transfers each confirmed customer collection from Collection to Payout, then sends it to this destination. Accumulate keeps funds in Collection until you manually transfer and pay out.
+        </p>
+      </div>
+      {hasPayoutDestination && (
+        <form onSubmit={initiatePayout} className="card grid gap-4 p-5 md:grid-cols-5 md:items-end">
+          <div className="md:col-span-1">
+            <h3 className="font-semibold text-gray-900">Send external payout</h3>
+            <p className="mt-1 text-xs text-gray-500">Payouts use the Eganow Payout balance and go to the saved destination.</p>
+          </div>
+          <label className="text-sm font-medium text-gray-700">
+            Amount ({shownAccount?.payoutCurrency})
+            <input type="number" min="0.01" step="0.01" required className={`${inputClass} mt-1`} value={payoutAmount} onChange={event => setPayoutAmount(event.target.value)} />
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Payout venue
+            <select className={`${inputClass} mt-1`} required disabled={venuesLoading} value={selectedPayoutVenueId} onChange={event => setPayoutVenueId(event.target.value)}>
+              <option value="">{venuesLoading ? 'Loading venues…' : 'Select venue'}</option>
+              {venues?.map((venue: VenueDto) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
+            </select>
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Narration (optional)
+            <input className={`${inputClass} mt-1`} maxLength={160} value={payoutNarration} onChange={event => setPayoutNarration(event.target.value)} />
+          </label>
+          <button className={buttonClass} disabled={busy || venuesLoading || !selectedPayoutVenueId || !payoutAmount || Number(payoutAmount) > (shownAccount?.payoutAvailableBalance ?? shownAccount?.payoutBalance ?? 0)}>
+            {busy ? 'Submitting…' : 'Review and pay out'}
+          </button>
+        </form>
+      )}
+      <div className="card overflow-hidden">
+        <div className="border-b border-gray-200 px-5 py-4"><h3 className="font-semibold">External payout history</h3><p className="mt-1 text-xs text-gray-500">Beneficiary account numbers are masked. Pending transactions can be checked with Eganow.</p></div>
+        {payoutsError ? <ErrorBanner error={payoutsError} onRetry={refreshPayouts} /> : payoutsLoading ? <LoadingSpinner message="Loading payouts..." /> : !payouts?.length ? <p className="p-5 text-sm text-gray-500">No external payouts recorded.</p> : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-left text-sm">
+              <thead className="bg-gray-50 text-xs uppercase text-gray-500"><tr><th className="px-5 py-3">Amount</th><th className="px-5 py-3">Venue</th><th className="px-5 py-3">Destination</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Reference</th><th className="px-5 py-3">Initiated</th><th className="px-5 py-3">Action</th></tr></thead>
+              <tbody className="divide-y divide-gray-100">
+                {payouts.map(payout => (
+                  <tr key={payout.id}>
+                    <td className="px-5 py-3">{new Intl.NumberFormat(undefined, { style: 'currency', currency: payout.currency }).format(payout.amount)}</td>
+                    <td className="px-5 py-3">{venues?.find((venue: VenueDto) => venue.id === payout.venueId)?.name || '—'}</td>
+                    <td className="px-5 py-3">{payout.accountName} · {payout.accountNumberMasked}</td>
+                    <td className="px-5 py-3">{payout.status}{payout.failureReason ? `: ${payout.failureReason}` : ''}</td>
+                    <td className="px-5 py-3 font-mono text-xs">{payout.eganowReferenceNo || payout.transactionId}</td>
+                    <td className="px-5 py-3">{formatDate(payout.createdAt)}</td>
+                    <td className="px-5 py-3">{payout.status === 'pending' && <button type="button" className="text-indigo-700 hover:underline" disabled={busy} onClick={() => refreshPayout(payout)}>Check status</button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+      {settlementMode === 'immediate' && (
+        <div className="card overflow-hidden">
+          <div className="border-b border-gray-200 px-5 py-4"><h3 className="font-semibold">Automatic settlement history</h3><p className="mt-1 text-xs text-gray-500">Every successful customer collection is transferred to Payout and sent to the saved destination.</p></div>
+          {settlementsError ? <ErrorBanner error={settlementsError} onRetry={refreshSettlements} /> : settlementsLoading ? <LoadingSpinner message="Loading settlements..." /> : !settlements?.length ? <p className="p-5 text-sm text-gray-500">No automatic settlements recorded.</p> : (
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-sm">
+                <thead className="bg-gray-50 text-xs uppercase text-gray-500"><tr><th className="px-5 py-3">Amount</th><th className="px-5 py-3">Payment</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Transfer reference</th><th className="px-5 py-3">Updated</th></tr></thead>
+                <tbody className="divide-y divide-gray-100">
+                  {settlements.map((settlement: TenantPaymentSettlementDto) => (
+                    <tr key={settlement.id}>
+                      <td className="px-5 py-3">{new Intl.NumberFormat(undefined, { style: 'currency', currency: settlement.currency }).format(settlement.amount)}</td>
+                      <td className="px-5 py-3 font-mono text-xs">{settlement.paymentId}</td>
+                      <td className="px-5 py-3">{settlement.status}{settlement.failureReason ? `: ${settlement.failureReason}` : ''}</td>
+                      <td className="px-5 py-3 font-mono text-xs">{settlement.transferReference || '—'}</td>
+                      <td className="px-5 py-3">{formatDate(settlement.updatedAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       )}
       <div className="card overflow-hidden">
         <div className="border-b border-gray-200 px-5 py-4"><h3 className="font-semibold">Internal transfer history</h3></div>
@@ -729,16 +1142,20 @@ function PaymentAccountsPanel() {
   );
 }
 
-function BalanceCard({ title, accountId, balance, currency }: {
+function BalanceCard({ title, accountId, current, available, currency }: {
   title: string;
   accountId: string | null;
-  balance: number;
+  current: number;
+  available: number | null;
   currency: string;
 }) {
   return (
     <div className="card p-5">
       <p className="text-sm font-medium text-gray-500">{title}</p>
-      <p className="mt-2 text-2xl font-semibold text-gray-900">{new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(balance)}</p>
+      <dl className="mt-3 grid grid-cols-2 gap-3">
+        <div><dt className="text-xs text-gray-500">Current</dt><dd className="text-xl font-semibold text-gray-900">{new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(current)}</dd></div>
+        <div><dt className="text-xs text-gray-500">Available</dt><dd className="text-xl font-semibold text-gray-900">{available === null ? 'Not provided' : new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(available)}</dd></div>
+      </dl>
       <p className="mt-1 break-all font-mono text-xs text-gray-500">{accountId || 'Account ID unavailable'}</p>
     </div>
   );

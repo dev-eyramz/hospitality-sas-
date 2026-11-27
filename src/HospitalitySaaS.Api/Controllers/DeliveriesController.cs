@@ -10,7 +10,13 @@ using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record CreateDeliveryDto(Guid OrderId, Guid VenueId, string? DeliveryAddress, decimal? Latitude, decimal? Longitude);
+public record CreateDeliveryDto(
+    Guid OrderId,
+    Guid VenueId,
+    string? DeliveryAddress,
+    decimal? Latitude,
+    decimal? Longitude,
+    Guid? RiderId = null);
 public record AssignDriverDto(Guid DriverId);
 public record UpdateDeliveryStatusDto(string Status, string? DriverNotes);
 
@@ -105,7 +111,7 @@ public class DeliveriesController : ControllerBase
     public async Task<IActionResult> Create([FromBody] CreateDeliveryDto dto, CancellationToken ct)
     {
         var result = await _service.CreateAsync(
-            new CreateDeliveryRequest(dto.OrderId, dto.VenueId, dto.DeliveryAddress, dto.Latitude, dto.Longitude), ct);
+            new CreateDeliveryRequest(dto.OrderId, dto.VenueId, dto.DeliveryAddress, dto.Latitude, dto.Longitude, dto.RiderId), ct);
         return result.Success ? Ok(new { id = result.Id }) : Conflict(new { error = result.Error });
     }
 

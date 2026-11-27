@@ -1,5 +1,6 @@
 using HospitalitySaaS.Application.Payments;
 using HospitalitySaaS.Infrastructure.Tenancy;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using HospitalitySaaS.Api.Security;
@@ -11,7 +12,7 @@ namespace HospitalitySaaS.Api.Controllers;
 /// and internal transfers between them. Eganow uses two separate accounts:
 ///   - Collection Account: where incoming payments (Card + MOMO) land
 ///   - Payout Account: where outgoing payments (MOMO + Bank) are debited
-/// Before a payout/refund can succeed, funds must be internally transferred
+/// Before an external payout can succeed, funds must be internally transferred
 /// from Collection to Payout.
 /// </summary>
 [ApiController]
@@ -21,16 +22,41 @@ namespace HospitalitySaaS.Api.Controllers;
 public class TenantPaymentAccountsController : ControllerBase
 {
     private readonly TenantPaymentAccountsService _service;
+    private readonly PaymentAccountingService _accountingService;
     private readonly ITenantContext _tenantContext;
 
-    public TenantPaymentAccountsController(TenantPaymentAccountsService service, ITenantContext tenantContext)
+    public TenantPaymentAccountsController(
+        TenantPaymentAccountsService service,
+        PaymentAccountingService accountingService,
+        ITenantContext tenantContext)
     {
         _service = service;
+        _accountingService = accountingService;
         _tenantContext = tenantContext;
     }
 
     private Guid RequireTenantId() => _tenantContext.TenantId
         ?? throw new UnauthorizedAccessException("Tenant context not resolved.");
+
+    [HttpGet("accounting-mapping")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> GetAccountingMapping(CancellationToken ct)
+        => Ok(await _accountingService.GetMappingAsync(ct));
+
+    [HttpPut("accounting-mapping")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> UpdateAccountingMapping(
+        [FromBody] UpdatePaymentAccountMappingRequest request,
+        CancellationToken ct)
+    {
+        var result = await _accountingService.UpdateMappingAsync(request, ct);
+        return result.Success ? Ok(result.Mapping) : BadRequest(new { error = result.Error });
+    }
+
+    [HttpPost("accounting/reconcile")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> ReconcileAccounting(CancellationToken ct)
+        => Ok(await _accountingService.ReconcileCompletedTransactionsAsync(ct));
 
     /// <summary>
     /// Gets the tenant's payment accounts (Collection + Payout) with
@@ -38,6 +64,7 @@ public class TenantPaymentAccountsController : ControllerBase
     /// balances from the last sync.
     /// </summary>
     [HttpGet]
+    [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> GetAccount(CancellationToken ct)
     {
         var tenantId = RequireTenantId();
@@ -53,6 +80,7 @@ public class TenantPaymentAccountsController : ControllerBase
     /// it doesn't exist yet.
     /// </summary>
     [HttpPost("sync")]
+    [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> SyncBalances(CancellationToken ct)
     {
         var tenantId = RequireTenantId();
@@ -62,16 +90,74 @@ public class TenantPaymentAccountsController : ControllerBase
         return Ok(account);
     }
 
+    [HttpGet("partners")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> GetPayoutPartners(CancellationToken ct)
+    {
+        var partners = await _service.GetPayoutPartnersAsync(RequireTenantId(), ct);
+        return Ok(partners);
+    }
+
+    [HttpPut("payout-destination")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> UpdatePayoutDestination(
+        [FromBody] TenantPaymentAccountsService.PayoutDestinationRequest request,
+        CancellationToken ct)
+    {
+        var result = await _service.UpdatePayoutDestinationAsync(RequireTenantId(), request, ct);
+        return result.Success ? Ok(result.Account) : BadRequest(new { error = result.Error });
+    }
+
+    [HttpGet("payouts")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> ListPayouts([FromQuery] int limit = 50, CancellationToken ct = default)
+    {
+        var payouts = await _service.ListPayoutsAsync(RequireTenantId(), limit, ct);
+        return Ok(payouts);
+    }
+
+    [HttpGet("settlements")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> ListSettlements([FromQuery] int limit = 50, CancellationToken ct = default)
+    {
+        var settlements = await _service.ListSettlementsAsync(RequireTenantId(), limit, ct);
+        return Ok(settlements);
+    }
+
+    [HttpPost("payouts")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> InitiatePayout(
+        [FromBody] TenantPaymentAccountsService.PayoutRequest request,
+        CancellationToken ct)
+    {
+        var initiatedBy = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "tenant";
+        var result = await _service.InitiatePayoutAsync(RequireTenantId(), request, initiatedBy, ct);
+        if (!result.Success)
+            return Conflict(new { error = result.Error, payout = result.Payout });
+        return Ok(result.Payout);
+    }
+
+    [HttpPost("payouts/{payoutId:guid}/refresh")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> RefreshPayout(Guid payoutId, CancellationToken ct)
+    {
+        var result = await _service.RefreshPayoutAsync(RequireTenantId(), payoutId, ct);
+        if (!result.Success)
+            return BadRequest(new { error = result.Error, payout = result.Payout });
+        return Ok(result.Payout);
+    }
+
     /// <summary>
     /// Transfers funds internally from Collection to Payout account.
-    /// Required before payouts/refunds can succeed.
+    /// Required before external payouts can succeed.
     /// </summary>
     [HttpPost("transfer")]
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> InternalTransfer([FromBody] TenantPaymentAccountsService.TransferRequest request, CancellationToken ct)
     {
         var tenantId = RequireTenantId();
-        var result = await _service.InternalTransferAsync(tenantId, request, "tenant", ct);
+        var initiatedBy = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "tenant";
+        var result = await _service.InternalTransferAsync(tenantId, request, initiatedBy, ct);
         if (!result.Success)
             return BadRequest(new { message = result.Error });
         return Ok(result.Transfer);
@@ -82,6 +168,7 @@ public class TenantPaymentAccountsController : ControllerBase
     /// Collection and Payout accounts).
     /// </summary>
     [HttpGet("transfers")]
+    [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> ListTransfers([FromQuery] int limit = 50, CancellationToken ct = default)
     {
         var tenantId = RequireTenantId();

@@ -12,8 +12,8 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace HospitalitySaaS.Application.Auth;
 
-public record RegisterRequest(string Email, string Password, Guid? StaffMemberId);
-public record RegisterResult(bool Success, string? Error, Guid? UserId);
+public record InviteUserRequest(string Email, Guid? StaffMemberId = null);
+public record InviteUserResult(bool Success, string? Error, Guid? UserId);
 
 public record LoginRequest(string Email, string Password, string? DeviceInfo, string? IpAddress);
 /// <summary>
@@ -35,12 +35,9 @@ public record SimpleResult(bool Success, string? Error);
 public record SessionDto(Guid Id, string? DeviceInfo, string? CreatedIp, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, bool IsCurrent);
 
 /// <summary>
-/// SIGNING KEY NOTE: reads from configuration ("Jwt:SigningKey") as a
-/// plain symmetric secret, same pattern as the DB passwords in
-/// appsettings.json — fine for this scaffold, but a real deployment
-/// needs this in a proper secret store (Key Vault, AWS Secrets
-/// Manager, etc.), not a config file committed anywhere near source
-/// control. Using HMAC-SHA256 (symmetric) rather than RS256
+/// SIGNING KEY NOTE: reads from configuration ("Jwt:SigningKey"); set it
+/// through a secret store or environment variable, never a committed
+/// appsettings file. Using HMAC-SHA256 (symmetric) rather than RS256
 /// (asymmetric) because there's a single API service validating its
 /// own tokens right now; if this ever splits into multiple services
 /// that need to validate tokens without sharing the signing secret,
@@ -80,76 +77,76 @@ public class AuthService
         _mfaService = mfaService;
     }
 
-    /// <summary>
-    /// PRIVILEGE ESCALATION GUARD: this endpoint is unauthenticated by
-    /// necessity (a tenant's first user has no token yet to prove who
-    /// they are). The request DTO does NOT accept a role — the caller
-    /// cannot self-assign Owner/Manager. Role is decided here:
-    /// the FIRST account created for a tenant becomes Owner
-    /// (bootstrapping the tenant), every subsequent registration is
-    /// Staff by default. Elevating someone from Staff requires an
-    /// already-authenticated Owner calling ChangeRoleAsync below —
-    /// there is no path from "anonymous request" to "Owner" except
-    /// being tenant #1's first signup.
-    /// </summary>
-    public async Task<RegisterResult> RegisterAsync(RegisterRequest request, CancellationToken ct)
+    public async Task<InviteUserResult> InviteUserAsync(InviteUserRequest request, CancellationToken ct)
     {
         if (_tenantContext.TenantId is null)
-            return new RegisterResult(false, "No tenant resolved for this request.", null);
+            return new InviteUserResult(false, "No tenant resolved for this request.", null);
+        if (!TryGetPasswordResetUrlBase(out _))
+            return new InviteUserResult(false, "Password reset URL is not configured for this deployment.", null);
 
         var tenantId = _tenantContext.TenantId.Value;
+        var email = request.Email.Trim();
+        if (string.IsNullOrWhiteSpace(email))
+            return new InviteUserResult(false, "An email address is required.", null);
 
-        var emailTaken = await _db.Set<UserAccount>().AsNoTracking()
-            .AnyAsync(u => u.TenantId == tenantId && u.Email == request.Email, ct);
-        if (emailTaken)
-            return new RegisterResult(false, "An account with this email already exists.", null);
+        if (await _db.PlatformAdmins.AsNoTracking()
+                .AnyAsync(admin => admin.Email.ToLower() == email.ToLower(), ct))
+            return new InviteUserResult(false, "Platform-admin accounts cannot be invited as tenant users.", null);
 
-        var isFirstUserForTenant = !await _db.Set<UserAccount>().AsNoTracking()
-            .AnyAsync(u => u.TenantId == tenantId, ct);
-        // KNOWN RACE: this check-then-insert isn't atomic. Two
-        // concurrent registration requests against a brand-new tenant
-        // (before it has any users) could theoretically both see
-        // "no users yet" and both become Owner. Narrow window — only
-        // exploitable in the few seconds between a tenant's creation
-        // and its first real signup — but real, not hidden. A DB-level
-        // guard (e.g. a `tenants.owner_claimed` flag flipped inside a
-        // serializable transaction) would close it properly; not built
-        // here given how narrow the window is in practice.
+        if (await _db.Set<UserAccount>().AsNoTracking()
+                .AnyAsync(user => user.TenantId == tenantId && user.Email.ToLower() == email.ToLower(), ct))
+            return new InviteUserResult(false, "An account with this email already exists.", null);
+
+        if (request.StaffMemberId is Guid staffMemberId)
+        {
+            var staffMemberExists = await _db.StaffMembers.AsNoTracking()
+                .AnyAsync(staff => staff.TenantId == tenantId && staff.Id == staffMemberId, ct);
+            if (!staffMemberExists)
+                return new InviteUserResult(false, "The selected staff member does not exist in this tenant.", null);
+
+            var accountExists = await _db.Set<UserAccount>().AsNoTracking()
+                .AnyAsync(user => user.TenantId == tenantId && user.StaffMemberId == staffMemberId, ct);
+            if (accountExists)
+                return new InviteUserResult(false, "The selected staff member already has a login account.", null);
+        }
 
         var user = new UserAccount
         {
             Id = Guid.NewGuid(),
             TenantId = tenantId,
             StaffMemberId = request.StaffMemberId,
-            Email = request.Email,
-            Role = isFirstUserForTenant ? UserRole.Owner : UserRole.Staff,
+            Email = email,
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(Convert.ToBase64String(RandomNumberGenerator.GetBytes(48))),
+            Role = UserRole.Staff,
             IsActive = true,
             CreatedAt = DateTimeOffset.UtcNow
         };
-        if (!isFirstUserForTenant)
+        user.JobRoleAssignments.Add(new UserAccountJobRole
         {
-            user.JobRoleAssignments.Add(new UserAccountJobRole
-            {
-                Id = Guid.NewGuid(),
-                TenantId = tenantId,
-                JobRole = TenantJobRole.GeneralStaff.ToString()
-            });
-        }
-        user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password);
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            JobRole = TenantJobRole.GeneralStaff.ToString()
+        });
 
         _db.Set<UserAccount>().Add(user);
         await SaveChangesWithTenantSessionAsync(ct);
+        var emailResult = await SendPasswordResetEmailAsync(
+            user,
+            "You've been invited to HospitalityOS",
+            "Your tenant owner invited you to join HospitalityOS. Set your password using this one-time link",
+            ct);
+        if (!emailResult.Success)
+        {
+            var resetTokens = await _db.Set<PasswordResetToken>()
+                .Where(token => token.UserId == user.Id)
+                .ToListAsync(ct);
+            _db.Set<PasswordResetToken>().RemoveRange(resetTokens);
+            _db.Set<UserAccount>().Remove(user);
+            await SaveChangesWithTenantSessionAsync(ct);
+            return new InviteUserResult(false, "Invitation email could not be delivered. Check email configuration and try again.", null);
+        }
 
-        // Best-effort — a failed verification email should not fail
-        // registration itself (the account is real and usable either
-        // way, per this migration's "verification is advisory, not a
-        // login gate" decision — see 047_email_verification.sql).
-        // SendVerificationEmailAsync already swallows its own send
-        // failures (same posture as ForgotPasswordAsync), so this is
-        // just calling it, not wrapping it in extra error handling.
-        await SendVerificationEmailAsync(user, ct);
-
-        return new RegisterResult(true, null, user.Id);
+        return new InviteUserResult(true, null, user.Id);
     }
 
     /// <summary>
@@ -162,7 +159,10 @@ public class AuthService
     /// </summary>
     public async Task<ChangeRoleResult> ChangeRoleAsync(Guid userId, UserRole newRole, CancellationToken ct)
     {
-        var user = await _db.Set<UserAccount>().FirstOrDefaultAsync(u => u.Id == userId, ct);
+        var user = await _db.Set<UserAccount>()
+            .Where(account => !_db.PlatformAdmins.Any(admin =>
+                admin.Email.ToLower() == account.Email.ToLower()))
+            .FirstOrDefaultAsync(u => u.Id == userId, ct);
         if (user is null)
             return new ChangeRoleResult(false, "User not found.");
 
@@ -514,32 +514,58 @@ public class AuthService
             .FirstOrDefaultAsync(u => u.TenantId == tenantId && u.Email == email && u.IsActive, ct);
 
         if (user is not null)
-        {
-            var rawToken = GenerateUrlSafeToken();
-            var expiryMinutes = int.TryParse(_config["Auth:PasswordResetExpiryMinutes"], out var m) ? m : 30;
-
-            _db.Set<PasswordResetToken>().Add(new PasswordResetToken
-            {
-                Id = Guid.NewGuid(),
-                TenantId = tenantId,
-                UserId = user.Id,
-                TokenHash = HashToken(rawToken),
-                ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(expiryMinutes),
-                CreatedAt = DateTimeOffset.UtcNow
-            });
-            await SaveChangesWithTenantSessionAsync(ct);
-
-            var urlBase = _config["Auth:PasswordResetUrlBase"] ?? "https://app.example.com/reset-password";
-            var resetLink = $"{urlBase}?token={Uri.EscapeDataString(rawToken)}";
-
-            await _emailSender.SendAsync(
-                user.Email,
+            await SendPasswordResetEmailAsync(
+                user,
                 "Reset your password",
-                $"Someone requested a password reset for your account. If this was you, use this link within {expiryMinutes} minutes:\n\n{resetLink}\n\nIf you didn't request this, you can ignore this email.",
+                "Someone requested a password reset for your account. If this was you, use this one-time link",
                 ct);
-        }
 
         return new SimpleResult(true, null);
+    }
+
+    private async Task<EmailSendResult> SendPasswordResetEmailAsync(UserAccount user, string subject, string message, CancellationToken ct)
+    {
+        if (!TryGetPasswordResetUrlBase(out var urlBase))
+            throw new InvalidOperationException("Auth:PasswordResetUrlBase must be configured as an absolute HTTPS URL (loopback HTTP is allowed for local development).");
+
+        var rawToken = GenerateUrlSafeToken();
+        var expiryMinutes = int.TryParse(_config["Auth:PasswordResetExpiryMinutes"], out var minutes) ? minutes : 30;
+
+        _db.Set<PasswordResetToken>().Add(new PasswordResetToken
+        {
+            Id = Guid.NewGuid(),
+            TenantId = user.TenantId,
+            UserId = user.Id,
+            TokenHash = HashToken(rawToken),
+            ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(expiryMinutes),
+            CreatedAt = DateTimeOffset.UtcNow
+        });
+        await SaveChangesWithTenantSessionAsync(ct);
+
+        var separator = urlBase.Contains('?')
+            ? (urlBase.EndsWith('?') || urlBase.EndsWith('&') ? string.Empty : "&")
+            : "?";
+        var resetLink = $"{urlBase}{separator}token={Uri.EscapeDataString(rawToken)}";
+        var subdomain = _tenantContext.Subdomain;
+        if (!string.IsNullOrWhiteSpace(subdomain))
+            resetLink += $"&subdomain={Uri.EscapeDataString(subdomain)}";
+        return await _emailSender.SendAsync(
+            user.Email,
+            subject,
+            $"{message} within {expiryMinutes} minutes:\n\n{resetLink}",
+            ct);
+    }
+
+    private bool TryGetPasswordResetUrlBase(out string urlBase)
+    {
+        urlBase = _config["Auth:PasswordResetUrlBase"] ?? string.Empty;
+        if (!Uri.TryCreate(urlBase, UriKind.Absolute, out var uri) ||
+            !string.IsNullOrEmpty(uri.Fragment) ||
+            !string.IsNullOrEmpty(uri.UserInfo))
+            return false;
+
+        return uri.Scheme == Uri.UriSchemeHttps ||
+               (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback);
     }
 
     /// <summary>
@@ -563,6 +589,8 @@ public class AuthService
             return new SimpleResult(false, genericError);
 
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
+        user.IsEmailVerified = true;
+        user.EmailVerifiedAt = DateTimeOffset.UtcNow;
         resetToken.UsedAt = DateTimeOffset.UtcNow;
         await SaveChangesWithTenantSessionAsync(ct);
 

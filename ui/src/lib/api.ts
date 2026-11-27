@@ -65,7 +65,6 @@ class ApiClient {
       '/riders/tenants',
       '/riders/register',
       '/riders/login',
-      '/auth/register',
       '/auth/login',
       '/auth/refresh',
       '/auth/logout',
@@ -93,8 +92,9 @@ class ApiClient {
   ): Promise<T> {
     const tokenType = this.getAuthTokenType(path);
     const publicAuthRequest = this.isPublicAuthRequest(path);
+    const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
+      ...(!isFormData ? { 'Content-Type': 'application/json' } : {}),
       ...this.getTenantHeader(path),
       ...(options.headers as Record<string, string>),
     };
@@ -164,6 +164,13 @@ class ApiClient {
     return this.request<T>(path, {
       method: 'POST',
       body: body ? JSON.stringify(body) : undefined,
+    });
+  }
+
+  postFormData<T>(path: string, body: FormData) {
+    return this.request<T>(path, {
+      method: 'POST',
+      body,
     });
   }
 

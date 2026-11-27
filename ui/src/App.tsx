@@ -5,9 +5,11 @@ import { AppLayout } from './components/layout/AppLayout';
 import { lazy, Suspense, type ReactNode } from 'react';
 import { PlatformAdminLayout } from './pages/platform-admin/PlatformAdminLayout';
 import { ModuleGate } from './components/entitlements/ModuleGate';
+import { PermissionGate } from './components/authorization/PermissionGate';
 
 const LoginPage = lazy(() => import('./pages/auth/AuthPages').then(module => ({ default: module.LoginPage })));
 const RegisterPage = lazy(() => import('./pages/auth/AuthPages').then(module => ({ default: module.RegisterPage })));
+const ResetPasswordPage = lazy(() => import('./pages/auth/AuthPages').then(module => ({ default: module.ResetPasswordPage })));
 const OAuthCallbackPage = lazy(() => import('./pages/auth/AuthPages').then(module => ({ default: module.OAuthCallbackPage })));
 const DashboardPage = lazy(() => import('./pages/dashboard/DashboardPage').then(module => ({ default: module.DashboardPage })));
 const VenuesPage = lazy(() => import('./pages/venues/VenuesPage').then(module => ({ default: module.VenuesPage })));
@@ -45,6 +47,7 @@ const MealPortalPage = lazy(() => import('./pages/meal-booking/MealPortalPage'))
 const SecuritySettingsPage = lazy(() => import('./pages/settings/SecuritySettingsPage').then(module => ({ default: module.SecuritySettingsPage })));
 const NotificationPreferencesPage = lazy(() => import('./pages/settings/NotificationPreferencesPage').then(module => ({ default: module.NotificationPreferencesPage })));
 const UserAccessPage = lazy(() => import('./pages/settings/UserAccessPage').then(module => ({ default: module.UserAccessPage })));
+const UserProfilePage = lazy(() => import('./pages/settings/UserProfilePage').then(module => ({ default: module.UserProfilePage })));
 const IntegrationsPage = lazy(() => import('./pages/settings/IntegrationsPage').then(module => ({ default: module.IntegrationsPage })));
 const SubscriptionPage = lazy(() => import('./pages/settings/SubscriptionPage').then(module => ({ default: module.SubscriptionPage })));
 const AuditLogsPage = lazy(() => import('./pages/audit/AuditLogsPage').then(module => ({ default: module.AuditLogsPage })));
@@ -96,6 +99,7 @@ export default function App() {
           <Route path="/rider" element={<DeliveryRiderPortalPage />} />
           <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
           <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/meal-portal" element={<MealPortalPage />} />
           <Route path="/auth/callback/google" element={<PublicRoute><OAuthCallbackPage provider="google" /></PublicRoute>} />
           <Route path="/auth/callback/apple" element={<PublicRoute><OAuthCallbackPage provider="apple" /></PublicRoute>} />
@@ -119,48 +123,49 @@ export default function App() {
           {/* Protected app routes */}
           <Route path="/" element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
           <Route index element={<DashboardPage />} />
-          <Route path="venues" element={<VenuesPage />} />
-          <Route path="staff" element={<ModuleGate moduleKey="staff_hr_access"><StaffPage /></ModuleGate>} />
+          <Route path="venues" element={<PermissionGate controllers="Venues"><VenuesPage /></PermissionGate>} />
+          <Route path="staff" element={<PermissionGate controllers="StaffMembers"><ModuleGate moduleKey="staff_hr_access"><StaffPage /></ModuleGate></PermissionGate>} />
           <Route path="scheduling">
             <Route index element={<Navigate to="shifts" replace />} />
-            <Route path="shifts" element={<ModuleGate moduleKey="time_scheduling_attendance"><ShiftsPage /></ModuleGate>} />
-            <Route path="templates" element={<ModuleGate moduleKey="time_scheduling_attendance"><OperationalShiftsPage /></ModuleGate>} />
-            <Route path="swaps" element={<ModuleGate moduleKey="time_scheduling_attendance"><ShiftSwapsPage /></ModuleGate>} />
+            <Route path="shifts" element={<PermissionGate controllers="ShiftAssignments"><ModuleGate moduleKey="time_scheduling_attendance"><ShiftsPage /></ModuleGate></PermissionGate>} />
+            <Route path="templates" element={<PermissionGate controllers="OperationalShifts"><ModuleGate moduleKey="time_scheduling_attendance"><OperationalShiftsPage /></ModuleGate></PermissionGate>} />
+            <Route path="swaps" element={<PermissionGate controllers="ShiftSwaps"><ModuleGate moduleKey="time_scheduling_attendance"><ShiftSwapsPage /></ModuleGate></PermissionGate>} />
           </Route>
-          <Route path="time-clock" element={<ModuleGate moduleKey="time_scheduling_attendance"><TimeClockPage /></ModuleGate>} />
-          <Route path="time-off" element={<ModuleGate moduleKey="time_scheduling_attendance"><TimeOffPage /></ModuleGate>} />
-          <Route path="inventory" element={<ModuleGate moduleKey="inventory_stock"><InventoryPage /></ModuleGate>} />
-          <Route path="inventory/categories" element={<ModuleGate moduleKey="inventory_stock"><InventoryCategoriesPage /></ModuleGate>} />
-          <Route path="menu" element={<ModuleGate moduleKey="menu_catalog"><MenuItemsPage /></ModuleGate>} />
-          <Route path="menu/categories" element={<ModuleGate moduleKey="menu_catalog"><MenuCategoriesPage /></ModuleGate>} />
-          <Route path="kitchen" element={<ModuleGate moduleKey="kitchen_kds"><KitchenPage /></ModuleGate>} />
-          <Route path="orders" element={<ModuleGate moduleKey="pos_orders"><OrdersPage /></ModuleGate>} />
-          <Route path="promotions" element={<ModuleGate moduleKey="crm_loyalty_giftcards"><PromotionsPage /></ModuleGate>} />
-          <Route path="payments" element={<ModuleGate moduleKey="pos_orders"><PaymentsPage /></ModuleGate>} />
-          <Route path="payroll" element={<ModuleGate moduleKey="payroll_compliance"><PayrollPage /></ModuleGate>} />
-          <Route path="reservations" element={<ModuleGate moduleKey="tables_reservations"><ReservationsPage /></ModuleGate>} />
-          <Route path="waitlist" element={<ModuleGate moduleKey="tables_reservations"><WaitlistPage /></ModuleGate>} />
-          <Route path="tables" element={<ModuleGate moduleKey="tables_reservations"><TablesPage /></ModuleGate>} />
-          <Route path="customers" element={<ModuleGate moduleKey="crm_loyalty_giftcards"><CustomersPage /></ModuleGate>} />
-          <Route path="loyalty" element={<ModuleGate moduleKey="crm_loyalty_giftcards"><LoyaltyPage /></ModuleGate>} />
-          <Route path="gift-cards" element={<ModuleGate moduleKey="crm_loyalty_giftcards"><GiftCardsPage /></ModuleGate>} />
-          <Route path="deliveries" element={<ModuleGate moduleKey="delivery_fulfillment"><DeliveriesPage /></ModuleGate>} />
-          <Route path="suppliers" element={<ModuleGate moduleKey="procurement_suppliers"><SuppliersPage /></ModuleGate>} />
-          <Route path="finance" element={<ModuleGate moduleKey="finance_accounting"><FinancePage /></ModuleGate>} />
-          <Route path="audit-log" element={<ModuleGate moduleKey="audit_compliance_logs"><AuditLogsPage /></ModuleGate>} />
-          <Route path="hotel" element={<ModuleGate moduleKey="hotel_pms"><HotelPmsPage /></ModuleGate>} />
-          <Route path="tax-rates" element={<ModuleGate moduleKey="finance_accounting"><TaxRatesPage /></ModuleGate>} />
-          <Route path="meal-booking/*" element={<ModuleGate moduleKey="corporate_meal_portal"><MealBookingPage /></ModuleGate>} />
-          <Route path="reports" element={<ModuleGate moduleKey="reporting_analytics"><ReportsPage /></ModuleGate>} />
-          <Route path="settings" element={<SettingsPage />} />
-          <Route path="settings/integrations" element={<ModuleGate moduleKey="integrations_api_webhooks"><IntegrationsPage /></ModuleGate>} />
-          <Route path="settings/billing" element={<SubscriptionPage />} />
-          <Route path="settings/users" element={<ModuleGate moduleKey="staff_hr_access"><UserAccessPage /></ModuleGate>} />
-          <Route path="settings/security" element={<SecuritySettingsPage />} />
-          <Route path="settings/notifications" element={<NotificationPreferencesPage />} />
-          <Route path="storefront/registrations" element={<ModuleGate moduleKey="storefront_online_ordering"><StorefrontRegistrationsPage /></ModuleGate>} />
-          <Route path="storefront/operations" element={<ModuleGate moduleKey="storefront_online_ordering"><StorefrontOperationsPage /></ModuleGate>} />
-          <Route path="storefront/settings" element={<ModuleGate moduleKey="storefront_online_ordering"><StorefrontSettingsPage /></ModuleGate>} />
+          <Route path="time-clock" element={<PermissionGate controllers="TimeClock"><ModuleGate moduleKey="time_scheduling_attendance"><TimeClockPage /></ModuleGate></PermissionGate>} />
+          <Route path="time-off" element={<PermissionGate controllers="TimeOff"><ModuleGate moduleKey="time_scheduling_attendance"><TimeOffPage /></ModuleGate></PermissionGate>} />
+          <Route path="inventory" element={<PermissionGate controllers={['Inventory', 'InventoryCounts']}><ModuleGate moduleKey="inventory_stock"><InventoryPage /></ModuleGate></PermissionGate>} />
+          <Route path="inventory/categories" element={<PermissionGate controllers="InventoryCategories"><ModuleGate moduleKey="inventory_stock"><InventoryCategoriesPage /></ModuleGate></PermissionGate>} />
+          <Route path="menu" element={<PermissionGate controllers="MenuItems"><ModuleGate moduleKey="menu_catalog"><MenuItemsPage /></ModuleGate></PermissionGate>} />
+          <Route path="menu/categories" element={<PermissionGate controllers="MenuCategories"><ModuleGate moduleKey="menu_catalog"><MenuCategoriesPage /></ModuleGate></PermissionGate>} />
+          <Route path="kitchen" element={<PermissionGate controllers="Kitchen"><ModuleGate moduleKey="kitchen_kds"><KitchenPage /></ModuleGate></PermissionGate>} />
+          <Route path="orders" element={<PermissionGate controllers="Orders"><ModuleGate moduleKey="pos_orders"><OrdersPage /></ModuleGate></PermissionGate>} />
+          <Route path="promotions" element={<PermissionGate controllers="Promotions"><ModuleGate moduleKey="crm_loyalty_giftcards"><PromotionsPage /></ModuleGate></PermissionGate>} />
+          <Route path="payments" element={<PermissionGate controllers="Payments"><ModuleGate moduleKey="pos_orders"><PaymentsPage /></ModuleGate></PermissionGate>} />
+          <Route path="payroll" element={<PermissionGate controllers="Payroll"><ModuleGate moduleKey="payroll_compliance"><PayrollPage /></ModuleGate></PermissionGate>} />
+          <Route path="reservations" element={<PermissionGate controllers="Reservations"><ModuleGate moduleKey="tables_reservations"><ReservationsPage /></ModuleGate></PermissionGate>} />
+          <Route path="waitlist" element={<PermissionGate controllers="Waitlist"><ModuleGate moduleKey="tables_reservations"><WaitlistPage /></ModuleGate></PermissionGate>} />
+          <Route path="tables" element={<PermissionGate controllers={['DiningTables', 'DiningSections']}><ModuleGate moduleKey="tables_reservations"><TablesPage /></ModuleGate></PermissionGate>} />
+          <Route path="customers" element={<PermissionGate controllers="Customers"><ModuleGate moduleKey="crm_loyalty_giftcards"><CustomersPage /></ModuleGate></PermissionGate>} />
+          <Route path="loyalty" element={<PermissionGate controllers="Loyalty"><ModuleGate moduleKey="crm_loyalty_giftcards"><LoyaltyPage /></ModuleGate></PermissionGate>} />
+          <Route path="gift-cards" element={<PermissionGate controllers="GiftCards"><ModuleGate moduleKey="crm_loyalty_giftcards"><GiftCardsPage /></ModuleGate></PermissionGate>} />
+          <Route path="deliveries" element={<PermissionGate controllers="Deliveries"><ModuleGate moduleKey="delivery_fulfillment"><DeliveriesPage /></ModuleGate></PermissionGate>} />
+          <Route path="suppliers" element={<PermissionGate controllers="Suppliers"><ModuleGate moduleKey="procurement_suppliers"><SuppliersPage /></ModuleGate></PermissionGate>} />
+          <Route path="finance" element={<PermissionGate controllers="Finance"><ModuleGate moduleKey="finance_accounting"><FinancePage /></ModuleGate></PermissionGate>} />
+          <Route path="audit-log" element={<PermissionGate controllers="AuditLogs"><ModuleGate moduleKey="audit_compliance_logs"><AuditLogsPage /></ModuleGate></PermissionGate>} />
+          <Route path="hotel" element={<PermissionGate controllers="HotelPms"><ModuleGate moduleKey="hotel_pms"><HotelPmsPage /></ModuleGate></PermissionGate>} />
+          <Route path="tax-rates" element={<PermissionGate controllers="TaxRates"><ModuleGate moduleKey="finance_accounting"><TaxRatesPage /></ModuleGate></PermissionGate>} />
+          <Route path="meal-booking/*" element={<PermissionGate controllers={['ContractEntities', 'MealPortal', 'ContractMealPlans']}><ModuleGate moduleKey="corporate_meal_portal"><MealBookingPage /></ModuleGate></PermissionGate>} />
+          <Route path="reports" element={<PermissionGate controllers="Reporting"><ModuleGate moduleKey="reporting_analytics"><ReportsPage /></ModuleGate></PermissionGate>} />
+          <Route path="settings" element={<PermissionGate actions={[{ controller: 'TaxRates', action: 'List' }]}><SettingsPage /></PermissionGate>} />
+          <Route path="settings/profile" element={<UserProfilePage />} />
+          <Route path="settings/integrations" element={<PermissionGate controllers="WebhookSubscriptions"><ModuleGate moduleKey="integrations_api_webhooks"><IntegrationsPage /></ModuleGate></PermissionGate>} />
+          <Route path="settings/billing" element={<PermissionGate controllers="TenantSubscription"><SubscriptionPage /></PermissionGate>} />
+          <Route path="settings/users" element={<PermissionGate actions={[{ controller: 'TenantJobRolePermissions', action: 'ListRoles' }, { controller: 'Auth', action: 'ListUsers' }, { controller: 'Auth', action: 'InviteUser', httpMethod: 'POST' }]}><ModuleGate moduleKey="staff_hr_access"><UserAccessPage /></ModuleGate></PermissionGate>} />
+          <Route path="settings/security" element={<PermissionGate controllers={['Mfa', 'OAuth']}><SecuritySettingsPage /></PermissionGate>} />
+          <Route path="settings/notifications" element={<PermissionGate controllers="Notifications"><NotificationPreferencesPage /></PermissionGate>} />
+          <Route path="storefront/registrations" element={<PermissionGate controllers={['StorefrontRegistrationFiles', 'StorefrontAdmin']}><ModuleGate moduleKey="storefront_online_ordering"><StorefrontRegistrationsPage /></ModuleGate></PermissionGate>} />
+          <Route path="storefront/operations" element={<PermissionGate controllers={['StorefrontAdmin', 'StorefrontOrders']}><ModuleGate moduleKey="storefront_online_ordering"><StorefrontOperationsPage /></ModuleGate></PermissionGate>} />
+          <Route path="storefront/settings" element={<PermissionGate controllers="StorefrontSettings"><ModuleGate moduleKey="storefront_online_ordering"><StorefrontSettingsPage /></ModuleGate></PermissionGate>} />
         </Route>
 
         {/* Catch-all redirect */}

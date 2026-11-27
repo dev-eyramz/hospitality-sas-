@@ -1,6 +1,6 @@
 import { confirmAction } from '../../components/shared';
 import { useState, useEffect } from 'react';
-import { Receipt, Settings, CreditCard, FileText, RefreshCw, XCircle, CheckCircle, AlertCircle, Boxes } from 'lucide-react';
+import { Receipt, Settings, CreditCard, FileText, RefreshCw, XCircle, CheckCircle, AlertCircle, Boxes, ArrowLeftRight } from 'lucide-react';
 import { usePlatformAdminAuth } from '../../hooks/usePlatformAdminAuth';
 import type { SubscriptionPlan, TenantSubscription, SubscriptionInvoice, PlatformBillingConfig, PlatformModuleCatalogItem, TenantModuleSubscriptionItem, TenantEntitlementsResult, TenantUsageSummaryItem } from '../../lib/platformAdminTypes';
 
@@ -8,13 +8,12 @@ const API_BASE = '/api/v1';
 
 export function PlatformAdminBillingPage() {
   const { token } = usePlatformAdminAuth();
-  const [activeTab, setActiveTab] = useState<'subscriptions' | 'plans' | 'modules' | 'invoices' | 'config'>('subscriptions');
+  const [activeTab, setActiveTab] = useState<'subscriptions' | 'plans' | 'modules' | 'invoices' | 'transactions' | 'config'>('subscriptions');
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [subscriptions, setSubscriptions] = useState<TenantSubscription[]>([]);
   const [invoices, setInvoices] = useState<SubscriptionInvoice[]>([]);
   const [billingConfig, setBillingConfig] = useState<PlatformBillingConfig | null>(null);
   const [modules, setModules] = useState<PlatformModuleCatalogItem[]>([]);
-  const [tenantModuleSubs, setTenantModuleSubs] = useState<TenantModuleSubscriptionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
@@ -30,13 +29,12 @@ export function PlatformAdminBillingPage() {
     setLoading(true);
     setError(null);
     try {
-      const [plansRes, subsRes, invoicesRes, configRes, modulesRes, tenantModRes] = await Promise.all([
+      const [plansRes, subsRes, invoicesRes, configRes, modulesRes] = await Promise.all([
         fetch(`${API_BASE}/platform-admin/subscriptions/plans`, { headers }),
         fetch(`${API_BASE}/platform-admin/subscriptions`, { headers }),
         fetch(`${API_BASE}/platform-admin/subscriptions/invoices`, { headers }),
         fetch(`${API_BASE}/platform-admin/subscriptions/billing-config`, { headers }),
         fetch(`${API_BASE}/platform-admin/subscriptions/modules`, { headers }),
-        fetch(`${API_BASE}/platform-admin/subscriptions/tenant-modules`, { headers }),
       ]);
 
       const failures: string[] = [];
@@ -63,7 +61,6 @@ export function PlatformAdminBillingPage() {
         if (configFailure) failures.push(configFailure);
       }
       if (modulesRes.ok) setModules(await modulesRes.json());
-      if (tenantModRes.ok) setTenantModuleSubs(await tenantModRes.json());
 
       if (failures.length) setError(failures.join('\n'));
     } catch (e: any) {
@@ -99,11 +96,11 @@ export function PlatformAdminBillingPage() {
       const res = await fetch(`${API_BASE}/platform-admin/subscriptions/${subscriptionId}/renew`, {
         method: 'POST', headers
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        setActionMessage('Renewal processed.');
+        setActionMessage(data.message || 'Payment processed.');
         loadAll();
       } else {
-        const data = await res.json().catch(() => ({}));
         setActionError(data.error || data.message || 'Failed to renew subscription.');
       }
     } catch (e: any) {
@@ -116,6 +113,7 @@ export function PlatformAdminBillingPage() {
     { key: 'plans', label: 'Plans', icon: <Receipt size={16} /> },
     { key: 'modules', label: 'Modules & Entitlements', icon: <Boxes size={16} /> },
     { key: 'invoices', label: 'Invoices', icon: <FileText size={16} /> },
+    { key: 'transactions', label: 'Transactions', icon: <ArrowLeftRight size={16} /> },
     { key: 'config', label: 'Billing Config', icon: <Settings size={16} /> },
   ];
 
@@ -135,7 +133,12 @@ export function PlatformAdminBillingPage() {
           </div>
           <div className="px-3 py-1.5 bg-amber-50 rounded-lg border border-amber-200">
             <span className="text-xs font-semibold text-amber-700">
-              {subscriptions.filter(s => s.status === 'past_due').length} Past Due
+              {subscriptions.filter(s => s.status === 'past_due' && new Date(s.currentPeriodEnd).getTime() <= Date.now()).length} Past Due
+            </span>
+          </div>
+          <div className="px-3 py-1.5 bg-red-50 rounded-lg border border-red-200">
+            <span className="text-xs font-semibold text-red-700">
+              {subscriptions.filter(s => s.status === 'payment_failed' || (s.status === 'past_due' && new Date(s.currentPeriodEnd).getTime() > Date.now())).length} Payment Failed
             </span>
           </div>
         </div>
@@ -203,8 +206,9 @@ export function PlatformAdminBillingPage() {
             />
           )}
           {activeTab === 'plans' && <PlansTab plans={plans} modules={modules} onCreated={loadAll} />}
-          {activeTab === 'modules' && <ModulesTab modules={modules} plans={plans} subscriptions={subscriptions} tenantModuleSubs={tenantModuleSubs} onChanged={loadAll} />}
+          {activeTab === 'modules' && <ModulesTab modules={modules} plans={plans} subscriptions={subscriptions} onChanged={loadAll} />}
           {activeTab === 'invoices' && <InvoicesTab invoices={invoices} />}
+          {activeTab === 'transactions' && <PlatformSettlementPanel token={token} />}
           {activeTab === 'config' && (
             <BillingConfigTab config={billingConfig} onSaved={loadAll} />
           )}
@@ -227,6 +231,7 @@ function SubscriptionsTab({
   const statusColors: Record<string, string> = {
     active: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     pending: 'bg-amber-50 text-amber-700 border-amber-200',
+    payment_failed: 'bg-red-50 text-red-700 border-red-200',
     past_due: 'bg-red-50 text-red-700 border-red-200',
     cancelled: 'bg-slate-100 text-slate-600 border-slate-200',
     expired: 'bg-slate-100 text-slate-500 border-slate-200',
@@ -271,9 +276,19 @@ function SubscriptionsTab({
                     {sub.currency} {sub.amount.toFixed(2)}
                   </td>
                   <td className="px-4 py-3">
-                    <span className={`inline-flex px-2 py-0.5 text-xs font-medium rounded-full border ${statusColors[sub.status] || 'bg-slate-100 text-slate-600'}`}>
-                      {sub.status.replace('_', ' ')}
-                    </span>
+                    {(() => {
+                      const periodHasEnded = new Date(sub.currentPeriodEnd).getTime() <= Date.now();
+                      const paymentFailed = sub.status === 'payment_failed'
+                        || (sub.status === 'past_due' && !periodHasEnded);
+                      const statusLabel = paymentFailed
+                        ? (sub.lastPaymentAt ? 'Renewal failed' : 'Payment failed')
+                        : sub.status.replace('_', ' ');
+                      return (
+                        <span className={`inline-flex px-2 py-0.5 text-xs font-medium rounded-full border ${statusColors[paymentFailed ? 'payment_failed' : sub.status] || 'bg-slate-100 text-slate-600'}`}>
+                          {statusLabel}
+                        </span>
+                      );
+                    })()}
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-500">
                     <div>{new Date(sub.currentPeriodStart).toLocaleDateString()}</div>
@@ -289,7 +304,7 @@ function SubscriptionsTab({
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex gap-2">
-                      {sub.status === 'past_due' && (
+                      {(sub.status === 'payment_failed' || sub.status === 'past_due') && (
                         <button
                           onClick={() => onRenew(sub.id)}
                           className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg"
@@ -630,9 +645,9 @@ function InvoicesTab({ invoices }: { invoices: SubscriptionInvoice[] }) {
   );
 }
 
-function ModulesTab({ modules, plans, subscriptions, tenantModuleSubs, onChanged }: {
+function ModulesTab({ modules, plans, subscriptions, onChanged }: {
   modules: PlatformModuleCatalogItem[]; plans: SubscriptionPlan[]; subscriptions: TenantSubscription[];
-  tenantModuleSubs: TenantModuleSubscriptionItem[]; onChanged: () => void;
+  onChanged: () => void;
 }) {
   const { token } = usePlatformAdminAuth();
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
@@ -641,6 +656,7 @@ function ModulesTab({ modules, plans, subscriptions, tenantModuleSubs, onChanged
   const [tenantId, setTenantId] = useState('');
   const [addonModuleId, setAddonModuleId] = useState('');
   const [addonCycle, setAddonCycle] = useState<'monthly' | 'annual'>('monthly');
+  const [tenantModuleSubs, setTenantModuleSubs] = useState<TenantModuleSubscriptionItem[]>([]);
   const [entitlements, setEntitlements] = useState<TenantEntitlementsResult | null>(null);
   const [usage, setUsage] = useState<TenantUsageSummaryItem[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
@@ -651,25 +667,42 @@ function ModulesTab({ modules, plans, subscriptions, tenantModuleSubs, onChanged
   useEffect(() => { if (subscriptions[0] && !tenantId) setTenantId(subscriptions[0].tenantId); }, [subscriptions, tenantId]);
 
   const loadTenantDetails = async (tid: string) => {
-    if (!tid) return;
-    const [eRes, uRes] = await Promise.all([
-      fetch(`${API_BASE}/platform-admin/subscriptions/${tid}/entitlements`, { headers }),
-      fetch(`${API_BASE}/platform-admin/subscriptions/${tid}/usage`, { headers }),
+    if (!tid) {
+      setTenantModuleSubs([]);
+      setEntitlements(null);
+      setUsage([]);
+      return;
+    }
+    const [eRes, uRes, mRes] = await Promise.all([
+      fetch(`${API_BASE}/platform-admin/subscriptions/tenants/${tid}/entitlements`, { headers }),
+      fetch(`${API_BASE}/platform-admin/subscriptions/tenants/${tid}/usage`, { headers }),
+      fetch(`${API_BASE}/platform-admin/subscriptions/tenants/${tid}/module-subscriptions`, { headers }),
     ]);
     if (eRes.ok) setEntitlements(await eRes.json());
     if (uRes.ok) setUsage(await uRes.json());
+    if (mRes.ok) setTenantModuleSubs(await mRes.json());
   };
   useEffect(() => { void loadTenantDetails(tenantId); }, [tenantId]);
 
   const savePlanModules = async () => {
     if (!planId) return; setBusy(true); setMsg(null);
-    const res = await fetch(`${API_BASE}/platform-admin/subscriptions/plans/${planId}/modules`, { method: 'PUT', headers, body: JSON.stringify({ moduleKeys: planModuleKeys }) });
+    const res = await fetch(`${API_BASE}/platform-admin/subscriptions/plans/${planId}/entitlements`, { method: 'PUT', headers, body: JSON.stringify({ moduleKeys: planModuleKeys }) });
     setMsg(res.ok ? 'Plan entitlements updated.' : `Error: ${(await res.json().catch(() => ({}))).error || res.status}`);
     setBusy(false); onChanged();
   };
   const assignAddon = async () => {
     if (!tenantId || !addonModuleId) return; setBusy(true); setMsg(null);
-    const res = await fetch(`${API_BASE}/platform-admin/subscriptions/tenant-modules`, { method: 'POST', headers, body: JSON.stringify({ tenantId, moduleId: addonModuleId, billingCycle: addonCycle }) });
+    const moduleKey = modules.find(module => module.id === addonModuleId)?.moduleKey;
+    if (!moduleKey) {
+      setMsg('Error: selected module was not found.');
+      setBusy(false);
+      return;
+    }
+    const res = await fetch(`${API_BASE}/platform-admin/subscriptions/tenants/${tenantId}/module-subscriptions`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ moduleKey, billingCycle: addonCycle, source: 'addon' }),
+    });
     setMsg(res.ok ? 'Tenant module add-on assigned.' : `Error: ${(await res.json().catch(() => ({}))).error || res.status}`);
     setBusy(false); onChanged(); await loadTenantDetails(tenantId);
   };
@@ -760,6 +793,7 @@ function BillingConfigTab({
 }) {
   const { token } = usePlatformAdminAuth();
   const [form, setForm] = useState({
+    apiBaseUrl: config?.apiBaseUrl || '',
     apiUsername: config?.apiUsername || '',
     apiPassword: '',
     merchantCode: config?.merchantCode || '',
@@ -768,14 +802,26 @@ function BillingConfigTab({
     entitlementUiMode: (config?.entitlementUiMode || 'hide') as 'hide' | 'lock',
     usageBillingMode: (config?.usageBillingMode || 'tracked_only') as 'tracked_only' | 'bill_overage',
     publicStorefrontBypass: config?.publicStorefrontBypass ?? true,
+    payoutApiUsername: '',
+    payoutApiPassword: '',
+    payoutXAuth: '',
+    payoutPartnerCode: config?.payoutPartnerCode || '',
+    payoutAccountType: (config?.payoutAccountType || 'momo') as 'bank' | 'momo',
+    payoutAccountName: config?.payoutAccountName || '',
+    payoutAccountNumber: '',
+    settlementMode: (config?.settlementMode || 'accumulate') as 'immediate' | 'accumulate',
   });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+
+  const [payoutPartners, setPayoutPartners] = useState<{ paypartnerCode: string; transType: string; name: string | null }[]>([]);
+  const [payoutPartnersError, setPayoutPartnersError] = useState('');
 
   useEffect(() => {
     if (config) {
       setForm(f => ({
         ...f,
+        apiBaseUrl: config.apiBaseUrl,
         apiUsername: config.apiUsername,
         merchantCode: config.merchantCode,
         webhookUrl: config.webhookUrl || '',
@@ -783,9 +829,29 @@ function BillingConfigTab({
         entitlementUiMode: config.entitlementUiMode || 'hide',
         usageBillingMode: config.usageBillingMode || 'tracked_only',
         publicStorefrontBypass: config.publicStorefrontBypass ?? true,
+        payoutPartnerCode: config.payoutPartnerCode || '',
+        payoutAccountType: config.payoutAccountType || 'momo',
+        payoutAccountName: config.payoutAccountName || '',
+        settlementMode: config.settlementMode || 'accumulate',
       }));
     }
   }, [config]);
+
+  useEffect(() => {
+    if (!config?.hasApiPassword) return;
+    let active = true;
+    fetch(`${API_BASE}/platform-admin/subscriptions/billing-config/payout-partners`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(async response => {
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || 'Could not load Eganow payout partners.');
+        return data as { paypartnerCode: string; transType: string; name: string | null }[];
+      })
+      .then(items => { if (active) setPayoutPartners(items); })
+      .catch(err => { if (active) setPayoutPartnersError(err instanceof Error ? err.message : 'Could not load payout partners.'); });
+    return () => { active = false; };
+  }, [config?.hasApiPassword, token]);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -829,14 +895,19 @@ function BillingConfigTab({
 
       <form onSubmit={handleSave} className="space-y-6">
         <div className="space-y-4">
-          <h4 className="text-sm font-semibold text-slate-800">Eganow Credentials</h4>
+          <h4 className="text-sm font-semibold text-slate-800">Platform Eganow Collection Account</h4>
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Production API Base URL</label>
+            <input type="url" value={form.apiBaseUrl} onChange={e => setForm(f => ({ ...f, apiBaseUrl: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder="https://your-production-eganow-host" required />
+            <p className="text-xs text-slate-400 mt-1">Use the production host from your Eganow merchant documentation. Sandbox hosts are rejected.</p>
+          </div>
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">API Username</label>
             <input type="text" value={form.apiUsername} onChange={e => setForm(f => ({ ...f, apiUsername: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder="Eganow API username" required />
           </div>
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">API Password</label>
-            <input type="password" value={form.apiPassword} onChange={e => setForm(f => ({ ...f, apiPassword: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder={config ? 'Leave blank to keep current' : 'Eganow API password'} required={!config} />
+            <input type="password" value={form.apiPassword} onChange={e => setForm(f => ({ ...f, apiPassword: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder={config?.hasApiPassword ? 'Leave blank to keep current' : 'Eganow API password'} required={!config?.hasApiPassword} />
           </div>
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Merchant Code (x-Auth)</label>
@@ -847,6 +918,63 @@ function BillingConfigTab({
             <input type="url" value={form.webhookUrl} onChange={e => setForm(f => ({ ...f, webhookUrl: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder="https://your-domain.com/api/v1/platform-admin/subscriptions/webhook" />
             <p className="text-xs text-slate-400 mt-1">Eganow will send payment callbacks to this URL</p>
           </div>
+        </div>
+
+        <div className="border-t border-slate-200 pt-6 space-y-4">
+          <h4 className="text-sm font-semibold text-slate-800">Platform Beneficiary &amp; Settlement</h4>
+          <p className="text-xs text-slate-500">
+            Tenants are the payer/source for platform bills. Confirmed collections credit the platform Eganow Collection account; the saved platform beneficiary receives external payouts.
+          </p>
+          <div className="grid gap-4 md:grid-cols-2">
+            <label className="block text-sm font-medium text-slate-700">
+              Settlement timing
+              <select value={form.settlementMode} onChange={e => setForm(f => ({ ...f, settlementMode: e.target.value as 'immediate' | 'accumulate' }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                <option value="immediate">Transfer and pay out each confirmed subscription collection</option>
+                <option value="accumulate">Accumulate in Collection until manual transfer/payout</option>
+              </select>
+            </label>
+            <label className="block text-sm font-medium text-slate-700">
+              Beneficiary account type
+              <select value={form.payoutAccountType} onChange={e => setForm(f => ({ ...f, payoutAccountType: e.target.value as 'bank' | 'momo', payoutPartnerCode: '' }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                <option value="momo">Mobile money</option>
+                <option value="bank">Bank</option>
+              </select>
+            </label>
+            <label className="block text-sm font-medium text-slate-700">
+              Bank or mobile-money partner
+              <select value={form.payoutPartnerCode} onChange={e => setForm(f => ({ ...f, payoutPartnerCode: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" disabled={!config?.hasApiPassword}>
+                <option value="">{payoutPartnersError || !config?.hasApiPassword ? 'Save collection credentials first' : 'Select partner'}</option>
+                {payoutPartners.filter(partner => partner.transType.toLowerCase() === form.payoutAccountType).map(partner => (
+                  <option key={partner.paypartnerCode} value={partner.paypartnerCode}>{partner.name || partner.paypartnerCode}</option>
+                ))}
+              </select>
+              {payoutPartnersError && <span role="alert" className="mt-1 block text-xs text-red-600">{payoutPartnersError}</span>}
+            </label>
+            <label className="block text-sm font-medium text-slate-700">
+              Beneficiary account holder
+              <input value={form.payoutAccountName} onChange={e => setForm(f => ({ ...f, payoutAccountName: e.target.value }))} maxLength={120} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" />
+            </label>
+            <label className="block text-sm font-medium text-slate-700">
+              Beneficiary bank account / MoMo number
+              <input value={form.payoutAccountNumber} onChange={e => setForm(f => ({ ...f, payoutAccountNumber: e.target.value }))} autoComplete="off" className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder={config?.payoutAccountNumberMasked ? `Saved ${config.payoutAccountNumberMasked} — leave blank to keep` : 'Enter account number'} required={!config?.payoutAccountNumberMasked} />
+            </label>
+            <div className="text-sm text-slate-600">
+              Saved destination
+              <p className="mt-1">{config?.payoutAccountName ? `${config.payoutAccountName} · ${config.payoutAccountNumberMasked} · ${config.payoutPartnerCode}` : 'Not configured'}</p>
+            </div>
+          </div>
+          <details className="rounded-lg border border-slate-200 p-4">
+            <summary className="cursor-pointer text-sm font-medium text-slate-700">Separate Eganow Payout credentials (optional)</summary>
+            <p className="my-3 text-xs text-slate-500">Leave blank to use the platform Collection credentials for payouts.</p>
+            <div className="grid gap-4 md:grid-cols-3">
+              <label className="text-sm font-medium text-slate-700">Payout API username<input value={form.payoutApiUsername} onChange={e => setForm(f => ({ ...f, payoutApiUsername: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" /></label>
+              <label className="text-sm font-medium text-slate-700">Payout API password<input type="password" value={form.payoutApiPassword} onChange={e => setForm(f => ({ ...f, payoutApiPassword: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder={config?.hasPayoutApiPassword ? 'Leave blank to keep current' : ''} /></label>
+              <label className="text-sm font-medium text-slate-700">Payout x-Auth<input type="password" value={form.payoutXAuth} onChange={e => setForm(f => ({ ...f, payoutXAuth: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder={config?.hasPayoutXAuth ? 'Leave blank to keep current' : ''} /></label>
+            </div>
+          </details>
+          <p className="text-xs text-slate-500">
+            Immediate mode transfers Collection → Payout, then pays this beneficiary. Accumulate mode leaves subscription revenue in Collection for manual transfer and payout. Account numbers are encrypted at rest and shown only as a mask.
+          </p>
         </div>
 
         <div className="border-t border-slate-200 pt-6 space-y-4">
@@ -897,6 +1025,267 @@ function BillingConfigTab({
             <strong>Security Note:</strong> Credentials are used to charge tenant subscriptions. Entitlement policy changes affect tenant access behavior; strict enforcement can block legacy tenants without explicit plan mappings.
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+interface PlatformSettlementBalances {
+  collectionAccountId: string | null;
+  collectionBalance: number;
+  collectionAvailableBalance: number | null;
+  collectionCurrency: string;
+  payoutAccountId: string | null;
+  payoutBalance: number;
+  payoutAvailableBalance: number | null;
+  payoutCurrency: string;
+}
+
+interface PlatformSettlementPayout {
+  id: string;
+  sourceInvoiceId: string | null;
+  transactionId: string;
+  eganowReferenceNo: string | null;
+  accountName: string;
+  accountNumberMasked: string;
+  amount: number;
+  currency: string;
+  status: string;
+  failureReason: string | null;
+  createdAt: string;
+}
+
+interface PlatformSettlementTransfer {
+  id: string;
+  amount: number;
+  currency: string;
+  providerReference: string | null;
+  status: string;
+  failureReason: string | null;
+  createdAt: string;
+}
+
+function PlatformSettlementPanel({ token }: { token: string | null }) {
+  const [balances, setBalances] = useState<PlatformSettlementBalances | null>(null);
+  const [payouts, setPayouts] = useState<PlatformSettlementPayout[]>([]);
+  const [transfers, setTransfers] = useState<PlatformSettlementTransfer[]>([]);
+  const [invoices, setInvoices] = useState<SubscriptionInvoice[]>([]);
+  const [transferAmount, setTransferAmount] = useState('');
+  const [payoutAmount, setPayoutAmount] = useState('');
+  const [narration, setNarration] = useState('');
+  const [sourceInvoiceId, setSourceInvoiceId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  const getJson = async <T,>(path: string): Promise<T> => {
+    const response = await fetch(`${API_BASE}${path}`, { headers: { Authorization: `Bearer ${token}` } });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || data.message || `Request failed (${response.status})`);
+    return data as T;
+  };
+
+  const refresh = async () => {
+    setError('');
+    try {
+      const [nextBalances, nextPayouts, nextTransfers, nextInvoices] = await Promise.all([
+        getJson<PlatformSettlementBalances>('/platform-admin/subscriptions/billing-config/settlement-balances'),
+        getJson<PlatformSettlementPayout[]>('/platform-admin/subscriptions/billing-config/payouts?limit=50'),
+        getJson<PlatformSettlementTransfer[]>('/platform-admin/subscriptions/billing-config/transfers?limit=50'),
+        getJson<SubscriptionInvoice[]>('/platform-admin/subscriptions/invoices'),
+      ]);
+      setBalances(nextBalances);
+      setPayouts(nextPayouts);
+      setTransfers(nextTransfers);
+      setInvoices(nextInvoices);
+      setSourceInvoiceId(current => current || nextInvoices.find(invoice => invoice.status === 'paid')?.id || '');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load platform balances and settlement history.');
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 25_000);
+    return () => window.clearInterval(timer);
+  }, [token]);
+
+  const transfer = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const amount = Number(transferAmount);
+    if (!Number.isFinite(amount) || amount <= 0) return setError('Enter an amount greater than zero.');
+    if (!await confirmAction(`Transfer ${amount.toFixed(2)} ${balances?.collectionCurrency ?? ''} from platform Collection to Payout? This is a real provider transfer.`)) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch(`${API_BASE}/platform-admin/subscriptions/billing-config/transfer`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Could not transfer platform funds.');
+      setMessage(`Platform Collection → Payout transfer ${result.status}.`);
+      setTransferAmount('');
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not transfer platform funds.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const payout = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const amount = Number(payoutAmount);
+    if (!Number.isFinite(amount) || amount <= 0) return setError('Enter an amount greater than zero.');
+    const invoice = invoices.find(item => item.id === sourceInvoiceId && item.status === 'paid');
+    if (!invoice) return setError('Select a paid subscription invoice as the payout source.');
+    const reservedAmount = payouts
+      .filter(item => item.sourceInvoiceId === invoice.id && (item.status === 'pending' || item.status === 'successful'))
+      .reduce((sum, item) => sum + item.amount, 0);
+    const remainingAmount = Math.max(0, invoice.amount - reservedAmount);
+    if (amount > remainingAmount) return setError(`Payout amount cannot exceed the invoice's remaining ${remainingAmount.toFixed(2)} ${invoice.currency}.`);
+    if (!await confirmAction(`Pay ${amount.toFixed(2)} ${invoice.currency} from ${invoice.planKey} (${invoice.purpose}) to the saved platform beneficiary? This submits a real bank/MoMo payout.`)) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch(`${API_BASE}/platform-admin/subscriptions/billing-config/payouts`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idempotencyKey: crypto.randomUUID(), amount, narration: narration.trim() || null, sourceInvoiceId: invoice.id }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Could not initiate platform payout.');
+      setMessage(`Platform payout ${result.status}.`);
+      setPayoutAmount('');
+      setNarration('');
+      setSourceInvoiceId('');
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not initiate platform payout.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const eligibleInvoices = invoices.filter(invoice => {
+    if (invoice.status !== 'paid' || invoice.amount <= 0) return false;
+    const reserved = payouts
+      .filter(item => item.sourceInvoiceId === invoice.id && (item.status === 'pending' || item.status === 'successful'))
+      .reduce((sum, item) => sum + item.amount, 0);
+    return invoice.amount - reserved > 0;
+  });
+  const selectedInvoice = eligibleInvoices.find(invoice => invoice.id === sourceInvoiceId);
+  const selectedInvoiceReservedAmount = selectedInvoice
+    ? payouts.filter(item => item.sourceInvoiceId === selectedInvoice.id && (item.status === 'pending' || item.status === 'successful'))
+      .reduce((sum, item) => sum + item.amount, 0)
+    : 0;
+  const selectedInvoiceRemainingAmount = selectedInvoice
+    ? Math.max(0, selectedInvoice.amount - selectedInvoiceReservedAmount)
+    : 0;
+
+  const refreshPayout = async (payoutItem: PlatformSettlementPayout) => {
+    setBusy(true);
+    setError('');
+    try {
+      await getJson(`/platform-admin/subscriptions/billing-config/payouts/${payoutItem.id}/refresh`);
+      setMessage('Platform payout status refreshed.');
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not refresh platform payout status.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const refreshInvoice = async (invoice: SubscriptionInvoice) => {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await getJson<{ status: string }>(`/platform-admin/subscriptions/invoices/${invoice.id}/refresh`);
+      setMessage(`Subscription collection status: ${result.status}.`);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not refresh subscription collection status.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <div><h3 className="font-semibold text-slate-800">Platform transactions</h3><p className="text-xs text-slate-500">Collections and payouts are reconciled automatically every 25 seconds. Platform GL mapping is not enabled.</p></div>
+        <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" disabled={busy} onClick={() => void refresh()}>Refresh balances</button>
+      </div>
+      {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      {message && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">{message}</p>}
+      {balances && (
+        <>
+          <div className="grid gap-3 md:grid-cols-2">
+            <PlatformBalanceCard title="Platform Collection" accountId={balances.collectionAccountId} current={balances.collectionBalance} available={balances.collectionAvailableBalance} currency={balances.collectionCurrency} />
+            <PlatformBalanceCard title="Platform Payout" accountId={balances.payoutAccountId} current={balances.payoutBalance} available={balances.payoutAvailableBalance} currency={balances.payoutCurrency} />
+          </div>
+          <form onSubmit={transfer} className="grid gap-3 rounded-lg border p-4 md:grid-cols-2 md:items-end">
+            <p className="text-sm text-slate-600">Move accumulated funds from Collection → Payout.</p>
+            <div className="flex gap-2"><input type="number" min="0.01" max={balances.collectionAvailableBalance ?? balances.collectionBalance} step="0.01" required aria-label="Transfer amount" className="w-full rounded-lg border px-3 py-2" value={transferAmount} onChange={event => setTransferAmount(event.target.value)} /><button className="rounded-lg bg-indigo-600 px-4 py-2 text-white disabled:opacity-50" disabled={busy || !transferAmount || Number(transferAmount) > (balances.collectionAvailableBalance ?? balances.collectionBalance)}>Transfer</button></div>
+          </form>
+          <form onSubmit={payout} className="grid gap-3 rounded-lg border p-4 md:grid-cols-4 md:items-end">
+            <label className="text-sm font-medium">Paid invoice source<select required className="mt-1 w-full rounded-lg border px-3 py-2" value={sourceInvoiceId} onChange={event => setSourceInvoiceId(event.target.value)}><option value="">Select a paid invoice</option>{eligibleInvoices.map(invoice => <option key={invoice.id} value={invoice.id}>{invoice.planKey} · {invoice.purpose} · {invoice.currency} {invoice.amount.toFixed(2)}</option>)}</select></label>
+            <label className="text-sm font-medium">Payout amount<input type="number" min="0.01" max={selectedInvoiceRemainingAmount || undefined} step="0.01" required className="mt-1 w-full rounded-lg border px-3 py-2" value={payoutAmount} onChange={event => setPayoutAmount(event.target.value)} /><span className="mt-1 block text-xs text-slate-500">Remaining eligible: {selectedInvoice?.currency ?? ''} {selectedInvoiceRemainingAmount.toFixed(2)}</span></label>
+            <label className="text-sm font-medium">Narration (optional)<input maxLength={160} className="mt-1 w-full rounded-lg border px-3 py-2" value={narration} onChange={event => setNarration(event.target.value)} /></label>
+            <button className="rounded-lg bg-indigo-600 px-4 py-2 text-white disabled:opacity-50" disabled={busy || !payoutAmount || !selectedInvoice || Number(payoutAmount) > (balances.payoutAvailableBalance ?? balances.payoutBalance) || Number(payoutAmount) > selectedInvoiceRemainingAmount}>Pay out to saved beneficiary</button>
+          </form>
+        </>
+      )}
+      <div className="overflow-x-auto rounded-lg border">
+        <h4 className="border-b px-4 py-3 text-sm font-semibold">Platform subscription collections</h4>
+        <table className="min-w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-2">Transaction</th><th className="px-4 py-2">Tenant</th><th className="px-4 py-2">Amount</th><th className="px-4 py-2">Status</th><th className="px-4 py-2">Action</th></tr></thead><tbody className="divide-y">
+          {invoices.map(invoice => <tr key={invoice.id}><td className="px-4 py-2 font-mono text-xs">{invoice.paymentReference || invoice.id}</td><td className="px-4 py-2">{invoice.tenantId}</td><td className="px-4 py-2">{new Intl.NumberFormat(undefined, { style: 'currency', currency: invoice.currency }).format(invoice.amount)}</td><td className="px-4 py-2">{invoice.status}{invoice.failureReason ? `: ${invoice.failureReason}` : ''}</td><td className="px-4 py-2">{invoice.status === 'pending' && <button type="button" disabled={busy} className="text-indigo-700 hover:underline" onClick={() => void refreshInvoice(invoice)}>Check status</button>}</td></tr>)}
+          {!invoices.length && <tr><td className="px-4 py-3 text-slate-500" colSpan={5}>No subscription collections recorded.</td></tr>}
+        </tbody></table>
+      </div>
+      <div className="overflow-x-auto rounded-lg border">
+        <h4 className="border-b px-4 py-3 text-sm font-semibold">Platform external payouts</h4>
+        <table className="min-w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-2">Amount</th><th className="px-4 py-2">Source invoice</th><th className="px-4 py-2">Beneficiary</th><th className="px-4 py-2">Status</th><th className="px-4 py-2">Action</th></tr></thead><tbody className="divide-y">
+          {payouts.map(item => <tr key={item.id}><td className="px-4 py-2">{new Intl.NumberFormat(undefined, { style: 'currency', currency: item.currency }).format(item.amount)}</td><td className="px-4 py-2 font-mono text-xs">{item.sourceInvoiceId || '—'}</td><td className="px-4 py-2">{item.accountName} · {item.accountNumberMasked}</td><td className="px-4 py-2">{item.status}{item.failureReason ? `: ${item.failureReason}` : ''}</td><td className="px-4 py-2">{item.status === 'pending' && <button type="button" disabled={busy} className="text-indigo-700 hover:underline" onClick={() => void refreshPayout(item)}>Check status</button>}</td></tr>)}
+          {!payouts.length && <tr><td className="px-4 py-3 text-slate-500" colSpan={5}>No platform payouts recorded.</td></tr>}
+        </tbody></table>
+      </div>
+      <div className="overflow-x-auto rounded-lg border">
+        <h4 className="border-b px-4 py-3 text-sm font-semibold">Platform Collection → Payout transfers</h4>
+        <table className="min-w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-2">Amount</th><th className="px-4 py-2">Status</th><th className="px-4 py-2">Reference</th><th className="px-4 py-2">Created</th></tr></thead><tbody className="divide-y">
+          {transfers.map(item => <tr key={item.id}><td className="px-4 py-2">{new Intl.NumberFormat(undefined, { style: 'currency', currency: item.currency }).format(item.amount)}</td><td className="px-4 py-2">{item.status}{item.failureReason ? `: ${item.failureReason}` : ''}</td><td className="px-4 py-2 font-mono text-xs">{item.providerReference || '—'}</td><td className="px-4 py-2">{new Date(item.createdAt).toLocaleString()}</td></tr>)}
+          {!transfers.length && <tr><td className="px-4 py-3 text-slate-500" colSpan={4}>No platform transfers recorded.</td></tr>}
+        </tbody></table>
+      </div>
+    </section>
+  );
+}
+
+function PlatformBalanceCard({
+  title,
+  accountId,
+  current,
+  available,
+  currency,
+}: {
+  title: string;
+  accountId: string | null;
+  current: number;
+  available: number | null;
+  currency: string;
+}) {
+  const format = (amount: number) => new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount);
+  return (
+    <div className="rounded-lg border p-4">
+      <p className="text-xs text-slate-500">{title} · {accountId || 'account id unavailable'}</p>
+      <div className="mt-3 grid grid-cols-2 gap-3">
+        <div><p className="text-xs text-slate-500">Current</p><p className="text-lg font-semibold">{format(current)}</p></div>
+        <div><p className="text-xs text-slate-500">Available</p><p className="text-lg font-semibold">{available === null ? 'Not provided' : format(available)}</p></div>
       </div>
     </div>
   );

@@ -128,13 +128,9 @@ INSERT INTO tax_rates (id, tenant_id, venue_id, category, rate_percentage) VALUE
      '22222222-2222-2222-2222-222222222222', NULL, 0.0825)
 ON CONFLICT DO NOTHING;
 
--- Platform superuser / system owner for the Acme tenant.
--- Passwords hashed with bcrypt (work factor 12).
+-- Tenant owner for the Acme tenant. Platform admins use the separate
+-- platform_admins table and must not also be seeded as tenant users.
 INSERT INTO user_accounts (id, tenant_id, email, password_hash, role, is_active) VALUES
-    ('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', '11111111-1111-1111-1111-111111111111',
-     'eyramd75@gmail.com',
-     '$2b$12$8pL4QkWddWC5VUqdzkUPkO1HPpTfhdEu2Pu/jabZtnpKaF2fdcJj.',
-     'Owner', TRUE),
     ('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeef0', '11111111-1111-1111-1111-111111111111',
      'dbans6396@gmail.com',
      '$2b$12$EH7RCPsd4kR6XhQWDTlkuO8E2VQbE4VyxbvgzoZJo1ubFMlFPknyq',

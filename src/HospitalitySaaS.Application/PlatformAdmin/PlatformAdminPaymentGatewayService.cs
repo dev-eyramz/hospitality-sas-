@@ -5,11 +5,13 @@ using Microsoft.EntityFrameworkCore;
 namespace HospitalitySaaS.Application.PlatformAdmin;
 
 public record PaymentGatewayConfigDto(
-    Guid Id, Guid TenantId, string Provider, string ServiceLabel, string? ApiUsername, bool HasApiPassword,
-    bool HasXAuth, string? WebhookUrl, bool IsActive, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+    Guid Id, Guid TenantId, string Provider, string ServiceLabel, string? ApiBaseUrl, string? ApiUsername,
+    bool HasApiPassword, bool HasXAuth, bool HasPayoutApiPassword, bool HasPayoutXAuth,
+    string? WebhookUrl, bool IsActive, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
 public record UpsertPaymentGatewayConfigRequest(
-    string Provider, string? ServiceLabel, string? ApiUsername, string? ApiPassword, string? XAuth, string? WebhookUrl);
+    string Provider, string? ServiceLabel, string? ApiBaseUrl, string? ApiUsername, string? ApiPassword,
+    string? XAuth, string? WebhookUrl, string? PayoutApiUsername, string? PayoutApiPassword, string? PayoutXAuth);
 
 /// <summary>
 /// The platform admin's "wire tenant X to Eganow/Hubtel/Paystack"
@@ -72,10 +74,6 @@ public class PlatformAdminPaymentGatewayService
         if (!Enum.TryParse<PaymentGatewayProvider>(request.Provider, true, out var provider))
             return (false, $"Unknown payment gateway provider '{request.Provider}'.", null);
 
-        var validationError = Validate(provider, request);
-        if (validationError is not null)
-            return (false, validationError, null);
-
         var tenantExists = await _db.Tenants.AsNoTracking().AnyAsync(t => t.Id == tenantId, ct);
         if (!tenantExists)
             return (false, "Tenant not found.", null);
@@ -83,6 +81,10 @@ public class PlatformAdminPaymentGatewayService
         var serviceLabel = request.ServiceLabel ?? string.Empty;
         var config = await _db.TenantPaymentGatewayConfigs
             .FirstOrDefaultAsync(c => c.TenantId == tenantId && c.Provider == provider && c.ServiceLabel == serviceLabel, ct);
+        var validationError = Validate(provider, request, config);
+        if (validationError is not null)
+            return (false, validationError, null);
+
         var isNew = config is null;
         if (config is null)
         {
@@ -98,10 +100,14 @@ public class PlatformAdminPaymentGatewayService
             _db.TenantPaymentGatewayConfigs.Add(config);
         }
 
-        if (request.ApiUsername is not null) config.ApiUsername = request.ApiUsername;
-        if (request.ApiPassword is not null) config.ApiPassword = request.ApiPassword;
-        if (request.XAuth is not null) config.XAuth = request.XAuth;
+        if (!string.IsNullOrWhiteSpace(request.ApiBaseUrl)) config.ApiBaseUrl = request.ApiBaseUrl.Trim().TrimEnd('/');
+        if (!string.IsNullOrWhiteSpace(request.ApiUsername)) config.ApiUsername = request.ApiUsername.Trim();
+        if (!string.IsNullOrWhiteSpace(request.ApiPassword)) config.ApiPassword = request.ApiPassword;
+        if (!string.IsNullOrWhiteSpace(request.XAuth)) config.XAuth = request.XAuth;
         if (request.WebhookUrl is not null) config.WebhookUrl = request.WebhookUrl;
+        if (!string.IsNullOrWhiteSpace(request.PayoutApiUsername)) config.PayoutApiUsername = request.PayoutApiUsername.Trim();
+        if (!string.IsNullOrWhiteSpace(request.PayoutApiPassword)) config.PayoutApiPassword = request.PayoutApiPassword;
+        if (!string.IsNullOrWhiteSpace(request.PayoutXAuth)) config.PayoutXAuth = request.PayoutXAuth;
         config.UpdatedAt = DateTimeOffset.UtcNow;
 
         await _db.SaveChangesAsync(ct);
@@ -166,27 +172,40 @@ public class PlatformAdminPaymentGatewayService
     /// save time instead of the gateway construction throwing the
     /// first time a tenant on this config tries to pay.
     /// </summary>
-    private static string? Validate(PaymentGatewayProvider provider, UpsertPaymentGatewayConfigRequest request) => provider switch
+    private static string? Validate(
+        PaymentGatewayProvider provider, UpsertPaymentGatewayConfigRequest request, TenantPaymentGatewayConfig? existing)
     {
-        PaymentGatewayProvider.Eganow or PaymentGatewayProvider.Hubtel
-            when string.IsNullOrWhiteSpace(request.ApiUsername) || string.IsNullOrWhiteSpace(request.ApiPassword)
-            => $"{provider} requires both an API username and an API password.",
-        PaymentGatewayProvider.Eganow when string.IsNullOrWhiteSpace(request.XAuth)
-            => "Eganow requires an x-Auth value.",
-        // Hubtel reuses the XAuth field to store the merchant account
-        // number (POS sales number) — it's the {accountnumber} in the
-        // Receive Money endpoint URL. See HubtelPaymentGateway's doc
-        // comment for why this field is repurposed rather than adding
-        // a new column.
-        PaymentGatewayProvider.Hubtel when string.IsNullOrWhiteSpace(request.XAuth)
-            => "Hubtel requires a merchant account number (POS sales number) in the xAuth field.",
-        PaymentGatewayProvider.Paystack when string.IsNullOrWhiteSpace(request.ApiPassword)
-            => "Paystack requires a secret key (submitted as apiPassword).",
-        _ => null
-    };
+        var apiUsername = string.IsNullOrWhiteSpace(request.ApiUsername) ? existing?.ApiUsername : request.ApiUsername;
+        var apiPassword = string.IsNullOrWhiteSpace(request.ApiPassword) ? existing?.ApiPassword : request.ApiPassword;
+        var xAuth = string.IsNullOrWhiteSpace(request.XAuth) ? existing?.XAuth : request.XAuth;
+        var apiBaseUrl = string.IsNullOrWhiteSpace(request.ApiBaseUrl) ? existing?.ApiBaseUrl : request.ApiBaseUrl.Trim();
+
+        if (provider is PaymentGatewayProvider.Eganow or PaymentGatewayProvider.Hubtel
+            && (string.IsNullOrWhiteSpace(apiUsername) || string.IsNullOrWhiteSpace(apiPassword)))
+            return $"{provider} requires both an API username and an API password.";
+        if (provider == PaymentGatewayProvider.Eganow)
+        {
+            if (string.IsNullOrWhiteSpace(xAuth))
+                return "Eganow requires an x-Auth value.";
+            if (!Uri.TryCreate(apiBaseUrl, UriKind.Absolute, out var uri)
+                || uri.Scheme != Uri.UriSchemeHttps
+                || !string.IsNullOrEmpty(uri.UserInfo)
+                || !string.IsNullOrEmpty(uri.Query)
+                || !string.IsNullOrEmpty(uri.Fragment)
+                || uri.AbsolutePath != "/"
+                || uri.Host.Contains("sandbox", StringComparison.OrdinalIgnoreCase))
+                return "Eganow requires a configured production HTTPS API base URL.";
+        }
+        if (provider == PaymentGatewayProvider.Hubtel && string.IsNullOrWhiteSpace(xAuth))
+            return "Hubtel requires a merchant account number (POS sales number) in the xAuth field.";
+        if (provider == PaymentGatewayProvider.Paystack && string.IsNullOrWhiteSpace(apiPassword))
+            return "Paystack requires a secret key (submitted as apiPassword).";
+        return null;
+    }
 
     private static PaymentGatewayConfigDto ToDto(TenantPaymentGatewayConfig c) => new(
-        c.Id, c.TenantId, c.Provider.ToString(), c.ServiceLabel, c.ApiUsername,
-        HasApiPassword: c.ApiPassword is not null, HasXAuth: c.XAuth is not null,
+        c.Id, c.TenantId, c.Provider.ToString(), c.ServiceLabel, c.ApiBaseUrl, c.ApiUsername,
+        HasApiPassword: !string.IsNullOrEmpty(c.ApiPassword), HasXAuth: !string.IsNullOrEmpty(c.XAuth),
+        HasPayoutApiPassword: !string.IsNullOrEmpty(c.PayoutApiPassword), HasPayoutXAuth: !string.IsNullOrEmpty(c.PayoutXAuth),
         c.WebhookUrl, c.IsActive, c.CreatedAt, c.UpdatedAt);
 }

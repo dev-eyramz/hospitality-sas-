@@ -505,7 +505,7 @@ public class DeliveryRiderService
         return true;
     }
 
-    private Task<bool> IsApprovedLinkAsync(Guid tenantId, Guid riderId, CancellationToken ct) =>
+    public Task<bool> IsApprovedLinkAsync(Guid tenantId, Guid riderId, CancellationToken ct) =>
         (from link in _db.DeliveryRiderTenantLinks.AsNoTracking()
          join rider in _db.DeliveryRiderAccounts.AsNoTracking() on link.RiderAccountId equals rider.Id
          where link.TenantId == tenantId

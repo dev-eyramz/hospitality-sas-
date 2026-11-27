@@ -1,5 +1,5 @@
 import { confirmAction } from '../../components/shared';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { tenantSubscriptionApi } from '../../lib/services';
 import type {
   SubscriptionInvoiceDto,
@@ -11,8 +11,6 @@ import { useAuth } from '../../hooks/useAuth';
 import { ErrorBanner, LoadingSpinner } from '../../components/shared';
 
 type BillingCycle = 'monthly' | 'annual';
-type PaymentNetwork = 'MTN' | 'VODAFONE' | 'TIGO';
-
 const formatDate = (value: string | null) => value ? new Date(value).toLocaleDateString() : '—';
 const formatAmount = (amount: number, currency: string) =>
   new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount);
@@ -21,6 +19,8 @@ export function SubscriptionPage() {
   const { user } = useAuth();
   const { data: plans, loading: plansLoading, error: plansError, refresh: refreshPlans } =
     useApi(() => tenantSubscriptionApi.plans());
+  const { data: paymentPartners, loading: partnersLoading, error: partnersError, refresh: refreshPartners } =
+    useApi(() => tenantSubscriptionApi.paymentPartners());
   const { data: subscription, loading: subscriptionLoading, error: subscriptionError, refresh: refreshSubscription } =
     useApi(() => tenantSubscriptionApi.get());
   const { data: invoices, loading: invoicesLoading, error: invoicesError, refresh: refreshInvoices } =
@@ -30,16 +30,22 @@ export function SubscriptionPage() {
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
   const [paymentPhone, setPaymentPhone] = useState('');
-  const [paymentNetwork, setPaymentNetwork] = useState<PaymentNetwork>('MTN');
+  const [paymentNetwork, setPaymentNetwork] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [actionError, setActionError] = useState('');
 
   const selectedPlan = plans?.find(plan => plan.id === selectedPlanId) ?? null;
+  const momoPartners = paymentPartners?.filter(partner => partner.transType.toLowerCase() === 'momo') ?? [];
+  const firstMomoPartnerCode = momoPartners[0]?.paypartnerCode ?? '';
   const activeSubscription = subscription?.status.toLowerCase() === 'active';
   const selectedPrice = selectedPlan
     ? billingCycle === 'annual' ? selectedPlan.annualPrice : selectedPlan.monthlyPrice
     : null;
+
+  useEffect(() => {
+    if (!paymentNetwork && firstMomoPartnerCode) setPaymentNetwork(firstMomoPartnerCode);
+  }, [firstMomoPartnerCode, paymentNetwork]);
 
   const subscribe = async (event: FormEvent) => {
     event.preventDefault();
@@ -85,6 +91,7 @@ export function SubscriptionPage() {
 
       {message && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">{message}</p>}
       {actionError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{actionError}</p>}
+      {partnersError && <ErrorBanner error={partnersError} onRetry={refreshPartners} />}
 
       {subscription && (
         <section className="card p-5">
@@ -145,18 +152,21 @@ export function SubscriptionPage() {
                 </select>
               </label>
               <label className="text-sm font-medium text-gray-700">
-                Mobile money network
-                <select className="input-field mt-1" value={paymentNetwork} onChange={event => setPaymentNetwork(event.target.value as PaymentNetwork)}>
-                  <option value="MTN">MTN</option>
-                  <option value="VODAFONE">Telecel</option>
-                  <option value="TIGO">AirtelTigo</option>
+                Mobile money provider
+                <select className="input-field mt-1" required value={paymentNetwork} onChange={event => setPaymentNetwork(event.target.value)}>
+                  <option value="">{partnersLoading ? 'Loading providers…' : 'Select provider'}</option>
+                  {momoPartners.map(partner => (
+                    <option key={partner.paypartnerCode} value={partner.paypartnerCode}>
+                      {partner.name || partner.paypartnerCode}
+                    </option>
+                  ))}
                 </select>
               </label>
               <label className="text-sm font-medium text-gray-700">
                 Payment phone
                 <input type="tel" required maxLength={32} className="input-field mt-1" value={paymentPhone} onChange={event => setPaymentPhone(event.target.value)} placeholder="+233…" />
               </label>
-              <button className="btn-primary disabled:opacity-50" disabled={busy || !selectedPlan || selectedPrice === null || !paymentPhone.trim()}>
+              <button className="btn-primary disabled:opacity-50" disabled={busy || partnersLoading || !paymentNetwork || !selectedPlan || selectedPrice === null || !paymentPhone.trim()}>
                 {busy ? 'Processing…' : selectedPrice === null ? 'Select an available plan' : `Subscribe · ${formatAmount(selectedPrice, selectedPlan!.currency)}`}
               </button>
             </form>

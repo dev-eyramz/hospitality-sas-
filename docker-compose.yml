@@ -73,6 +73,10 @@ services:
       Jwt__SigningKey: "${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY in .env}"
       Jwt__Issuer: "hospitality-saas"
       Jwt__Audience: "hospitality-saas"
+      # Use a unique random value of at least 32 characters for initial admin setup; remove it afterward.
+      PlatformAdmin__BootstrapToken: "${PLATFORM_ADMIN_BOOTSTRAP_TOKEN:-}"
+      # Set to the public frontend's HTTPS password reset route for invitation and recovery emails.
+      Auth__PasswordResetUrlBase: "${PASSWORD_RESET_URL_BASE:-}"
       Cors__AllowedOrigins__0: "http://localhost"
       Cors__AllowedOrigins__1: "http://localhost:80"
     ports:

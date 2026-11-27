@@ -5,6 +5,7 @@ import { useStorefrontSettings } from '../hooks/useStorefrontSettings';
 import { api } from '../lib/api';
 import { useTheme } from '../hooks/useTheme';
 import { Monitor, Moon, Sun } from 'lucide-react';
+import { CustomerPaymentPanel } from '../components/CustomerPaymentPanel';
 
 interface TenantInfo {
   id: string;
@@ -65,6 +66,7 @@ export function BrowsePage() {
   const [saveAsRecurring, setSaveAsRecurring] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
   const [orderConfirmation, setOrderConfirmation] = useState<string | null>(null);
+  const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -182,8 +184,9 @@ export function BrowsePage() {
 
       setCart({});
       setSaveAsRecurring(false);
+      setPaymentOrderId(order.orderId);
       setOrderConfirmation(templateWarning ??
-        `Order placed (#${order.orderId.slice(0, 8)}). The kitchen has it now.`);
+        `Order placed (#${order.orderId.slice(0, 8)}). Complete payment to finish checkout.`);
     } catch (err) {
       setOrderError(err instanceof Error ? err.message : 'Could not place the order.');
     } finally {
@@ -275,6 +278,19 @@ export function BrowsePage() {
         <div className="mx-4 sm:mx-6 mt-4 rounded-lg bg-green-50 text-green-700 text-sm px-4 py-3">
           {orderConfirmation}
         </div>
+      )}
+      {paymentOrderId && (
+        <CustomerPaymentPanel
+          orderId={paymentOrderId}
+          onClose={() => setPaymentOrderId(null)}
+          onPaymentUpdate={payment => setOrderConfirmation(
+            ['successful', 'succeeded'].includes(payment.status.toLowerCase())
+              ? `Payment received for order #${paymentOrderId.slice(0, 8)}.`
+              : payment.status.toLowerCase() === 'failed'
+                ? `Payment failed for order #${paymentOrderId.slice(0, 8)}. Try again from My orders.`
+                : `Payment initiated for order #${paymentOrderId.slice(0, 8)}; waiting for provider confirmation.`,
+          )}
+        />
       )}
 
       <main className="px-4 sm:px-6 py-6">

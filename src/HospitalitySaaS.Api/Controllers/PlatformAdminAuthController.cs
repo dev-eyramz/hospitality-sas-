@@ -1,19 +1,23 @@
+using System.ComponentModel.DataAnnotations;
 using HospitalitySaaS.Application.PlatformAdmin;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record BootstrapPlatformAdminDto(string Email, string Password);
+public record BootstrapPlatformAdminDto(
+    string Email,
+    string Password,
+    [property: Required, StringLength(256, MinimumLength = 32)] string BootstrapToken);
 public record PlatformAdminLoginDto(string Email, string Password);
 
 /// <summary>
 /// Routed under api/v1/platform-admin/..., which
 /// TenantResolutionMiddleware treats as tenant-exempt (see its
 /// IsTenantExemptPath) — these requests never carry a subdomain and
-/// never resolve a tenant. Unauthenticated by necessity, same as
-/// AuthController's register/login — see PlatformAdminAuthService's
-/// doc comment for how privilege escalation is guarded here.
+/// never resolve a tenant. Bootstrap requires a one-time operator
+/// secret configured outside source control; see PlatformAdminAuthService.
 /// </summary>
 [ApiController]
 [Route("api/v1/platform-admin/auth")]
@@ -28,9 +32,11 @@ public class PlatformAdminAuthController : ControllerBase
 
     [HttpPost("bootstrap")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> Bootstrap([FromBody] BootstrapPlatformAdminDto dto, CancellationToken ct)
     {
-        var result = await _authService.BootstrapAsync(new BootstrapRequest(dto.Email, dto.Password), ct);
+        var result = await _authService.BootstrapAsync(
+            new BootstrapRequest(dto.Email, dto.Password, dto.BootstrapToken), ct);
         return result.Success ? Ok(new { id = result.AdminId }) : Conflict(new { error = result.Error });
     }
 

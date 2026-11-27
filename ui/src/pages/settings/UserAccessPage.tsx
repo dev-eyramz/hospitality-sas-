@@ -5,6 +5,7 @@ import { useApi } from '../../hooks/useApi';
 import { authApi } from '../../lib/services';
 import { ErrorBanner, LoadingSpinner } from '../../components/shared';
 import { api } from '../../lib/api';
+import { useMyPermissions } from '../../hooks/useMyPermissions';
 
 const jobRoles = [
   { value: 'GeneralStaff', label: 'General staff' },
@@ -40,7 +41,17 @@ const defaultJobRoles: JobRoleOption[] = jobRoles.map(role => ({
 
 export function UserAccessPage() {
   const { user } = useAuth();
-  const { data: accounts, loading, error, refresh } = useApi(() => authApi.listUsers());
+  const { canAccessAction } = useMyPermissions();
+  const isOwner = user?.role === 'Owner';
+  const canManageRoles = isOwner || canAccessAction('TenantJobRolePermissions', 'ListRoles');
+  const canReadRolePermissions = isOwner || canAccessAction('TenantJobRolePermissions', 'Get');
+  const canCreateRole = isOwner || canAccessAction('TenantJobRolePermissions', 'CreateRole', 'POST');
+  const canRenameRole = isOwner || canAccessAction('TenantJobRolePermissions', 'RenameRole', 'PUT');
+  const canDeleteRole = isOwner || canAccessAction('TenantJobRolePermissions', 'DeleteRole', 'DELETE');
+  const canUpdatePermissions = isOwner || canAccessAction('TenantJobRolePermissions', 'Update', 'PUT');
+  const canInviteUsers = isOwner || canAccessAction('Auth', 'InviteUser', 'POST');
+  const canViewUsers = isOwner || canAccessAction('Auth', 'ListUsers');
+  const { data: accounts, loading, error, refresh } = useApi(() => authApi.listUsers(), [], canViewUsers);
   const [activeTab, setActiveTab] = useState<'users' | 'permissions'>('users');
   const [selectedRoles, setSelectedRoles] = useState<Record<string, string[]>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -56,6 +67,9 @@ export function UserAccessPage() {
   const [newRoleName, setNewRoleName] = useState('');
   const [roleNameEdit, setRoleNameEdit] = useState('');
   const [roleSaving, setRoleSaving] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteMessage, setInviteMessage] = useState('');
+  const [inviting, setInviting] = useState(false);
 
   useEffect(() => {
     if (accounts) {
@@ -64,20 +78,29 @@ export function UserAccessPage() {
   }, [accounts]);
 
   useEffect(() => {
+    if (!isOwner && canManageRoles && !canViewUsers) setActiveTab('permissions');
+  }, [canManageRoles, canViewUsers, isOwner]);
+
+  useEffect(() => {
+    if (!canManageRoles) return;
     api.get<JobRoleOption[]>('/user-access/role-permissions/roles')
       .then(setRoleOptions)
       .catch(loadError => {
         setRoleOptions(defaultJobRoles);
         setPermissionMessage(loadError instanceof Error ? loadError.message : 'Failed to load tenant roles.');
       });
-  }, []);
+  }, [canManageRoles]);
 
   useEffect(() => {
     setRoleNameEdit(roleOptions.find(role => role.roleKey === permissionRole)?.name ?? '');
   }, [permissionRole, roleOptions]);
 
   useEffect(() => {
-    if (activeTab !== 'permissions') return;
+    if (activeTab !== 'permissions' || !canManageRoles) return;
+    if (!canReadRolePermissions) {
+      setPermissionMessage('Your owner has not granted permission to view role permissions.');
+      return;
+    }
     let cancelled = false;
     setPermissionLoading(true);
     setPermissionMessage('');
@@ -94,7 +117,7 @@ export function UserAccessPage() {
         if (!cancelled) setPermissionLoading(false);
       });
     return () => { cancelled = true; };
-  }, [activeTab, permissionRole]);
+  }, [activeTab, canManageRoles, canReadRolePermissions, permissionRole]);
 
   const toggleRole = (userId: string, role: string) => {
     setSelectedRoles(current => {
@@ -105,6 +128,22 @@ export function UserAccessPage() {
       return { ...current, [userId]: nextRoles };
     });
     setMessage(null);
+  };
+
+  const inviteUser = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setInviting(true);
+    setInviteMessage('');
+    try {
+      await authApi.inviteUser(inviteEmail);
+      setInviteEmail('');
+      setInviteMessage('Invitation sent. The user can set a password from the email link.');
+      if (canViewUsers) refresh();
+    } catch (inviteError) {
+      setInviteMessage(inviteError instanceof Error ? inviteError.message : 'Failed to invite user.');
+    } finally {
+      setInviting(false);
+    }
   };
 
   const saveRoles = async (userId: string) => {
@@ -208,11 +247,11 @@ export function UserAccessPage() {
     }
   };
 
-  if (user?.role !== 'Owner') {
-    return <div className="card p-6 text-sm text-gray-600">Only an owner can manage user access.</div>;
+  if (!canManageRoles && !canInviteUsers) {
+    return <div className="card p-6 text-sm text-gray-600">Your account is not permitted to manage tenant users or roles.</div>;
   }
-  if (loading) return <LoadingSpinner message="Loading user accounts..." />;
-  if (error) return <ErrorBanner error={error} onRetry={refresh} />;
+  if (canViewUsers && loading) return <LoadingSpinner message="Loading user accounts..." />;
+  if (canViewUsers && error) return <ErrorBanner error={error} onRetry={refresh} />;
 
   const filteredPermissions = permissions.filter(item =>
     `${item.controller} ${item.action} ${item.httpMethod}`.toLowerCase().includes(permissionSearch.toLowerCase()));
@@ -226,27 +265,47 @@ export function UserAccessPage() {
       <header>
         <h2 className="text-xl font-semibold text-gray-900">User Access</h2>
         <p className="mt-1 text-sm text-gray-600">
-          Tenant-owned access settings. Assign only the roles each account needs; platform-admin permissions are managed separately and never grant tenant access.
+          Tenant accounts only. Owners control role assignments and permission grants. Staff invitations can be delegated by granting the InviteUser permission to a tenant role.
         </p>
       </header>
 
-      <div className="workspace-tabs" role="tablist" aria-label="User access sections">
-        <button id="user-access-tab-users" type="button" role="tab" aria-selected={activeTab === 'users'} aria-controls="user-access-tabpanel" tabIndex={activeTab === 'users' ? 0 : -1}
+      {canInviteUsers && <form onSubmit={inviteUser} className="card flex flex-col gap-3 sm:flex-row sm:items-end">
+        <label className="block flex-1 text-sm font-medium text-gray-700">
+          Invite staff member
+          <input
+            type="email"
+            required
+            maxLength={254}
+            autoComplete="email"
+            value={inviteEmail}
+            onChange={event => setInviteEmail(event.target.value)}
+            placeholder="staff@example.com"
+            className="input-field mt-1"
+          />
+        </label>
+        <button type="submit" disabled={inviting || !inviteEmail.trim()} className="btn-primary shrink-0">
+          {inviting ? 'Sending invite...' : 'Send invitation'}
+        </button>
+        {inviteMessage && <p role="status" className="text-sm text-gray-600 sm:basis-full">{inviteMessage}</p>}
+      </form>}
+
+      {(canManageRoles || canViewUsers) && <div className="workspace-tabs" role="tablist" aria-label="User access sections">
+        {canViewUsers && <button id="user-access-tab-users" type="button" role="tab" aria-selected={activeTab === 'users'} aria-controls="user-access-tabpanel" tabIndex={activeTab === 'users' ? 0 : -1}
           onClick={() => setActiveTab('users')} onKeyDown={event => {
-            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); setActiveTab('permissions'); document.getElementById('user-access-tab-permissions')?.focus(); }
+            if (canManageRoles && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) { event.preventDefault(); setActiveTab('permissions'); document.getElementById('user-access-tab-permissions')?.focus(); }
           }} className="workspace-tab">
           User roles
-        </button>
-        <button id="user-access-tab-permissions" type="button" role="tab" aria-selected={activeTab === 'permissions'} aria-controls="user-access-tabpanel" tabIndex={activeTab === 'permissions' ? 0 : -1}
+        </button>}
+        {canManageRoles && <button id="user-access-tab-permissions" type="button" role="tab" aria-selected={activeTab === 'permissions'} aria-controls="user-access-tabpanel" tabIndex={activeTab === 'permissions' ? 0 : -1}
           onClick={() => setActiveTab('permissions')} onKeyDown={event => {
-            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); setActiveTab('users'); document.getElementById('user-access-tab-users')?.focus(); }
+            if (canViewUsers && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) { event.preventDefault(); setActiveTab('users'); document.getElementById('user-access-tab-users')?.focus(); }
           }} className="workspace-tab">
-          Role permissions
-        </button>
-      </div>
+          Roles & permissions
+        </button>}
+      </div>}
 
-      <div id="user-access-tabpanel" role="tabpanel" aria-labelledby={`user-access-tab-${activeTab}`} tabIndex={0} className="min-w-0">
-      {activeTab === 'users' && <>
+      {(canManageRoles || canViewUsers) && <div id="user-access-tabpanel" role="tabpanel" aria-labelledby={`user-access-tab-${activeTab}`} tabIndex={0} className="min-w-0">
+      {activeTab === 'users' && canViewUsers && <>
       {(accounts ?? []).map(account => {
         const selected = selectedRoles[account.id] ?? [];
         return (
@@ -254,6 +313,11 @@ export function UserAccessPage() {
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <div className="flex items-center gap-2">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-brand-50 text-sm font-medium text-brand-700">
+                    {account.profilePhotoUrl
+                      ? <img src={account.profilePhotoUrl} alt="" className="h-full w-full object-cover" />
+                      : account.email[0]?.toUpperCase()}
+                  </div>
                   <ShieldCheck size={17} className="text-brand-600" />
                   <h3 className="font-medium text-gray-900">{account.email}</h3>
                 </div>
@@ -261,7 +325,7 @@ export function UserAccessPage() {
                   Account access: {account.role}{account.isActive ? '' : ' · inactive'}
                 </p>
               </div>
-              <button
+              {isOwner && <button
                 type="button"
                 onClick={() => saveRoles(account.id)}
                 disabled={savingId === account.id || !account.isActive}
@@ -269,10 +333,10 @@ export function UserAccessPage() {
               >
                 <Save size={15} className="mr-2" />
                 {savingId === account.id ? 'Saving...' : 'Save roles'}
-              </button>
+              </button>}
             </div>
 
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {isOwner && <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {roleOptions.map(role => (
                 <label key={role.roleKey} className="flex items-center gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-700">
                   <input
@@ -285,7 +349,7 @@ export function UserAccessPage() {
                   {role.name}{role.isAssignable ? '' : ' · permission profile only'}
                 </label>
               ))}
-            </div>
+            </div>}
 
             {message?.userId === account.id && (
               <div className={`rounded-md p-3 text-sm ${message.success ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-700'}`}>
@@ -301,10 +365,10 @@ export function UserAccessPage() {
       )}
       </>}
 
-      {activeTab === 'permissions' && (
+      {activeTab === 'permissions' && canManageRoles && (
         <section className="card p-5 space-y-4">
           <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-            <form onSubmit={createRole} className="flex flex-1 items-end gap-2">
+            {canCreateRole && <form onSubmit={createRole} className="flex flex-1 items-end gap-2">
               <label className="block flex-1 text-sm font-medium text-gray-700">
                 Create tenant role
                 <input required maxLength={80} value={newRoleName} onChange={event => setNewRoleName(event.target.value)} placeholder="e.g. Night Auditor" className="mt-1 block w-full rounded-md border-gray-300 text-sm" />
@@ -312,18 +376,18 @@ export function UserAccessPage() {
               <button type="submit" disabled={roleSaving || !newRoleName.trim()} className="btn-secondary">
                 {roleSaving ? 'Creating...' : 'Add role'}
               </button>
-            </form>
+            </form>}
             {roleOptions.find(role => role.roleKey === permissionRole)?.isCustom && (
               <div className="flex items-end gap-2">
                 <label className="block text-sm font-medium text-gray-700">
                   Selected role name
                   <input value={roleNameEdit} onChange={event => setRoleNameEdit(event.target.value)} maxLength={80} className="mt-1 block w-full rounded-md border-gray-300 text-sm" />
                 </label>
-                <button type="button" onClick={renameRole} disabled={!roleNameEdit.trim()} className="btn-secondary">Rename</button>
-                <button type="button" onClick={() => {
+                {canRenameRole && <button type="button" onClick={renameRole} disabled={!roleNameEdit.trim()} className="btn-secondary">Rename</button>}
+                {canDeleteRole && <button type="button" onClick={() => {
                   const role = roleOptions.find(option => option.roleKey === permissionRole);
                   if (role) void deleteRole(role);
-                }} className="text-sm font-medium text-red-600 hover:text-red-700">Delete</button>
+                }} className="text-sm font-medium text-red-600 hover:text-red-700">Delete</button>}
               </div>
             )}
           </div>
@@ -340,7 +404,7 @@ export function UserAccessPage() {
                 <input value={permissionSearch} onChange={event => setPermissionSearch(event.target.value)} placeholder="Controller, action, or method" className="mt-1 block w-full rounded-md border-gray-300 text-sm" />
               </label>
             </div>
-            <button type="button" onClick={savePermissions} disabled={permissionLoading || permissionSaving || !permissions.some(item => originalPermissions.find(original => permissionKey(original) === permissionKey(item))?.overrideAllowed !== item.overrideAllowed)} className="btn-primary shrink-0">
+            <button type="button" onClick={savePermissions} disabled={!canUpdatePermissions || !canReadRolePermissions || permissionLoading || permissionSaving || !permissions.some(item => originalPermissions.find(original => permissionKey(original) === permissionKey(item))?.overrideAllowed !== item.overrideAllowed)} className="btn-primary shrink-0">
               <Save size={15} className="mr-2" />
               {permissionSaving ? 'Saving...' : 'Save permissions'}
             </button>
@@ -349,6 +413,9 @@ export function UserAccessPage() {
           <p className="text-xs text-gray-500">
             “Default” follows the built-in role baseline. Set Allow or Deny to override it for this tenant; Reset returns to the baseline. Custom roles and Manager access default to deny, explicit denies win across assigned roles, Owner access cannot be removed, and endpoint-specific restrictions still apply.
           </p>
+          {isOwner && <p className="text-xs text-gray-500">
+            To delegate role administration, allow the needed TenantJobRolePermissions actions for Manager. To let selected staff send invitations, allow Auth → InviteUser on a role and assign that role to them.
+          </p>}
 
           {permissionMessage && <div role="status" className={`rounded-md p-3 text-sm ${permissionMessage.includes('saved') ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-700'}`}>{permissionMessage}</div>}
           {permissionLoading ? <LoadingSpinner message="Loading role permissions..." /> : (
@@ -402,7 +469,7 @@ export function UserAccessPage() {
           )}
         </section>
       )}
-      </div>
+      </div>}
     </div>
   );
 }

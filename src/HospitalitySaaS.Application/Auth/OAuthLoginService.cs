@@ -83,10 +83,9 @@ public class OAuthLoginService
     /// <summary>
     /// Step 2: the provider redirects the browser back with `code` +
     /// `state`. Resolves and consumes (single-use) the matching
-    /// oauth_login_states row, verifies the identity via the provider,
-    /// then either logs into an existing linked account or creates a
-    /// brand-new UserAccount + link for a first-time OAuth signup — see
-    /// FindOrCreateUserAsync. Honors MFA the same as a password login
+    /// oauth_login_states row and verifies the identity via the provider.
+    /// Only tenant-owner-provisioned accounts with an explicitly linked
+    /// provider identity can log in. Honors MFA the same as a password login
     /// (see AuthService.IssueTokensHonoringMfaAsync).
     /// </summary>
     public async Task<LoginResult> HandleLoginCallbackAsync(string providerName, string code, string state, string? deviceInfo, string? ipAddress, CancellationToken ct)
@@ -111,9 +110,9 @@ public class OAuthLoginService
             return new LoginResult(false, genericError, null, null, null);
         }
 
-        var user = await FindOrCreateUserAsync(oauthState.TenantId, provider.ProviderName, identity, ct);
+        var user = await FindLinkedUserAsync(oauthState.TenantId, provider.ProviderName, identity.Sub, ct);
         if (user is null)
-            return new LoginResult(false, "An account with this email already exists using a different sign-in method. Log in with your password and link this provider from Settings.", null, null, null);
+            return new LoginResult(false, "No active account is linked to this sign-in method. Ask your tenant owner for an invitation, or sign in with your existing method and link this provider from Settings.", null, null, null);
 
         return await _authService.IssueTokensHonoringMfaAsync(user, deviceInfo, ipAddress, ct);
     }
@@ -237,12 +236,12 @@ public class OAuthLoginService
     /// requires an explicit, authenticated Link flow (see
     /// HandleLinkCallbackAsync), never an implicit one during login.
     /// </summary>
-    private async Task<UserAccount?> FindOrCreateUserAsync(Guid tenantId, string providerName, OAuthIdentity identity, CancellationToken ct)
+    private async Task<UserAccount?> FindLinkedUserAsync(Guid tenantId, string providerName, string providerUserId, CancellationToken ct)
     {
         var providerEnum = Enum.Parse<OAuthProviderName>(providerName);
 
         var existingLink = await _db.OAuthAccounts
-            .FirstOrDefaultAsync(a => a.TenantId == tenantId && a.Provider == providerEnum && a.ProviderUserId == identity.Sub, ct);
+            .FirstOrDefaultAsync(a => a.TenantId == tenantId && a.Provider == providerEnum && a.ProviderUserId == providerUserId, ct);
 
         if (existingLink is not null)
         {
@@ -255,62 +254,9 @@ public class OAuthLoginService
             return linkedUser;
         }
 
-        if (string.IsNullOrWhiteSpace(identity.Email))
-            return null; // provider gave no email and this is a first-time signup — nothing to create an account with
-
-        var conflictingAccount = await _db.Set<UserAccount>().AsNoTracking()
-            .AnyAsync(u => u.TenantId == tenantId && u.Email == identity.Email, ct);
-        if (conflictingAccount)
-            return null; // see doc comment above — require explicit linking, not implicit merge-by-email
-
-        // First-time OAuth signup: create a brand-new account. Role
-        // follows the exact same "first user for the tenant becomes
-        // Owner, everyone else is Staff" rule as AuthService.RegisterAsync
-        // — an OAuth signup is still a registration.
-        var isFirstUserForTenant = !await _db.Set<UserAccount>().AsNoTracking().AnyAsync(u => u.TenantId == tenantId, ct);
-
-        var newUser = new UserAccount
-        {
-            Id = Guid.NewGuid(),
-            TenantId = tenantId,
-            Email = identity.Email,
-            // No password login possible for an OAuth-created account
-            // until the user explicitly sets one — this hash can never
-            // match any real password (BCrypt hashes are a fixed
-            // recognizable shape; this literal string isn't one),
-            // which safely fails AuthService.LoginAsync's BCrypt.Verify.
-            PasswordHash = "oauth-only:no-password-set",
-            Role = isFirstUserForTenant ? UserRole.Owner : UserRole.Staff,
-            IsActive = true,
-            IsEmailVerified = identity.EmailVerified, // the provider already verified this email — no need to send our own verification email
-            EmailVerifiedAt = identity.EmailVerified ? DateTimeOffset.UtcNow : null,
-            CreatedAt = DateTimeOffset.UtcNow
-        };
-        if (!isFirstUserForTenant)
-        {
-            newUser.JobRoleAssignments.Add(new UserAccountJobRole
-            {
-                Id = Guid.NewGuid(),
-                TenantId = tenantId,
-                JobRole = TenantJobRole.GeneralStaff.ToString()
-            });
-        }
-        _db.Set<UserAccount>().Add(newUser);
-
-        _db.OAuthAccounts.Add(new OAuthAccount
-        {
-            Id = Guid.NewGuid(),
-            TenantId = tenantId,
-            UserId = newUser.Id,
-            Provider = providerEnum,
-            ProviderUserId = identity.Sub,
-            Email = identity.Email,
-            LinkedAt = DateTimeOffset.UtcNow,
-            LastLoginAt = DateTimeOffset.UtcNow
-        });
-
-        await SaveChangesWithTenantSessionAsync(ct);
-        return newUser;
+        // OAuth login only authenticates accounts provisioned by a tenant
+        // owner and explicitly linked by that account's user.
+        return null;
     }
 
     private async Task SaveChangesWithTenantSessionAsync(CancellationToken ct)

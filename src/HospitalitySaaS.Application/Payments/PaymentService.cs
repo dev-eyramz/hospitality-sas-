@@ -5,13 +5,17 @@ using HospitalitySaaS.Infrastructure.Payments;
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace HospitalitySaaS.Application.Payments;
 
-public record InitiatePaymentResult(bool Success, string? Error, string? ClientSecret, Guid? PaymentId = null);
+public record InitiatePaymentResult(
+    bool Success, string? Error, string? ClientSecret, Guid? PaymentId = null,
+    string? Status = null, string? RedirectHtml = null);
 public record WebhookProcessResult(bool Success, string? Error);
 public record RefundOperationResult(bool Success, string? Error);
 public record PaymentListFilter(Guid? OrderId, PaymentRecordStatus? Status, DateTimeOffset? From, DateTimeOffset? To);
+public record CustomerPaymentStatusDto(string Status, DateTimeOffset CreatedAt, DateTimeOffset? SucceededAt);
 
 public class PaymentService
 {
@@ -20,14 +24,89 @@ public class PaymentService
     private readonly IPaymentGatewayFactory _gatewayFactory;
     private readonly BusinessMetrics _metrics;
     private readonly TenantPaymentAccountsService _accountsService;
+    private readonly PaymentAccountingService? _accountingService;
+    private readonly ILogger<PaymentService>? _logger;
 
-    public PaymentService(AppDbContext db, ITenantContext tenantContext, IPaymentGatewayFactory gatewayFactory, BusinessMetrics metrics, TenantPaymentAccountsService accountsService)
+    public PaymentService(
+        AppDbContext db,
+        ITenantContext tenantContext,
+        IPaymentGatewayFactory gatewayFactory,
+        BusinessMetrics metrics,
+        TenantPaymentAccountsService accountsService,
+        PaymentAccountingService? accountingService = null,
+        ILogger<PaymentService>? logger = null)
     {
         _db = db;
         _tenantContext = tenantContext;
         _gatewayFactory = gatewayFactory;
         _metrics = metrics;
         _accountsService = accountsService;
+        _accountingService = accountingService;
+        _logger = logger;
+    }
+
+    public async Task<(bool Success, string? Error, CustomerPaymentStatusDto? Status)> RefreshPaymentStatusAsync(
+        Guid paymentId,
+        CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return (false, "No tenant resolved for this request.", null);
+
+        var payment = await _db.Payments.FirstOrDefaultAsync(
+            item => item.Id == paymentId && item.TenantId == tenantId, ct);
+        if (payment is null)
+            return (false, "Payment not found.", null);
+        if (payment.Status != PaymentRecordStatus.Pending)
+            return (true, null, new CustomerPaymentStatusDto(payment.Status.ToString(), payment.CreatedAt, payment.SucceededAt));
+        if (string.IsNullOrWhiteSpace(payment.ProviderPaymentIntentId))
+            return (false, "Payment has no provider transaction reference.", null);
+
+        var gateway = await _gatewayFactory.GetGatewayAsync(tenantId, ct);
+        var providerStatus = await gateway.CheckTransactionStatusAsync(payment.ProviderPaymentIntentId, ct);
+        if (providerStatus is null)
+            return (false, "The provider could not determine the payment status. Try again later.", null);
+        if (providerStatus.Status != PaymentCheckStatus.Pending)
+        {
+            var webhookResult = await ApplyWebhookEventAsync(new PaymentWebhookEvent(
+                providerStatus.Status == PaymentCheckStatus.Succeeded
+                    ? WebhookEventType.PaymentSucceeded
+                    : WebhookEventType.PaymentFailed,
+                payment.ProviderPaymentIntentId,
+                tenantId,
+                payment.OrderId,
+                providerStatus.FailureReason,
+                providerStatus.Status == PaymentCheckStatus.Succeeded ? "successful" : "failed"), ct);
+            if (!webhookResult.Success)
+                return (false, webhookResult.Error, null);
+            if (providerStatus.Status == PaymentCheckStatus.Succeeded)
+                await _accountsService.SyncBalancesAsync(tenantId, ct);
+        }
+
+        var current = await _db.Payments.AsNoTracking()
+            .Where(item => item.Id == paymentId)
+            .Select(item => new CustomerPaymentStatusDto(item.Status.ToString(), item.CreatedAt, item.SucceededAt))
+            .FirstAsync(ct);
+        return (true, null, current);
+    }
+
+    public async Task<WebhookProcessResult> FailExpiredPaymentAsync(
+        Guid paymentId,
+        string reason,
+        CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return new WebhookProcessResult(false, "No tenant resolved for this request.");
+        var payment = await _db.Payments.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == paymentId && item.Status == PaymentRecordStatus.Pending, ct);
+        if (payment is null || string.IsNullOrWhiteSpace(payment.ProviderPaymentIntentId))
+            return new WebhookProcessResult(true, null);
+        return await ApplyWebhookEventAsync(new PaymentWebhookEvent(
+            WebhookEventType.PaymentFailed,
+            payment.ProviderPaymentIntentId,
+            tenantId,
+            payment.OrderId,
+            reason,
+            "expired"), ct);
     }
 
     /// <summary>
@@ -52,7 +131,12 @@ public class PaymentService
     /// success then flows back to both the split and, once every split
     /// is paid, the order).
     /// </summary>
-    public async Task<InitiatePaymentResult> InitiatePaymentAsync(Guid orderId, Guid? orderSplitId, CancellationToken ct)
+    public Task<InitiatePaymentResult> InitiatePaymentAsync(Guid orderId, Guid? orderSplitId, CancellationToken ct) =>
+        InitiatePaymentAsync(orderId, orderSplitId, null, null, ct);
+
+    public async Task<InitiatePaymentResult> InitiatePaymentAsync(
+        Guid orderId, Guid? orderSplitId, EganowCollectionDetails? collectionDetails,
+        Guid? customerAccountId, CancellationToken ct)
     {
         if (_tenantContext.TenantId is null)
             return new InitiatePaymentResult(false, "No tenant resolved for this request.", null);
@@ -61,6 +145,8 @@ public class PaymentService
 
         var order = await _db.Set<Order>().AsNoTracking().FirstOrDefaultAsync(o => o.Id == orderId, ct);
         if (order is null)
+            return new InitiatePaymentResult(false, "Order not found.", null);
+        if (customerAccountId.HasValue && order.CustomerAccountId != customerAccountId.Value)
             return new InitiatePaymentResult(false, "Order not found.", null);
 
         if (order.PaymentStatus == PaymentStatus.Paid)
@@ -92,10 +178,28 @@ public class PaymentService
             return new InitiatePaymentResult(false, "A payment is already pending for this order or split.", null, existingPending.Id);
 
         var gateway = await _gatewayFactory.GetGatewayAsync(tenantId, ct);
-        var intentResult = await gateway.CreatePaymentIntentAsync(amount, currency, tenantId, orderId, ct);
+        if (gateway is EganowPaymentGateway && collectionDetails is not null)
+        {
+            if (venue is null || tenant is null)
+                return new InitiatePaymentResult(false, "Tenant and venue details are required to create the Eganow transaction ID.", null);
+
+            var transactionId = EganowTransactionIdGenerator.ForTenant(
+                tenant.Name, venue.Name, EganowTransactionDirection.Collection, DateTimeOffset.UtcNow);
+            while (await _db.Set<Payment>().AnyAsync(item => item.ProviderPaymentIntentId == transactionId, ct))
+            {
+                transactionId = EganowTransactionIdGenerator.ForTenant(
+                    tenant.Name, venue.Name, EganowTransactionDirection.Collection, DateTimeOffset.UtcNow);
+            }
+            collectionDetails = collectionDetails with { TransactionId = transactionId };
+        }
+        var intentResult = await gateway.CreatePaymentIntentAsync(
+            amount, currency, tenantId, orderId, collectionDetails, ct);
         if (!intentResult.Success)
             return new InitiatePaymentResult(false, intentResult.Error, null);
+        if (string.IsNullOrWhiteSpace(intentResult.ProviderPaymentIntentId))
+            return new InitiatePaymentResult(false, "Payment provider did not return a transaction reference.", null);
 
+        var isImmediatelySuccessful = string.Equals(intentResult.Status, "successful", StringComparison.OrdinalIgnoreCase);
         var payment = new Payment
         {
             Id = Guid.NewGuid(),
@@ -106,14 +210,78 @@ public class PaymentService
             ProviderPaymentIntentId = intentResult.ProviderPaymentIntentId,
             Amount = amount,
             Currency = currency,
-            Status = PaymentRecordStatus.Pending,
-            CreatedAt = DateTimeOffset.UtcNow
+            Status = isImmediatelySuccessful ? PaymentRecordStatus.Succeeded : PaymentRecordStatus.Pending,
+            CreatedAt = DateTimeOffset.UtcNow,
+            SucceededAt = isImmediatelySuccessful ? DateTimeOffset.UtcNow : null
         };
 
         _db.Set<Payment>().Add(payment);
         await _db.SaveChangesAsync(ct);
 
-        return new InitiatePaymentResult(true, null, intentResult.ClientSecret, payment.Id);
+        if (isImmediatelySuccessful)
+            await ApplyWebhookEventAsync(new PaymentWebhookEvent(
+                WebhookEventType.PaymentSucceeded, intentResult.ProviderPaymentIntentId!, tenantId, orderId, null, "successful"), ct);
+
+        return new InitiatePaymentResult(
+            true, null, intentResult.ClientSecret, payment.Id, intentResult.Status ?? "pending", intentResult.RedirectHtml);
+    }
+
+    public async Task<(bool Success, string? Error, IReadOnlyList<EganowPartner> Partners)> GetCollectionPartnersAsync(
+        Guid orderId, Guid customerAccountId, CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return (false, "No tenant resolved for this request.", Array.Empty<EganowPartner>());
+
+        var order = await _db.Set<Order>().AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == orderId && item.CustomerAccountId == customerAccountId, ct);
+        if (order is null)
+            return (false, "Order not found.", Array.Empty<EganowPartner>());
+        if (order.PaymentStatus == PaymentStatus.Paid)
+            return (false, "Order is already paid.", Array.Empty<EganowPartner>());
+
+        var gateway = await _gatewayFactory.GetGatewayAsync(tenantId, ct);
+        var partners = await gateway.SearchEganowPartnersAsync("GH0233", false, ct);
+        return (true, null, partners
+            .Where(item => string.Equals(item.TransType, "CARD", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item.TransType, "MOMO", StringComparison.OrdinalIgnoreCase))
+            .ToList());
+    }
+
+    public async Task<(bool Success, string? Error, IReadOnlyList<EganowPartner> Partners)> GetCollectionPartnersAsync(
+        Guid orderId,
+        CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return (false, "No tenant resolved for this request.", Array.Empty<EganowPartner>());
+        var orderExists = await _db.Set<Order>().AsNoTracking()
+            .AnyAsync(item => item.Id == orderId && item.TenantId == tenantId
+                && item.PaymentStatus != PaymentStatus.Paid, ct);
+        if (!orderExists)
+            return (false, "Unpaid order not found.", Array.Empty<EganowPartner>());
+
+        var gateway = await _gatewayFactory.GetGatewayAsync(tenantId, ct);
+        var partners = await gateway.SearchEganowPartnersAsync("GH0233", false, ct);
+        return (true, null, partners
+            .Where(item => string.Equals(item.TransType, "MOMO", StringComparison.OrdinalIgnoreCase))
+            .ToList());
+    }
+
+    public async Task<CustomerPaymentStatusDto?> GetCustomerPaymentStatusAsync(
+        Guid orderId, Guid customerAccountId, CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return null;
+
+        var ownsOrder = await _db.Set<Order>().AsNoTracking()
+            .AnyAsync(item => item.Id == orderId && item.CustomerAccountId == customerAccountId && item.TenantId == tenantId, ct);
+        if (!ownsOrder)
+            return null;
+
+        return await _db.Set<Payment>().AsNoTracking()
+            .Where(item => item.OrderId == orderId)
+            .OrderByDescending(item => item.CreatedAt)
+            .Select(item => new CustomerPaymentStatusDto(item.Status.ToString(), item.CreatedAt, item.SucceededAt))
+            .FirstOrDefaultAsync(ct);
     }
 
     /// <summary>
@@ -184,6 +352,48 @@ public class PaymentService
 
         ((TenantContext)_tenantContext).Set(tenantId, "payment-webhook");
 
+        if (provider == PaymentGatewayProvider.Eganow)
+        {
+            var payout = await _db.Set<TenantPaymentPayout>()
+                .FirstOrDefaultAsync(item => item.TransactionId == webhookEvent.ProviderPaymentIntentId, ct);
+            if (payout is not null)
+            {
+                if (webhookEvent.Type == WebhookEventType.Unknown)
+                    return new WebhookProcessResult(true, null);
+                if (payout.Status != "pending")
+                    return new WebhookProcessResult(true, null);
+
+                var providerStatus = webhookEvent.ProviderStatus?.ToLowerInvariant();
+                payout.Status = webhookEvent.Type == WebhookEventType.PaymentSucceeded
+                    ? "successful"
+                    : providerStatus is "expired" or "cancelled"
+                        ? providerStatus
+                        : "failed";
+                payout.FailureReason = payout.Status == "successful" ? null : webhookEvent.FailureReason ?? providerStatus;
+                payout.CompletedAt = DateTimeOffset.UtcNow;
+                payout.UpdatedAt = payout.CompletedAt.Value;
+                await _db.SaveChangesAsync(ct);
+                await _accountsService.UpdateSettlementStatusForPayoutAsync(
+                    payout.Id, payout.Status, payout.FailureReason, ct);
+                if (payout.Status == "successful" && _accountingService is not null)
+                {
+                    var draft = await _accountingService.CreatePayoutDraftAsync(payout.Id, ct);
+                    if (!draft.Success)
+                        _logger?.LogError("Could not create payout draft journal for {PayoutId}: {Error}", payout.Id, draft.Error);
+                }
+                return new WebhookProcessResult(true, null);
+            }
+        }
+
+        if (webhookEvent.OrderId == Guid.Empty)
+        {
+            var payment = await _db.Set<Payment>()
+                .FirstOrDefaultAsync(item => item.ProviderPaymentIntentId == webhookEvent.ProviderPaymentIntentId, ct);
+            if (payment is null)
+                return new WebhookProcessResult(false, "No matching payment or payout record for this transaction.");
+            webhookEvent = webhookEvent with { OrderId = payment.OrderId };
+        }
+
         return await ApplyWebhookEventAsync(webhookEvent, ct);
     }
 
@@ -248,6 +458,12 @@ public class PaymentService
         }
 
         await _db.SaveChangesAsync(ct);
+        if (webhookEvent.Type == WebhookEventType.PaymentSucceeded && _accountingService is not null)
+        {
+            var draft = await _accountingService.CreateCollectionDraftAsync(payment, order?.VenueId, ct);
+            if (!draft.Success)
+                _logger?.LogError("Could not create Collection draft journal for payment {PaymentId}: {Error}", payment.Id, draft.Error);
+        }
         return new WebhookProcessResult(true, null);
     }
 
@@ -315,10 +531,18 @@ public class PaymentService
         if (account is not null)
         {
             account.PayoutBalance -= payment.Amount;
+            if (account.PayoutAvailableBalance.HasValue)
+                account.PayoutAvailableBalance -= payment.Amount;
             account.UpdatedAt = DateTimeOffset.UtcNow;
         }
 
         await _db.SaveChangesAsync(ct);
+        if (_accountingService is not null)
+        {
+            var draft = await _accountingService.CreateRefundDraftAsync(payment, order?.VenueId, ct);
+            if (!draft.Success)
+                _logger?.LogError("Could not create refund draft journal for payment {PaymentId}: {Error}", payment.Id, draft.Error);
+        }
         return new RefundOperationResult(true, null);
     }
 
@@ -349,6 +573,7 @@ public class PaymentService
         payment.RefundedAt = DateTimeOffset.UtcNow;
 
         var split = await _db.Set<OrderSplit>().FirstOrDefaultAsync(s => s.Id == orderSplitId, ct);
+        Order? refundOrder = null;
         if (split is not null)
         {
             split.PaymentStatus = SplitPaymentStatus.Refunded;
@@ -357,12 +582,18 @@ public class PaymentService
             // was Paid), one split refunding pulls it back to
             // Unpaid — "fully paid" is no longer a true statement
             // about the order once any part of that payment reverses.
-            var order = await _db.Set<Order>().FirstOrDefaultAsync(o => o.Id == split.OrderId, ct);
-            if (order is not null && order.PaymentStatus == PaymentStatus.Paid)
-                order.PaymentStatus = PaymentStatus.Unpaid;
+            refundOrder = await _db.Set<Order>().FirstOrDefaultAsync(o => o.Id == split.OrderId, ct);
+            if (refundOrder is not null && refundOrder.PaymentStatus == PaymentStatus.Paid)
+                refundOrder.PaymentStatus = PaymentStatus.Unpaid;
         }
 
         await _db.SaveChangesAsync(ct);
+        if (_accountingService is not null)
+        {
+            var draft = await _accountingService.CreateRefundDraftAsync(payment, refundOrder?.VenueId, ct);
+            if (!draft.Success)
+                _logger?.LogError("Could not create split refund draft journal for payment {PaymentId}: {Error}", payment.Id, draft.Error);
+        }
         return new RefundOperationResult(true, null);
     }
 }

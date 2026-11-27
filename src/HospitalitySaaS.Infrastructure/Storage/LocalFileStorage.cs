@@ -31,7 +31,7 @@ public class LocalFileStorage : IFileStorage
 
     public LocalFileStorage(IConfiguration config, ILogger<LocalFileStorage> logger)
     {
-        _rootPath = config["FileStorage:LocalRootPath"] ?? Path.Combine(AppContext.BaseDirectory, "wwwroot", "uploads");
+        _rootPath = Path.GetFullPath(config["FileStorage:LocalRootPath"] ?? Path.Combine(AppContext.BaseDirectory, "wwwroot", "uploads"));
         _publicBaseUrl = config["FileStorage:PublicBaseUrl"]?.TrimEnd('/') ?? "/uploads";
         _logger = logger;
         Directory.CreateDirectory(_rootPath);
@@ -46,8 +46,7 @@ public class LocalFileStorage : IFileStorage
             // this codebase builds storageKey from a generated GUID
             // (see FileUploadService), never directly from user input,
             // but this stays defensive regardless of caller discipline.
-            var fullPath = Path.GetFullPath(Path.Combine(_rootPath, storageKey));
-            if (!fullPath.StartsWith(_rootPath, StringComparison.Ordinal))
+            if (!TryResolvePath(storageKey, out var fullPath))
                 return new FileStorageResult(false, "Invalid storage key.", null, null);
 
             Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
@@ -71,8 +70,7 @@ public class LocalFileStorage : IFileStorage
     {
         try
         {
-            var fullPath = Path.GetFullPath(Path.Combine(_rootPath, storagePath));
-            if (!fullPath.StartsWith(_rootPath, StringComparison.Ordinal))
+            if (!TryResolvePath(storagePath, out var fullPath))
                 return Task.FromResult(false);
 
             if (File.Exists(fullPath))
@@ -85,5 +83,15 @@ public class LocalFileStorage : IFileStorage
             _logger.LogError(ex, "Failed to delete uploaded file {StoragePath}", storagePath);
             return Task.FromResult(false);
         }
+    }
+
+    private bool TryResolvePath(string storagePath, out string fullPath)
+    {
+        fullPath = Path.GetFullPath(Path.Combine(_rootPath, storagePath));
+        var relativePath = Path.GetRelativePath(_rootPath, fullPath);
+        return !Path.IsPathRooted(relativePath) &&
+               relativePath != ".." &&
+               !relativePath.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) &&
+               !relativePath.StartsWith($"..{Path.AltDirectorySeparatorChar}", StringComparison.Ordinal);
     }
 }

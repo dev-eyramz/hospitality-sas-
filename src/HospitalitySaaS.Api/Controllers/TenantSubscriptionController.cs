@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using HospitalitySaaS.Application.PlatformAdmin;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
@@ -23,6 +25,15 @@ public class TenantSubscriptionController : ControllerBase
     {
         var plans = await service.ListPlansAsync(ct);
         return Ok(plans);
+    }
+
+    [HttpGet("payment-partners")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> GetPaymentPartners(
+        [FromServices] PlatformSubscriptionService service, CancellationToken ct)
+    {
+        var result = await service.GetCollectionPartnersAsync(ct);
+        return result.Success ? Ok(result.Partners) : BadRequest(new { error = result.Error });
     }
 
     /// <summary>Get the current tenant's subscription.</summary>
@@ -55,21 +66,30 @@ public class TenantSubscriptionController : ControllerBase
         // Override tenant ID with the resolved tenant
         var requestWithTenant = request with { TenantId = tenantContext.TenantId.Value };
 
-        if (string.IsNullOrWhiteSpace(request.PaymentMethod))
-            return BadRequest(new { error = "Payment method is required (e.g., 'mobile_money')" });
+        if (!string.Equals(request.PaymentMethod, "mobile_money", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new { error = "Subscription billing currently supports mobile-money payments." });
         if (string.IsNullOrWhiteSpace(request.PaymentPhone))
             return BadRequest(new { error = "Payment phone number is required" });
+        if (string.IsNullOrWhiteSpace(request.PaymentNetwork))
+            return BadRequest(new { error = "Select a mobile-money payment partner." });
 
-        var (success, error, subscriptionId) = await service.CreateSubscriptionAsync(requestWithTenant, ct);
-        if (!success)
-            return BadRequest(new { error });
-
-        return Ok(new
+        var result = await service.CreateSubscriptionAsync(requestWithTenant, ct);
+        if (!result.Success)
         {
-            message = "Subscription created successfully",
-            subscriptionId,
-            status = "active"
-        });
+            if (result.Conflict)
+                return Conflict(new { error = result.Error });
+            return BadRequest(new { error = result.Error });
+        }
+
+        var response = new
+        {
+            message = result.Status == "pending"
+                ? "Payment is pending provider confirmation."
+                : "Subscription created successfully.",
+            subscriptionId = result.SubscriptionId,
+            status = result.Status
+        };
+        return result.Status == "pending" ? Accepted(response) : Ok(response);
     }
 
     /// <summary>Get the current tenant's invoice history.</summary>
@@ -138,27 +158,40 @@ public class SubscriptionWebhookController : ControllerBase
         [FromServices] PlatformSubscriptionService service,
         CancellationToken ct)
     {
-        // Eganow sends payment status updates
-        // Status: "successful" / "02" = success, "failed" / "03" = failure
-        var success = payload.Status == "successful" || payload.Status == "02";
-        var failureReason = success ? null : payload.Message ?? "Payment failed";
+        if (!await service.IsEganowSubscriptionWebhookAuthenticatedAsync(Request.Headers["x-Auth"].ToString(), ct))
+            return Unauthorized(new { error = "Invalid payment webhook credentials." });
+
+        var amount = payload.Amount is { ValueKind: JsonValueKind.Number } number
+            && number.TryGetDecimal(out var numericAmount)
+                ? numericAmount
+                : payload.Amount is { ValueKind: JsonValueKind.String } text
+                    && decimal.TryParse(text.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out numericAmount)
+                        ? numericAmount
+                        : (decimal?)null;
+
+        var status = (payload.TransactionStatus ?? payload.Transactionstatus ?? payload.Status)?.Trim().ToLowerInvariant();
+        if (status is not ("successful" or "02" or "failed" or "03" or "pending" or "01"
+            or "authentication_in_progress" or "expired" or "cancelled"))
+            return BadRequest(new { error = "Unrecognized payment status." });
 
         var (handled, error) = await service.HandlePaymentWebhookAsync(
-            payload.Reference ?? "", success, failureReason, ct);
+            payload.TransactionId ?? payload.Reference ?? "", amount, status,
+            payload.FailureReason ?? payload.Message, ct);
 
         if (!handled)
-        {
-            // Log but return 200 to prevent retries for unknown transactions
-            return Ok(new { received = true, handled = false, error });
-        }
+            return BadRequest(new { received = true, handled = false, error });
 
-        return Ok(new { received = true, handled = true });
+        return Ok(new { received = true, handled = true, status });
     }
 }
 
 public record EganowWebhookPayload(
+    string? TransactionId,
+    string? TransactionStatus,
+    string? Transactionstatus,
     string? Reference,
     string? Status,
     string? Message,
-    string? Amount,
+    string? FailureReason,
+    JsonElement? Amount,
     string? Msisdn);

@@ -5,7 +5,9 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record UpsertPaymentGatewayConfigDto(string Provider, string? ServiceLabel, string? ApiUsername, string? ApiPassword, string? XAuth, string? WebhookUrl);
+public record UpsertPaymentGatewayConfigDto(
+    string Provider, string? ServiceLabel, string? ApiBaseUrl, string? ApiUsername, string? ApiPassword,
+    string? XAuth, string? WebhookUrl, string? PayoutApiUsername, string? PayoutApiPassword, string? PayoutXAuth);
 public record SetPaymentGatewayActiveDto(bool IsActive);
 
 /// <summary>
@@ -50,7 +52,8 @@ public class PlatformAdminPaymentGatewaysController : ControllerBase
     public async Task<IActionResult> Upsert(Guid tenantId, [FromBody] UpsertPaymentGatewayConfigDto dto, CancellationToken ct)
     {
         var result = await _service.UpsertAsync(CurrentAdminId, tenantId,
-            new UpsertPaymentGatewayConfigRequest(dto.Provider, dto.ServiceLabel, dto.ApiUsername, dto.ApiPassword, dto.XAuth, dto.WebhookUrl), ct);
+            new UpsertPaymentGatewayConfigRequest(dto.Provider, dto.ServiceLabel, dto.ApiBaseUrl, dto.ApiUsername,
+                dto.ApiPassword, dto.XAuth, dto.WebhookUrl, dto.PayoutApiUsername, dto.PayoutApiPassword, dto.PayoutXAuth), ct);
 
         if (!result.Success)
             return BadRequest(new { error = result.Error });

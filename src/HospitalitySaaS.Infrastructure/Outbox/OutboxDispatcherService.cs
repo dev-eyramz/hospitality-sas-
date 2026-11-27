@@ -27,7 +27,8 @@ namespace HospitalitySaaS.Infrastructure.Outbox;
 /// as tightly as the job allows:
 ///   - app_worker is used ONLY by OutboxDbContext, never by
 ///     request-serving connections (separate connection string).
-///   - app_worker's DB grants cover ONLY outbox_events (migration 014).
+///   - app_worker's DB grants are limited to the explicit allow-list
+///     required by dispatchers (migration 099).
 ///   - Every row it processes still carries its own tenant_id, read
 ///     explicitly from the row — never assume or hardcode a tenant.
 ///

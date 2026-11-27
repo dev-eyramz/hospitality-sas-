@@ -43,7 +43,7 @@ export function DeliveriesPage() {
   const [msg, setMsg] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
-  const [createForm, setCreateForm] = useState({ orderId: '', deliveryAddress: '' });
+  const [createForm, setCreateForm] = useState({ orderId: '', deliveryAddress: '', riderId: '' });
   const [detail, setDetail] = useState<DeliveryDto | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
@@ -91,10 +91,13 @@ export function DeliveriesPage() {
         orderId: createForm.orderId.trim(),
         venueId,
         deliveryAddress: createForm.deliveryAddress.trim() || undefined,
+        riderId: createForm.riderId || undefined,
       });
       setShowCreate(false);
-      setCreateForm({ orderId: '', deliveryAddress: '' });
-      setMsg('Delivery created');
+      setCreateForm({ orderId: '', deliveryAddress: '', riderId: '' });
+      setMsg(createForm.riderId
+        ? `Delivery created and assigned to ${approvedRiders.find(rider => rider.id === createForm.riderId)?.name ?? 'the selected rider'}.`
+        : 'Delivery created');
       setTimeout(() => setMsg(null), 3000);
       refresh();
     } catch (err) {
@@ -291,6 +294,14 @@ export function DeliveriesPage() {
             {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Order ID *</label><input value={createForm.orderId} onChange={e => setCreateForm({ ...createForm, orderId: e.target.value })} className="input-field" placeholder="Order ID to deliver" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Delivery Address</label><input value={createForm.deliveryAddress} onChange={e => setCreateForm({ ...createForm, deliveryAddress: e.target.value })} className="input-field" placeholder="Street, city, notes..." /></div>
+            <div>
+              <label htmlFor="create-delivery-rider" className="mb-1.5 block text-sm font-medium text-gray-700">Assign rider now (optional)</label>
+              <select id="create-delivery-rider" value={createForm.riderId} onChange={e => setCreateForm({ ...createForm, riderId: e.target.value })} className="input-field" disabled={riderDataLoading}>
+                <option value="">Leave unassigned</option>
+                {approvedRiders.map(rider => <option key={rider.id} value={rider.id}>{rider.name} · {rider.phone}</option>)}
+              </select>
+              <p className="mt-1 text-xs text-gray-500">Only approved riders are listed. The order must be Ready or Out for Delivery to assign now.</p>
+            </div>
             <div className="flex justify-end gap-3 pt-2">
               <button onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
               <button onClick={handleCreate} disabled={actionLoading || !createForm.orderId.trim()} className="btn-primary">{actionLoading ? 'Creating...' : 'Create Delivery'}</button>

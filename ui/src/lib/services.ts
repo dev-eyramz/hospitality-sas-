@@ -11,22 +11,28 @@ import type {
 // ─── Auth ──────────────────────────────────────────────────────────
 export const authApi = {
   me: () =>
-    api.get<{ id: string; email: string; role: string; jobRoles: string[]; isActive: boolean; staffMemberId: string | null; lastLoginAt: string | null; createdAt: string }>('/auth/me'),
+    api.get<{ id: string; email: string; role: string; jobRoles: string[]; isActive: boolean; staffMemberId: string | null; profilePhotoUrl: string | null; lastLoginAt: string | null; createdAt: string }>('/auth/me'),
+
+  uploadProfilePhoto: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api.postFormData<{ profilePhotoUrl: string }>('/auth/me/photo', form);
+  },
 
   login: (email: string, password: string) =>
     api.post<{ token: string; expiresAt: string }>('/auth/login', { email, password }),
 
-  register: (email: string, password: string, staffMemberId?: string) =>
-    api.post<{ id: string }>('/auth/register', { email, password, staffMemberId }),
+  inviteUser: (email: string, staffMemberId?: string) =>
+    api.post<{ id: string }>('/auth/users', { email, staffMemberId }),
 
   changeRole: (userId: string, newRole: 'Owner' | 'Manager' | 'Staff') =>
     api.post<void>(`/auth/users/${userId}/role`, { newRole }),
 
   listUsers: () =>
-    api.get<{ id: string; email: string; role: string; jobRoles: string[]; isActive: boolean; staffMemberId: string | null; lastLoginAt: string | null; createdAt: string }[]>('/auth/users'),
+    api.get<{ id: string; email: string; role: string; jobRoles: string[]; isActive: boolean; staffMemberId: string | null; profilePhotoUrl: string | null; lastLoginAt: string | null; createdAt: string }[]>('/auth/users'),
 
   getUser: (id: string) =>
-    api.get<{ id: string; email: string; role: string; jobRoles: string[]; isActive: boolean; staffMemberId: string | null; lastLoginAt: string | null; createdAt: string }>(`/auth/users/${id}`),
+    api.get<{ id: string; email: string; role: string; jobRoles: string[]; isActive: boolean; staffMemberId: string | null; profilePhotoUrl: string | null; lastLoginAt: string | null; createdAt: string }>(`/auth/users/${id}`),
 
   updateUser: (id: string, data: { email?: string; role?: string }) =>
     api.put<void>(`/auth/users/${id}`, data),
@@ -608,6 +614,8 @@ export const paymentsApi = {
 
   get: (id: string) =>
     api.get<{ id: string; orderId: string; provider: string; providerPaymentIntentId: string | null; amount: number; currency: string; status: string; failureReason: string | null; createdAt: string; succeededAt: string | null; refundedAt: string | null }>(`/payments/${id}`),
+  refresh: (id: string) =>
+    api.post<{ status: string; createdAt: string; succeededAt: string | null }>(`/payments/${id}/refresh`),
 
   initiate: (orderId: string) =>
     api.post<{ paymentId: string; clientSecret: string }>(`/payments/orders/${orderId}/initiate`),
@@ -1230,7 +1238,7 @@ export const deliveriesApi = {
   get: (id: string) =>
     api.get<DeliveryDto>(`/deliveries/${id}`),
 
-  create: (data: { orderId: string; venueId: string; deliveryAddress?: string; latitude?: number; longitude?: number }) =>
+  create: (data: { orderId: string; venueId: string; deliveryAddress?: string; latitude?: number; longitude?: number; riderId?: string }) =>
     api.post<{ id: string }>('/deliveries', data),
 
   assignDriver: (id: string, driverId: string) =>
@@ -1367,11 +1375,18 @@ export interface TenantPaymentAccountDto {
   provider: string;
   collectionAccountId: string | null;
   collectionBalance: number;
+  collectionAvailableBalance: number | null;
   collectionCurrency: string;
   payoutAccountId: string | null;
   payoutBalance: number;
+  payoutAvailableBalance: number | null;
   payoutCurrency: string;
   lastSyncedAt: string | null;
+  payoutPartnerCode: string | null;
+  payoutAccountType: string | null;
+  payoutAccountName: string | null;
+  payoutAccountNumberMasked: string | null;
+  settlementMode: 'immediate' | 'accumulate';
 }
 
 interface TenantPaymentAccountResponseDto {
@@ -1394,6 +1409,55 @@ export interface TenantPaymentTransferDto {
   completedAt: string | null;
 }
 
+export interface EganowPartnerDto {
+  paypartnerCode: string;
+  transType: string;
+  name: string | null;
+}
+
+export interface TenantPaymentPayoutDto {
+  id: string;
+  venueId: string | null;
+  transactionId: string;
+  eganowReferenceNo: string | null;
+  paypartnerCode: string;
+  accountType: string;
+  accountName: string;
+  accountNumberMasked: string;
+  amount: number;
+  currency: string;
+  narration: string | null;
+  status: string;
+  failureReason: string | null;
+  initiatedBy: string;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface TenantPaymentSettlementDto {
+  id: string;
+  paymentId: string;
+  amount: number;
+  currency: string;
+  status: string;
+  transferReference: string | null;
+  payoutId: string | null;
+  failureReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TenantPaymentAccountMappingDto {
+  id: string;
+  collectionAssetAccountId: string;
+  collectionCounterAccountId: string;
+  payoutAssetAccountId: string;
+  payoutCounterAccountId: string;
+  refundAccountId: string;
+  providerFeeExpenseAccountId: string;
+  updatedAt: string;
+}
+
 export const tenantPaymentAccountsApi = {
   get: async () => {
     const response = await api.get<TenantPaymentAccountResponseDto>('/payment-accounts');
@@ -1404,6 +1468,27 @@ export const tenantPaymentAccountsApi = {
     api.post<TenantPaymentTransferDto>('/payment-accounts/transfer', data),
   transfers: (limit = 50) =>
     api.get<TenantPaymentTransferDto[]>('/payment-accounts/transfers', { limit: String(limit) }),
+  payoutPartners: () => api.get<EganowPartnerDto[]>('/payment-accounts/partners'),
+  updatePayoutDestination: (data: {
+    partnerCode: string;
+    accountType: string;
+    accountName: string;
+    accountNumber: string;
+    settlementMode: 'immediate' | 'accumulate';
+  }) => api.put<TenantPaymentAccountDto>('/payment-accounts/payout-destination', data),
+  payouts: (limit = 50) =>
+    api.get<TenantPaymentPayoutDto[]>('/payment-accounts/payouts', { limit: String(limit) }),
+  settlements: (limit = 50) =>
+    api.get<TenantPaymentSettlementDto[]>('/payment-accounts/settlements', { limit: String(limit) }),
+  initiatePayout: (data: { idempotencyKey: string; amount: number; narration?: string | null; venueId: string }) =>
+    api.post<TenantPaymentPayoutDto>('/payment-accounts/payouts', data),
+  refreshPayout: (id: string) =>
+    api.post<TenantPaymentPayoutDto>(`/payment-accounts/payouts/${id}/refresh`),
+  accountingMapping: () => api.get<TenantPaymentAccountMappingDto | null>('/payment-accounts/accounting-mapping'),
+  updateAccountingMapping: (data: Omit<TenantPaymentAccountMappingDto, 'id' | 'updatedAt'>) =>
+    api.put<TenantPaymentAccountMappingDto>('/payment-accounts/accounting-mapping', data),
+  reconcileAccounting: () =>
+    api.post<{ draftsCreated: number; errors: string[] }>('/payment-accounts/accounting/reconcile'),
 };
 
 export interface SubscriptionPlanDto {
@@ -1465,6 +1550,7 @@ export interface TenantUsageSummaryDto { meterKey: string; displayName: string; 
 
 export const tenantSubscriptionApi = {
   plans: () => api.get<SubscriptionPlanDto[]>('/subscription/plans'),
+  paymentPartners: () => api.get<EganowPartnerDto[]>('/subscription/payment-partners'),
   get: async () => (await api.get<TenantSubscriptionDto | null>('/subscription')) ?? null,
   invoices: () => api.get<SubscriptionInvoiceDto[]>('/subscription/invoices'),
   entitlements: () => api.get<TenantEntitlementsResponse>('/subscription/entitlements'),

@@ -6,7 +6,13 @@ using System.Linq;
 
 namespace HospitalitySaaS.Application.Deliveries;
 
-public record CreateDeliveryRequest(Guid OrderId, Guid VenueId, string? DeliveryAddress, decimal? Latitude, decimal? Longitude);
+public record CreateDeliveryRequest(
+    Guid OrderId,
+    Guid VenueId,
+    string? DeliveryAddress,
+    decimal? Latitude,
+    decimal? Longitude,
+    Guid? RiderId = null);
 public record AssignDriverRequest(Guid DriverId);
 public record DeliveryOperationResult(bool Success, string? Error, Guid? Id = null);
 
@@ -20,11 +26,13 @@ public class DeliveryService
 {
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
+    private readonly DeliveryRiderService _riderService;
 
-    public DeliveryService(AppDbContext db, ITenantContext tenantContext)
+    public DeliveryService(AppDbContext db, ITenantContext tenantContext, DeliveryRiderService riderService)
     {
         _db = db;
         _tenantContext = tenantContext;
+        _riderService = riderService;
     }
 
     public static string? FormatDeliveryAddress(Order order)
@@ -54,6 +62,16 @@ public class DeliveryService
         if (existing is not null)
             return new DeliveryOperationResult(false, "A delivery already exists for this order.", existing.Id);
 
+        if (request.RiderId is Guid riderId)
+        {
+            if (!await _riderService.IsApprovedLinkAsync(_tenantContext.TenantId.Value, riderId, ct))
+                return new DeliveryOperationResult(false, "Selected rider is not approved for this tenant.");
+
+            if (order.Status is not (OrderStatus.Ready or OrderStatus.OutForDelivery))
+                return new DeliveryOperationResult(false, "A rider can only be assigned when the order is ready for delivery.");
+        }
+
+        var now = DateTimeOffset.UtcNow;
         var delivery = new Delivery
         {
             Id = Guid.NewGuid(),
@@ -63,10 +81,24 @@ public class DeliveryService
             DeliveryAddress = request.DeliveryAddress ?? FormatDeliveryAddress(order),
             DeliveryLatitude = request.Latitude ?? order.DeliveryLatitude,
             DeliveryLongitude = request.Longitude ?? order.DeliveryLongitude,
-            CreatedAt = DateTimeOffset.UtcNow
+            AssignedRiderId = request.RiderId,
+            Status = request.RiderId is null ? DeliveryStatus.Pending : DeliveryStatus.Assigned,
+            AssignedAt = request.RiderId is null ? null : now,
+            CreatedAt = now
         };
 
         _db.Deliveries.Add(delivery);
+        if (request.RiderId is Guid assignedRiderId)
+        {
+            _db.DeliveryRiderNotifications.Add(new DeliveryRiderNotification
+            {
+                Id = Guid.NewGuid(),
+                RiderAccountId = assignedRiderId,
+                Title = "Delivery assigned",
+                Body = $"You were assigned delivery for order #{order.OrderNumber}.",
+                CreatedAt = now
+            });
+        }
         await _db.SaveChangesAsync(ct);
         return new DeliveryOperationResult(true, null, delivery.Id);
     }

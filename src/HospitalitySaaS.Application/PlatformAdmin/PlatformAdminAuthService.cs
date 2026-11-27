@@ -1,5 +1,7 @@
+using System.Data;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
@@ -9,7 +11,7 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace HospitalitySaaS.Application.PlatformAdmin;
 
-public record BootstrapRequest(string Email, string Password);
+public record BootstrapRequest(string Email, string Password, string BootstrapToken);
 public record BootstrapResult(bool Success, string? Error, Guid? AdminId);
 
 public record PlatformAdminLoginRequest(string Email, string Password);
@@ -44,19 +46,21 @@ public class PlatformAdminAuthService
     }
 
     /// <summary>
-    /// Works exactly once — only while platform_admins is empty. This
-    /// is the ONLY unauthenticated way a platform admin account can
-    /// ever come into existence; every subsequent admin must be
-    /// created by an already-authenticated platform admin (not built
-    /// in this round — see PlatformAdminAdminsController TODO). Same
-    /// "first row bootstraps the whole trust chain" pattern as
-    /// AuthService.RegisterAsync, but stricter: that one bootstraps
-    /// per-tenant (many tenants, many first users); this one
-    /// bootstraps the entire platform, so there's exactly one chance,
-    /// globally, not once per tenant.
+    /// Works exactly once, while platform_admins is empty, and only
+    /// when the operator-supplied secret is configured out of band as
+    /// PlatformAdmin__BootstrapToken.
     /// </summary>
     public async Task<BootstrapResult> BootstrapAsync(BootstrapRequest request, CancellationToken ct)
     {
+        var configuredToken = _config["PlatformAdmin:BootstrapToken"];
+        if (string.IsNullOrWhiteSpace(configuredToken) || configuredToken.Length < 32 ||
+            string.IsNullOrWhiteSpace(request.BootstrapToken) ||
+            !CryptographicOperations.FixedTimeEquals(
+                SHA256.HashData(Encoding.UTF8.GetBytes(configuredToken)),
+                SHA256.HashData(Encoding.UTF8.GetBytes(request.BootstrapToken))))
+            return new BootstrapResult(false, "Platform admin bootstrap is unavailable or the token is invalid.", null);
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var anyAdminExists = await _db.PlatformAdmins.AsNoTracking().AnyAsync(ct);
         if (anyAdminExists)
             return new BootstrapResult(false, "A platform admin already exists. Ask an existing admin to create your account.", null);
@@ -72,6 +76,7 @@ public class PlatformAdminAuthService
 
         _db.PlatformAdmins.Add(admin);
         await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
 
         // Self-attributed — there is no other actor for the very
         // first platform admin to exist. Every PlatformAdmin created

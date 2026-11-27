@@ -1,10 +1,34 @@
 namespace HospitalitySaaS.Infrastructure.Payments;
 
-public record PaymentIntentResult(bool Success, string? Error, string? ProviderPaymentIntentId, string? ClientSecret);
+public record PaymentIntentResult(
+    bool Success, string? Error, string? ProviderPaymentIntentId,
+    string? ClientSecret, string? Status = null, string? RedirectHtml = null);
 public record RefundResult(bool Success, string? Error);
+public record EganowCollectionDetails(
+    string PaypartnerCode,
+    string AccountNoOrCardNoOrMSISDN,
+    string? AccountName,
+    string? Narration,
+    int ExpiryDateMonth = 0,
+    int ExpiryDateYear = 0,
+    string? Cvv = null,
+    string? TransactionId = null);
+public record EganowPayoutRequest(
+    string TransactionId,
+    string PaypartnerCode,
+    string AccountNoOrCardNoOrMSISDN,
+    string AccountName,
+    decimal Amount,
+    string Currency,
+    string? Narration,
+    string Callback);
+public record EganowPayoutResult(bool Success, string Status, string? Error, string? EganowReferenceNo);
+public record EganowPartner(string PaypartnerCode, string TransType, string? Name = null);
 
 public enum WebhookEventType { PaymentSucceeded, PaymentFailed, Unknown }
-public record PaymentWebhookEvent(WebhookEventType Type, string ProviderPaymentIntentId, Guid TenantId, Guid OrderId, string? FailureReason);
+public record PaymentWebhookEvent(
+    WebhookEventType Type, string ProviderPaymentIntentId, Guid TenantId, Guid OrderId,
+    string? FailureReason, string? ProviderStatus = null);
 
 /// <summary>
 /// Provider-agnostic abstraction — StripePaymentGateway is the real
@@ -25,7 +49,15 @@ public record PaymentWebhookEvent(WebhookEventType Type, string ProviderPaymentI
 public interface IPaymentGateway
 {
     Task<PaymentIntentResult> CreatePaymentIntentAsync(decimal amount, string currency, Guid tenantId, Guid orderId, CancellationToken ct);
+    Task<PaymentIntentResult> CreatePaymentIntentAsync(decimal amount, string currency, Guid tenantId, Guid orderId, EganowCollectionDetails? details, CancellationToken ct)
+        => CreatePaymentIntentAsync(amount, currency, tenantId, orderId, ct);
     Task<RefundResult> RefundAsync(string providerPaymentIntentId, decimal? amount, CancellationToken ct);
+    Task<EganowPayoutResult> InitiatePayoutAsync(EganowPayoutRequest request, CancellationToken ct)
+        => Task.FromResult(new EganowPayoutResult(false, "failed", "This provider does not support Eganow payouts.", null));
+    Task<PaymentStatusCheckResult?> CheckPayoutStatusAsync(string transactionId, CancellationToken ct)
+        => CheckTransactionStatusAsync(transactionId, ct);
+    Task<IReadOnlyList<EganowPartner>> SearchEganowPartnersAsync(string countryCode, bool forPayout, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<EganowPartner>>(Array.Empty<EganowPartner>());
 
     /// <summary>
     /// Verifies the webhook's cryptographic signature and parses it.
@@ -87,7 +119,9 @@ public record AccountBalances(
     string CollectionCurrency,
     string? PayoutAccountId,
     decimal PayoutBalance,
-    string PayoutCurrency
+    string PayoutCurrency,
+    decimal? CollectionAvailableBalance = null,
+    decimal? PayoutAvailableBalance = null
 );
 
 /// <summary>

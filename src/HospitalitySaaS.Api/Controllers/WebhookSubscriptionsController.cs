@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using HospitalitySaaS.Api.Security;
+using HospitalitySaaS.Infrastructure.Outbox;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -62,8 +63,8 @@ public class WebhookSubscriptionsController : ControllerBase
         if (_tenantContext.TenantId is null)
             return Conflict(new { error = "No tenant resolved for this request." });
 
-        if (!Uri.TryCreate(dto.Url, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http"))
-            return BadRequest(new { error = "Url must be a valid absolute http(s) URL." });
+        if (!WebhookDestinationPolicy.TryParseHttpsUri(dto.Url, out _))
+            return BadRequest(new { error = "Url must be an absolute HTTPS URL without embedded credentials or a private IP address." });
 
         var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 
@@ -98,8 +99,8 @@ public class WebhookSubscriptionsController : ControllerBase
 
         if (dto.Url is not null)
         {
-            if (!Uri.TryCreate(dto.Url, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http"))
-                return BadRequest(new { error = "Url must be a valid absolute http(s) URL." });
+            if (!WebhookDestinationPolicy.TryParseHttpsUri(dto.Url, out _))
+                return BadRequest(new { error = "Url must be an absolute HTTPS URL without embedded credentials or a private IP address." });
             subscription.Url = dto.Url;
         }
         if (dto.EventTypes is not null) subscription.EventTypes = dto.EventTypes;

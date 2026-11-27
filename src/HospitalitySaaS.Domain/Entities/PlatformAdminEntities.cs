@@ -8,14 +8,10 @@ namespace HospitalitySaaS.Domain.Entities;
 /// query pipeline. See 031_platform_admin_backoffice.sql for why this
 /// is a separate table rather than another UserRole value.
 ///
-/// No self-registration endpoint exists for this entity by design —
-/// same privilege-escalation posture as AuthService.RegisterAsync's
-/// "first user becomes Owner" guard: the ONLY way a PlatformAdmin
-/// account is created is PlatformAdminAuthController's bootstrap
-/// endpoint (works exactly once, while the table is empty) or a
-/// prior authenticated platform admin creating another one. There is
-/// no path from "anonymous request" to "platform admin" beyond that
-/// single bootstrap moment.
+/// No self-registration endpoint exists for this entity by design.
+/// The first account requires a one-time operator secret through the
+/// platform-admin bootstrap endpoint; later accounts require an
+/// authenticated platform admin.
 /// </summary>
 public static class PlatformAdminRoles
 {
@@ -84,6 +80,7 @@ public class TenantPaymentGatewayConfig
     /// one account-wide credential. See the migration's doc comment.
     /// </summary>
     public string ServiceLabel { get; set; } = string.Empty;
+    public string? ApiBaseUrl { get; set; }
     public string? ApiUsername { get; set; }
     public string? ApiPassword { get; set; }
     public string? XAuth { get; set; }
@@ -168,7 +165,7 @@ public class TenantSubscription
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }
     public Guid PlanId { get; set; }
-    /// <summary>pending, active, past_due, cancelled, expired</summary>
+    /// <summary>pending, active, payment_failed, past_due, cancelled, expired</summary>
     public string Status { get; set; } = "pending";
     /// <summary>monthly, annual</summary>
     public string BillingCycle { get; set; } = "monthly";
@@ -201,6 +198,7 @@ public class PlatformSubscriptionInvoice
     public Guid Id { get; set; }
     public Guid SubscriptionId { get; set; }
     public Guid TenantId { get; set; }
+    public string Purpose { get; set; } = "initial";
     public decimal Amount { get; set; }
     public string Currency { get; set; } = "GHS";
     /// <summary>pending, paid, failed, refunded</summary>
@@ -228,9 +226,18 @@ public class PlatformBillingConfig
     public Guid Id { get; set; }
     public string ConfigKey { get; set; } = "eganow_platform";
     public string Provider { get; set; } = "eganow";
+    public string ApiBaseUrl { get; set; } = string.Empty;
     public string ApiUsername { get; set; } = string.Empty;
     public string ApiPassword { get; set; } = string.Empty;
     public string MerchantCode { get; set; } = string.Empty;
+    public string? PayoutApiUsername { get; set; }
+    public string? PayoutApiPassword { get; set; }
+    public string? PayoutXAuth { get; set; }
+    public string? PayoutPartnerCode { get; set; }
+    public string? PayoutAccountType { get; set; }
+    public string? PayoutAccountName { get; set; }
+    public string? PayoutAccountNumberProtected { get; set; }
+    public string SettlementMode { get; set; } = "accumulate";
     public string? WebhookUrl { get; set; }
     public bool IsActive { get; set; } = true;
     public bool StrictModuleEntitlementEnforcement { get; set; } = false;
@@ -257,11 +264,18 @@ public class TenantPaymentAccount
     // Collection account (credits: Card + MOMO incoming payments)
     public string? CollectionAccountId { get; set; }
     public decimal CollectionBalance { get; set; }
+    public decimal? CollectionAvailableBalance { get; set; }
     public string CollectionCurrency { get; set; } = "GHS";
     // Payout account (debits: MOMO + Bank outgoing payments/refunds)
     public string? PayoutAccountId { get; set; }
     public decimal PayoutBalance { get; set; }
+    public decimal? PayoutAvailableBalance { get; set; }
     public string PayoutCurrency { get; set; } = "GHS";
+    public string? PayoutPartnerCode { get; set; }
+    public string? PayoutAccountType { get; set; }
+    public string? PayoutAccountName { get; set; }
+    public string? PayoutAccountNumberProtected { get; set; }
+    public string SettlementMode { get; set; } = "accumulate";
     // Link to the gateway config that has payout credentials
     public Guid? PayoutGatewayConfigId { get; set; }
     // Sync tracking
@@ -270,6 +284,94 @@ public class TenantPaymentAccount
     public Dictionary<string, object>? Metadata { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public class TenantPaymentAccountMapping : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid CollectionAssetAccountId { get; set; }
+    public Guid CollectionCounterAccountId { get; set; }
+    public Guid PayoutAssetAccountId { get; set; }
+    public Guid PayoutCounterAccountId { get; set; }
+    public Guid RefundAccountId { get; set; }
+    public Guid ProviderFeeExpenseAccountId { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public class TenantPaymentSettlement : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid PaymentId { get; set; }
+    public decimal Amount { get; set; }
+    public string Currency { get; set; } = "GHS";
+    public string Status { get; set; } = "transfer_started";
+    public string? TransferReference { get; set; }
+    public Guid? PayoutId { get; set; }
+    public string? FailureReason { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public class PlatformPaymentPayout
+{
+    public Guid Id { get; set; }
+    public Guid IdempotencyKey { get; set; }
+    public Guid? SourceInvoiceId { get; set; }
+    public Guid? SourceTenantId { get; set; }
+    public string TransactionId { get; set; } = string.Empty;
+    public string? EganowReferenceNo { get; set; }
+    public string PaypartnerCode { get; set; } = string.Empty;
+    public string AccountType { get; set; } = string.Empty;
+    public string AccountName { get; set; } = string.Empty;
+    public string AccountNumberMasked { get; set; } = string.Empty;
+    public decimal Amount { get; set; }
+    public string Currency { get; set; } = "GHS";
+    public string? Narration { get; set; }
+    public string Status { get; set; } = "pending";
+    public string? FailureReason { get; set; }
+    public string InitiatedBy { get; set; } = "automatic";
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+}
+
+public class PlatformAccountTransfer
+{
+    public Guid Id { get; set; }
+    public Guid? SourceInvoiceId { get; set; }
+    public decimal Amount { get; set; }
+    public string Currency { get; set; } = "GHS";
+    public string? ProviderReference { get; set; }
+    public string Status { get; set; } = "pending";
+    public string? FailureReason { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public class TenantPaymentPayout : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid? VenueId { get; set; }
+    public Guid IdempotencyKey { get; set; }
+    public string TransactionId { get; set; } = string.Empty;
+    public string? EganowReferenceNo { get; set; }
+    public string PaypartnerCode { get; set; } = string.Empty;
+    public string AccountType { get; set; } = string.Empty;
+    public string AccountName { get; set; } = string.Empty;
+    public string AccountNumberMasked { get; set; } = string.Empty;
+    public decimal Amount { get; set; }
+    public string Currency { get; set; } = "GHS";
+    public string? Narration { get; set; }
+    public string Status { get; set; } = "pending";
+    public string? FailureReason { get; set; }
+    public string InitiatedBy { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
 }
 
 /// <summary>

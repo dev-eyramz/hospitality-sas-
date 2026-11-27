@@ -34,6 +34,7 @@ namespace HospitalitySaaS.Infrastructure.Outbox;
 /// </summary>
 public class WebhookOutboxEventSender : IOutboxEventSender
 {
+    private const int MaxResponseSnippetBytes = 4000;
     private readonly OutboxDbContext _db;
     private readonly HttpClient _http;
     private readonly ILogger<WebhookOutboxEventSender> _logger;
@@ -90,7 +91,10 @@ public class WebhookOutboxEventSender : IOutboxEventSender
         var stopwatch = Stopwatch.StartNew();
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, subscription.Url)
+            if (!WebhookDestinationPolicy.TryParseHttpsUri(subscription.Url, out var destination))
+                throw new HttpRequestException("Webhook destination is not an allowed HTTPS URL.");
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, destination)
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json")
             };
@@ -111,14 +115,13 @@ public class WebhookOutboxEventSender : IOutboxEventSender
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(10));
 
-            var response = await _http.SendAsync(request, cts.Token);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
             stopwatch.Stop();
 
             attempt.Success = response.IsSuccessStatusCode;
             attempt.ResponseStatusCode = (int)response.StatusCode;
             attempt.DurationMs = (int)Math.Max(0, stopwatch.ElapsedMilliseconds);
-            var responseBody = await response.Content.ReadAsStringAsync(ct);
-            attempt.ResponseBodySnippet = Truncate(responseBody, 4000);
+            attempt.ResponseBodySnippet = await ReadResponseSnippetAsync(response.Content, cts.Token);
             if (!response.IsSuccessStatusCode)
                 attempt.Error = Truncate($"Non-success status code: {(int)response.StatusCode}", 1000);
         }
@@ -140,5 +143,23 @@ public class WebhookOutboxEventSender : IOutboxEventSender
     {
         if (string.IsNullOrEmpty(value)) return value;
         return value.Length <= maxChars ? value : value[..maxChars] + "...[truncated]";
+    }
+
+    private static async Task<string?> ReadResponseSnippetAsync(HttpContent content, CancellationToken ct)
+    {
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        var buffer = new byte[MaxResponseSnippetBytes + 1];
+        var bytesRead = 0;
+        while (bytesRead < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(bytesRead), ct);
+            if (read == 0)
+                break;
+            bytesRead += read;
+        }
+
+        var truncated = bytesRead > MaxResponseSnippetBytes;
+        var snippet = Encoding.UTF8.GetString(buffer, 0, Math.Min(bytesRead, MaxResponseSnippetBytes));
+        return truncated ? snippet + "...[truncated]" : snippet;
     }
 }

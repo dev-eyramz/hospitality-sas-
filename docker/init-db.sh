@@ -55,8 +55,8 @@ END \$\$;
 
 GRANT CONNECT ON DATABASE hospitality_db TO app_worker;
 GRANT USAGE ON SCHEMA public TO app_worker;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_worker;
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO app_worker;
+-- Migrations grant this BYPASSRLS role access only to the specific
+-- tables and operations required by the background dispatchers.
 EOF
 
 echo "Roles created. Running migrations..."
@@ -82,8 +82,6 @@ echo "Refreshing role grants..."
 psql -h postgres -U "$PGUSER" -d hospitality_db <<EOF
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO app_user;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_worker;
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO app_worker;
 EOF
 
 echo "Database initialization complete!"

@@ -64,9 +64,12 @@ export interface PaymentGatewayConfig {
   id: string;
   provider: string;
   serviceLabel: string | null;
+  apiBaseUrl: string | null;
   apiUsername: string | null;
   hasApiPassword: boolean;
   hasXAuth: boolean;
+  hasPayoutApiPassword: boolean;
+  hasPayoutXAuth: boolean;
   webhookUrl: string | null;
   isActive: boolean;
   createdAt: string;
@@ -112,8 +115,9 @@ export interface PlatformBundleCatalogItem {
   id: string; bundleKey: string; displayName: string; description: string | null; moduleKeys: string[];
 }
 export interface TenantModuleSubscriptionItem {
-  id: string; tenantId: string; moduleId: string; moduleKey: string; moduleName: string;
-  status: string; billingCycle: string; monthlyPrice: number | null; annualPrice: number | null; currency: string; notes: string | null;
+  id: string; tenantId: string; moduleKey: string; moduleName: string;
+  status: string; source: string; billingCycle: string | null; amount: number; currency: string;
+  startsAt: string; endsAt: string | null;
 }
 export interface TenantEntitlementsResult {
   tenantId: string; planKey: string | null; subscriptionStatus: string | null; legacyAllowAll: boolean;
@@ -148,6 +152,8 @@ export interface SubscriptionInvoice {
   amount: number;
   currency: string;
   status: string;
+  purpose: string;
+  planKey: string;
   paymentReference: string | null;
   paymentMethod: string | null;
   failureReason: string | null;
@@ -159,7 +165,9 @@ export interface SubscriptionInvoice {
 export interface PlatformBillingConfig {
   id: string;
   provider: string;
+  apiBaseUrl: string;
   apiUsername: string;
+  hasApiPassword: boolean;
   merchantCode: string;
   webhookUrl: string | null;
   isActive: boolean;
@@ -168,4 +176,11 @@ export interface PlatformBillingConfig {
   usageBillingMode: 'tracked_only' | 'bill_overage';
   publicStorefrontBypass: boolean;
   updatedAt: string;
+  hasPayoutApiPassword: boolean;
+  hasPayoutXAuth: boolean;
+  payoutPartnerCode: string | null;
+  payoutAccountType: 'bank' | 'momo' | null;
+  payoutAccountName: string | null;
+  payoutAccountNumberMasked: string | null;
+  settlementMode: 'immediate' | 'accumulate';
 }

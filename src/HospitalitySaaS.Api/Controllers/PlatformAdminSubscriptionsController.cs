@@ -1,4 +1,5 @@
 using HospitalitySaaS.Application.PlatformAdmin;
+using HospitalitySaaS.Infrastructure.Payments;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -84,10 +85,12 @@ public class PlatformAdminSubscriptionsController : ControllerBase
         [FromServices] PlatformSubscriptionService service,
         CancellationToken ct)
     {
-        var (success, error) = await service.ProcessRenewalAsync(subscriptionId, ct);
+        var (success, error, pending) = await service.ProcessRenewalAsync(subscriptionId, ct);
+        if (pending)
+            return Accepted(new { message = error, status = "pending" });
         if (!success)
             return BadRequest(new { error });
-        return Ok(new { message = "Renewal processed" });
+        return Ok(new { message = "Payment processed" });
     }
 
     // ── Invoices ───────────────────────────────────────────────────
@@ -101,6 +104,18 @@ public class PlatformAdminSubscriptionsController : ControllerBase
     {
         var invoices = await service.ListInvoicesAsync(tenantId, ct);
         return Ok(invoices);
+    }
+
+    [HttpPost("invoices/{invoiceId:guid}/refresh")]
+    public async Task<IActionResult> RefreshInvoiceStatus(
+        Guid invoiceId,
+        [FromServices] PlatformSubscriptionService service,
+        CancellationToken ct)
+    {
+        var result = await service.RefreshInvoiceStatusAsync(invoiceId, ct);
+        if (!result.Success)
+            return BadRequest(new { error = result.Error, status = result.Status });
+        return Ok(new { status = result.Status });
     }
 
     // ── Platform Billing Config ────────────────────────────────────
@@ -126,8 +141,6 @@ public class PlatformAdminSubscriptionsController : ControllerBase
     {
         if (string.IsNullOrWhiteSpace(request.ApiUsername))
             return BadRequest(new { error = "ApiUsername is required" });
-        if (string.IsNullOrWhiteSpace(request.ApiPassword))
-            return BadRequest(new { error = "ApiPassword is required" });
         if (string.IsNullOrWhiteSpace(request.MerchantCode))
             return BadRequest(new { error = "MerchantCode is required" });
 
@@ -135,6 +148,54 @@ public class PlatformAdminSubscriptionsController : ControllerBase
         if (!success)
             return BadRequest(new { error });
         return Ok(new { message = "Billing configuration saved" });
+    }
+
+    [HttpGet("billing-config/payout-partners")]
+    public async Task<ActionResult<IReadOnlyList<EganowPartner>>> GetPlatformPayoutPartners(
+        [FromServices] PlatformSubscriptionService service, CancellationToken ct)
+        => Ok(await service.GetPlatformPayoutPartnersAsync(ct));
+
+    [HttpGet("billing-config/settlement-balances")]
+    public async Task<ActionResult<AccountBalances>> GetSettlementBalances(
+        [FromServices] PlatformSubscriptionService service, CancellationToken ct)
+    {
+        var balances = await service.GetPlatformPaymentBalancesAsync(ct);
+        return balances is null ? BadRequest(new { error = "Could not retrieve platform Eganow account balances." }) : Ok(balances);
+    }
+
+    [HttpGet("billing-config/payouts")]
+    public async Task<ActionResult<List<PlatformPayoutDto>>> ListPlatformPayouts(
+        [FromQuery] int limit, [FromServices] PlatformSubscriptionService service, CancellationToken ct)
+        => Ok(await service.ListPlatformPayoutsAsync(limit == 0 ? 50 : limit, ct));
+
+    [HttpGet("billing-config/transfers")]
+    public async Task<ActionResult<List<PlatformTransferDto>>> ListPlatformTransfers(
+        [FromQuery] int limit, [FromServices] PlatformSubscriptionService service, CancellationToken ct)
+        => Ok(await service.ListPlatformTransfersAsync(limit == 0 ? 50 : limit, ct));
+
+    [HttpPost("billing-config/transfer")]
+    public async Task<IActionResult> TransferPlatformFunds(
+        [FromBody] PlatformManualTransferRequest request, [FromServices] PlatformSubscriptionService service, CancellationToken ct)
+    {
+        var result = await service.TransferPlatformFundsAsync(request.Amount, ct);
+        return result.Success ? Ok(result.Transfer) : Conflict(new { error = result.Error, transfer = result.Transfer });
+    }
+
+    [HttpPost("billing-config/payouts")]
+    public async Task<IActionResult> InitiatePlatformPayout(
+        [FromBody] PlatformManualPayoutRequest request, [FromServices] PlatformSubscriptionService service,
+        CancellationToken ct)
+    {
+        var result = await service.InitiatePlatformPayoutAsync(request, "platform-admin", request.SourceInvoiceId, null, ct);
+        return result.Success ? Ok(result.Payout) : Conflict(new { error = result.Error, payout = result.Payout });
+    }
+
+    [HttpPost("billing-config/payouts/{payoutId:guid}/refresh")]
+    public async Task<IActionResult> RefreshPlatformPayout(
+        Guid payoutId, [FromServices] PlatformSubscriptionService service, CancellationToken ct)
+    {
+        var result = await service.RefreshPlatformPayoutAsync(payoutId, ct);
+        return result.Success ? Ok(result.Payout) : BadRequest(new { error = result.Error, payout = result.Payout });
     }
 
     // ── Module catalog / entitlements / usage ───────────────────────

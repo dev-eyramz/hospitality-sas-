@@ -31,6 +31,7 @@ public class UserAccount : IMustHaveTenant
     public Guid TenantId { get; set; }
     public Guid? StaffMemberId { get; set; }
     public string Email { get; set; } = string.Empty;
+    public string? ProfilePhotoUrl { get; set; }
     public string PasswordHash { get; set; } = string.Empty;
     public UserRole Role { get; set; }
     public bool IsActive { get; set; } = true;

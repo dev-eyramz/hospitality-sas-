@@ -67,6 +67,16 @@ public class PaymentsController : ControllerBase
         });
     }
 
+    [HttpPost("{id:guid}/refresh")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> RefreshStatus(Guid id, CancellationToken ct)
+    {
+        var result = await _service.RefreshPaymentStatusAsync(id, ct);
+        if (!result.Success)
+            return BadRequest(new { error = result.Error, status = result.Status });
+        return Ok(result.Status);
+    }
+
     /// <summary>
     /// splitId is optional — omit it to pay the whole order, pass a
     /// split's id to pay just that split (see
@@ -74,13 +84,14 @@ public class PaymentsController : ControllerBase
     /// OrderSplitsController for how splits are created).
     /// </summary>
     [HttpPost("orders/{orderId:guid}/initiate")]
+    [Authorize]
     public async Task<IActionResult> Initiate(Guid orderId, [FromQuery] Guid? splitId, CancellationToken ct)
     {
         var result = await _service.InitiatePaymentAsync(orderId, splitId, ct);
         if (!result.Success)
             return Conflict(new { error = result.Error });
 
-        return Ok(new { paymentId = result.PaymentId, clientSecret = result.ClientSecret });
+        return Ok(new { paymentId = result.PaymentId, clientSecret = result.ClientSecret, redirectHtml = result.RedirectHtml, status = result.Status });
     }
 
     /// <summary>

@@ -26,6 +26,12 @@ public sealed class TenantJobRolePermissionTests
     }
 
     [Theory]
+    [InlineData("TenantJobRolePermissions", "ListRoles", "GET", false)]
+    [InlineData("TenantJobRolePermissions", "CreateRole", "POST", false)]
+    [InlineData("TenantJobRolePermissions", "Update", "PUT", false)]
+    [InlineData("TenantJobRolePermissions", "DeleteRole", "DELETE", false)]
+    [InlineData("Auth", "ListUsers", "GET", false)]
+    [InlineData("Auth", "UpdateJobRoles", "PUT", false)]
     [InlineData("Finance", "ListAccounts", "GET", false)]
     [InlineData("Payroll", "FinalizeRun", "POST", false)]
     [InlineData("Orders", "UpdateStatus", "POST", false)]

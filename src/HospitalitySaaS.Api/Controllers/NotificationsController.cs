@@ -20,7 +20,6 @@ namespace HospitalitySaaS.Api.Controllers;
 [ApiController]
 [Route("api/v1/notifications")]
 [Authorize]
-[RequireModuleEntitlement("notifications_templates")]
 public class NotificationsController : ControllerBase
 {
     private readonly InAppNotificationService _inbox;

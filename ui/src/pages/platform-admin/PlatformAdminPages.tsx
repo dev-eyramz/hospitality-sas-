@@ -504,18 +504,22 @@ export function PlatformAdminAuditLogPage() {
 
 import type { PaymentGatewayConfig } from '../../lib/platformAdminTypes';
 
-const PROVIDERS = ['Eganow', 'Hubtel', 'Paystack', 'Stripe'];
+const PROVIDERS = ['Eganow', 'Hubtel', 'Paystack'];
 
 interface GatewayForm {
   provider: string;
   serviceLabel: string;
+  apiBaseUrl: string;
   apiUsername: string;
   apiPassword: string;
   xAuth: string;
   webhookUrl: string;
+  payoutApiUsername: string;
+  payoutApiPassword: string;
+  payoutXAuth: string;
 }
 
-const emptyForm: GatewayForm = { provider: 'Eganow', serviceLabel: '', apiUsername: '', apiPassword: '', xAuth: '', webhookUrl: '' };
+const emptyForm: GatewayForm = { provider: 'Eganow', serviceLabel: '', apiBaseUrl: '', apiUsername: '', apiPassword: '', xAuth: '', webhookUrl: '', payoutApiUsername: '', payoutApiPassword: '', payoutXAuth: '' };
 
 export function PlatformAdminPaymentGatewaysPage() {
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
@@ -543,7 +547,7 @@ export function PlatformAdminPaymentGatewaysPage() {
 
   const openAdd = () => { setForm(emptyForm); setEditId(null); setFormError(''); setShowForm(true); };
   const openEdit = (c: PaymentGatewayConfig) => {
-    setForm({ provider: c.provider, serviceLabel: c.serviceLabel || '', apiUsername: c.apiUsername || '', apiPassword: '', xAuth: '', webhookUrl: c.webhookUrl || '' });
+    setForm({ provider: c.provider, serviceLabel: c.serviceLabel || '', apiBaseUrl: c.apiBaseUrl || '', apiUsername: c.apiUsername || '', apiPassword: '', xAuth: '', webhookUrl: c.webhookUrl || '', payoutApiUsername: '', payoutApiPassword: '', payoutXAuth: '' });
     setEditId(c.id); setFormError(''); setShowForm(true);
   };
 
@@ -554,10 +558,14 @@ export function PlatformAdminPaymentGatewaysPage() {
       await api.put(`/platform-admin/tenants/${selectedTenantId}/payment-gateways`, {
         provider: form.provider,
         serviceLabel: form.serviceLabel || null,
+        apiBaseUrl: form.apiBaseUrl || null,
         apiUsername: form.apiUsername || null,
         apiPassword: form.apiPassword || null,
         xAuth: form.xAuth || null,
         webhookUrl: form.webhookUrl || null,
+        payoutApiUsername: form.payoutApiUsername || null,
+        payoutApiPassword: form.payoutApiPassword || null,
+        payoutXAuth: form.payoutXAuth || null,
       });
       setShowForm(false);
       loadConfigs();
@@ -638,6 +646,7 @@ export function PlatformAdminPaymentGatewaysPage() {
                     <td className="px-5 py-3.5 text-xs space-x-2">
                       <span className={c.hasApiPassword ? 'text-emerald-600' : 'text-slate-400'}>Pwd:{c.hasApiPassword ? '✓' : '✗'}</span>
                       <span className={c.hasXAuth ? 'text-emerald-600' : 'text-slate-400'}>XAuth:{c.hasXAuth ? '✓' : '✗'}</span>
+                      {c.provider === 'Eganow' && <span className={c.hasPayoutXAuth ? 'text-emerald-600' : 'text-slate-400'}>Payout:{c.hasPayoutXAuth ? '✓' : 'fallback'}</span>}
                     </td>
                     <td className="px-5 py-3.5 text-slate-500 text-xs font-mono max-w-[150px] truncate" title={c.webhookUrl || ''}>{c.webhookUrl || '-'}</td>
                     <td className="px-5 py-3.5">
@@ -668,9 +677,16 @@ export function PlatformAdminPaymentGatewaysPage() {
               </select>
             </div>
             <Input label="Service Label (optional)" value={form.serviceLabel} onChange={v => setForm(f => ({ ...f, serviceLabel: v }))} placeholder="e.g. USD 3DS" />
+            {form.provider === 'Eganow' && <Input label="Production API Base URL" value={form.apiBaseUrl} onChange={v => setForm(f => ({ ...f, apiBaseUrl: v }))} placeholder="https://your-production-eganow-host" />}
             <Input label="API Username" value={form.apiUsername} onChange={v => setForm(f => ({ ...f, apiUsername: v }))} placeholder={editId ? '(leave blank to keep current)' : ''} />
             <Input label="API Password" value={form.apiPassword} onChange={v => setForm(f => ({ ...f, apiPassword: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : ''} />
             <Input label="X-Auth" value={form.xAuth} onChange={v => setForm(f => ({ ...f, xAuth: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : form.provider === 'Hubtel' ? 'Merchant account number (POS sales #)' : form.provider === 'Eganow' ? 'x-Auth value' : ''} />
+            {form.provider === 'Eganow' && <>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Optional separate payout-service credentials (defaults to collection credentials)</p>
+              <Input label="Payout API Username" value={form.payoutApiUsername} onChange={v => setForm(f => ({ ...f, payoutApiUsername: v }))} placeholder={editId ? '(leave blank to keep current)' : ''} />
+              <Input label="Payout API Password" value={form.payoutApiPassword} onChange={v => setForm(f => ({ ...f, payoutApiPassword: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : ''} />
+              <Input label="Payout X-Auth" value={form.payoutXAuth} onChange={v => setForm(f => ({ ...f, payoutXAuth: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : ''} />
+            </>}
             <Input label="Webhook URL" value={form.webhookUrl} onChange={v => setForm(f => ({ ...f, webhookUrl: v }))} placeholder="https://..." />
             <div className="flex gap-3 pt-2">
               <button onClick={handleSave} disabled={saving} className="flex-1 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold disabled:opacity-50">

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
+import { CustomerPaymentPanel } from '../components/CustomerPaymentPanel';
 
 interface OrderSummary {
   id: string;
@@ -67,6 +68,7 @@ export function OrdersPage() {
   const [error, setError] = useState<string | null>(null);
   const [placingTemplateId, setPlacingTemplateId] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
 
   async function load(silent = false) {
     if (!silent) setLoading(true);
@@ -184,6 +186,15 @@ export function OrdersPage() {
                   <span className="text-sm text-gray-600">{STEP_LABEL[o.status] ?? o.status}</span>
                 </div>
                 <Tracker status={o.status} fulfillmentType={o.fulfillmentType} />
+                {o.paymentStatus.toLowerCase() === 'unpaid' && o.status !== 'Cancelled' && (
+                  <button
+                    type="button"
+                    onClick={() => setPaymentOrderId(o.id)}
+                    className="mt-3 rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white"
+                  >
+                    Pay now
+                  </button>
+                )}
                 {o.status === 'Ready' && (
                   <p className="text-sm text-green-700 mt-2">
                     {o.fulfillmentType === 'Delivery' ? 'Ready — a driver will pick it up shortly.' : 'Ready for pickup!'}
@@ -194,6 +205,22 @@ export function OrdersPage() {
           </div>
         )}
       </section>
+      {paymentOrderId && (
+        <CustomerPaymentPanel
+          orderId={paymentOrderId}
+          onClose={() => setPaymentOrderId(null)}
+          onPaymentUpdate={payment => {
+            setActionMessage(
+              ['successful', 'succeeded'].includes(payment.status.toLowerCase())
+                ? 'Payment received.'
+                : payment.status.toLowerCase() === 'failed'
+                  ? 'Payment failed. You can try another method.'
+                  : 'Payment initiated; waiting for provider confirmation.',
+            );
+            void load(true);
+          }}
+        />
+      )}
     </div>
   );
 }

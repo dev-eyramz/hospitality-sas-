@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from 'react';
 import { api } from '../lib/api';
+import { authApi } from '../lib/services';
 import type { User } from '../lib/types';
 
 // Returned by /auth/login and /auth/oauth/*/callback when the caller
@@ -14,11 +15,14 @@ interface AuthState {
   user: User | null;
   token: string | null;
   isAuthenticated: boolean;
+  profilePhotoUrl: string | null;
+  profileLoading: boolean;
+  profileError: string | null;
+  uploadProfilePhoto: (file: File) => Promise<void>;
   // Resolves to an MfaChallenge when the account has MFA enrolled
   // (caller should render the MFA code prompt); resolves to undefined
   // when login completed immediately (no MFA enrolled).
   login: (email: string, password: string, subdomain: string) => Promise<MfaChallenge | undefined>;
-  register: (email: string, password: string, staffMemberId?: string, subdomain?: string) => Promise<void>;
   // Completes an MFA-gated login — pass the token from the MfaChallenge
   // above and the 6-digit code (or an XXXX-XXXX backup code).
   verifyMfa: (challengeToken: string, code: string) => Promise<void>;
@@ -57,6 +61,9 @@ function decodeJwt(token: string): User {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('auth_token'));
+  const [profilePhotoUrl, setProfilePhotoUrl] = useState<string | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(() => {
     const t = localStorage.getItem('auth_token');
     if (!t) return null;
@@ -72,6 +79,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
     }
   }, [token]);
+
+  useEffect(() => {
+    if (!token) {
+      setProfilePhotoUrl(null);
+      setProfileError(null);
+      setProfileLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setProfileLoading(true);
+    setProfileError(null);
+    authApi.me()
+      .then(profile => {
+        if (!cancelled) setProfilePhotoUrl(profile.profilePhotoUrl);
+      })
+      .catch(error => {
+        if (!cancelled) setProfileError(error instanceof Error ? error.message : 'Failed to load your profile.');
+      })
+      .finally(() => {
+        if (!cancelled) setProfileLoading(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [token]);
+
+  const uploadProfilePhoto = useCallback(async (file: File) => {
+    const result = await authApi.uploadProfilePhoto(file);
+    setProfilePhotoUrl(result.profilePhotoUrl);
+    setProfileError(null);
+  }, []);
 
   // Auto-logout when API detects a 401 response
   useEffect(() => {
@@ -118,20 +156,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return undefined;
   }, []);
 
-  const register = useCallback(async (email: string, password: string, staffMemberId?: string, subdomain?: string) => {
-    await api.post<{ id: string }>('/auth/register', { email, password, staffMemberId, subdomain });
-    // Register returns a user ID but no token — auto-login to get a session
-    const loginRes = await api.post<{ token: string; expiresAt: string }>('/auth/login', { email, password, subdomain });
-    setToken(loginRes.token);
-  }, []);
-
   const logout = useCallback(() => {
     setToken(null);
     localStorage.removeItem('auth_token');
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, token, isAuthenticated: !!token, login, register, verifyMfa, oauthLogin, logout }}>
+    <AuthContext.Provider value={{
+      user, token, isAuthenticated: !!token, profilePhotoUrl, profileLoading, profileError,
+      uploadProfilePhoto, login, verifyMfa, oauthLogin, logout,
+    }}>
       {children}
     </AuthContext.Provider>
   );

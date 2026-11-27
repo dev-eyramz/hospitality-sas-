@@ -22,18 +22,14 @@ public record PluggableGatewayConfig(
     /// falls back to the main credentials.
     string? PayoutApiUsername = null,
     string? PayoutApiPassword = null,
-    string? PayoutXAuth = null
+    string? PayoutXAuth = null,
+    string? ApiBaseUrl = null
 );
 
 /// <summary>
-/// Resolves the IPaymentGateway a given tenant should use: their own
-/// pluggable provider (Eganow/Hubtel/Paystack) if the platform admin
-/// has configured and activated one via
-/// PlatformAdminPaymentGatewayService, otherwise the platform-wide
-/// gateway registered in Program.cs (Stripe, or an unavailable-gateway
-/// implementation when no provider is configured) — same behavior every tenant got before this
-/// factory existed, so tenants nobody has configured a pluggable
-/// gateway for are unaffected.
+/// Resolves a tenant's own pluggable provider (Eganow/Hubtel/Paystack).
+/// Tenant collections fail closed when no tenant-specific config is
+/// active; platform subscription credentials are never a fallback.
 ///
 /// Unlike StripePaymentGateway/TwilioSmsSender (registered once,
 /// process-global config), pluggable gateways are instantiated fresh
@@ -60,13 +56,10 @@ public class PaymentGatewayFactory : IPaymentGatewayFactory
 {
     private readonly AppDbContext _db;
     private readonly IHttpClientFactory _httpClientFactory;
-    private readonly IPaymentGateway _defaultGateway;
-
-    public PaymentGatewayFactory(AppDbContext db, IHttpClientFactory httpClientFactory, IPaymentGateway defaultGateway)
+    public PaymentGatewayFactory(AppDbContext db, IHttpClientFactory httpClientFactory)
     {
         _db = db;
         _httpClientFactory = httpClientFactory;
-        _defaultGateway = defaultGateway;
     }
 
     public async Task<IPaymentGateway> GetGatewayAsync(Guid tenantId, CancellationToken ct)
@@ -89,7 +82,7 @@ public class PaymentGatewayFactory : IPaymentGatewayFactory
             .FirstOrDefaultAsync(ct);
 
         if (config is null)
-            return _defaultGateway;
+            return new UnconfiguredPaymentGateway();
 
         return Build(config.Provider, ToPluggableConfig(config));
     }
@@ -114,5 +107,5 @@ public class PaymentGatewayFactory : IPaymentGatewayFactory
     };
 
     private static PluggableGatewayConfig ToPluggableConfig(TenantPaymentGatewayConfig c) =>
-        new(c.TenantId, c.ApiUsername, c.ApiPassword, c.XAuth, c.WebhookUrl, c.PayoutApiUsername, c.PayoutApiPassword, c.PayoutXAuth);
+        new(c.TenantId, c.ApiUsername, c.ApiPassword, c.XAuth, c.WebhookUrl, c.PayoutApiUsername, c.PayoutApiPassword, c.PayoutXAuth, c.ApiBaseUrl);
 }

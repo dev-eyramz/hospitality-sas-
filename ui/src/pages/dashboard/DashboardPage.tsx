@@ -7,56 +7,102 @@ import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, VenueSelector } from '../../components/shared';
 import { useAuth } from '../../hooks/useAuth';
 import { useEntitlements } from '../../hooks/useEntitlements';
+import { useMyPermissions } from '../../hooks/useMyPermissions';
 
-const jobWorkspaces: Record<string, { title: string; to: string; description: string; moduleKey: string }[]> = {
+interface WorkspaceLink {
+  title: string;
+  to: string;
+  description: string;
+  moduleKey: string;
+  controllers: string[];
+}
+
+const jobWorkspaces: Record<string, WorkspaceLink[]> = {
   GeneralStaff: [
-    { title: 'Open orders', to: '/orders', description: 'Take and progress customer orders.', moduleKey: 'pos_orders' },
-    { title: 'Time clock', to: '/time-clock', description: 'Clock in, manage breaks, and review your time.', moduleKey: 'time_scheduling_attendance' },
+    { title: 'Open orders', to: '/orders', description: 'Take and progress customer orders.', moduleKey: 'pos_orders', controllers: ['Orders'] },
+    { title: 'Time clock', to: '/time-clock', description: 'Clock in, manage breaks, and review your time.', moduleKey: 'time_scheduling_attendance', controllers: ['TimeClock'] },
   ],
   FrontDesk: [
-    { title: 'Hotel front desk', to: '/hotel', description: 'Manage arrivals, deposits, check-ins, and guest folios.', moduleKey: 'hotel_pms' },
-    { title: 'Room readiness', to: '/hotel', description: 'Review room availability and guest arrivals.', moduleKey: 'hotel_pms' },
+    { title: 'Hotel front desk', to: '/hotel', description: 'Manage arrivals, deposits, check-ins, and guest folios.', moduleKey: 'hotel_pms', controllers: ['HotelPms'] },
+    { title: 'Room readiness', to: '/hotel', description: 'Review room availability and guest arrivals.', moduleKey: 'hotel_pms', controllers: ['HotelPms'] },
   ],
   Housekeeping: [
-    { title: 'Housekeeping queue', to: '/hotel', description: 'Work room-cleaning tasks and update room status.', moduleKey: 'hotel_pms' },
+    { title: 'Housekeeping queue', to: '/hotel', description: 'Work room-cleaning tasks and update room status.', moduleKey: 'hotel_pms', controllers: ['HotelPms'] },
   ],
   Finance: [
-    { title: 'Finance operations', to: '/finance', description: 'Post journals, settle invoices, and reconcile bank activity.', moduleKey: 'finance_accounting' },
-    { title: 'Hotel folios', to: '/hotel', description: 'Review folio balances, settlements, and night audits.', moduleKey: 'hotel_pms' },
+    { title: 'Finance operations', to: '/finance', description: 'Post journals, settle invoices, and reconcile bank activity.', moduleKey: 'finance_accounting', controllers: ['Finance'] },
+    { title: 'Hotel folios', to: '/hotel', description: 'Review folio balances, settlements, and night audits.', moduleKey: 'hotel_pms', controllers: ['HotelPms'] },
   ],
   PayrollHr: [
-    { title: 'Payroll operations', to: '/payroll', description: 'Process payroll, payslips, filings, and payment journals.', moduleKey: 'payroll_compliance' },
-    { title: 'Staff records', to: '/staff', description: 'Maintain employee and compensation records.', moduleKey: 'staff_hr_access' },
+    { title: 'Payroll operations', to: '/payroll', description: 'Process payroll, payslips, filings, and payment journals.', moduleKey: 'payroll_compliance', controllers: ['Payroll'] },
+    { title: 'Staff records', to: '/staff', description: 'Maintain employee and compensation records.', moduleKey: 'staff_hr_access', controllers: ['StaffMembers'] },
   ],
   RestaurantOperations: [
-    { title: 'Orders', to: '/orders', description: 'Manage open service orders.', moduleKey: 'pos_orders' },
-    { title: 'Dining floor', to: '/tables', description: 'Manage tables, reservations, and waitlist activity.', moduleKey: 'tables_reservations' },
+    { title: 'Orders', to: '/orders', description: 'Manage open service orders.', moduleKey: 'pos_orders', controllers: ['Orders'] },
+    { title: 'Dining floor', to: '/tables', description: 'Manage tables, reservations, and waitlist activity.', moduleKey: 'tables_reservations', controllers: ['DiningTables', 'DiningSections'] },
   ],
   KitchenManager: [
-    { title: 'Kitchen display', to: '/kitchen', description: 'Manage kitchen tickets and station setup.', moduleKey: 'kitchen_kds' },
+    { title: 'Kitchen display', to: '/kitchen', description: 'Manage kitchen tickets and station setup.', moduleKey: 'kitchen_kds', controllers: ['Kitchen'] },
   ],
   KitchenStaff: [
-    { title: 'Kitchen ticket queue', to: '/kitchen', description: 'Start, complete, and bump kitchen tickets.', moduleKey: 'kitchen_kds' },
+    { title: 'Kitchen ticket queue', to: '/kitchen', description: 'Start, complete, and bump kitchen tickets.', moduleKey: 'kitchen_kds', controllers: ['Kitchen'] },
   ],
   InventoryPurchasing: [
-    { title: 'Inventory', to: '/inventory', description: 'Manage stock levels, counts, and adjustments.', moduleKey: 'inventory_stock' },
-    { title: 'Purchasing', to: '/suppliers', description: 'Manage suppliers and purchasing workflows.', moduleKey: 'procurement_suppliers' },
+    { title: 'Inventory', to: '/inventory', description: 'Manage stock levels, counts, and adjustments.', moduleKey: 'inventory_stock', controllers: ['Inventory', 'InventoryCounts'] },
+    { title: 'Purchasing', to: '/suppliers', description: 'Manage suppliers and purchasing workflows.', moduleKey: 'procurement_suppliers', controllers: ['Suppliers'] },
   ],
   Server: [
-    { title: 'Service orders', to: '/orders', description: 'Take orders and progress service.', moduleKey: 'pos_orders' },
-    { title: 'Dining floor', to: '/tables', description: 'Review table assignments and service sections.', moduleKey: 'tables_reservations' },
+    { title: 'Service orders', to: '/orders', description: 'Take orders and progress service.', moduleKey: 'pos_orders', controllers: ['Orders'] },
+    { title: 'Dining floor', to: '/tables', description: 'Review table assignments and service sections.', moduleKey: 'tables_reservations', controllers: ['DiningTables', 'DiningSections'] },
   ],
   Host: [
-    { title: 'Reservations', to: '/reservations', description: 'Confirm and seat upcoming reservations.', moduleKey: 'tables_reservations' },
-    { title: 'Waitlist', to: '/waitlist', description: 'Manage guest wait times and seating.', moduleKey: 'tables_reservations' },
+    { title: 'Reservations', to: '/reservations', description: 'Confirm and seat upcoming reservations.', moduleKey: 'tables_reservations', controllers: ['Reservations'] },
+    { title: 'Waitlist', to: '/waitlist', description: 'Manage guest wait times and seating.', moduleKey: 'tables_reservations', controllers: ['Waitlist'] },
   ],
   Bartender: [
-    { title: 'Bar orders', to: '/orders', description: 'Prepare and progress bar orders.', moduleKey: 'pos_orders' },
+    { title: 'Bar orders', to: '/orders', description: 'Prepare and progress bar orders.', moduleKey: 'pos_orders', controllers: ['Orders'] },
   ],
   Cashier: [
-    { title: 'Payments', to: '/payments', description: 'Take and reconcile customer payments.', moduleKey: 'pos_orders' },
+    { title: 'Payments', to: '/payments', description: 'Take and reconcile customer payments.', moduleKey: 'pos_orders', controllers: ['Payments'] },
   ],
 };
+
+const availableWorkspaces: WorkspaceLink[] = [
+  { title: 'Venues', to: '/venues', description: 'View venues available to your account.', moduleKey: '', controllers: ['Venues'] },
+  { title: 'Orders', to: '/orders', description: 'View and process service orders.', moduleKey: 'pos_orders', controllers: ['Orders'] },
+  { title: 'Kitchen display', to: '/kitchen', description: 'View and progress kitchen tickets.', moduleKey: 'kitchen_kds', controllers: ['Kitchen'] },
+  { title: 'Dining tables', to: '/tables', description: 'View table availability and floor sections.', moduleKey: 'tables_reservations', controllers: ['DiningTables', 'DiningSections'] },
+  { title: 'Reservations', to: '/reservations', description: 'View and manage guest reservations.', moduleKey: 'tables_reservations', controllers: ['Reservations'] },
+  { title: 'Waitlist', to: '/waitlist', description: 'View and manage the guest waitlist.', moduleKey: 'tables_reservations', controllers: ['Waitlist'] },
+  { title: 'Payments', to: '/payments', description: 'View and process customer payments.', moduleKey: 'pos_orders', controllers: ['Payments'] },
+  { title: 'Hotel operations', to: '/hotel', description: 'Open the hotel guest and rooms workspace.', moduleKey: 'hotel_pms', controllers: ['HotelPms'] },
+  { title: 'Inventory', to: '/inventory', description: 'Review stock, counts and adjustments.', moduleKey: 'inventory_stock', controllers: ['Inventory', 'InventoryCounts'] },
+  { title: 'Inventory categories', to: '/inventory/categories', description: 'Review the inventory categories available to your account.', moduleKey: 'inventory_stock', controllers: ['InventoryCategories'] },
+  { title: 'Menu and recipes', to: '/menu', description: 'Review menu items and recipe ingredients.', moduleKey: 'menu_catalog', controllers: ['MenuItems'] },
+  { title: 'Menu categories', to: '/menu/categories', description: 'Review menu categories available to your account.', moduleKey: 'menu_catalog', controllers: ['MenuCategories'] },
+  { title: 'Scheduling', to: '/scheduling/shifts', description: 'Review shift assignments and schedules.', moduleKey: 'time_scheduling_attendance', controllers: ['ShiftAssignments'] },
+  { title: 'Time clock', to: '/time-clock', description: 'Clock in and review work time.', moduleKey: 'time_scheduling_attendance', controllers: ['TimeClock'] },
+  { title: 'Time off', to: '/time-off', description: 'Review and manage time-off requests.', moduleKey: 'time_scheduling_attendance', controllers: ['TimeOff'] },
+  { title: 'Finance', to: '/finance', description: 'Review accounting and finance operations.', moduleKey: 'finance_accounting', controllers: ['Finance'] },
+  { title: 'Payroll', to: '/payroll', description: 'Review payroll operations and payslips.', moduleKey: 'payroll_compliance', controllers: ['Payroll'] },
+  { title: 'Staff records', to: '/staff', description: 'Open staff and HR records.', moduleKey: 'staff_hr_access', controllers: ['StaffMembers'] },
+  { title: 'Purchasing', to: '/suppliers', description: 'Review suppliers and purchase orders.', moduleKey: 'procurement_suppliers', controllers: ['Suppliers'] },
+  { title: 'Deliveries', to: '/deliveries', description: 'Review delivery assignments and fulfillment.', moduleKey: 'delivery_fulfillment', controllers: ['Deliveries'] },
+  { title: 'Customers', to: '/customers', description: 'Review customer profiles and activity.', moduleKey: 'crm_loyalty_giftcards', controllers: ['Customers'] },
+  { title: 'Loyalty', to: '/loyalty', description: 'Review loyalty membership and transactions.', moduleKey: 'crm_loyalty_giftcards', controllers: ['Loyalty'] },
+  { title: 'Gift cards', to: '/gift-cards', description: 'Review gift card balances and activity.', moduleKey: 'crm_loyalty_giftcards', controllers: ['GiftCards'] },
+  { title: 'Promotions', to: '/promotions', description: 'Review and manage active promotions.', moduleKey: 'crm_loyalty_giftcards', controllers: ['Promotions'] },
+  { title: 'Reports', to: '/reports', description: 'Open reports available to your account.', moduleKey: 'reporting_analytics', controllers: ['Reporting'] },
+  { title: 'Audit history', to: '/audit-log', description: 'Review authorized operational audit records.', moduleKey: 'audit_compliance_logs', controllers: ['AuditLogs'] },
+  { title: 'Meal booking', to: '/meal-booking', description: 'Review meal plans, schedules and order activity.', moduleKey: 'corporate_meal_portal', controllers: ['MealBooking', 'MealPortal'] },
+  { title: 'Tax rates', to: '/tax-rates', description: 'Review configured tax rates.', moduleKey: 'finance_accounting', controllers: ['TaxRates'] },
+  { title: 'Storefront registrations', to: '/storefront/registrations', description: 'Review storefront registrations and submitted files.', moduleKey: 'storefront_online_ordering', controllers: ['StorefrontRegistrationFiles', 'StorefrontAdmin'] },
+  { title: 'Storefront operations', to: '/storefront/operations', description: 'Review online orders and storefront activity.', moduleKey: 'storefront_online_ordering', controllers: ['StorefrontAdmin', 'StorefrontOrders'] },
+  { title: 'Storefront settings', to: '/storefront/settings', description: 'Review storefront configuration.', moduleKey: 'storefront_online_ordering', controllers: ['StorefrontSettings'] },
+  { title: 'Integrations', to: '/settings/integrations', description: 'Open connected integrations and webhook tools.', moduleKey: 'integrations_api_webhooks', controllers: ['WebhookSubscriptions'] },
+  { title: 'Billing', to: '/settings/billing', description: 'Review subscription and billing details.', moduleKey: '', controllers: ['TenantSubscription'] },
+  { title: 'Notifications', to: '/settings/notifications', description: 'Review notification preferences.', moduleKey: '', controllers: ['Notifications'] },
+];
 
 function getDateRange(daysBack: number) {
   const to = new Date();
@@ -68,7 +114,8 @@ function getDateRange(daysBack: number) {
 export function DashboardPage() {
   const { user } = useAuth();
   const { loading: entitlementsLoading, hasModule } = useEntitlements();
-  const isJobRoleUser = user?.role === 'Staff' && user.jobRoles.length > 0;
+  const { loading: permissionsLoading, error: permissionsError, canAccessController } = useMyPermissions();
+  const isJobRoleUser = user?.role !== 'Owner';
   const [venueId, setVenueId] = useState('');
   const navigate = useNavigate();
   const dates = getDateRange(7);
@@ -105,17 +152,22 @@ export function DashboardPage() {
   );
 
   if (isJobRoleUser) {
+    if (permissionsLoading || entitlementsLoading) return <LoadingSpinner message="Preparing your workspace..." />;
+    if (permissionsError) return <ErrorBanner error={permissionsError} onRetry={() => window.location.reload()} />;
+    const assignedWorkspaces = user?.jobRoles.flatMap(role => jobWorkspaces[role] ?? []) ?? [];
     const workspaceLinks = [...new Map(
-      user.jobRoles.flatMap(role => jobWorkspaces[role] ?? []).map(item => [item.to + item.title, item]),
-    ).values()].filter(item => showModuleLink(item.moduleKey));
+      [...assignedWorkspaces, ...availableWorkspaces]
+        .filter(item => showModuleLink(item.moduleKey) && canAccessController(item.controllers))
+        .map(item => [item.to + item.title, item]),
+    ).values()];
     return (
       <div className="space-y-6">
         <div>
-          <h2 className="text-xl font-semibold text-gray-900">Your work</h2>
-          <p className="mt-1 text-sm text-gray-600">Daily queues and actions for your assigned responsibilities.</p>
+          <h2 className="text-xl font-semibold text-gray-900">Your workspace</h2>
+          <p className="mt-1 text-sm text-gray-600">Your available work areas and daily tasks.</p>
         </div>
         {workspaceLinks.length === 0 ? (
-          <div className="card p-6 text-sm text-gray-600">No operational workspace is available for the assigned roles.</div>
+          <div className="card p-6 text-sm text-gray-600">No workspaces are currently available to your account.</div>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {workspaceLinks.map(item => (

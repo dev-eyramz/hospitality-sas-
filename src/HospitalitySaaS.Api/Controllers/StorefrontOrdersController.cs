@@ -1,8 +1,10 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using System.Text.Json.Serialization;
+using HospitalitySaaS.Application.Payments;
 using HospitalitySaaS.Application.Storefront;
 using HospitalitySaaS.Domain.Entities;
+using HospitalitySaaS.Infrastructure.Payments;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using HospitalitySaaS.Api.Security;
@@ -28,6 +30,15 @@ public record StorefrontPlaceOrderDto(
     [property: Required, MinLength(1), MaxLength(50)] List<StorefrontOrderLineDto> Lines,
     StorefrontDeliveryAddressDto? DeliveryAddress);
 
+public record StorefrontCollectionPaymentDto(
+    [property: Required, StringLength(100)] string PartnerCode,
+    [property: Required, StringLength(100)] string AccountNoOrCardNoOrMSISDN,
+    [property: StringLength(120)] string? AccountName,
+    [property: Range(0, 12)] int ExpiryDateMonth,
+    [property: Range(0, 99)] int ExpiryDateYear,
+    [property: StringLength(4)] string? Cvv,
+    [property: StringLength(160)] string? Narration);
+
 public record StorefrontRecurringTemplateDto(
     [property: Required] Guid VenueId,
     [property: Required, StringLength(100, MinimumLength = 1)] string Name,
@@ -43,8 +54,13 @@ public record StorefrontRecurringTemplateDto(
 public sealed class StorefrontOrdersController : ControllerBase
 {
     private readonly CustomerOrderService _service;
+    private readonly PaymentService _paymentService;
 
-    public StorefrontOrdersController(CustomerOrderService service) => _service = service;
+    public StorefrontOrdersController(CustomerOrderService service, PaymentService paymentService)
+    {
+        _service = service;
+        _paymentService = paymentService;
+    }
 
     private Guid AccountId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
@@ -58,6 +74,35 @@ public sealed class StorefrontOrdersController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> List(CancellationToken ct) =>
         Ok(await _service.ListMyOrdersAsync(AccountId, ct));
+
+    [HttpGet("{orderId:guid}/collection-partners")]
+    public async Task<IActionResult> CollectionPartners(Guid orderId, CancellationToken ct)
+    {
+        var result = await _paymentService.GetCollectionPartnersAsync(orderId, AccountId, ct);
+        return result.Success ? Ok(result.Partners) : BadRequest(new { error = result.Error });
+    }
+
+    [HttpGet("{orderId:guid}/payment-status")]
+    public async Task<IActionResult> PaymentStatus(Guid orderId, CancellationToken ct)
+    {
+        var status = await _paymentService.GetCustomerPaymentStatusAsync(orderId, AccountId, ct);
+        return status is null ? NoContent() : Ok(status);
+    }
+
+    [HttpPost("{orderId:guid}/payment")]
+    public async Task<IActionResult> InitiatePayment(
+        Guid orderId, [FromBody] StorefrontCollectionPaymentDto request, CancellationToken ct)
+    {
+        var result = await _paymentService.InitiatePaymentAsync(
+            orderId, null,
+            new EganowCollectionDetails(
+                request.PartnerCode, request.AccountNoOrCardNoOrMSISDN, request.AccountName,
+                request.Narration, request.ExpiryDateMonth, request.ExpiryDateYear, request.Cvv),
+            AccountId, ct);
+        return result.Success
+            ? Ok(new { paymentId = result.PaymentId, status = result.Status, clientSecret = result.ClientSecret, redirectHtml = result.RedirectHtml })
+            : BadRequest(new { error = result.Error });
+    }
 
     [HttpGet("templates")]
     public async Task<IActionResult> ListTemplates(CancellationToken ct) =>

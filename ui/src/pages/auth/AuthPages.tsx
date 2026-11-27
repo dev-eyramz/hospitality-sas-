@@ -295,28 +295,9 @@ export function OAuthCallbackPage({ provider }: { provider: 'google' | 'apple' }
 }
 
 export function RegisterPage() {
-  const { isAuthenticated, register } = useAuth();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [subdomain, setSubdomain] = useState(() => localStorage.getItem('tenant_subdomain') || '');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const { isAuthenticated } = useAuth();
 
   if (isAuthenticated) return <Navigate to="/" replace />;
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-    try {
-      localStorage.setItem('tenant_subdomain', subdomain);
-      await register(email, password, undefined, subdomain);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Registration failed');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
@@ -325,36 +306,87 @@ export function RegisterPage() {
           <div className="mx-auto w-12 h-12 bg-brand-600 rounded-xl flex items-center justify-center mb-4">
             <ClipboardList size={24} className="text-white" />
           </div>
-          <h2 className="text-3xl font-bold text-gray-900">Create your account</h2>
-          <p className="mt-2 text-sm text-gray-600">Get started with HospitalityOS</p>
+          <h2 className="text-3xl font-bold text-gray-900">Registration by invitation</h2>
+          <p className="mt-2 text-sm text-gray-600">
+            Ask your tenant owner to invite you. They will email you a secure link to set your password.
+          </p>
+        </div>
+        <p className="text-center text-sm text-gray-600">
+          Already have an account?{' '}
+          <a href="/login" className="font-medium text-brand-600 hover:text-brand-500">Sign in</a>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export function ResetPasswordPage() {
+  const [searchParams] = useSearchParams();
+  const token = searchParams.get('token') ?? '';
+  const subdomain = searchParams.get('subdomain') ?? localStorage.getItem('tenant_subdomain') ?? '';
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [complete, setComplete] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      await api.post('/auth/reset-password', { token, newPassword: password, subdomain });
+      setComplete(true);
+    } catch (resetError) {
+      setError(resetError instanceof Error ? resetError.message : 'The password link is invalid or expired.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
+      <div className="w-full max-w-md space-y-6">
+        <div className="text-center">
+          <div className="mx-auto w-12 h-12 bg-brand-600 rounded-xl flex items-center justify-center mb-4">
+            <ClipboardList size={24} className="text-white" />
+          </div>
+          <h1 className="text-2xl font-bold text-gray-900">Set your password</h1>
+          <p className="mt-2 text-sm text-gray-600">Choose a password with at least 12 characters.</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-6">
-          {error && (
-            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">{error}</div>
-          )}
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Tenant</label>
-              <input type="text" required value={subdomain} onChange={e => setSubdomain(e.target.value)} className="input-field" placeholder="e.g. derricks" />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Email</label>
-              <input type="email" required value={email} onChange={e => setEmail(e.target.value)} className="input-field" placeholder="you@example.com" />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Password</label>
-              <input type="password" required value={password} onChange={e => setPassword(e.target.value)} className="input-field" placeholder="Min 8 characters" />
-            </div>
+        {complete ? (
+          <div className="space-y-4 text-center">
+            <p role="status" className="text-sm text-green-700">Your password is set. You can now sign in.</p>
+            <a href="/login" className="font-medium text-brand-600 hover:text-brand-500">Go to sign in</a>
           </div>
-          <button type="submit" disabled={loading} className="btn-primary w-full py-3">
-            {loading ? 'Creating account...' : 'Create account'}
-          </button>
-          <p className="text-center text-sm text-gray-600">
-            Already have an account?{' '}
-            <a href="/login" className="font-medium text-brand-600 hover:text-brand-500">Sign in</a>
-          </p>
-        </form>
+        ) : !token || !subdomain ? (
+          <div className="space-y-4 text-center">
+            <p role="alert" className="text-sm text-red-700">
+              This password link is incomplete. Ask your tenant owner to send another invitation.
+            </p>
+            <a href="/login" className="font-medium text-brand-600 hover:text-brand-500">Back to sign in</a>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+            <label className="block text-sm font-medium text-gray-700">
+              New password
+              <input
+                type="password"
+                required
+                minLength={12}
+                maxLength={128}
+                autoComplete="new-password"
+                value={password}
+                onChange={event => setPassword(event.target.value)}
+                className="input-field mt-1"
+              />
+            </label>
+            <button type="submit" disabled={loading || password.length < 12} className="btn-primary w-full">
+              {loading ? 'Saving password...' : 'Set password'}
+            </button>
+          </form>
+        )}
       </div>
     </div>
   );

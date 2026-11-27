@@ -814,7 +814,10 @@
         },
         "runtime": {
           "bin/placeholder/HospitalitySaaS.Application.dll": {}
-        }
+        },
+        "frameworkReferences": [
+          "Microsoft.AspNetCore.App"
+        ]
       },
       "HospitalitySaaS.Domain/1.0.0": {
         "type": "project",

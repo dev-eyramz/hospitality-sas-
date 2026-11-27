@@ -50,7 +50,6 @@ public sealed class TenantJobRolePermissionsController : ControllerBase
     }
 
     [HttpGet("roles")]
-    [Authorize(Roles = "Owner")]
     public async Task<ActionResult<IReadOnlyList<TenantJobRoleDto>>> ListRoles(CancellationToken ct)
     {
         var builtIns = Enum.GetValues<TenantJobRole>()
@@ -65,7 +64,6 @@ public sealed class TenantJobRolePermissionsController : ControllerBase
     }
 
     [HttpPost("roles")]
-    [Authorize(Roles = "Owner")]
     public async Task<ActionResult<TenantJobRoleDto>> CreateRole([FromBody] CreateTenantJobRoleDto dto, CancellationToken ct)
     {
         var name = dto.Name?.Trim();
@@ -98,7 +96,6 @@ public sealed class TenantJobRolePermissionsController : ControllerBase
     }
 
     [HttpPut("roles/{roleKey}")]
-    [Authorize(Roles = "Owner")]
     public async Task<IActionResult> RenameRole(string roleKey, [FromBody] CreateTenantJobRoleDto dto, CancellationToken ct)
     {
         var name = dto.Name?.Trim();
@@ -124,7 +121,6 @@ public sealed class TenantJobRolePermissionsController : ControllerBase
     }
 
     [HttpDelete("roles/{roleKey}")]
-    [Authorize(Roles = "Owner")]
     public async Task<IActionResult> DeleteRole(string roleKey, CancellationToken ct)
     {
         var role = await _db.TenantCustomJobRoles
@@ -144,7 +140,6 @@ public sealed class TenantJobRolePermissionsController : ControllerBase
     }
 
     [HttpGet("{role}")]
-    [Authorize(Roles = "Owner")]
     public async Task<ActionResult<IReadOnlyList<TenantPermissionItemDto>>> Get(string role, CancellationToken ct)
     {
         if (!await RoleExistsAsync(role, ct))
@@ -173,7 +168,6 @@ public sealed class TenantJobRolePermissionsController : ControllerBase
     }
 
     [HttpPut("{role}")]
-    [Authorize(Roles = "Owner")]
     public async Task<IActionResult> Update(
         string role,
         [FromBody] IReadOnlyCollection<UpdateTenantPermissionDto> updates,
@@ -183,7 +177,11 @@ public sealed class TenantJobRolePermissionsController : ControllerBase
             return BadRequest(new { message = "Unknown tenant job role." });
         if (updates is null)
             return BadRequest(new { message = "Permission updates are required." });
-
+        if (User.IsInRole(nameof(UserRole.Manager)) &&
+            (!role.StartsWith("custom:", StringComparison.Ordinal)
+                || await _db.Set<UserAccountJobRole>().AnyAsync(assignment =>
+                    assignment.TenantId == _db.CurrentTenantId && assignment.JobRole == role, ct)))
+            return Forbid();
         var catalog = GetPermissionCatalog();
         var catalogKeys = catalog.Select(item => PermissionKey(item.Controller, item.Action, item.HttpMethod))
             .ToHashSet(StringComparer.Ordinal);
@@ -268,8 +266,7 @@ public sealed class TenantJobRolePermissionsController : ControllerBase
         var catalog = GetPermissionCatalog();
         var overrides = await _db.TenantJobRolePermissions.AsNoTracking()
             .Where(permission => permission.TenantId == user.TenantId
-                && roleKeys.Contains(permission.RoleKey)
-                && permission.HttpMethod == "GET")
+                && roleKeys.Contains(permission.RoleKey))
             .ToListAsync(ct);
         var overrideLookup = overrides.ToDictionary(
             permission => PermissionKey(permission.RoleKey, permission.Controller, permission.Action, permission.HttpMethod),
@@ -327,7 +324,8 @@ public sealed class TenantJobRolePermissionsController : ControllerBase
             .OfType<ControllerActionDescriptor>()
             .Where(action =>
                 action.ControllerTypeInfo.Namespace?.StartsWith("HospitalitySaaS.Api.Controllers", StringComparison.Ordinal) == true
-                && action.ControllerName != nameof(TenantJobRolePermissionsController).Replace("Controller", string.Empty, StringComparison.Ordinal)
+                && (action.ControllerName != nameof(TenantJobRolePermissionsController).Replace("Controller", string.Empty, StringComparison.Ordinal)
+                    || action.ActionName != nameof(MyPermissions))
                 && !action.ControllerName.StartsWith("PlatformAdmin", StringComparison.Ordinal)
                 && !action.EndpointMetadata.OfType<IAllowAnonymous>().Any())
             .SelectMany(action =>
