@@ -56,12 +56,17 @@ public class PaymentService
             item => item.Id == paymentId && item.TenantId == tenantId, ct);
         if (payment is null)
             return (false, "Payment not found.", null);
-        if (payment.Status != PaymentRecordStatus.Pending)
+        var timedOut = payment.Status == PaymentRecordStatus.Failed
+            && PaymentReconciliationPolicy.IsTimedOut(payment.FailureReason);
+        if (payment.Status != PaymentRecordStatus.Pending && !timedOut)
             return (true, null, new CustomerPaymentStatusDto(payment.Status.ToString(), payment.CreatedAt, payment.SucceededAt));
         if (string.IsNullOrWhiteSpace(payment.ProviderPaymentIntentId))
             return (false, "Payment has no provider transaction reference.", null);
 
-        var gateway = await _gatewayFactory.GetGatewayAsync(tenantId, ct);
+        var gateway = Enum.TryParse<PaymentGatewayProvider>(payment.Provider, true, out var paymentProvider)
+            ? await _gatewayFactory.GetPluggableGatewayAsync(tenantId, paymentProvider, ct)
+                ?? new UnconfiguredPaymentGateway()
+            : await _gatewayFactory.GetGatewayAsync(tenantId, ct);
         var providerStatus = await gateway.CheckTransactionStatusAsync(payment.ProviderPaymentIntentId, ct);
         if (providerStatus is null)
             return (false, "The provider could not determine the payment status. Try again later.", null);
@@ -148,6 +153,14 @@ public class PaymentService
             return new InitiatePaymentResult(false, "Order not found.", null);
         if (customerAccountId.HasValue && order.CustomerAccountId != customerAccountId.Value)
             return new InitiatePaymentResult(false, "Order not found.", null);
+        if (customerAccountId.HasValue && collectionDetails is not null)
+        {
+            var customerEmail = await _db.CustomerAccounts.AsNoTracking()
+                .Where(item => item.Id == customerAccountId.Value && item.TenantId == tenantId)
+                .Select(item => item.Email)
+                .FirstOrDefaultAsync(ct);
+            collectionDetails = collectionDetails with { Email = customerEmail };
+        }
 
         if (order.PaymentStatus == PaymentStatus.Paid)
             return new InitiatePaymentResult(false, "Order is already paid.", null);
@@ -240,10 +253,12 @@ public class PaymentService
             return (false, "Order is already paid.", Array.Empty<EganowPartner>());
 
         var gateway = await _gatewayFactory.GetGatewayAsync(tenantId, ct);
-        var partners = await gateway.SearchEganowPartnersAsync("GH0233", false, ct);
+        var partners = await gateway.GetPartnersAsync("GH0233", false, ct);
         return (true, null, partners
-            .Where(item => string.Equals(item.TransType, "CARD", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(item.TransType, "MOMO", StringComparison.OrdinalIgnoreCase))
+            .Where(item => item.AccountType is "card" or "momo")
+            .Select(item => new EganowPartner(item.Code,
+                item.AccountType.Equals("momo", StringComparison.OrdinalIgnoreCase) ? "MOMO" : "CARD",
+                item.Name))
             .ToList());
     }
 
@@ -260,9 +275,10 @@ public class PaymentService
             return (false, "Unpaid order not found.", Array.Empty<EganowPartner>());
 
         var gateway = await _gatewayFactory.GetGatewayAsync(tenantId, ct);
-        var partners = await gateway.SearchEganowPartnersAsync("GH0233", false, ct);
+        var partners = await gateway.GetPartnersAsync("GH0233", false, ct);
         return (true, null, partners
-            .Where(item => string.Equals(item.TransType, "MOMO", StringComparison.OrdinalIgnoreCase))
+            .Where(item => string.Equals(item.AccountType, "momo", StringComparison.OrdinalIgnoreCase))
+            .Select(item => new EganowPartner(item.Code, "MOMO", item.Name))
             .ToList());
     }
 
@@ -347,52 +363,68 @@ public class PaymentService
         if (webhookEvent is null)
             return new WebhookProcessResult(false, "Invalid webhook signature or payload.");
 
-        if (webhookEvent.TenantId != tenantId)
+        if (webhookEvent.TenantId != Guid.Empty && webhookEvent.TenantId != tenantId)
             return new WebhookProcessResult(false, "Webhook tenant does not match callback URL tenant.");
 
         ((TenantContext)_tenantContext).Set(tenantId, "payment-webhook");
 
-        if (provider == PaymentGatewayProvider.Eganow)
+        var providerName = provider.ToString().ToLowerInvariant();
+        var payout = await _db.Set<TenantPaymentPayout>()
+            .FirstOrDefaultAsync(item => item.TenantId == tenantId
+                && item.Provider == providerName
+                && (item.TransactionId == webhookEvent.ProviderPaymentIntentId
+                    || item.ProviderReference == webhookEvent.ProviderPaymentIntentId), ct);
+        if (payout is not null)
         {
-            var payout = await _db.Set<TenantPaymentPayout>()
-                .FirstOrDefaultAsync(item => item.TransactionId == webhookEvent.ProviderPaymentIntentId, ct);
-            if (payout is not null)
-            {
-                if (webhookEvent.Type == WebhookEventType.Unknown)
-                    return new WebhookProcessResult(true, null);
-                if (payout.Status != "pending")
-                    return new WebhookProcessResult(true, null);
-
-                var providerStatus = webhookEvent.ProviderStatus?.ToLowerInvariant();
-                payout.Status = webhookEvent.Type == WebhookEventType.PaymentSucceeded
-                    ? "successful"
-                    : providerStatus is "expired" or "cancelled"
-                        ? providerStatus
-                        : "failed";
-                payout.FailureReason = payout.Status == "successful" ? null : webhookEvent.FailureReason ?? providerStatus;
-                payout.CompletedAt = DateTimeOffset.UtcNow;
-                payout.UpdatedAt = payout.CompletedAt.Value;
-                await _db.SaveChangesAsync(ct);
-                await _accountsService.UpdateSettlementStatusForPayoutAsync(
-                    payout.Id, payout.Status, payout.FailureReason, ct);
-                if (payout.Status == "successful" && _accountingService is not null)
-                {
-                    var draft = await _accountingService.CreatePayoutDraftAsync(payout.Id, ct);
-                    if (!draft.Success)
-                        _logger?.LogError("Could not create payout draft journal for {PayoutId}: {Error}", payout.Id, draft.Error);
-                }
+            if (webhookEvent.Type == WebhookEventType.Unknown)
                 return new WebhookProcessResult(true, null);
+            var timedOut = payout.Status == "failed"
+                && PaymentReconciliationPolicy.IsTimedOut(payout.FailureReason);
+            if (payout.Status != "pending" && !timedOut)
+                return new WebhookProcessResult(true, null);
+
+            var verifiedStatus = await gateway.CheckPayoutStatusAsync(payout.TransactionId, ct);
+            if (verifiedStatus is null || verifiedStatus.Status == PaymentCheckStatus.Pending)
+                return new WebhookProcessResult(true, null);
+            payout.Status = verifiedStatus.Status == PaymentCheckStatus.Succeeded ? "successful" : "failed";
+            payout.FailureReason = payout.Status == "successful"
+                ? null
+                : verifiedStatus.FailureReason ?? webhookEvent.FailureReason;
+            payout.CompletedAt = DateTimeOffset.UtcNow;
+            payout.UpdatedAt = payout.CompletedAt.Value;
+            await _db.SaveChangesAsync(ct);
+            await _accountsService.UpdateSettlementStatusForPayoutAsync(
+                payout.Id, payout.Status, payout.FailureReason, ct);
+            if (payout.Status == "successful" && _accountingService is not null)
+            {
+                var draft = await _accountingService.CreatePayoutDraftAsync(payout.Id, ct);
+                if (!draft.Success)
+                    _logger?.LogError("Could not create payout draft journal for {PayoutId}: {Error}", payout.Id, draft.Error);
             }
+            return new WebhookProcessResult(true, null);
         }
 
-        if (webhookEvent.OrderId == Guid.Empty)
+        var payment = await _db.Set<Payment>()
+            .FirstOrDefaultAsync(item => item.TenantId == tenantId
+                && item.Provider == provider.ToString()
+                && item.ProviderPaymentIntentId == webhookEvent.ProviderPaymentIntentId, ct);
+        if (payment is null)
+            return new WebhookProcessResult(false, "No matching payment or payout record for this transaction.");
+        if (webhookEvent.Type == WebhookEventType.Unknown)
+            return new WebhookProcessResult(true, null);
+
+        var paymentStatus = await gateway.CheckTransactionStatusAsync(payment.ProviderPaymentIntentId!, ct);
+        if (paymentStatus is null || paymentStatus.Status == PaymentCheckStatus.Pending)
+            return new WebhookProcessResult(true, null);
+        webhookEvent = webhookEvent with
         {
-            var payment = await _db.Set<Payment>()
-                .FirstOrDefaultAsync(item => item.ProviderPaymentIntentId == webhookEvent.ProviderPaymentIntentId, ct);
-            if (payment is null)
-                return new WebhookProcessResult(false, "No matching payment or payout record for this transaction.");
-            webhookEvent = webhookEvent with { OrderId = payment.OrderId };
-        }
+            TenantId = tenantId,
+            OrderId = payment.OrderId,
+            Type = paymentStatus.Status == PaymentCheckStatus.Succeeded
+                ? WebhookEventType.PaymentSucceeded
+                : WebhookEventType.PaymentFailed,
+            FailureReason = paymentStatus.FailureReason ?? webhookEvent.FailureReason
+        };
 
         return await ApplyWebhookEventAsync(webhookEvent, ct);
     }
@@ -411,6 +443,7 @@ public class PaymentService
             case WebhookEventType.PaymentSucceeded:
                 payment.Status = PaymentRecordStatus.Succeeded;
                 payment.SucceededAt = DateTimeOffset.UtcNow;
+                payment.FailureReason = null;
 
                 if (payment.OrderSplitId is not null)
                 {

@@ -678,9 +678,9 @@ export function PlatformAdminPaymentGatewaysPage() {
             </div>
             <Input label="Service Label (optional)" value={form.serviceLabel} onChange={v => setForm(f => ({ ...f, serviceLabel: v }))} placeholder="e.g. USD 3DS" />
             {form.provider === 'Eganow' && <Input label="Production API Base URL" value={form.apiBaseUrl} onChange={v => setForm(f => ({ ...f, apiBaseUrl: v }))} placeholder="https://your-production-eganow-host" />}
-            <Input label="API Username" value={form.apiUsername} onChange={v => setForm(f => ({ ...f, apiUsername: v }))} placeholder={editId ? '(leave blank to keep current)' : ''} />
-            <Input label="API Password" value={form.apiPassword} onChange={v => setForm(f => ({ ...f, apiPassword: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : ''} />
-            <Input label="X-Auth" value={form.xAuth} onChange={v => setForm(f => ({ ...f, xAuth: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : form.provider === 'Hubtel' ? 'Merchant account number (POS sales #)' : form.provider === 'Eganow' ? 'x-Auth value' : ''} />
+            <Input label={form.provider === 'Hubtel' ? 'API ID' : 'API Username'} value={form.apiUsername} onChange={v => setForm(f => ({ ...f, apiUsername: v }))} placeholder={editId ? '(leave blank to keep current)' : ''} />
+            <Input label={form.provider === 'Hubtel' ? 'API Key' : form.provider === 'Paystack' ? 'Secret Key' : 'API Password'} value={form.apiPassword} onChange={v => setForm(f => ({ ...f, apiPassword: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : ''} />
+            <Input label={form.provider === 'Hubtel' ? 'Merchant Account Number' : 'X-Auth'} value={form.xAuth} onChange={v => setForm(f => ({ ...f, xAuth: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : form.provider === 'Hubtel' ? 'Merchant account number (POS sales #)' : form.provider === 'Eganow' ? 'x-Auth value' : ''} />
             {form.provider === 'Eganow' && <>
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Optional separate payout-service credentials (defaults to collection credentials)</p>
               <Input label="Payout API Username" value={form.payoutApiUsername} onChange={v => setForm(f => ({ ...f, payoutApiUsername: v }))} placeholder={editId ? '(leave blank to keep current)' : ''} />

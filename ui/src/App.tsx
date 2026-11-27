@@ -49,6 +49,7 @@ const NotificationPreferencesPage = lazy(() => import('./pages/settings/Notifica
 const UserAccessPage = lazy(() => import('./pages/settings/UserAccessPage').then(module => ({ default: module.UserAccessPage })));
 const UserProfilePage = lazy(() => import('./pages/settings/UserProfilePage').then(module => ({ default: module.UserProfilePage })));
 const IntegrationsPage = lazy(() => import('./pages/settings/IntegrationsPage').then(module => ({ default: module.IntegrationsPage })));
+const TenantTransactionsPage = lazy(() => import('./pages/settings/IntegrationsPage').then(module => ({ default: module.TenantTransactionsPage })));
 const SubscriptionPage = lazy(() => import('./pages/settings/SubscriptionPage').then(module => ({ default: module.SubscriptionPage })));
 const AuditLogsPage = lazy(() => import('./pages/audit/AuditLogsPage').then(module => ({ default: module.AuditLogsPage })));
 const StorefrontRegistrationsPage = lazy(() => import('./pages/storefront/StorefrontRegistrationsPage').then(module => ({ default: module.StorefrontRegistrationsPage })));
@@ -56,6 +57,7 @@ const StorefrontOperationsPage = lazy(() => import('./pages/storefront/Storefron
 const StorefrontSettingsPage = lazy(() => import('./pages/storefront/StorefrontSettingsPage').then(module => ({ default: module.StorefrontSettingsPage })));
 const PlatformAdminLoginPage = lazy(() => import('./pages/platform-admin/PlatformAdminLoginPage').then(module => ({ default: module.PlatformAdminLoginPage })));
 const PlatformAdminBillingPage = lazy(() => import('./pages/platform-admin/PlatformAdminBillingPage').then(module => ({ default: module.PlatformAdminBillingPage })));
+const PlatformAdminTransactionsPage = lazy(() => import('./pages/platform-admin/PlatformAdminBillingPage').then(module => ({ default: module.PlatformAdminTransactionsPage })));
 const PlatformAdminPaymentAccountsPage = lazy(() => import('./pages/platform-admin/PlatformAdminPaymentAccountsPage').then(module => ({ default: module.PlatformAdminPaymentAccountsPage })));
 const PlatformAdminDashboardPage = lazy(() => import('./pages/platform-admin/PlatformAdminPages').then(module => ({ default: module.PlatformAdminDashboardPage })));
 const PlatformAdminTenantsPage = lazy(() => import('./pages/platform-admin/PlatformAdminPages').then(module => ({ default: module.PlatformAdminTenantsPage })));
@@ -78,13 +80,15 @@ function PublicRoute({ children }: { children: ReactNode }) {
 }
 
 function PlatformAdminProtectedRoute({ children }: { children: ReactNode }) {
-  const { isAuthenticated } = usePlatformAdminAuth();
+  const { isAuthenticated, isReady } = usePlatformAdminAuth();
+  if (!isReady) return <div role="status" className="p-6 text-center text-sm text-gray-500">Restoring admin session...</div>;
   if (!isAuthenticated) return <Navigate to="/admin/login" replace />;
   return <>{children}</>;
 }
 
 function PlatformAdminPublicRoute({ children }: { children: ReactNode }) {
-  const { isAuthenticated } = usePlatformAdminAuth();
+  const { isAuthenticated, isReady } = usePlatformAdminAuth();
+  if (!isReady) return <div role="status" className="p-6 text-center text-sm text-gray-500">Restoring admin session...</div>;
   if (isAuthenticated) return <Navigate to="/admin" replace />;
   return <>{children}</>;
 }
@@ -115,6 +119,7 @@ export default function App() {
             <Route path="audit-log" element={<PlatformAdminAuditLogPage />} />
             <Route path="payment-gateways" element={<PlatformAdminPaymentGatewaysPage />} />
             <Route path="payment-accounts" element={<PlatformAdminPaymentAccountsPage />} />
+            <Route path="transactions" element={<PlatformAdminTransactionsPage />} />
             <Route path="integrations" element={<PlatformAdminIntegrationsPage />} />
             <Route path="billing" element={<PlatformAdminBillingPage />} />
             <Route path="settings" element={<PlatformAdminSettingsPage />} />
@@ -141,6 +146,7 @@ export default function App() {
           <Route path="orders" element={<PermissionGate controllers="Orders"><ModuleGate moduleKey="pos_orders"><OrdersPage /></ModuleGate></PermissionGate>} />
           <Route path="promotions" element={<PermissionGate controllers="Promotions"><ModuleGate moduleKey="crm_loyalty_giftcards"><PromotionsPage /></ModuleGate></PermissionGate>} />
           <Route path="payments" element={<PermissionGate controllers="Payments"><ModuleGate moduleKey="pos_orders"><PaymentsPage /></ModuleGate></PermissionGate>} />
+          <Route path="transactions" element={<PermissionGate controllers="TenantPaymentAccounts"><ModuleGate moduleKey="finance_accounting"><TenantTransactionsPage /></ModuleGate></PermissionGate>} />
           <Route path="payroll" element={<PermissionGate controllers="Payroll"><ModuleGate moduleKey="payroll_compliance"><PayrollPage /></ModuleGate></PermissionGate>} />
           <Route path="reservations" element={<PermissionGate controllers="Reservations"><ModuleGate moduleKey="tables_reservations"><ReservationsPage /></ModuleGate></PermissionGate>} />
           <Route path="waitlist" element={<PermissionGate controllers="Waitlist"><ModuleGate moduleKey="tables_reservations"><WaitlistPage /></ModuleGate></PermissionGate>} />

@@ -1415,9 +1415,24 @@ export interface EganowPartnerDto {
   name: string | null;
 }
 
+export interface TenantPaymentBeneficiaryDto {
+  id: string;
+  category: string;
+  label: string;
+  paypartnerCode: string;
+  accountType: string;
+  accountName: string;
+  accountNumberMasked: string;
+  currency: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface TenantPaymentPayoutDto {
   id: string;
   venueId: string | null;
+  beneficiaryId: string | null;
   transactionId: string;
   eganowReferenceNo: string | null;
   paypartnerCode: string;
@@ -1469,6 +1484,27 @@ export const tenantPaymentAccountsApi = {
   transfers: (limit = 50) =>
     api.get<TenantPaymentTransferDto[]>('/payment-accounts/transfers', { limit: String(limit) }),
   payoutPartners: () => api.get<EganowPartnerDto[]>('/payment-accounts/partners'),
+  beneficiaries: () => api.get<TenantPaymentBeneficiaryDto[]>('/payment-accounts/beneficiaries'),
+  createBeneficiary: (data: {
+    category: string;
+    label: string;
+    partnerCode: string;
+    accountType: string;
+    accountName: string;
+    accountNumber: string;
+    currency: string;
+  }) => api.post<TenantPaymentBeneficiaryDto>('/payment-accounts/beneficiaries', data),
+  updateBeneficiary: (id: string, data: {
+    category: string;
+    label: string;
+    partnerCode: string;
+    accountType: string;
+    accountName: string;
+    accountNumber: string;
+    currency: string;
+  }) => api.put<TenantPaymentBeneficiaryDto>(`/payment-accounts/beneficiaries/${id}`, data),
+  setBeneficiaryActive: (id: string, isActive: boolean) =>
+    api.put<void>(`/payment-accounts/beneficiaries/${id}/active`, { isActive }),
   updatePayoutDestination: (data: {
     partnerCode: string;
     accountType: string;
@@ -1480,7 +1516,7 @@ export const tenantPaymentAccountsApi = {
     api.get<TenantPaymentPayoutDto[]>('/payment-accounts/payouts', { limit: String(limit) }),
   settlements: (limit = 50) =>
     api.get<TenantPaymentSettlementDto[]>('/payment-accounts/settlements', { limit: String(limit) }),
-  initiatePayout: (data: { idempotencyKey: string; amount: number; narration?: string | null; venueId: string }) =>
+  initiatePayout: (data: { idempotencyKey: string; amount: number; narration?: string | null; venueId: string; beneficiaryId?: string }) =>
     api.post<TenantPaymentPayoutDto>('/payment-accounts/payouts', data),
   refreshPayout: (id: string) =>
     api.post<TenantPaymentPayoutDto>(`/payment-accounts/payouts/${id}/refresh`),

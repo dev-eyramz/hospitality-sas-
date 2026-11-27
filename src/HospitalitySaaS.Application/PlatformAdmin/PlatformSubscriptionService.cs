@@ -36,10 +36,10 @@ public record SubscriptionInvoiceDto(
     string? PaymentReference, string? PaymentMethod,
     string? FailureReason, DateTimeOffset DueDate,
     string Purpose, string PlanKey,
-    DateTimeOffset? PaidAt, DateTimeOffset CreatedAt);
+    DateTimeOffset? PaidAt, DateTimeOffset CreatedAt, string Provider = "eganow");
 
 public record PlatformBillingConfigDto(
-    Guid Id, string Provider, string ApiBaseUrl, string ApiUsername, bool HasApiPassword, string MerchantCode,
+    Guid Id, string Provider, string? ApiBaseUrl, string ApiUsername, bool HasApiPassword, string MerchantCode,
     string? WebhookUrl, bool IsActive,
     bool StrictModuleEntitlementEnforcement, string EntitlementUiMode, string UsageBillingMode, bool PublicStorefrontBypass,
     DateTimeOffset UpdatedAt, bool HasPayoutApiPassword, bool HasPayoutXAuth,
@@ -47,7 +47,8 @@ public record PlatformBillingConfigDto(
     string? PayoutAccountNumberMasked, string SettlementMode);
 
 public record PlatformPayoutDto(
-    Guid Id, Guid? SourceInvoiceId, string TransactionId, string? EganowReferenceNo, string PaypartnerCode,
+    Guid Id, Guid? SourceInvoiceId, string TransactionId, string Provider,
+    string? ProviderReference, string? EganowReferenceNo, string PaypartnerCode,
     string AccountType, string AccountName, string AccountNumberMasked, decimal Amount,
     string Currency, string? Narration, string Status, string? FailureReason,
     string InitiatedBy, DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt);
@@ -72,7 +73,7 @@ public record UpdatePlatformBillingConfigRequest(
     bool? StrictModuleEntitlementEnforcement = null, string? EntitlementUiMode = null, string? UsageBillingMode = null, bool? PublicStorefrontBypass = null,
     string? PayoutApiUsername = null, string? PayoutApiPassword = null, string? PayoutXAuth = null,
     string? PayoutPartnerCode = null, string? PayoutAccountType = null, string? PayoutAccountName = null,
-    string? PayoutAccountNumber = null, string? SettlementMode = null);
+    string? PayoutAccountNumber = null, string? SettlementMode = null, string Provider = "eganow");
 
 public record CreateSubscriptionPlanRequest(
     string PlanKey,
@@ -93,6 +94,8 @@ public record CreateSubscriptionPlanRequest(
 public class PlatformSubscriptionService
 {
     private const string CurrentSubscriptionIndexName = "uq_tenant_subscriptions_current";
+    private const string UnrecognizedPayoutStatusFailureReason = "Eganow returned an unrecognized payout status.";
+    private const string PendingPayoutStatusMessage = "Eganow returned an unrecognized payout status; confirmation is pending.";
 
     private enum ChargeStatus { Succeeded, Pending, Failed }
 
@@ -104,6 +107,7 @@ public class PlatformSubscriptionService
     private readonly PlatformModuleBillingService? _moduleBillingService;
     private readonly IDataProtector _payoutAccountProtector;
     private readonly ITenantContext _tenantContext;
+    private readonly IPaymentGatewayFactory? _paymentGatewayFactory;
 
     public PlatformSubscriptionService(
         AppDbContext db,
@@ -111,7 +115,8 @@ public class PlatformSubscriptionService
         ILogger<PlatformSubscriptionService> logger,
         IDataProtectionProvider dataProtectionProvider,
         ITenantContext tenantContext,
-        PlatformModuleBillingService? moduleBillingService = null)
+        PlatformModuleBillingService? moduleBillingService = null,
+        IPaymentGatewayFactory? paymentGatewayFactory = null)
     {
         _db = db;
         _httpClientFactory = httpClientFactory;
@@ -119,6 +124,7 @@ public class PlatformSubscriptionService
         _moduleBillingService = moduleBillingService;
         _payoutAccountProtector = dataProtectionProvider.CreateProtector("HospitalitySaaS.PlatformBilling.PayoutAccountNumber.v1");
         _tenantContext = tenantContext;
+        _paymentGatewayFactory = paymentGatewayFactory;
     }
 
     // ── Plans ──────────────────────────────────────────────────────
@@ -315,6 +321,7 @@ public class PlatformSubscriptionService
             Amount = amount.Value,
             Currency = plan.Currency,
             Status = "pending",
+            Provider = billingConfig.Provider.ToLowerInvariant(),
             PaymentMethod = request.PaymentMethod,
             PaymentPhone = request.PaymentPhone,
             DueDate = now.AddHours(24),
@@ -406,6 +413,7 @@ public class PlatformSubscriptionService
             Amount = subscription.Amount,
             Currency = subscription.Currency,
             Status = "pending",
+            Provider = billingConfig.Provider.ToLowerInvariant(),
             PaymentMethod = subscription.TenantPaymentMethod,
             PaymentPhone = subscription.TenantPaymentPhone,
             DueDate = now.AddHours(24),
@@ -503,6 +511,20 @@ public class PlatformSubscriptionService
             .FirstOrDefaultAsync(c => c.IsActive, ct);
         if (config is null) return null;
 
+        string? payoutAccountNumberMasked = null;
+        if (config.PayoutAccountNumberProtected is not null)
+        {
+            try
+            {
+                payoutAccountNumberMasked = MaskAccountNumber(
+                    _payoutAccountProtector.Unprotect(config.PayoutAccountNumberProtected));
+            }
+            catch (CryptographicException ex)
+            {
+                _logger.LogError(ex, "Could not decrypt the saved platform payout account. Re-enter it in platform billing settings.");
+            }
+        }
+
         return new PlatformBillingConfigDto(
             config.Id, config.Provider, config.ApiBaseUrl, config.ApiUsername,
             !string.IsNullOrEmpty(config.ApiPassword),
@@ -511,27 +533,28 @@ public class PlatformSubscriptionService
             config.UpdatedAt,
             !string.IsNullOrEmpty(config.PayoutApiPassword), !string.IsNullOrEmpty(config.PayoutXAuth),
             config.PayoutPartnerCode, config.PayoutAccountType, config.PayoutAccountName,
-            config.PayoutAccountNumberProtected is null
-                ? null
-                : MaskAccountNumber(_payoutAccountProtector.Unprotect(config.PayoutAccountNumberProtected)),
+            payoutAccountNumberMasked,
             config.SettlementMode);
     }
 
     public async Task<IReadOnlyList<EganowPartner>> GetPlatformPayoutPartnersAsync(CancellationToken ct)
     {
         var config = await _db.PlatformBillingConfigs.AsNoTracking()
-            .FirstOrDefaultAsync(item => item.ConfigKey == "eganow_platform" && item.IsActive, ct);
+            .FirstOrDefaultAsync(item => item.IsActive, ct);
         if (config is null)
-            throw new InvalidOperationException("Platform Eganow collection is not configured.");
-        var partners = await CreatePlatformEganowGateway(config).SearchEganowPartnersAsync("GH0233", true, ct);
-        return partners.Where(item => item.TransType is "BANK" or "MOMO").ToList();
+            throw new InvalidOperationException("Platform payment processing is not configured.");
+        var partners = await CreatePlatformGateway(config).GetPartnersAsync("GH0233", true, ct);
+        return partners.Where(item => item.AccountType is "bank" or "momo")
+            .Select(item => new EganowPartner(item.Code,
+                item.AccountType == "bank" ? "BANK" : "MOMO", item.Name))
+            .ToList();
     }
 
     public async Task<AccountBalances?> GetPlatformPaymentBalancesAsync(CancellationToken ct)
     {
         var config = await _db.PlatformBillingConfigs.AsNoTracking()
-            .FirstOrDefaultAsync(item => item.ConfigKey == "eganow_platform" && item.IsActive, ct);
-        return config is null ? null : await CreatePlatformEganowGateway(config).GetAccountBalancesAsync(ct);
+            .FirstOrDefaultAsync(item => item.IsActive, ct);
+        return config is null ? null : await CreatePlatformGateway(config).GetAccountBalancesAsync(ct);
     }
 
     public async Task<(bool Success, string? Error, string? Status)> RefreshInvoiceStatusAsync(
@@ -542,27 +565,46 @@ public class PlatformSubscriptionService
             .FirstOrDefaultAsync(item => item.Id == invoiceId, ct);
         if (invoice is null)
             return (false, "Subscription invoice not found.", null);
-        if (invoice.Status != "pending")
+        var timedOut = invoice.Status == "failed"
+            && PaymentReconciliationPolicy.IsTimedOut(invoice.FailureReason);
+        if (invoice.Status != "pending" && !timedOut)
             return (true, null, invoice.Status);
         if (string.IsNullOrWhiteSpace(invoice.PaymentReference))
             return (false, "Pending invoice has no provider transaction reference.", invoice.Status);
 
         var config = await _db.PlatformBillingConfigs.AsNoTracking()
-            .FirstOrDefaultAsync(item => item.ConfigKey == "eganow_platform" && item.IsActive, ct);
+            .FirstOrDefaultAsync(item => item.Provider == invoice.Provider, ct);
         if (config is null)
-            return (false, "Platform Eganow billing is not configured.", invoice.Status);
+            return (false, $"Platform {invoice.Provider} billing credentials are not configured.", invoice.Status);
 
-        var providerResult = await CreatePlatformEganowGateway(config)
+        var providerResult = await CreatePlatformGateway(config)
             .CheckTransactionStatusAsync(invoice.PaymentReference, ct);
         if (providerResult is null)
-            return (false, "Eganow could not determine the invoice status. Try again later.", invoice.Status);
+        {
+            if (invoice.Status == "pending"
+                && PaymentReconciliationPolicy.HasTimedOut(invoice.CreatedAt, DateTimeOffset.UtcNow))
+            {
+                var timedOutResult = await HandlePaymentWebhookAsync(
+                    invoice.PaymentReference, invoice.Amount, "failed",
+                    PaymentReconciliationPolicy.TimedOutFailureReason, ct);
+                if (!timedOutResult.Success)
+                    return (false, timedOutResult.Error, invoice.Status);
+                return (true, null, "failed");
+            }
+            if (timedOut)
+                return (true, null, invoice.Status);
+            return (false, $"{invoice.Provider} could not determine the invoice status. Try again later.", invoice.Status);
+        }
         var status = providerResult.Status switch
         {
             PaymentCheckStatus.Succeeded => "successful",
             PaymentCheckStatus.Failed => "failed",
             _ => "pending"
         };
-        if (status == "pending" && invoice.CreatedAt >= DateTimeOffset.UtcNow - TimeSpan.FromMinutes(15))
+        var pastTimeout = PaymentReconciliationPolicy.HasTimedOut(invoice.CreatedAt, DateTimeOffset.UtcNow);
+        if (status == "pending" && !pastTimeout)
+            return (true, null, invoice.Status);
+        if (status == "pending" && timedOut)
             return (true, null, invoice.Status);
 
         if (_tenantContext is not TenantContext tenantContext)
@@ -570,7 +612,7 @@ public class PlatformSubscriptionService
         tenantContext.Set(invoice.TenantId, "platform-billing-reconcile");
 
         var failureReason = status == "pending"
-            ? "Payment still pending after 15 minutes"
+            ? PaymentReconciliationPolicy.TimedOutFailureReason
             : providerResult.FailureReason;
         if (status == "pending")
             status = "failed";
@@ -614,14 +656,16 @@ public class PlatformSubscriptionService
         if (amount <= 0 || decimal.Round(amount, 2) != amount)
             return (false, "Transfer amount must be positive and no more than two decimal places.", null);
         var config = await _db.PlatformBillingConfigs.AsNoTracking()
-            .FirstOrDefaultAsync(item => item.ConfigKey == "eganow_platform" && item.IsActive, ct);
+            .FirstOrDefaultAsync(item => item.IsActive, ct);
         if (config is null)
-            return (false, "Platform Eganow collection is not configured.", null);
+            return (false, "Platform payment processing is not configured.", null);
 
-        var gateway = CreatePlatformEganowGateway(config);
+        var gateway = CreatePlatformGateway(config);
+        if (!gateway.SupportsInternalTransfers)
+            return (false, "The configured provider pays directly from its balance and does not support internal transfers.", null);
         var balances = await gateway.GetAccountBalancesAsync(ct);
         if (balances is null)
-            return (false, "Could not verify platform Eganow balances.", null);
+            return (false, $"Could not verify platform {config.Provider} balances.", null);
         var availableCollectionBalance = balances.CollectionAvailableBalance ?? balances.CollectionBalance;
         if (availableCollectionBalance < amount)
             return (false, $"Insufficient Collection balance. Available: {availableCollectionBalance:0.00} {balances.CollectionCurrency}.", null);
@@ -681,14 +725,15 @@ public class PlatformSubscriptionService
             return (false, "The selected source must be a paid invoice with an available subscription plan.", null);
         var alreadyReserved = await _db.Set<PlatformPaymentPayout>()
             .Where(item => item.SourceInvoiceId == selectedInvoiceId
-                && (item.Status == "pending" || item.Status == "successful"))
+                && (item.Status == "pending" || item.Status == "successful"
+                    || item.Status == "failed" && item.FailureReason == UnrecognizedPayoutStatusFailureReason))
             .SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
         var remainingEligibleAmount = invoice.Amount - alreadyReserved;
         if (remainingEligibleAmount <= 0 || request.Amount > remainingEligibleAmount)
             return (false, $"Payout amount exceeds the source invoice's remaining eligible amount of {remainingEligibleAmount:0.00} {invoice.Currency}.", null);
 
         var config = await _db.PlatformBillingConfigs
-            .FirstOrDefaultAsync(item => item.ConfigKey == "eganow_platform" && item.IsActive, ct);
+            .FirstOrDefaultAsync(item => item.Provider == invoice.Provider, ct);
         if (config is null || string.IsNullOrWhiteSpace(config.PayoutPartnerCode)
             || string.IsNullOrWhiteSpace(config.PayoutAccountType)
             || string.IsNullOrWhiteSpace(config.PayoutAccountName)
@@ -697,15 +742,17 @@ public class PlatformSubscriptionService
         if (string.IsNullOrWhiteSpace(config.WebhookUrl))
             return (false, "A public HTTPS callback URL is required for platform payouts.", null);
 
-        var gateway = CreatePlatformEganowGateway(config);
+        var gateway = CreatePlatformGateway(config);
         var balances = await gateway.GetAccountBalancesAsync(ct);
         if (balances is null)
-            return (false, "Could not verify the current platform Eganow balances.", null);
+            return (false, $"Could not verify the current platform {config.Provider} balances.", null);
         if (!string.Equals(balances.PayoutCurrency, invoice.Currency, StringComparison.OrdinalIgnoreCase))
             return (false, $"Source invoice currency {invoice.Currency} does not match platform Payout currency {balances.PayoutCurrency}.", null);
         var availablePayoutBalance = balances.PayoutAvailableBalance ?? balances.PayoutBalance;
         if (availablePayoutBalance < request.Amount)
-            return (false, $"Insufficient platform Payout balance. Available: {availablePayoutBalance:0.00} {balances.PayoutCurrency}. Transfer funds from Collection first.", null);
+            return (false, gateway.SupportsInternalTransfers
+                ? $"Insufficient platform Payout balance. Available: {availablePayoutBalance:0.00} {balances.PayoutCurrency}. Transfer funds from Collection first."
+                : $"Insufficient platform provider balance. Available: {availablePayoutBalance:0.00} {balances.PayoutCurrency}.", null);
 
         await using var transaction = await _db.Database.BeginTransactionAsync(ct);
         var lockedInvoice = await _db.PlatformSubscriptionInvoices
@@ -715,20 +762,32 @@ public class PlatformSubscriptionService
             return (false, "The selected source invoice is no longer eligible for payout.", null);
         alreadyReserved = await _db.Set<PlatformPaymentPayout>()
             .Where(item => item.SourceInvoiceId == selectedInvoiceId
-                && (item.Status == "pending" || item.Status == "successful"))
+                && (item.Status == "pending" || item.Status == "successful"
+                    || item.Status == "failed" && item.FailureReason == UnrecognizedPayoutStatusFailureReason))
             .SumAsync(item => (decimal?)item.Amount, ct) ?? 0m;
         remainingEligibleAmount = lockedInvoice.Amount - alreadyReserved;
         if (remainingEligibleAmount <= 0 || request.Amount > remainingEligibleAmount)
             return (false, $"Payout amount exceeds the source invoice's remaining eligible amount of {remainingEligibleAmount:0.00} {lockedInvoice.Currency}.", null);
 
-        var accountNumber = _payoutAccountProtector.Unprotect(config.PayoutAccountNumberProtected);
+        string accountNumber;
+        try
+        {
+            accountNumber = _payoutAccountProtector.Unprotect(config.PayoutAccountNumberProtected);
+        }
+        catch (CryptographicException ex)
+        {
+            _logger.LogError(ex, "Could not decrypt the platform payout account for invoice {InvoiceId}", selectedInvoiceId);
+            return (false, "The saved platform payout account cannot be decrypted. Re-enter the beneficiary account in platform billing settings.", null);
+        }
         var productType = $"{invoice.Subscription.Plan.PlanKey}{invoice.Purpose}";
-        var transactionId = EganowTransactionIdGenerator.ForPlatform(
-            productType, EganowTransactionDirection.Payout, DateTimeOffset.UtcNow);
+        var transactionId = config.Provider.Equals("eganow", StringComparison.OrdinalIgnoreCase)
+            ? EganowTransactionIdGenerator.ForPlatform(productType, EganowTransactionDirection.Payout, DateTimeOffset.UtcNow)
+            : Guid.NewGuid().ToString("N");
         while (await _db.Set<PlatformPaymentPayout>().AnyAsync(item => item.TransactionId == transactionId, ct))
         {
-            transactionId = EganowTransactionIdGenerator.ForPlatform(
-                productType, EganowTransactionDirection.Payout, DateTimeOffset.UtcNow);
+            transactionId = config.Provider.Equals("eganow", StringComparison.OrdinalIgnoreCase)
+                ? EganowTransactionIdGenerator.ForPlatform(productType, EganowTransactionDirection.Payout, DateTimeOffset.UtcNow)
+                : Guid.NewGuid().ToString("N");
         }
         var payout = new PlatformPaymentPayout
         {
@@ -737,6 +796,7 @@ public class PlatformSubscriptionService
             SourceInvoiceId = selectedInvoiceId,
             SourceTenantId = sourceTenantId ?? invoice.TenantId,
             TransactionId = transactionId,
+            Provider = config.Provider.ToLowerInvariant(),
             PaypartnerCode = config.PayoutPartnerCode,
             AccountType = config.PayoutAccountType,
             AccountName = config.PayoutAccountName,
@@ -753,10 +813,13 @@ public class PlatformSubscriptionService
         await _db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
 
-        var result = await gateway.InitiatePayoutAsync(new EganowPayoutRequest(
-            payout.TransactionId, payout.PaypartnerCode, accountNumber, payout.AccountName,
+        var result = await gateway.InitiatePayoutAsync(new GatewayPayoutRequest(
+            payout.TransactionId, payout.PaypartnerCode, payout.AccountType, accountNumber, payout.AccountName,
             payout.Amount, payout.Currency, payout.Narration, config.WebhookUrl), ct);
-        payout.EganowReferenceNo = result.EganowReferenceNo;
+        payout.ProviderReference = result.ProviderReference;
+        payout.EganowReferenceNo = config.Provider.Equals("eganow", StringComparison.OrdinalIgnoreCase)
+            ? result.ProviderReference
+            : null;
         payout.Status = result.Status;
         payout.FailureReason = result.Status == "failed" ? result.Error : null;
         payout.UpdatedAt = DateTimeOffset.UtcNow;
@@ -765,7 +828,7 @@ public class PlatformSubscriptionService
         await _db.SaveChangesAsync(ct);
         return result.Success
             ? (true, null, ToPlatformPayoutDto(payout))
-            : (false, result.Error ?? "Eganow rejected the platform payout.", ToPlatformPayoutDto(payout));
+            : (false, result.Error ?? $"{config.Provider} rejected the platform payout.", ToPlatformPayoutDto(payout));
     }
 
     public async Task<(bool Success, string? Error, PlatformPayoutDto? Payout)> RefreshPlatformPayoutAsync(
@@ -775,22 +838,62 @@ public class PlatformSubscriptionService
             .FirstOrDefaultAsync(item => item.Id == payoutId, ct);
         if (payout is null)
             return (false, "Platform payout not found.", null);
-        if (payout.Status != "pending")
+        var unresolvedInitialStatus = payout.Status == "failed"
+            && payout.FailureReason == UnrecognizedPayoutStatusFailureReason;
+        var timedOut = payout.Status == "failed"
+            && PaymentReconciliationPolicy.IsTimedOut(payout.FailureReason);
+        if (payout.Status != "pending" && !unresolvedInitialStatus && !timedOut)
             return (true, null, ToPlatformPayoutDto(payout));
 
         var config = await _db.PlatformBillingConfigs.AsNoTracking()
-            .FirstOrDefaultAsync(item => item.ConfigKey == "eganow_platform" && item.IsActive, ct);
+            .FirstOrDefaultAsync(item => item.Provider == payout.Provider, ct);
         if (config is null)
-            return (false, "Platform Eganow collection is not configured.", ToPlatformPayoutDto(payout));
-        var status = await CreatePlatformEganowGateway(config).CheckPayoutStatusAsync(payout.TransactionId, ct);
+            return (false, $"Platform {payout.Provider} credentials are not configured.", ToPlatformPayoutDto(payout));
+        var status = await CreatePlatformGateway(config).CheckPayoutStatusAsync(payout.TransactionId, ct);
         if (status is null)
-            return (false, "Eganow could not determine the platform payout status.", ToPlatformPayoutDto(payout));
-        if (status.Status != PaymentCheckStatus.Pending)
         {
-            payout.Status = status.Status == PaymentCheckStatus.Succeeded ? "successful" : "failed";
-            payout.FailureReason = status.FailureReason;
-            payout.CompletedAt = DateTimeOffset.UtcNow;
-            payout.UpdatedAt = payout.CompletedAt.Value;
+            if ((payout.Status == "pending" || unresolvedInitialStatus)
+                && PaymentReconciliationPolicy.HasTimedOut(payout.CreatedAt, DateTimeOffset.UtcNow))
+            {
+                payout.Status = "failed";
+                payout.FailureReason = PaymentReconciliationPolicy.TimedOutFailureReason;
+                payout.CompletedAt = DateTimeOffset.UtcNow;
+                payout.UpdatedAt = DateTimeOffset.UtcNow;
+                await _db.SaveChangesAsync(ct);
+                return (true, null, ToPlatformPayoutDto(payout));
+            }
+            if (timedOut)
+                return (true, null, ToPlatformPayoutDto(payout));
+            if (payout.Status == "pending" && payout.FailureReason == PendingPayoutStatusMessage)
+            {
+                payout.FailureReason = null;
+                payout.UpdatedAt = DateTimeOffset.UtcNow;
+                await _db.SaveChangesAsync(ct);
+            }
+            return (false, $"{payout.Provider} could not determine the platform payout status.", ToPlatformPayoutDto(payout));
+        }
+
+        var pastTimeout = PaymentReconciliationPolicy.HasTimedOut(payout.CreatedAt, DateTimeOffset.UtcNow);
+        if (status.Status != PaymentCheckStatus.Pending || unresolvedInitialStatus || timedOut || pastTimeout)
+        {
+            payout.Status = status.Status switch
+            {
+                PaymentCheckStatus.Succeeded => "successful",
+                PaymentCheckStatus.Failed => "failed",
+                _ when pastTimeout => "failed",
+                _ => "pending"
+            };
+            payout.FailureReason = status.Status == PaymentCheckStatus.Failed
+                ? status.FailureReason
+                : payout.Status == "failed" ? PaymentReconciliationPolicy.TimedOutFailureReason : null;
+            payout.CompletedAt = payout.Status is "successful" or "failed" ? DateTimeOffset.UtcNow : null;
+            payout.UpdatedAt = DateTimeOffset.UtcNow;
+            await _db.SaveChangesAsync(ct);
+        }
+        else if (payout.FailureReason == PendingPayoutStatusMessage)
+        {
+            payout.FailureReason = null;
+            payout.UpdatedAt = DateTimeOffset.UtcNow;
             await _db.SaveChangesAsync(ct);
         }
         return (true, null, ToPlatformPayoutDto(payout));
@@ -804,9 +907,20 @@ public class PlatformSubscriptionService
             return;
 
         var config = await _db.PlatformBillingConfigs
-            .FirstOrDefaultAsync(item => item.ConfigKey == "eganow_platform" && item.IsActive, ct);
+            .FirstOrDefaultAsync(item => item.Provider == invoice.Provider, ct);
         if (config?.SettlementMode != "immediate")
             return;
+        var gateway = CreatePlatformGateway(config);
+        if (!gateway.SupportsInternalTransfers)
+        {
+            var directPayout = await InitiatePlatformPayoutAsync(
+                new PlatformManualPayoutRequest(invoice.Id, invoice.Amount,
+                    $"Platform subscription invoice {invoice.Id:N}", invoice.Id),
+                "automatic", invoice.Id, invoice.TenantId, ct);
+            if (!directPayout.Success && directPayout.Payout is null)
+                _logger.LogError("Automatic platform settlement failed for invoice {InvoiceId}: {Error}", invoice.Id, directPayout.Error);
+            return;
+        }
 
         var transfer = await _db.Set<PlatformAccountTransfer>()
             .FirstOrDefaultAsync(item => item.SourceInvoiceId == invoiceId, ct);
@@ -839,7 +953,6 @@ public class PlatformSubscriptionService
         if (transfer is null || transfer.Status == "started" && !transferCreated || transfer.Status == "failed")
             return;
 
-        var gateway = CreatePlatformEganowGateway(config);
         if (transfer.Status == "started")
         {
             var balances = await gateway.GetAccountBalancesAsync(ct);
@@ -877,112 +990,142 @@ public class PlatformSubscriptionService
         CancellationToken ct)
     {
         var config = await _db.PlatformBillingConfigs.AsNoTracking()
-            .FirstOrDefaultAsync(item => item.ConfigKey == "eganow_platform" && item.IsActive, ct);
+            .FirstOrDefaultAsync(item => item.IsActive, ct);
         if (config is null)
-            return (false, "Platform Eganow collection is not configured.", Array.Empty<EganowPartner>());
+            return (false, "Platform payment processing is not configured.", Array.Empty<EganowPartner>());
 
-        var gateway = CreatePlatformEganowGateway(config);
-        var partners = await gateway.SearchEganowPartnersAsync("GH0233", false, ct);
+        var gateway = CreatePlatformGateway(config);
+        var partners = await gateway.GetPartnersAsync("GH0233", false, ct);
         return (true, null, partners
-            .Where(item => string.Equals(item.TransType, "MOMO", StringComparison.OrdinalIgnoreCase))
+            .Where(item => string.Equals(item.AccountType, "momo", StringComparison.OrdinalIgnoreCase))
+            .Select(item => new EganowPartner(item.Code, "MOMO", item.Name))
             .ToList());
     }
 
     public async Task<(bool Success, string? Error)> UpsertBillingConfigAsync(
         UpdatePlatformBillingConfigRequest request, CancellationToken ct)
     {
+        if (!Enum.TryParse<PaymentGatewayProvider>(request.Provider, true, out var provider))
+            return (false, $"Unknown payment provider '{request.Provider}'.");
+        var providerName = provider.ToString().ToLowerInvariant();
+        var configKey = $"{providerName}_platform";
         var existing = await _db.PlatformBillingConfigs
-            .FirstOrDefaultAsync(c => c.ConfigKey == "eganow_platform", ct);
-        if (!TryNormalizeEganowBaseUrl(request.ApiBaseUrl, out var apiBaseUrl))
+            .FirstOrDefaultAsync(c => c.ConfigKey == configKey, ct);
+        var currentActive = await _db.PlatformBillingConfigs.AsNoTracking()
+            .FirstOrDefaultAsync(c => c.IsActive, ct);
+        string? apiBaseUrl = null;
+        if (provider == PaymentGatewayProvider.Eganow
+            && !TryNormalizeEganowBaseUrl(request.ApiBaseUrl, out apiBaseUrl))
             return (false, "A production HTTPS Eganow API base URL is required.");
-        if (string.IsNullOrWhiteSpace(request.ApiUsername) || string.IsNullOrWhiteSpace(request.MerchantCode))
-            return (false, "API username and x-Auth are required.");
-        if (existing is null && string.IsNullOrWhiteSpace(request.ApiPassword))
-            return (false, "API password is required for initial configuration.");
+
+        var apiUsername = string.IsNullOrWhiteSpace(request.ApiUsername)
+            ? existing?.ApiUsername ?? string.Empty
+            : request.ApiUsername.Trim();
+        var apiPassword = string.IsNullOrWhiteSpace(request.ApiPassword)
+            ? existing?.ApiPassword
+            : request.ApiPassword;
+        var merchantCode = string.IsNullOrWhiteSpace(request.MerchantCode)
+            ? existing?.MerchantCode ?? string.Empty
+            : request.MerchantCode.Trim();
+        if (provider is PaymentGatewayProvider.Eganow or PaymentGatewayProvider.Hubtel
+            && (string.IsNullOrWhiteSpace(apiUsername) || string.IsNullOrWhiteSpace(apiPassword)))
+            return (false, $"{provider} requires its API ID and API key.");
+        if (provider is PaymentGatewayProvider.Eganow or PaymentGatewayProvider.Hubtel
+            && string.IsNullOrWhiteSpace(merchantCode))
+            return (false, $"{provider} requires its collection account number.");
+        if (provider == PaymentGatewayProvider.Paystack && string.IsNullOrWhiteSpace(apiPassword))
+            return (false, "Paystack requires a secret key.");
         if (string.IsNullOrWhiteSpace(request.WebhookUrl)
             || !Uri.TryCreate(request.WebhookUrl, UriKind.Absolute, out var webhookUri)
             || webhookUri.Scheme != Uri.UriSchemeHttps)
             return (false, "A public HTTPS callback URL is required.");
 
         var settlementMode = string.IsNullOrWhiteSpace(request.SettlementMode)
-            ? existing?.SettlementMode ?? "accumulate"
+            ? existing?.SettlementMode ?? currentActive?.SettlementMode ?? "accumulate"
             : request.SettlementMode.Trim().ToLowerInvariant();
         if (settlementMode is not ("immediate" or "accumulate"))
             return (false, "Settlement mode must be immediate or accumulate.");
 
         static string NormalizeUiMode(string? mode) => string.Equals(mode, "lock", StringComparison.OrdinalIgnoreCase) ? "lock" : "hide";
         static string NormalizeUsageMode(string? mode) => string.Equals(mode, "bill_overage", StringComparison.OrdinalIgnoreCase) ? "tracked_only" : "tracked_only"; // bill_overage reserved; not charged in this pass
-        if (existing is not null)
+        existing ??= new PlatformBillingConfig
         {
-            existing.ApiBaseUrl = apiBaseUrl;
-            existing.ApiUsername = request.ApiUsername.Trim();
-            if (!string.IsNullOrWhiteSpace(request.ApiPassword)) existing.ApiPassword = request.ApiPassword;
-            existing.MerchantCode = request.MerchantCode.Trim();
-            existing.WebhookUrl = request.WebhookUrl;
-            if (request.StrictModuleEntitlementEnforcement.HasValue) existing.StrictModuleEntitlementEnforcement = request.StrictModuleEntitlementEnforcement.Value;
-            if (!string.IsNullOrWhiteSpace(request.EntitlementUiMode)) existing.EntitlementUiMode = NormalizeUiMode(request.EntitlementUiMode);
-            if (!string.IsNullOrWhiteSpace(request.UsageBillingMode)) existing.UsageBillingMode = NormalizeUsageMode(request.UsageBillingMode);
-            if (request.PublicStorefrontBypass.HasValue) existing.PublicStorefrontBypass = request.PublicStorefrontBypass.Value;
-            if (!string.IsNullOrWhiteSpace(request.PayoutApiUsername)) existing.PayoutApiUsername = request.PayoutApiUsername.Trim();
-            if (!string.IsNullOrWhiteSpace(request.PayoutApiPassword)) existing.PayoutApiPassword = request.PayoutApiPassword;
-            if (!string.IsNullOrWhiteSpace(request.PayoutXAuth)) existing.PayoutXAuth = request.PayoutXAuth;
-            if (!string.IsNullOrWhiteSpace(request.PayoutPartnerCode)) existing.PayoutPartnerCode = request.PayoutPartnerCode.Trim();
-            if (!string.IsNullOrWhiteSpace(request.PayoutAccountType)) existing.PayoutAccountType = request.PayoutAccountType.Trim().ToLowerInvariant();
-            if (!string.IsNullOrWhiteSpace(request.PayoutAccountName)) existing.PayoutAccountName = request.PayoutAccountName.Trim();
-            if (!string.IsNullOrWhiteSpace(request.PayoutAccountNumber))
-                existing.PayoutAccountNumberProtected = _payoutAccountProtector.Protect(request.PayoutAccountNumber.Trim());
-            existing.SettlementMode = settlementMode;
-            existing.UpdatedAt = DateTimeOffset.UtcNow;
-        }
-        else
+            ConfigKey = configKey,
+            Provider = providerName,
+            StrictModuleEntitlementEnforcement = currentActive?.StrictModuleEntitlementEnforcement ?? false,
+            EntitlementUiMode = currentActive?.EntitlementUiMode ?? "hide",
+            UsageBillingMode = currentActive?.UsageBillingMode ?? "tracked_only",
+            PublicStorefrontBypass = currentActive?.PublicStorefrontBypass ?? true,
+            SettlementMode = settlementMode,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        var isNew = existing.Id == Guid.Empty;
+        existing.Provider = providerName;
+        existing.ConfigKey = configKey;
+        existing.ApiBaseUrl = apiBaseUrl;
+        existing.ApiUsername = apiUsername;
+        if (apiPassword is not null)
+            existing.ApiPassword = apiPassword;
+        existing.MerchantCode = merchantCode;
+        existing.WebhookUrl = request.WebhookUrl.Trim();
+        if (request.StrictModuleEntitlementEnforcement.HasValue)
+            existing.StrictModuleEntitlementEnforcement = request.StrictModuleEntitlementEnforcement.Value;
+        if (!string.IsNullOrWhiteSpace(request.EntitlementUiMode))
+            existing.EntitlementUiMode = NormalizeUiMode(request.EntitlementUiMode);
+        if (!string.IsNullOrWhiteSpace(request.UsageBillingMode))
+            existing.UsageBillingMode = NormalizeUsageMode(request.UsageBillingMode);
+        if (request.PublicStorefrontBypass.HasValue)
+            existing.PublicStorefrontBypass = request.PublicStorefrontBypass.Value;
+        if (!string.IsNullOrWhiteSpace(request.PayoutApiUsername))
+            existing.PayoutApiUsername = request.PayoutApiUsername.Trim();
+        if (!string.IsNullOrWhiteSpace(request.PayoutApiPassword))
+            existing.PayoutApiPassword = request.PayoutApiPassword;
+        if (!string.IsNullOrWhiteSpace(request.PayoutXAuth))
+            existing.PayoutXAuth = request.PayoutXAuth.Trim();
+        if (!string.IsNullOrWhiteSpace(request.PayoutPartnerCode))
+            existing.PayoutPartnerCode = request.PayoutPartnerCode.Trim();
+        if (!string.IsNullOrWhiteSpace(request.PayoutAccountType))
+            existing.PayoutAccountType = request.PayoutAccountType.Trim().ToLowerInvariant();
+        if (!string.IsNullOrWhiteSpace(request.PayoutAccountName))
+            existing.PayoutAccountName = request.PayoutAccountName.Trim();
+        if (!string.IsNullOrWhiteSpace(request.PayoutAccountNumber))
+            existing.PayoutAccountNumberProtected = _payoutAccountProtector.Protect(request.PayoutAccountNumber.Trim());
+        existing.SettlementMode = settlementMode;
+        existing.IsActive = true;
+        existing.UpdatedAt = DateTimeOffset.UtcNow;
+
+        if (isNew)
         {
-            existing = new PlatformBillingConfig
-            {
-                ConfigKey = "eganow_platform",
-                Provider = "eganow",
-                ApiBaseUrl = apiBaseUrl,
-                ApiUsername = request.ApiUsername.Trim(),
-                ApiPassword = request.ApiPassword!,
-                MerchantCode = request.MerchantCode.Trim(),
-                PayoutApiUsername = request.PayoutApiUsername?.Trim(),
-                PayoutApiPassword = request.PayoutApiPassword,
-                PayoutXAuth = request.PayoutXAuth,
-                PayoutPartnerCode = request.PayoutPartnerCode?.Trim(),
-                PayoutAccountType = request.PayoutAccountType?.Trim().ToLowerInvariant(),
-                PayoutAccountName = request.PayoutAccountName?.Trim(),
-                PayoutAccountNumberProtected = string.IsNullOrWhiteSpace(request.PayoutAccountNumber)
-                    ? null
-                    : _payoutAccountProtector.Protect(request.PayoutAccountNumber.Trim()),
-                SettlementMode = settlementMode,
-                WebhookUrl = request.WebhookUrl,
-                IsActive = true,
-                StrictModuleEntitlementEnforcement = request.StrictModuleEntitlementEnforcement ?? false,
-                EntitlementUiMode = NormalizeUiMode(request.EntitlementUiMode),
-                UsageBillingMode = NormalizeUsageMode(request.UsageBillingMode),
-                PublicStorefrontBypass = request.PublicStorefrontBypass ?? true,
-                CreatedAt = DateTimeOffset.UtcNow,
-                UpdatedAt = DateTimeOffset.UtcNow
-            };
+            existing.Id = Guid.NewGuid();
             _db.PlatformBillingConfigs.Add(existing);
         }
 
-        var hasDestination = !string.IsNullOrWhiteSpace(existing.PayoutPartnerCode)
-            && existing.PayoutAccountType is "bank" or "momo"
-            && !string.IsNullOrWhiteSpace(existing.PayoutAccountName)
-            && !string.IsNullOrWhiteSpace(existing.PayoutAccountNumberProtected);
-        if (settlementMode == "immediate" && !hasDestination)
-            return (false, "Immediate settlement requires a payout partner, bank or mobile-money destination, account holder, and account number.");
+        var otherActiveConfigs = await _db.PlatformBillingConfigs
+            .Where(item => item.Provider != providerName && item.IsActive)
+            .ToListAsync(ct);
+        foreach (var other in otherActiveConfigs)
+            other.IsActive = false;
 
-        if (existing.PayoutAccountType is not null && existing.PayoutAccountType is not ("bank" or "momo"))
-            return (false, "Payout destination type must be bank or momo.");
-        if (!string.IsNullOrWhiteSpace(existing.PayoutPartnerCode))
+        var gateway = CreatePlatformGateway(existing);
+        if (existing is not null)
         {
-            var payoutPartners = await CreatePlatformEganowGateway(existing).SearchEganowPartnersAsync("GH0233", true, ct);
-            var expectedType = existing.PayoutAccountType == "bank" ? "BANK" : "MOMO";
-            if (!payoutPartners.Any(item =>
-                string.Equals(item.PaypartnerCode, existing.PayoutPartnerCode, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(item.TransType, expectedType, StringComparison.OrdinalIgnoreCase)))
-                return (false, "Selected platform payout partner does not match the saved bank or mobile-money account type.");
+            var hasDestination = !string.IsNullOrWhiteSpace(existing.PayoutPartnerCode)
+                && existing.PayoutAccountType is "bank" or "momo"
+                && !string.IsNullOrWhiteSpace(existing.PayoutAccountName)
+                && !string.IsNullOrWhiteSpace(existing.PayoutAccountNumberProtected);
+            if (settlementMode == "immediate" && !hasDestination)
+                return (false, "Immediate settlement requires a payout partner, bank or mobile-money destination, account holder, and account number.");
+
+            if (existing.PayoutAccountType is not null && existing.PayoutAccountType is not ("bank" or "momo"))
+                return (false, "Payout destination type must be bank or momo.");
+            if (!string.IsNullOrWhiteSpace(existing.PayoutPartnerCode))
+            {
+                var payoutPartners = await gateway.GetPartnersAsync("GH0233", true, ct);
+                if (!payoutPartners.Any(item =>
+                    string.Equals(item.Code, existing.PayoutPartnerCode, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(item.AccountType, existing.PayoutAccountType, StringComparison.OrdinalIgnoreCase)))
+                    return (false, "Selected platform payout partner does not match the saved bank or mobile-money account type.");
+            }
         }
 
         await _db.SaveChangesAsync(ct);
@@ -1005,12 +1148,26 @@ public class PlatformSubscriptionService
         return true;
     }
 
-    private EganowPaymentGateway CreatePlatformEganowGateway(PlatformBillingConfig config) =>
-        new(new PluggableGatewayConfig(
-            config.Id, config.ApiUsername, config.ApiPassword, config.MerchantCode,
-            config.WebhookUrl, config.PayoutApiUsername, config.PayoutApiPassword, config.PayoutXAuth,
-            config.ApiBaseUrl),
-            _httpClientFactory.CreateClient("EganowGateway"));
+    private IPaymentGateway CreatePlatformGateway(PlatformBillingConfig config)
+    {
+        if (!Enum.TryParse<PaymentGatewayProvider>(config.Provider, true, out var provider))
+            throw new InvalidOperationException($"Unknown platform payment provider '{config.Provider}'.");
+        var gatewayConfig = new PluggableGatewayConfig(
+            config.Id,
+            config.ApiUsername,
+            config.ApiPassword,
+            config.MerchantCode,
+            config.WebhookUrl,
+            config.ApiBaseUrl,
+            config.PayoutApiUsername,
+            config.PayoutApiPassword,
+            config.PayoutXAuth);
+        if (_paymentGatewayFactory is not null)
+            return _paymentGatewayFactory.CreateGateway(provider, gatewayConfig);
+        if (provider == PaymentGatewayProvider.Eganow)
+            return new EganowPaymentGateway(gatewayConfig, _httpClientFactory.CreateClient("EganowGateway"));
+        throw new InvalidOperationException("The provider-neutral payment gateway factory is not available.");
+    }
 
     private string MaskAccountNumber(string accountNumber) =>
         accountNumber.Length <= 4 ? new string('*', accountNumber.Length) : $"****{accountNumber[^4..]}";
@@ -1030,11 +1187,59 @@ public class PlatformSubscriptionService
                 i.Amount, i.Currency, i.Status,
                 i.PaymentReference, i.PaymentMethod,
                 i.FailureReason, i.DueDate, i.Purpose, i.Subscription!.Plan!.PlanKey,
-                i.PaidAt, i.CreatedAt))
+                i.PaidAt, i.CreatedAt, i.Provider))
             .ToListAsync(ct);
     }
 
     // ── Webhook Handling ───────────────────────────────────────────
+
+    public async Task<(bool Success, string? Error, string? Status)> HandleProviderWebhookAsync(
+        PaymentGatewayProvider provider, string payload, string signatureHeader, CancellationToken ct)
+    {
+        var providerName = provider.ToString().ToLowerInvariant();
+        var config = await _db.PlatformBillingConfigs.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Provider == providerName, ct);
+        if (config is null)
+            return (false, $"Platform {provider} credentials are not configured.", null);
+
+        var gateway = CreatePlatformGateway(config);
+        var webhookEvent = gateway.VerifyAndParseWebhook(payload, signatureHeader);
+        if (webhookEvent is null)
+            return (false, "Invalid payment webhook signature or payload.", null);
+        if (webhookEvent.Type == WebhookEventType.Unknown)
+            return (true, null, "ignored");
+
+        var payout = await _db.Set<PlatformPaymentPayout>().AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Provider == providerName
+                && (item.TransactionId == webhookEvent.ProviderPaymentIntentId
+                    || item.ProviderReference == webhookEvent.ProviderPaymentIntentId), ct);
+        var amount = TryReadWebhookAmount(payload, provider);
+        if (payout is not null)
+        {
+            var statusCheck = await gateway.CheckPayoutStatusAsync(payout.TransactionId, ct);
+            if (statusCheck is null || statusCheck.Status == PaymentCheckStatus.Pending)
+                return (true, null, "pending");
+            var status = statusCheck.Status == PaymentCheckStatus.Succeeded ? "successful" : "failed";
+            var result = await HandlePaymentWebhookAsync(
+                payout.TransactionId, amount, status,
+                statusCheck.FailureReason ?? webhookEvent.FailureReason, ct);
+            return (result.Success, result.Error, status);
+        }
+
+        var invoice = await _db.PlatformSubscriptionInvoices.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Provider == providerName
+                && item.PaymentReference == webhookEvent.ProviderPaymentIntentId, ct);
+        if (invoice is null)
+            return (false, "No matching platform invoice or payout was found for this webhook.", null);
+        var paymentStatus = await gateway.CheckTransactionStatusAsync(invoice.PaymentReference!, ct);
+        if (paymentStatus is null || paymentStatus.Status == PaymentCheckStatus.Pending)
+            return (true, null, "pending");
+        var normalizedStatus = paymentStatus.Status == PaymentCheckStatus.Succeeded ? "successful" : "failed";
+        var handled = await HandlePaymentWebhookAsync(
+            invoice.PaymentReference!, amount, normalizedStatus,
+            paymentStatus.FailureReason ?? webhookEvent.FailureReason, ct);
+        return (handled.Success, handled.Error, normalizedStatus);
+    }
 
     public async Task<bool> IsEganowSubscriptionWebhookAuthenticatedAsync(string? suppliedCredential, CancellationToken ct)
     {
@@ -1080,7 +1285,9 @@ public class PlatformSubscriptionService
                 return (false, "Invoice or platform payout not found for webhook.");
             if (amount.HasValue && payout.Amount != amount.Value)
                 return (false, "Payout webhook amount does not match the recorded payout.");
-            if (payout.Status is "successful" or "failed" or "expired" or "cancelled")
+            var timedOut = payout.Status == "failed"
+                && PaymentReconciliationPolicy.IsTimedOut(payout.FailureReason);
+            if (payout.Status is "successful" or "failed" or "expired" or "cancelled" && !timedOut)
             {
                 await transaction.CommitAsync(ct);
                 return (true, null);
@@ -1101,7 +1308,9 @@ public class PlatformSubscriptionService
         if (amount.HasValue && invoice.Amount != amount.Value)
             return (false, "Webhook amount does not match the invoice.");
 
-        if (invoice.Status == "paid" || invoice.Status == "failed" && isFailure)
+        var invoiceTimedOut = invoice.Status == "failed"
+            && PaymentReconciliationPolicy.IsTimedOut(invoice.FailureReason);
+        if (invoice.Status == "paid" || invoice.Status == "failed" && isFailure && !invoiceTimedOut)
         {
             await transaction.CommitAsync(ct);
             return (true, null);
@@ -1199,8 +1408,40 @@ public class PlatformSubscriptionService
         return expected.Length == supplied.Length && CryptographicOperations.FixedTimeEquals(expected, supplied);
     }
 
+    private static decimal? TryReadWebhookAmount(string payload, PaymentGatewayProvider provider)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            var root = document.RootElement;
+            var data = root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("data", out var dataElement)
+                && dataElement.ValueKind == JsonValueKind.Object
+                    ? dataElement
+                    : root;
+            foreach (var name in new[] { "amount", "Amount" })
+            {
+                if (!data.TryGetProperty(name, out var value))
+                    continue;
+                decimal amount;
+                if (value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out amount))
+                    return provider == PaymentGatewayProvider.Paystack ? amount / 100m : amount;
+                if (value.ValueKind == JsonValueKind.String
+                    && decimal.TryParse(value.GetString(), System.Globalization.NumberStyles.Number,
+                        System.Globalization.CultureInfo.InvariantCulture, out amount))
+                    return provider == PaymentGatewayProvider.Paystack ? amount / 100m : amount;
+            }
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        return null;
+    }
+
     private static PlatformPayoutDto ToPlatformPayoutDto(PlatformPaymentPayout payout) => new(
-        payout.Id, payout.SourceInvoiceId, payout.TransactionId, payout.EganowReferenceNo, payout.PaypartnerCode,
+        payout.Id, payout.SourceInvoiceId, payout.TransactionId, payout.Provider,
+        payout.ProviderReference, payout.EganowReferenceNo, payout.PaypartnerCode,
         payout.AccountType, payout.AccountName, payout.AccountNumberMasked, payout.Amount,
         payout.Currency, payout.Narration, payout.Status, payout.FailureReason,
         payout.InitiatedBy, payout.CreatedAt, payout.CompletedAt);
@@ -1240,12 +1481,14 @@ public class PlatformSubscriptionService
         if (string.IsNullOrWhiteSpace(planKey))
             return new(ChargeStatus.Failed, null, "Subscription plan was not found.");
         var productType = $"{planKey}{invoice.Purpose}";
-        var transactionRef = EganowTransactionIdGenerator.ForPlatform(
-            productType, EganowTransactionDirection.Collection, DateTimeOffset.UtcNow);
+        var transactionRef = billingConfig.Provider.Equals("eganow", StringComparison.OrdinalIgnoreCase)
+            ? EganowTransactionIdGenerator.ForPlatform(productType, EganowTransactionDirection.Collection, DateTimeOffset.UtcNow)
+            : Guid.NewGuid().ToString("N");
         while (await _db.PlatformSubscriptionInvoices.AnyAsync(item => item.PaymentReference == transactionRef, ct))
         {
-            transactionRef = EganowTransactionIdGenerator.ForPlatform(
-                productType, EganowTransactionDirection.Collection, DateTimeOffset.UtcNow);
+            transactionRef = billingConfig.Provider.Equals("eganow", StringComparison.OrdinalIgnoreCase)
+                ? EganowTransactionIdGenerator.ForPlatform(productType, EganowTransactionDirection.Collection, DateTimeOffset.UtcNow)
+                : Guid.NewGuid().ToString("N");
         }
         try
         {
@@ -1253,20 +1496,26 @@ public class PlatformSubscriptionService
             invoice.UpdatedAt = DateTimeOffset.UtcNow;
             await _db.SaveChangesAsync(ct);
 
-            var gateway = CreatePlatformEganowGateway(billingConfig);
+            var gateway = CreatePlatformGateway(billingConfig);
             var partnerCode = subscription.TenantPaymentNetwork?.Trim();
-            var partners = await gateway.SearchEganowPartnersAsync("GH0233", false, ct);
+            var partners = await gateway.GetPartnersAsync("GH0233", false, ct);
             if (string.IsNullOrWhiteSpace(partnerCode)
                 || !partners.Any(partner =>
-                    string.Equals(partner.PaypartnerCode, partnerCode, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(partner.TransType, "MOMO", StringComparison.OrdinalIgnoreCase)))
-                return new(ChargeStatus.Failed, null, "Select an active mobile-money partner from Eganow.");
+                    string.Equals(partner.Code, partnerCode, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(partner.AccountType, "momo", StringComparison.OrdinalIgnoreCase)))
+                return new(ChargeStatus.Failed, null, $"Select an active mobile-money partner from {billingConfig.Provider}.");
+
+            var tenantBillingEmail = await _db.Tenants.AsNoTracking()
+                .Where(item => item.Id == subscription.TenantId)
+                .Select(item => item.BillingEmail)
+                .FirstOrDefaultAsync(ct);
 
             var result = await gateway.CreatePaymentIntentAsync(
                 subscription.Amount, subscription.Currency, billingConfig.Id, invoice.Id,
                 new EganowCollectionDetails(
                     partnerCode, subscription.TenantPaymentPhone ?? string.Empty, null,
-                    $"Subscription: {subscription.BillingCycle} plan", TransactionId: transactionRef),
+                    $"Subscription: {subscription.BillingCycle} plan",
+                    TransactionId: transactionRef, PerformKycBeforeCollection: true, Email: tenantBillingEmail),
                 ct);
             if (!result.Success)
                 return new(ChargeStatus.Failed, null, result.Error ?? "Payment was rejected by the provider.");

@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 
 namespace HospitalitySaaS.Infrastructure.Payments;
 
@@ -15,15 +16,19 @@ public sealed class EganowPaymentGateway : IPaymentGateway
     private readonly PluggableGatewayConfig _config;
     private readonly HttpClient _http;
     private readonly Uri _baseUri;
+    private readonly ILogger<EganowPaymentGateway>? _logger;
 
     private sealed record Credentials(string? Username, string? Password, string? XAuth);
 
-    public EganowPaymentGateway(PluggableGatewayConfig config, HttpClient http)
+    public EganowPaymentGateway(
+        PluggableGatewayConfig config,
+        HttpClient http,
+        ILogger<EganowPaymentGateway>? logger = null)
     {
         if (string.IsNullOrWhiteSpace(config.ApiUsername)
             || string.IsNullOrWhiteSpace(config.ApiPassword)
             || string.IsNullOrWhiteSpace(config.XAuth))
-            throw new InvalidOperationException($"Eganow collection credentials are incomplete for tenant {config.TenantId}.");
+            throw new InvalidOperationException("Eganow API username, password, and x-Auth are required.");
 
         if (!Uri.TryCreate(config.ApiBaseUrl, UriKind.Absolute, out var baseUri)
             || baseUri.Scheme != Uri.UriSchemeHttps
@@ -36,6 +41,7 @@ public sealed class EganowPaymentGateway : IPaymentGateway
 
         _config = config;
         _http = http;
+        _logger = logger;
         _baseUri = baseUri;
     }
 
@@ -72,6 +78,26 @@ public sealed class EganowPaymentGateway : IPaymentGateway
             if (methodError is not null)
                 return new(false, methodError, null, null);
 
+            var accountNumber = details.AccountNoOrCardNoOrMSISDN.Trim();
+            if (partner.TransType == "MOMO")
+            {
+                var normalizedPhone = NormalizeGhanaMobileNumber(accountNumber);
+                if (normalizedPhone is null)
+                    return new(false,
+                        "Enter a valid Ghana mobile number using 0XXXXXXXXX or +233XXXXXXXXX format.", null, null);
+                accountNumber = normalizedPhone;
+            }
+
+            var accountName = details.AccountName?.Trim();
+            if (partner.TransType == "MOMO" && details.PerformKycBeforeCollection)
+            {
+                var verifiedAccountName = await TryEnquireMobileMoneyAccountNameAsync(
+                    details.PaypartnerCode.Trim().ToUpperInvariant(), accountNumber,
+                    new Credentials(_config.ApiUsername, _config.ApiPassword, _config.XAuth), ct);
+                if (verifiedAccountName is not null)
+                    accountName = verifiedAccountName;
+            }
+
             collectionRequestStarted = true;
             using var response = await SendAuthenticatedAsync(
                 HttpMethod.Post,
@@ -81,8 +107,8 @@ public sealed class EganowPaymentGateway : IPaymentGateway
                 {
                     paypartnerCode = details.PaypartnerCode.Trim().ToUpperInvariant(),
                     amount,
-                    accountNoOrCardNoOrMSISDN = details.AccountNoOrCardNoOrMSISDN.Trim(),
-                    accountName = details.AccountName?.Trim(),
+                    accountNoOrCardNoOrMSISDN = accountNumber,
+                    accountName,
                     transactionId,
                     narration = details.Narration,
                     transCurrencyIso = currency.Trim().ToUpperInvariant(),
@@ -105,14 +131,25 @@ public sealed class EganowPaymentGateway : IPaymentGateway
             if (GetBoolean(body, "isSuccess") == false)
                 return new(false, GetString(body, "message") ?? "Eganow rejected the collection request.", null, null);
 
-            var status = GetString(body, "transactionStatus", "transactionstatus", "status")?.ToUpperInvariant();
+            var status = GetStatusString(body, "transactionStatus", "transactionstatus", "status")?.ToUpperInvariant();
             var providerReference = GetString(body, "transactionId") ?? transactionId;
             var redirectHtml = GetString(body, "redirectHtml");
+            if (status is null)
+            {
+                _logger?.LogWarning(
+                    "Eganow collection response for transaction {TransactionId} did not include a transaction status; awaiting confirmation.",
+                    transactionId);
+                return new(true, null, providerReference, redirectHtml, "pending");
+            }
             if (status is "FAILED" or "EXPIRED" or "CANCELLED")
                 return new(false, GetString(body, "message") ?? $"Eganow reported {status}.", null, null);
             if (status is not ("PENDING" or "SUCCESSFUL" or "AUTHENTICATION_IN_PROGRESS"))
-                return new(true, "Eganow returned an unrecognized collection status; confirmation is pending.",
-                    providerReference, redirectHtml, "pending");
+            {
+                _logger?.LogWarning(
+                    "Eganow returned transaction status {ProviderStatus} for collection {TransactionId}; awaiting confirmation.",
+                    status, transactionId);
+                return new(true, null, providerReference, redirectHtml, "pending");
+            }
 
             return new(true, null, providerReference, null, status.ToLowerInvariant(), redirectHtml);
         }
@@ -146,12 +183,13 @@ public sealed class EganowPaymentGateway : IPaymentGateway
             || string.IsNullOrWhiteSpace(request.Callback))
             return new(false, "failed", "Payout reference, beneficiary, account, and callback are required.", null);
 
-        var credentials = PayoutCredentials();
+        var credentials = SharedCredentials();
         IReadOnlyList<EganowPartner> partners;
         try
         {
             partners = await SearchPartnersAsync(credentials, "GH0233", ct);
         }
+
         catch (HttpRequestException ex)
         {
             return new(false, "failed", $"Could not validate the Eganow payout partner: {ex.Message}", null);
@@ -195,6 +233,22 @@ public sealed class EganowPaymentGateway : IPaymentGateway
             return new(false, "failed", "Eganow payout authentication timed out.", null);
         }
 
+        var accountNumber = request.AccountNoOrCardNoOrMSISDN.Trim();
+        var accountName = request.AccountName.Trim();
+        if (partner.TransType == "MOMO")
+        {
+            var normalizedPhone = NormalizeGhanaMobileNumber(accountNumber);
+            if (normalizedPhone is null)
+                return new(false, "failed",
+                    "Enter a valid Ghana mobile number using 0XXXXXXXXX or +233XXXXXXXXX format.", null);
+
+            accountNumber = normalizedPhone;
+            var verifiedAccountName = await TryEnquireMobileMoneyAccountNameAsync(
+                request.PaypartnerCode.Trim().ToUpperInvariant(), accountNumber, credentials, ct);
+            if (verifiedAccountName is not null)
+                accountName = verifiedAccountName;
+        }
+
         try
         {
             using var response = await SendAuthenticatedAsync(
@@ -205,8 +259,8 @@ public sealed class EganowPaymentGateway : IPaymentGateway
                 {
                     paypartnerCode = request.PaypartnerCode.Trim().ToUpperInvariant(),
                     amount = request.Amount,
-                    accountNoOrCardNoOrMSISDN = request.AccountNoOrCardNoOrMSISDN.Trim(),
-                    accountName = request.AccountName.Trim(),
+                    accountNoOrCardNoOrMSISDN = accountNumber,
+                    accountName,
                     transactionId = request.TransactionId,
                     narration = request.Narration,
                     transCurrencyIso = request.Currency.Trim().ToUpperInvariant(),
@@ -226,14 +280,26 @@ public sealed class EganowPaymentGateway : IPaymentGateway
                     GetString(body, "eganowReferenceNo"));
             }
 
-            var transactionStatus = GetString(body, "transactionStatus", "transactionstatus", "status")?.ToLowerInvariant();
+            var transactionStatus = GetStatusString(body, "transactionStatus", "transactionstatus", "status")?.ToLowerInvariant();
             if (GetBoolean(body, "isSuccess") == false)
                 return new(false, "failed", GetString(body, "message") ?? "Eganow rejected the payout request.",
                     GetString(body, "eganowReferenceNo"));
+            if (transactionStatus is null)
+            {
+                _logger?.LogWarning(
+                    "Eganow payout response for transaction {TransactionId} did not include a transaction status; awaiting confirmation.",
+                    request.TransactionId);
+                return new(true, "pending", null, GetString(body, "eganowReferenceNo", "referenceNo"));
+            }
             if (transactionStatus is not ("successful" or "failed" or "pending" or "expired" or "cancelled"))
-                return new(false, "failed", "Eganow returned an unrecognized payout status.", null);
+            {
+                _logger?.LogWarning(
+                    "Eganow returned transaction status {ProviderStatus} for payout {TransactionId}; awaiting confirmation.",
+                    transactionStatus, request.TransactionId);
+                return new(true, "pending", null, GetString(body, "eganowReferenceNo", "referenceNo"));
+            }
 
-            return new(true, transactionStatus, null, GetString(body, "eganowReferenceNo"));
+            return new(true, transactionStatus, null, GetString(body, "eganowReferenceNo", "referenceNo"));
         }
         catch (HttpRequestException ex)
         {
@@ -249,13 +315,24 @@ public sealed class EganowPaymentGateway : IPaymentGateway
         }
     }
 
+    public async Task<GatewayPayoutResult> InitiatePayoutAsync(GatewayPayoutRequest request, CancellationToken ct)
+    {
+        var result = await InitiatePayoutAsync(new EganowPayoutRequest(
+            request.TransactionId,
+            request.PartnerCode,
+            request.AccountNumber,
+            request.AccountName,
+            request.Amount,
+            request.Currency,
+            request.Narration,
+            request.Callback), ct);
+        return new GatewayPayoutResult(result.Success, result.Status, result.Error, result.EganowReferenceNo);
+    }
+
     public async Task<IReadOnlyList<EganowPartner>> SearchEganowPartnersAsync(
         string countryCode, bool forPayout, CancellationToken ct)
     {
-        var credentials = forPayout
-            ? PayoutCredentials()
-            : new Credentials(_config.ApiUsername, _config.ApiPassword, _config.XAuth);
-        return await SearchPartnersAsync(credentials, countryCode, ct);
+        return await SearchPartnersAsync(SharedCredentials(), countryCode, ct);
     }
 
     public Task<RefundResult> RefundAsync(string providerPaymentIntentId, decimal? amount, CancellationToken ct) =>
@@ -266,9 +343,7 @@ public sealed class EganowPaymentGateway : IPaymentGateway
         if (string.IsNullOrEmpty(signatureHeader))
             return null;
 
-        var matchesCollectionSecret = FixedTimeEquals(signatureHeader, _config.XAuth);
-        var matchesPayoutSecret = FixedTimeEquals(signatureHeader, _config.PayoutXAuth);
-        if (!matchesCollectionSecret && !matchesPayoutSecret)
+        if (!FixedTimeEquals(signatureHeader, _config.XAuth))
             return null;
 
         JsonElement body;
@@ -282,7 +357,7 @@ public sealed class EganowPaymentGateway : IPaymentGateway
         }
 
         var transactionId = GetString(body, "transactionId");
-        var status = GetString(body, "transactionStatus", "transactionstatus", "status")?.ToUpperInvariant();
+        var status = GetStatusString(body, "transactionStatus", "transactionstatus", "status")?.ToUpperInvariant();
         if (string.IsNullOrWhiteSpace(transactionId) || string.IsNullOrWhiteSpace(status))
             return null;
 
@@ -306,7 +381,7 @@ public sealed class EganowPaymentGateway : IPaymentGateway
 
     public Task<PaymentStatusCheckResult?> CheckPayoutStatusAsync(
         string transactionId, CancellationToken ct) =>
-        CheckStatusAsync(transactionId, PayoutCredentials(), ct);
+        CheckStatusAsync(transactionId, SharedCredentials(), ct);
 
     private async Task<PaymentStatusCheckResult?> CheckStatusAsync(
         string transactionId, Credentials credentials, CancellationToken ct)
@@ -323,7 +398,7 @@ public sealed class EganowPaymentGateway : IPaymentGateway
                 return null;
 
             var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
-            var status = GetString(body, "transactionstatus", "transactionStatus", "status")?.ToUpperInvariant();
+            var status = GetStatusString(body, "transactionstatus", "transactionStatus", "status")?.ToUpperInvariant();
             return status switch
             {
                 "SUCCESSFUL" => PaymentStatusCheckResult.Succeeded(),
@@ -338,6 +413,10 @@ public sealed class EganowPaymentGateway : IPaymentGateway
             return null;
         }
         catch (JsonException)
+        {
+            return null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return null;
         }
@@ -450,6 +529,74 @@ public sealed class EganowPaymentGateway : IPaymentGateway
             .ToList();
     }
 
+    private async Task<string?> TryEnquireMobileMoneyAccountNameAsync(
+        string partnerCode, string accountNumber, Credentials credentials, CancellationToken ct)
+    {
+        try
+        {
+            var result = await EnquireMobileMoneyAccountAsync(partnerCode, accountNumber, credentials, ct);
+            if (result.Success)
+                return result.AccountName;
+
+            _logger?.LogWarning(
+                "Eganow KYC did not succeed for partner {PartnerCode}; proceeding with the supplied account name.",
+                partnerCode);
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger?.LogWarning(ex,
+                "Eganow KYC request failed for partner {PartnerCode}; proceeding with the supplied account name.",
+                partnerCode);
+        }
+        catch (JsonException ex)
+        {
+            _logger?.LogWarning(ex,
+                "Eganow returned an invalid KYC response for partner {PartnerCode}; proceeding with the supplied account name.",
+                partnerCode);
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger?.LogWarning(ex,
+                "Eganow KYC failed for partner {PartnerCode}; proceeding with the supplied account name.",
+                partnerCode);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            _logger?.LogWarning(ex,
+                "Eganow KYC timed out for partner {PartnerCode}; proceeding with the supplied account name.",
+                partnerCode);
+        }
+
+        return null;
+    }
+
+    private async Task<(bool Success, string? AccountName, string? Error)> EnquireMobileMoneyAccountAsync(
+        string partnerCode, string accountNumber, Credentials credentials, CancellationToken ct)
+    {
+        using var response = await SendAuthenticatedAsync(
+            HttpMethod.Post,
+            "api/vas/kyc",
+            credentials,
+            new
+            {
+                paypartnerCode = partnerCode,
+                accountNoOrCardNoOrMSISDN = accountNumber,
+                languageId = "en",
+                countryCode = "GH0233"
+            },
+            ct);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+        if (!response.IsSuccessStatusCode)
+            return (false, null, ProviderError("Eganow mobile-money KYC failed", response, body));
+        if (GetBoolean(body, "isSuccess") == false)
+            return (false, null, GetString(body, "message", "error") ?? "Eganow rejected the mobile-money KYC enquiry.");
+
+        var accountName = FindAccountName(body);
+        return string.IsNullOrWhiteSpace(accountName)
+            ? (false, null, "Eganow KYC did not return an account name.")
+            : (true, accountName.Trim(), null);
+    }
+
     private async Task<HttpResponseMessage> SendAuthenticatedAsync(
         HttpMethod method, string path, Credentials credentials, object? body, CancellationToken ct)
     {
@@ -483,7 +630,7 @@ public sealed class EganowPaymentGateway : IPaymentGateway
         if (TokenCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresAt > DateTimeOffset.UtcNow)
             return cached.Token;
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_baseUri, "api/auth/token"));
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri, "api/auth/token"));
         var basic = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{credentials.Username}:{credentials.Password}"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", basic);
         request.Headers.TryAddWithoutValidation("x-Auth", credentials.XAuth);
@@ -501,10 +648,10 @@ public sealed class EganowPaymentGateway : IPaymentGateway
         return token;
     }
 
-    private Credentials PayoutCredentials() => new(
-        _config.PayoutApiUsername ?? _config.ApiUsername,
-        _config.PayoutApiPassword ?? _config.ApiPassword,
-        _config.PayoutXAuth ?? _config.XAuth);
+    private Credentials SharedCredentials() => new(
+        _config.ApiUsername,
+        _config.ApiPassword,
+        _config.XAuth);
 
     private static string? ValidateCollectionDetails(EganowCollectionDetails details, string transType)
     {
@@ -520,6 +667,20 @@ public sealed class EganowPaymentGateway : IPaymentGateway
                 || !details.Cvv.All(char.IsDigit))
                 return "Cardholder name, valid expiry, and 3- or 4-digit CVV are required.";
         }
+        return null;
+    }
+
+    private static string? NormalizeGhanaMobileNumber(string phone)
+    {
+        var digits = new string(phone.Where(character => character is >= '0' and <= '9').ToArray());
+        if (digits.StartsWith("00", StringComparison.Ordinal))
+            digits = digits[2..];
+        if (digits.Length == 10 && digits[0] == '0')
+            return $"233{digits[1..]}";
+        if (digits.Length == 9)
+            return $"233{digits}";
+        if (digits.Length == 12 && digits.StartsWith("233", StringComparison.Ordinal))
+            return digits;
         return null;
     }
 
@@ -552,6 +713,55 @@ public sealed class EganowPaymentGateway : IPaymentGateway
                 if (property.Value.ValueKind is JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
                     return property.Value.ToString();
             }
+        return null;
+    }
+
+    private static string? GetStatusString(JsonElement element, params string[] names)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+            return null;
+        foreach (var property in element.EnumerateObject())
+            if (names.Any(name => string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                && property.Value.ValueKind == JsonValueKind.String)
+                return property.Value.GetString();
+        return null;
+    }
+
+    private static string? FindAccountName(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            var accountName = GetString(element, "accountName", "accountHolderName", "customerName", "fullName", "name");
+            if (!string.IsNullOrWhiteSpace(accountName))
+                return accountName;
+
+            var nameParts = new[]
+            {
+                GetString(element, "firstName"),
+                GetString(element, "middleName"),
+                GetString(element, "lastName", "surname")
+            }.Where(part => !string.IsNullOrWhiteSpace(part));
+            var composedName = string.Join(" ", nameParts);
+            if (!string.IsNullOrWhiteSpace(composedName))
+                return composedName;
+
+            foreach (var property in element.EnumerateObject())
+            {
+                var nestedName = FindAccountName(property.Value);
+                if (!string.IsNullOrWhiteSpace(nestedName))
+                    return nestedName;
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                var nestedName = FindAccountName(item);
+                if (!string.IsNullOrWhiteSpace(nestedName))
+                    return nestedName;
+            }
+        }
+
         return null;
     }
 

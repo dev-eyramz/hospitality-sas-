@@ -1,4 +1,5 @@
 using HospitalitySaaS.Application.PlatformAdmin;
+using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -45,6 +46,13 @@ public sealed class RequireModuleEntitlementAttribute : Attribute, IAsyncAuthori
         var tenantContext = httpContext.RequestServices.GetService(typeof(ITenantContext)) as ITenantContext;
         var tenantId = tenantContext?.TenantId;
         if (tenantId == null)
+            return;
+
+        var db = httpContext.RequestServices.GetService(typeof(AppDbContext)) as AppDbContext;
+        var configuration = httpContext.RequestServices.GetService(typeof(IConfiguration)) as IConfiguration;
+        if (db is not null && configuration is not null
+            && await TemporaryModuleAccessOverride.AppliesToAsync(
+                httpContext.User, tenantId.Value, db, configuration, ct))
             return;
 
         if (svc == null)

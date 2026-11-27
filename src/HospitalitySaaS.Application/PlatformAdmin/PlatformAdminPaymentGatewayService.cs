@@ -108,6 +108,17 @@ public class PlatformAdminPaymentGatewayService
         if (!string.IsNullOrWhiteSpace(request.PayoutApiUsername)) config.PayoutApiUsername = request.PayoutApiUsername.Trim();
         if (!string.IsNullOrWhiteSpace(request.PayoutApiPassword)) config.PayoutApiPassword = request.PayoutApiPassword;
         if (!string.IsNullOrWhiteSpace(request.PayoutXAuth)) config.PayoutXAuth = request.PayoutXAuth;
+        if (config.IsActive)
+        {
+            var otherProviderConfigs = await _db.TenantPaymentGatewayConfigs
+                .Where(item => item.TenantId == tenantId && item.Provider != provider && item.IsActive)
+                .ToListAsync(ct);
+            foreach (var other in otherProviderConfigs)
+            {
+                other.IsActive = false;
+                other.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+        }
         config.UpdatedAt = DateTimeOffset.UtcNow;
 
         await _db.SaveChangesAsync(ct);
@@ -124,15 +135,9 @@ public class PlatformAdminPaymentGatewayService
     }
 
     /// <summary>
-    /// Activating one provider does NOT automatically deactivate any
-    /// other configured provider for the tenant — see the migration's
-    /// "exactly one active" note. If a tenant somehow ends up with two
-    /// active configs, PaymentGatewayFactory.GetGatewayAsync takes
-    /// whichever the query returns first (undefined which), which is a
-    /// real gap: the platform admin UI should prevent this by
-    /// deactivating the previous provider as part of activating a new
-    /// one, but that workflow guarantee doesn't exist at this layer
-    /// yet.
+    /// Only one provider is active for a tenant at a time. Multiple
+    /// Eganow service-label configurations remain active together
+    /// because they are credentials for the same provider.
     /// </summary>
     public async Task<bool> SetActiveAsync(Guid actorAdminId, Guid tenantId, Guid configId, bool isActive, CancellationToken ct)
     {
@@ -140,6 +145,17 @@ public class PlatformAdminPaymentGatewayService
         if (config is null) return false;
 
         config.IsActive = isActive;
+        if (isActive)
+        {
+            var otherProviderConfigs = await _db.TenantPaymentGatewayConfigs
+                .Where(item => item.TenantId == tenantId && item.Provider != config.Provider && item.IsActive)
+                .ToListAsync(ct);
+            foreach (var other in otherProviderConfigs)
+            {
+                other.IsActive = false;
+                other.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+        }
         config.UpdatedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);
 

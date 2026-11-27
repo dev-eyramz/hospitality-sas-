@@ -164,7 +164,7 @@ export function SubscriptionPage() {
               </label>
               <label className="text-sm font-medium text-gray-700">
                 Payment phone
-                <input type="tel" required maxLength={32} className="input-field mt-1" value={paymentPhone} onChange={event => setPaymentPhone(event.target.value)} placeholder="+233…" />
+                <input type="tel" required maxLength={32} className="input-field mt-1" value={paymentPhone} onChange={event => setPaymentPhone(event.target.value)} placeholder="+233… or 0…" />
               </label>
               <button className="btn-primary disabled:opacity-50" disabled={busy || partnersLoading || !paymentNetwork || !selectedPlan || selectedPrice === null || !paymentPhone.trim()}>
                 {busy ? 'Processing…' : selectedPrice === null ? 'Select an available plan' : `Subscribe · ${formatAmount(selectedPrice, selectedPlan!.currency)}`}

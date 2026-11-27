@@ -71,11 +71,247 @@ public class PaystackPaymentGateway : IPaymentGateway
             var data = body.GetProperty("data");
             var reference = data.GetProperty("reference").GetString();
             var authorizationUrl = data.TryGetProperty("authorization_url", out var urlProp) ? urlProp.GetString() : null;
-            return new PaymentIntentResult(true, null, reference, authorizationUrl);
+            return new PaymentIntentResult(true, null, reference, authorizationUrl, "pending");
         }
         catch (HttpRequestException ex)
         {
             return new PaymentIntentResult(false, ex.Message, null, null);
+        }
+    }
+
+    public async Task<PaymentIntentResult> CreatePaymentIntentAsync(
+        decimal amount, string currency, Guid tenantId, Guid orderId,
+        PaymentCollectionDetails? details, CancellationToken ct)
+    {
+        if (details is null)
+            return await CreatePaymentIntentAsync(amount, currency, tenantId, orderId, ct);
+        if (!string.Equals(currency, "GHS", StringComparison.OrdinalIgnoreCase))
+            return new(false, "Paystack mobile-money collection currently requires GHS.", null, null);
+        if (string.IsNullOrWhiteSpace(details.Email))
+            return new(false, "An email address is required for Paystack collection.", null, null);
+
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl}/transaction/initialize");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _secretKey);
+            request.Content = JsonContent.Create(new
+            {
+                amount = (long)Math.Round(amount * 100, MidpointRounding.AwayFromZero),
+                currency = currency.ToUpperInvariant(),
+                email = details.Email,
+                reference = string.IsNullOrWhiteSpace(details.TransactionId)
+                    ? $"{tenantId:N}:{orderId:N}:{Guid.NewGuid():N}"
+                    : details.TransactionId,
+                callback_url = _callbackUrl,
+                channel = "mobile_money",
+                mobile_money = new
+                {
+                    phone = details.AccountNumber,
+                    provider = details.PartnerCode
+                },
+                metadata = new { tenant_id = tenantId, order_id = orderId }
+            });
+
+            using var response = await _http.SendAsync(request, ct);
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+            if (!response.IsSuccessStatusCode || !GetBoolean(body, "status"))
+                return new(false, GetString(body, "message") ?? $"Paystack initialize failed ({(int)response.StatusCode}).", null, null);
+            var data = GetObject(body, "data");
+            return new(true, null, GetString(data, "reference"), GetString(data, "authorization_url"), "pending");
+        }
+        catch (HttpRequestException ex)
+        {
+            return new(false, ex.Message, null, null);
+        }
+        catch (JsonException)
+        {
+            return new(false, "Paystack returned an invalid transaction initialization response.", null, null);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            return new(false, $"Paystack transaction initialization timed out: {ex.Message}", null, null);
+        }
+    }
+
+    public async Task<IReadOnlyList<PaymentPartner>> GetPartnersAsync(string countryCode, bool forPayout, CancellationToken ct)
+    {
+        if (!string.Equals(countryCode, "GH0233", StringComparison.OrdinalIgnoreCase))
+            return [];
+
+        var partners = new List<PaymentPartner>();
+        await AddPartnersAsync(partners, "ghipss", "bank", ct);
+        await AddPartnersAsync(partners, "mobile_money", "momo", ct);
+        return partners;
+    }
+
+    private async Task AddPartnersAsync(List<PaymentPartner> partners, string type, string accountType, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"{BaseUrl}/bank?currency=GHS&type={Uri.EscapeDataString(type)}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _secretKey);
+        using var response = await _http.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException($"Paystack bank directory request failed ({(int)response.StatusCode}).");
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+        var data = GetArray(body, "data");
+        if (data.ValueKind != JsonValueKind.Array)
+            return;
+        foreach (var item in data.EnumerateArray())
+        {
+            var code = GetString(item, "code");
+            if (!string.IsNullOrWhiteSpace(code))
+                partners.Add(new PaymentPartner(code, accountType, GetString(item, "name")));
+        }
+    }
+
+    public async Task<GatewayPayoutResult> InitiatePayoutAsync(GatewayPayoutRequest payout, CancellationToken ct)
+    {
+        if (payout.Amount <= 0 || decimal.Round(payout.Amount, 2) != payout.Amount)
+            return new(false, "failed", "Payout amount must be positive and no more than two decimal places.", null);
+        if (!string.Equals(payout.Currency, "GHS", StringComparison.OrdinalIgnoreCase))
+            return new(false, "failed", "Paystack transfers currently require GHS.", null);
+        if (string.IsNullOrWhiteSpace(payout.TransactionId) || string.IsNullOrWhiteSpace(payout.AccountNumber))
+            return new(false, "failed", "A payout reference and beneficiary account are required.", null);
+        var recipientType = payout.AccountType.ToLowerInvariant() switch
+        {
+            "bank" => "ghipss",
+            "momo" => "mobile_money",
+            _ => null
+        };
+        if (recipientType is null)
+            return new(false, "failed", "Paystack payouts support bank and mobile-money beneficiaries.", null);
+
+        var transferSubmitted = false;
+        try
+        {
+            using var recipientRequest = new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl}/transferrecipient");
+            recipientRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _secretKey);
+            recipientRequest.Content = JsonContent.Create(new
+            {
+                type = recipientType,
+                name = payout.AccountName,
+                account_number = payout.AccountNumber,
+                bank_code = payout.PartnerCode,
+                currency = payout.Currency.ToUpperInvariant()
+            });
+            using var recipientResponse = await _http.SendAsync(recipientRequest, ct);
+            var recipientBody = await recipientResponse.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+            if (!recipientResponse.IsSuccessStatusCode || !GetBoolean(recipientBody, "status"))
+                return new(false, "failed", GetString(recipientBody, "message")
+                    ?? $"Paystack recipient creation failed ({(int)recipientResponse.StatusCode}).", null);
+
+            var recipientCode = GetString(GetObject(recipientBody, "data"), "recipient_code");
+            if (string.IsNullOrWhiteSpace(recipientCode))
+                return new(false, "failed", "Paystack did not return a transfer recipient code.", null);
+
+            using var transferRequest = new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl}/transfer");
+            transferRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _secretKey);
+            transferRequest.Content = JsonContent.Create(new
+            {
+                source = "balance",
+                amount = (long)Math.Round(payout.Amount * 100, MidpointRounding.AwayFromZero),
+                recipient = recipientCode,
+                reference = payout.TransactionId,
+                reason = payout.Narration
+            });
+            transferSubmitted = true;
+            using var transferResponse = await _http.SendAsync(transferRequest, ct);
+            var transferBody = await transferResponse.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+            if (!transferResponse.IsSuccessStatusCode || !GetBoolean(transferBody, "status"))
+                return new(false, "failed", GetString(transferBody, "message")
+                    ?? $"Paystack transfer failed ({(int)transferResponse.StatusCode}).", payout.TransactionId);
+
+            var transferData = GetObject(transferBody, "data");
+            var status = GetString(transferData, "status")?.ToLowerInvariant();
+            return status switch
+            {
+                "success" or "successful" => new(true, "successful", null, GetString(transferData, "reference") ?? payout.TransactionId),
+                "failed" or "reversed" => new(false, "failed", GetString(transferData, "reason") ?? "Paystack transfer failed.", GetString(transferData, "reference") ?? payout.TransactionId),
+                _ => new(true, "pending", null, GetString(transferData, "reference") ?? payout.TransactionId)
+            };
+        }
+        catch (HttpRequestException ex)
+        {
+            return new(transferSubmitted, transferSubmitted ? "pending" : "failed",
+                $"Paystack transfer request failed: {ex.Message}", payout.TransactionId);
+        }
+        catch (JsonException)
+        {
+            return new(false, "failed", "Paystack returned an invalid transfer response.", payout.TransactionId);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            return new(transferSubmitted, transferSubmitted ? "pending" : "failed",
+                $"Paystack transfer status is being confirmed: {ex.Message}", payout.TransactionId);
+        }
+    }
+
+    public async Task<PaymentStatusCheckResult?> CheckPayoutStatusAsync(string transactionId, CancellationToken ct)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get,
+                $"{BaseUrl}/transfer/verify/{Uri.EscapeDataString(transactionId)}");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _secretKey);
+            using var response = await _http.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode)
+                return null;
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+            var data = GetObject(body, "data");
+            return GetString(data, "status")?.ToLowerInvariant() switch
+            {
+                "success" or "successful" => PaymentStatusCheckResult.Succeeded(),
+                "failed" or "reversed" => PaymentStatusCheckResult.Failed(GetString(data, "reason") ?? "Paystack transfer failed."),
+                "pending" or "otp" or "queued" or "processing" => PaymentStatusCheckResult.Pending(),
+                _ => null
+            };
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    public async Task<AccountBalances?> GetAccountBalancesAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{BaseUrl}/balance?currency=GHS");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _secretKey);
+            using var response = await _http.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode)
+                return null;
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+            var entries = GetArray(body, "data");
+            if (entries.ValueKind != JsonValueKind.Array)
+                return null;
+            var balanceInKobo = entries.EnumerateArray()
+                .FirstOrDefault(item => string.Equals(GetString(item, "currency"), "GHS", StringComparison.OrdinalIgnoreCase));
+            var balance = GetDecimal(balanceInKobo, "balance");
+            if (balance is null)
+                return null;
+            var amount = balance.Value / 100m;
+            return new AccountBalances("paystack-balance", amount, "GHS", "paystack-balance", amount, "GHS", amount, amount);
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
         }
     }
 
@@ -133,26 +369,36 @@ public class PaystackPaymentGateway : IPaymentGateway
         }
 
         var eventName = root.TryGetProperty("event", out var evProp) ? evProp.GetString() : null;
-        if (!root.TryGetProperty("data", out var data))
+        if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
             return null;
 
-        var reference = data.TryGetProperty("reference", out var refProp) ? refProp.GetString() : null;
-        var parts = (reference ?? string.Empty).Split(':');
-        if (parts.Length < 2 || !Guid.TryParse(parts[0], out var tenantId) || !Guid.TryParse(parts[1], out var orderId))
+        var reference = GetString(data, "reference") ?? GetString(data, "transfer_code");
+        if (string.IsNullOrWhiteSpace(reference))
             return null;
+        var parts = (reference ?? string.Empty).Split(':');
+        var tenantId = Guid.Empty;
+        var orderId = Guid.Empty;
+        var hasPaymentContext = parts.Length >= 2
+            && Guid.TryParse(parts[0], out tenantId)
+            && Guid.TryParse(parts[1], out orderId);
+        if (!hasPaymentContext)
+        {
+            tenantId = Guid.Empty;
+            orderId = Guid.Empty;
+        }
 
         var type = eventName switch
         {
-            "charge.success" => WebhookEventType.PaymentSucceeded,
-            "charge.failed" => WebhookEventType.PaymentFailed,
+            "charge.success" or "transfer.success" => WebhookEventType.PaymentSucceeded,
+            "charge.failed" or "transfer.failed" or "transfer.reversed" => WebhookEventType.PaymentFailed,
             _ => WebhookEventType.Unknown
         };
 
-        var failureReason = type == WebhookEventType.PaymentFailed && data.TryGetProperty("gateway_response", out var reasonProp)
-            ? reasonProp.GetString()
+        var failureReason = type == WebhookEventType.PaymentFailed
+            ? GetString(data, "gateway_response") ?? GetString(data, "reason")
             : null;
 
-        return new PaymentWebhookEvent(type, reference!, tenantId, orderId, failureReason);
+        return new PaymentWebhookEvent(type, reference!, tenantId, orderId, failureReason, GetString(data, "status"));
     }
 
     /// <summary>
@@ -187,9 +433,60 @@ public class PaystackPaymentGateway : IPaymentGateway
                 _ => PaymentStatusCheckResult.Pending()
             };
         }
-        catch
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return null;
         }
     }
+
+    private static JsonElement GetObject(JsonElement element, string property)
+    {
+        return element.ValueKind == JsonValueKind.Object
+            && element.TryGetProperty(property, out var value)
+            && value.ValueKind == JsonValueKind.Object
+            ? value
+            : default;
+    }
+
+    private static JsonElement GetArray(JsonElement element, string property)
+    {
+        return element.ValueKind == JsonValueKind.Object
+            && element.TryGetProperty(property, out var value)
+            && value.ValueKind == JsonValueKind.Array
+            ? value
+            : default;
+    }
+
+    private static string? GetString(JsonElement element, string property)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(property, out var value))
+            return null;
+        return value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    }
+
+    private static decimal? GetDecimal(JsonElement element, string property)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(property, out var value))
+            return null;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number))
+            return number;
+        if (value.ValueKind == JsonValueKind.String
+            && decimal.TryParse(value.GetString(), System.Globalization.NumberStyles.Number,
+                System.Globalization.CultureInfo.InvariantCulture, out number))
+            return number;
+        return null;
+    }
+
+    private static bool GetBoolean(JsonElement element, string property) =>
+        element.ValueKind == JsonValueKind.Object
+        && element.TryGetProperty(property, out var value)
+        && value.ValueKind == JsonValueKind.True;
 }

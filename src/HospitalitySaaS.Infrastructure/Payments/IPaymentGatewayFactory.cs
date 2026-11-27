@@ -1,6 +1,7 @@
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace HospitalitySaaS.Infrastructure.Payments;
 
@@ -17,13 +18,10 @@ public record PluggableGatewayConfig(
     string? ApiPassword,
     string? XAuth,
     string? WebhookUrl,
-    // Payout account credentials (Eganow uses separate accounts for
-    /// collections and payouts). When these are NULL, the gateway
-    /// falls back to the main credentials.
+    string? ApiBaseUrl = null,
     string? PayoutApiUsername = null,
     string? PayoutApiPassword = null,
-    string? PayoutXAuth = null,
-    string? ApiBaseUrl = null
+    string? PayoutXAuth = null
 );
 
 /// <summary>
@@ -40,6 +38,7 @@ public record PluggableGatewayConfig(
 public interface IPaymentGatewayFactory
 {
     Task<IPaymentGateway> GetGatewayAsync(Guid tenantId, CancellationToken ct);
+    IPaymentGateway CreateGateway(PaymentGatewayProvider provider, PluggableGatewayConfig config);
 
     /// <summary>
     /// Used by the pluggable-provider webhook endpoints (which know
@@ -56,10 +55,16 @@ public class PaymentGatewayFactory : IPaymentGatewayFactory
 {
     private readonly AppDbContext _db;
     private readonly IHttpClientFactory _httpClientFactory;
-    public PaymentGatewayFactory(AppDbContext db, IHttpClientFactory httpClientFactory)
+    private readonly ILoggerFactory _loggerFactory;
+
+    public PaymentGatewayFactory(
+        AppDbContext db,
+        IHttpClientFactory httpClientFactory,
+        ILoggerFactory loggerFactory)
     {
         _db = db;
         _httpClientFactory = httpClientFactory;
+        _loggerFactory = loggerFactory;
     }
 
     public async Task<IPaymentGateway> GetGatewayAsync(Guid tenantId, CancellationToken ct)
@@ -84,7 +89,7 @@ public class PaymentGatewayFactory : IPaymentGatewayFactory
         if (config is null)
             return new UnconfiguredPaymentGateway();
 
-        return Build(config.Provider, ToPluggableConfig(config));
+        return CreateGateway(config.Provider, ToPluggableConfig(config));
     }
 
     public async Task<IPaymentGateway?> GetPluggableGatewayAsync(Guid tenantId, PaymentGatewayProvider provider, CancellationToken ct)
@@ -95,17 +100,21 @@ public class PaymentGatewayFactory : IPaymentGatewayFactory
             .ThenBy(c => c.ServiceLabel == "" ? 0 : 1).ThenBy(c => c.ServiceLabel)
             .FirstOrDefaultAsync(ct);
 
-        return config is null ? null : Build(provider, ToPluggableConfig(config));
+        return config is null ? null : CreateGateway(provider, ToPluggableConfig(config));
     }
 
-    private IPaymentGateway Build(PaymentGatewayProvider provider, PluggableGatewayConfig config) => provider switch
+    public IPaymentGateway CreateGateway(PaymentGatewayProvider provider, PluggableGatewayConfig config) => provider switch
     {
-        PaymentGatewayProvider.Eganow => new EganowPaymentGateway(config, _httpClientFactory.CreateClient("EganowGateway")),
+        PaymentGatewayProvider.Eganow => new EganowPaymentGateway(
+            config,
+            _httpClientFactory.CreateClient("EganowGateway"),
+            _loggerFactory.CreateLogger<EganowPaymentGateway>()),
         PaymentGatewayProvider.Hubtel => new HubtelPaymentGateway(config, _httpClientFactory.CreateClient("HubtelGateway")),
         PaymentGatewayProvider.Paystack => new PaystackPaymentGateway(config, _httpClientFactory.CreateClient("PaystackGateway")),
         _ => throw new InvalidOperationException($"Unhandled payment gateway provider '{provider}'.")
     };
 
     private static PluggableGatewayConfig ToPluggableConfig(TenantPaymentGatewayConfig c) =>
-        new(c.TenantId, c.ApiUsername, c.ApiPassword, c.XAuth, c.WebhookUrl, c.PayoutApiUsername, c.PayoutApiPassword, c.PayoutXAuth, c.ApiBaseUrl);
+        new(c.TenantId, c.ApiUsername, c.ApiPassword, c.XAuth, c.WebhookUrl, c.ApiBaseUrl,
+            c.PayoutApiUsername, c.PayoutApiPassword, c.PayoutXAuth);
 }

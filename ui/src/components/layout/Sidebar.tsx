@@ -48,6 +48,7 @@ const navItems: NavItem[] = [
   { to: '/orders', label: 'Orders', icon: <ShoppingCart size={20} />, permissionControllers: ['Orders'], moduleKey: 'pos_orders' },
   { to: '/promotions', label: 'Promotions', icon: <BadgePercent size={20} />, permissionControllers: ['Promotions'], moduleKey: 'crm_loyalty_giftcards' },
   { to: '/payments', label: 'Payments', icon: <CreditCard size={20} />, permissionControllers: ['Payments'], moduleKey: 'pos_orders' },
+  { to: '/transactions', label: 'Transactions', icon: <Receipt size={20} />, permissionControllers: ['TenantPaymentAccounts'], moduleKey: 'finance_accounting' },
   { to: '/payroll', label: 'Payroll', icon: <Wallet size={20} />, permissionControllers: ['Payroll'], moduleKey: 'payroll_compliance' },
   { to: '/tables', label: 'Dining Tables', icon: <Armchair size={20} />, permissionControllers: ['DiningTables', 'DiningSections'], moduleKey: 'tables_reservations' },
   { to: '/reservations', label: 'Reservations', icon: <CalendarCheck size={20} />, permissionControllers: ['Reservations'], moduleKey: 'tables_reservations' },

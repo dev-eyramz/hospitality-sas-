@@ -1,9 +1,14 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using HospitalitySaaS.Application.PlatformAdmin;
+using HospitalitySaaS.Api.Security;
+using HospitalitySaaS.Domain.Entities;
+using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -111,12 +116,23 @@ public class TenantSubscriptionController : ControllerBase
     public async Task<ActionResult> GetMyEntitlements(
         [FromServices] PlatformModuleBillingService service,
         [FromServices] ITenantContext tenantContext,
+        [FromServices] AppDbContext db,
+        [FromServices] IConfiguration configuration,
         CancellationToken ct)
     {
         if (tenantContext.TenantId is null)
             return Unauthorized(new { error = "Tenant context required" });
         var eval = await service.EvaluateTenantEntitlementsAsync(tenantContext.TenantId.Value, ct);
-        var effective = await service.GetEffectiveEntitlementsAsync(tenantContext.TenantId.Value, ct);
+        var hasTemporaryOverride = await TemporaryModuleAccessOverride.AppliesToAsync(
+            User, tenantContext.TenantId.Value, db, configuration, ct);
+        var effective = hasTemporaryOverride
+            ? (await service.ListModulesAsync(ct))
+                .Where(module => module.IsActive)
+                .Select(module => new TenantEntitlementDto(
+                    module.ModuleKey, module.DisplayName, module.Category, module.IsAddon,
+                    "temporary_account_override", "active"))
+                .ToList()
+            : await service.GetEffectiveEntitlementsAsync(tenantContext.TenantId.Value, ct);
         return Ok(new { eval.TenantId, eval.PlanKey, eval.SubscriptionStatus, eval.LegacyAllowAll, eval.EntitlementUiMode, eval.StrictEnforcement, eval.UsageBillingMode, eval.PublicStorefrontBypass, entitlements = effective });
     }
 
@@ -149,6 +165,27 @@ public class TenantSubscriptionController : ControllerBase
 [AllowAnonymous]
 public class SubscriptionWebhookController : ControllerBase
 {
+    [HttpPost("{provider}")]
+    public async Task<ActionResult> HandleProviderWebhook(
+        string provider, [FromServices] PlatformSubscriptionService service, CancellationToken ct)
+    {
+        if (!Enum.TryParse<PaymentGatewayProvider>(provider, true, out var paymentProvider))
+            return BadRequest(new { error = $"Unsupported payment provider '{provider}'." });
+
+        using var reader = new StreamReader(Request.Body, Encoding.UTF8);
+        var payload = await reader.ReadToEndAsync(ct);
+        var signature = paymentProvider switch
+        {
+            PaymentGatewayProvider.Paystack => Request.Headers["x-paystack-signature"].ToString(),
+            PaymentGatewayProvider.Eganow => Request.Headers["x-Auth"].ToString(),
+            _ => string.Empty
+        };
+        var result = await service.HandleProviderWebhookAsync(paymentProvider, payload, signature, ct);
+        return result.Success
+            ? Ok(new { received = true, handled = true, status = result.Status })
+            : BadRequest(new { received = true, handled = false, error = result.Error });
+    }
+
     /// <summary>
     /// Handle Eganow payment webhook callback.
     /// </summary>
@@ -169,7 +206,7 @@ public class SubscriptionWebhookController : ControllerBase
                         ? numericAmount
                         : (decimal?)null;
 
-        var status = (payload.TransactionStatus ?? payload.Transactionstatus ?? payload.Status)?.Trim().ToLowerInvariant();
+        var status = (payload.TransactionStatus ?? payload.Status)?.Trim().ToLowerInvariant();
         if (status is not ("successful" or "02" or "failed" or "03" or "pending" or "01"
             or "authentication_in_progress" or "expired" or "cancelled"))
             return BadRequest(new { error = "Unrecognized payment status." });
@@ -188,7 +225,6 @@ public class SubscriptionWebhookController : ControllerBase
 public record EganowWebhookPayload(
     string? TransactionId,
     string? TransactionStatus,
-    string? Transactionstatus,
     string? Reference,
     string? Status,
     string? Message,

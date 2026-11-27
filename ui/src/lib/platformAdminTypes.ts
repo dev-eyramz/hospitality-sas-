@@ -160,12 +160,13 @@ export interface SubscriptionInvoice {
   dueDate: string;
   paidAt: string | null;
   createdAt: string;
+  provider: string;
 }
 
 export interface PlatformBillingConfig {
   id: string;
   provider: string;
-  apiBaseUrl: string;
+  apiBaseUrl: string | null;
   apiUsername: string;
   hasApiPassword: boolean;
   merchantCode: string;

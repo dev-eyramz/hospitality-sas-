@@ -7,7 +7,7 @@ import type { SubscriptionPlan, TenantSubscription, SubscriptionInvoice, Platfor
 const API_BASE = '/api/v1';
 
 export function PlatformAdminBillingPage() {
-  const { token } = usePlatformAdminAuth();
+  const { token, logout } = usePlatformAdminAuth();
   const [activeTab, setActiveTab] = useState<'subscriptions' | 'plans' | 'modules' | 'invoices' | 'transactions' | 'config'>('subscriptions');
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [subscriptions, setSubscriptions] = useState<TenantSubscription[]>([]);
@@ -23,7 +23,7 @@ export function PlatformAdminBillingPage() {
 
   useEffect(() => {
     loadAll();
-  }, [activeTab]);
+  }, [activeTab, logout]);
 
   async function loadAll() {
     setLoading(true);
@@ -36,6 +36,12 @@ export function PlatformAdminBillingPage() {
         fetch(`${API_BASE}/platform-admin/subscriptions/billing-config`, { headers }),
         fetch(`${API_BASE}/platform-admin/subscriptions/modules`, { headers }),
       ]);
+
+      if ([plansRes, subsRes, invoicesRes, configRes, modulesRes].some(response => response.status === 401)) {
+        setLoading(false);
+        logout();
+        return;
+      }
 
       const failures: string[] = [];
       const readError = async (res: Response, label: string) => {
@@ -123,7 +129,7 @@ export function PlatformAdminBillingPage() {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold text-slate-800">Subscription Billing</h2>
-          <p className="text-sm text-slate-500 mt-1">Manage tenant subscriptions and platform billing via Eganow</p>
+          <p className="text-sm text-slate-500 mt-1">Manage tenant subscriptions and the platform payment gateway</p>
         </div>
         <div className="flex items-center gap-3">
           <div className="px-3 py-1.5 bg-emerald-50 rounded-lg border border-emerald-200">
@@ -793,6 +799,7 @@ function BillingConfigTab({
 }) {
   const { token } = usePlatformAdminAuth();
   const [form, setForm] = useState({
+    provider: (config?.provider || 'eganow') as 'eganow' | 'hubtel' | 'paystack',
     apiBaseUrl: config?.apiBaseUrl || '',
     apiUsername: config?.apiUsername || '',
     apiPassword: '',
@@ -816,12 +823,16 @@ function BillingConfigTab({
 
   const [payoutPartners, setPayoutPartners] = useState<{ paypartnerCode: string; transType: string; name: string | null }[]>([]);
   const [payoutPartnersError, setPayoutPartnersError] = useState('');
+  const isEganow = form.provider === 'eganow';
+  const isHubtel = form.provider === 'hubtel';
+  const selectedProviderConfigured = config?.provider.toLowerCase() === form.provider;
 
   useEffect(() => {
     if (config) {
       setForm(f => ({
         ...f,
-        apiBaseUrl: config.apiBaseUrl,
+        provider: (config.provider.toLowerCase() as 'eganow' | 'hubtel' | 'paystack'),
+        apiBaseUrl: config.apiBaseUrl || '',
         apiUsername: config.apiUsername,
         merchantCode: config.merchantCode,
         webhookUrl: config.webhookUrl || '',
@@ -838,20 +849,24 @@ function BillingConfigTab({
   }, [config]);
 
   useEffect(() => {
-    if (!config?.hasApiPassword) return;
+    if (!selectedProviderConfigured || !config?.hasApiPassword) {
+      setPayoutPartners([]);
+      setPayoutPartnersError('');
+      return;
+    }
     let active = true;
     fetch(`${API_BASE}/platform-admin/subscriptions/billing-config/payout-partners`, {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then(async response => {
         const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || data.message || 'Could not load Eganow payout partners.');
+        if (!response.ok) throw new Error(data.error || data.message || `Could not load ${form.provider} payout partners.`);
         return data as { paypartnerCode: string; transType: string; name: string | null }[];
       })
       .then(items => { if (active) setPayoutPartners(items); })
       .catch(err => { if (active) setPayoutPartnersError(err instanceof Error ? err.message : 'Could not load payout partners.'); });
     return () => { active = false; };
-  }, [config?.hasApiPassword, token]);
+  }, [config?.hasApiPassword, config?.provider, form.provider, selectedProviderConfigured, token]);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -882,8 +897,8 @@ function BillingConfigTab({
           <Settings size={20} className="text-indigo-600" />
         </div>
         <div>
-          <h3 className="text-lg font-semibold text-slate-800">Platform Billing Configuration</h3>
-          <p className="text-sm text-slate-500">Eganow credentials and entitlement/billing policy defaults</p>
+          <h3 className="text-lg font-semibold text-slate-800">Platform {form.provider} payment configuration</h3>
+          <p className="text-sm text-slate-500">One provider and its own credentials are used for both collections and payouts.</p>
         </div>
       </div>
 
@@ -895,87 +910,122 @@ function BillingConfigTab({
 
       <form onSubmit={handleSave} className="space-y-6">
         <div className="space-y-4">
-          <h4 className="text-sm font-semibold text-slate-800">Platform Eganow Collection Account</h4>
-          <div>
+          <label className="block text-sm font-medium text-slate-700">
+            Active platform payment provider
+            <select
+              value={form.provider}
+              onChange={event => {
+                const provider = event.target.value as 'eganow' | 'hubtel' | 'paystack';
+                setForm(current => ({
+                  ...current,
+                  provider,
+                  apiBaseUrl: '',
+                  apiUsername: '',
+                  apiPassword: '',
+                  merchantCode: '',
+                  webhookUrl: '',
+                  payoutApiUsername: '',
+                  payoutApiPassword: '',
+                  payoutXAuth: '',
+                  payoutPartnerCode: '',
+                  payoutAccountName: '',
+                  payoutAccountNumber: '',
+                }));
+              }}
+              className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+            >
+              <option value="eganow">Eganow</option>
+              <option value="hubtel">Hubtel</option>
+              <option value="paystack">Paystack</option>
+            </select>
+          </label>
+          <h4 className="text-sm font-semibold text-slate-800">Platform {form.provider} credentials</h4>
+          {isEganow && <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Production API Base URL</label>
-            <input type="url" value={form.apiBaseUrl} onChange={e => setForm(f => ({ ...f, apiBaseUrl: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder="https://your-production-eganow-host" required />
+            <input type="url" value={form.apiBaseUrl} onChange={e => setForm(f => ({ ...f, apiBaseUrl: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder="https://your-production-eganow-host" />
             <p className="text-xs text-slate-400 mt-1">Use the production host from your Eganow merchant documentation. Sandbox hosts are rejected.</p>
-          </div>
+          </div>}
+          {form.provider !== 'paystack' && <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">{isHubtel ? 'Hubtel API ID' : 'Eganow API Username'}</label>
+            <input type="text" value={form.apiUsername} onChange={e => setForm(f => ({ ...f, apiUsername: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder={isHubtel ? 'Hubtel API ID' : 'Eganow API username'} />
+          </div>}
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">API Username</label>
-            <input type="text" value={form.apiUsername} onChange={e => setForm(f => ({ ...f, apiUsername: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder="Eganow API username" required />
+            <label className="block text-sm font-medium text-slate-700 mb-1">{form.provider === 'paystack' ? 'Paystack Secret Key' : isHubtel ? 'Hubtel API Key' : 'Eganow API Password'}</label>
+            <input type="password" value={form.apiPassword} onChange={e => setForm(f => ({ ...f, apiPassword: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder={selectedProviderConfigured && config?.hasApiPassword ? 'Leave blank to keep current' : `Enter ${form.provider} secret`} autoComplete="new-password" />
           </div>
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">API Password</label>
-            <input type="password" value={form.apiPassword} onChange={e => setForm(f => ({ ...f, apiPassword: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder={config?.hasApiPassword ? 'Leave blank to keep current' : 'Eganow API password'} required={!config?.hasApiPassword} />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Merchant Code (x-Auth)</label>
-            <input type="text" value={form.merchantCode} onChange={e => setForm(f => ({ ...f, merchantCode: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder="Eganow merchant code" required />
-          </div>
+          {form.provider !== 'paystack' && <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">{isHubtel ? 'Hubtel collection account number' : 'Eganow x-Auth'}</label>
+            <input type="text" value={form.merchantCode} onChange={e => setForm(f => ({ ...f, merchantCode: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder={isHubtel ? 'Collection account number' : 'Eganow x-Auth value'} autoComplete="off" />
+          </div>}
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Webhook URL</label>
-            <input type="url" value={form.webhookUrl} onChange={e => setForm(f => ({ ...f, webhookUrl: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder="https://your-domain.com/api/v1/platform-admin/subscriptions/webhook" />
-            <p className="text-xs text-slate-400 mt-1">Eganow will send payment callbacks to this URL</p>
+            <input type="url" value={form.webhookUrl} onChange={e => setForm(f => ({ ...f, webhookUrl: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder={`https://your-domain.com/api/v1/platform-admin/subscriptions/webhook/${form.provider}`} />
+            <p className="text-xs text-slate-400 mt-1">Register this provider-specific URL for both collection and payout events.</p>
           </div>
         </div>
 
-        <div className="border-t border-slate-200 pt-6 space-y-4">
-          <h4 className="text-sm font-semibold text-slate-800">Platform Beneficiary &amp; Settlement</h4>
-          <p className="text-xs text-slate-500">
-            Tenants are the payer/source for platform bills. Confirmed collections credit the platform Eganow Collection account; the saved platform beneficiary receives external payouts.
-          </p>
-          <div className="grid gap-4 md:grid-cols-2">
-            <label className="block text-sm font-medium text-slate-700">
-              Settlement timing
-              <select value={form.settlementMode} onChange={e => setForm(f => ({ ...f, settlementMode: e.target.value as 'immediate' | 'accumulate' }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                <option value="immediate">Transfer and pay out each confirmed subscription collection</option>
-                <option value="accumulate">Accumulate in Collection until manual transfer/payout</option>
-              </select>
-            </label>
-            <label className="block text-sm font-medium text-slate-700">
-              Beneficiary account type
-              <select value={form.payoutAccountType} onChange={e => setForm(f => ({ ...f, payoutAccountType: e.target.value as 'bank' | 'momo', payoutPartnerCode: '' }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                <option value="momo">Mobile money</option>
-                <option value="bank">Bank</option>
-              </select>
-            </label>
-            <label className="block text-sm font-medium text-slate-700">
-              Bank or mobile-money partner
-              <select value={form.payoutPartnerCode} onChange={e => setForm(f => ({ ...f, payoutPartnerCode: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" disabled={!config?.hasApiPassword}>
-                <option value="">{payoutPartnersError || !config?.hasApiPassword ? 'Save collection credentials first' : 'Select partner'}</option>
-                {payoutPartners.filter(partner => partner.transType.toLowerCase() === form.payoutAccountType).map(partner => (
-                  <option key={partner.paypartnerCode} value={partner.paypartnerCode}>{partner.name || partner.paypartnerCode}</option>
-                ))}
-              </select>
-              {payoutPartnersError && <span role="alert" className="mt-1 block text-xs text-red-600">{payoutPartnersError}</span>}
-            </label>
-            <label className="block text-sm font-medium text-slate-700">
-              Beneficiary account holder
-              <input value={form.payoutAccountName} onChange={e => setForm(f => ({ ...f, payoutAccountName: e.target.value }))} maxLength={120} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" />
-            </label>
-            <label className="block text-sm font-medium text-slate-700">
-              Beneficiary bank account / MoMo number
-              <input value={form.payoutAccountNumber} onChange={e => setForm(f => ({ ...f, payoutAccountNumber: e.target.value }))} autoComplete="off" className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder={config?.payoutAccountNumberMasked ? `Saved ${config.payoutAccountNumberMasked} — leave blank to keep` : 'Enter account number'} required={!config?.payoutAccountNumberMasked} />
-            </label>
-            <div className="text-sm text-slate-600">
-              Saved destination
-              <p className="mt-1">{config?.payoutAccountName ? `${config.payoutAccountName} · ${config.payoutAccountNumberMasked} · ${config.payoutPartnerCode}` : 'Not configured'}</p>
+        {(
+          <div className="border-t border-slate-200 pt-6 space-y-4">
+            <h4 className="text-sm font-semibold text-slate-800">Platform Beneficiary &amp; Settlement</h4>
+            <p className="text-xs text-slate-500">
+              Tenants are the payer/source for platform bills. Confirmed collections credit the platform collection account; the saved beneficiary receives external payouts.
+            </p>
+            <div className="grid gap-4 md:grid-cols-2">
+              <label className="block text-sm font-medium text-slate-700">
+                Settlement timing
+                <select value={form.settlementMode} onChange={e => setForm(f => ({ ...f, settlementMode: e.target.value as 'immediate' | 'accumulate' }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                  <option value="immediate">{form.provider === 'paystack' ? 'Pay out directly from the provider balance' : 'Transfer and pay out each confirmed subscription collection'}</option>
+                  <option value="accumulate">Accumulate in Collection until manual transfer/payout</option>
+                </select>
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Beneficiary account type
+                <select value={form.payoutAccountType} onChange={e => setForm(f => ({ ...f, payoutAccountType: e.target.value as 'bank' | 'momo', payoutPartnerCode: '' }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                  <option value="momo">Mobile money</option>
+                  <option value="bank">Bank</option>
+                </select>
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Bank or mobile-money partner
+                <select value={form.payoutPartnerCode} onChange={e => setForm(f => ({ ...f, payoutPartnerCode: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" disabled={!selectedProviderConfigured || !config?.hasApiPassword}>
+                  <option value="">{payoutPartnersError || !selectedProviderConfigured || !config?.hasApiPassword ? 'Save provider credentials first' : 'Select partner'}</option>
+                  {payoutPartners.filter(partner => partner.transType.toLowerCase() === form.payoutAccountType).map(partner => (
+                    <option key={partner.paypartnerCode} value={partner.paypartnerCode}>{partner.name || partner.paypartnerCode}</option>
+                  ))}
+                </select>
+                {payoutPartnersError && <span role="alert" className="mt-1 block text-xs text-red-600">{payoutPartnersError}</span>}
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Beneficiary account holder
+                <input value={form.payoutAccountName} onChange={e => setForm(f => ({ ...f, payoutAccountName: e.target.value }))} maxLength={120} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" />
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Beneficiary bank account / MoMo number
+                <input value={form.payoutAccountNumber} onChange={e => setForm(f => ({ ...f, payoutAccountNumber: e.target.value }))} autoComplete="off" className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder={config?.payoutAccountNumberMasked ? `Saved ${config.payoutAccountNumberMasked} — leave blank to keep` : 'Enter account number'} required={!config?.payoutAccountNumberMasked} />
+              </label>
+              <div className="text-sm text-slate-600">
+                Saved destination
+                <p className="mt-1">{config?.payoutAccountName ? `${config.payoutAccountName} · ${config.payoutAccountNumberMasked} · ${config.payoutPartnerCode}` : 'Not configured'}</p>
+              </div>
             </div>
+            {isEganow && <details className="rounded-lg border border-slate-200 p-4">
+              <summary className="cursor-pointer text-sm font-medium text-slate-700">Separate Eganow Payout credentials (optional)</summary>
+              <p className="my-3 text-xs text-slate-500">Leave blank to use the platform Collection credentials for payouts.</p>
+              <div className="grid gap-4 md:grid-cols-3">
+                <label className="text-sm font-medium text-slate-700">Payout API username<input value={form.payoutApiUsername} onChange={e => setForm(f => ({ ...f, payoutApiUsername: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" /></label>
+                <label className="text-sm font-medium text-slate-700">Payout API password<input type="password" value={form.payoutApiPassword} onChange={e => setForm(f => ({ ...f, payoutApiPassword: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder={config?.hasPayoutApiPassword ? 'Leave blank to keep current' : ''} /></label>
+                <label className="text-sm font-medium text-slate-700">Payout x-Auth<input type="password" value={form.payoutXAuth} onChange={e => setForm(f => ({ ...f, payoutXAuth: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder={config?.hasPayoutXAuth ? 'Leave blank to keep current' : ''} /></label>
+              </div>
+            </details>}
+            {isHubtel && <label className="block text-sm font-medium text-slate-700">
+              Hubtel disbursement account number
+              <input value={form.payoutXAuth} onChange={e => setForm(f => ({ ...f, payoutXAuth: e.target.value }))} autoComplete="off" className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder={config?.hasPayoutXAuth && selectedProviderConfigured ? 'Leave blank to keep current' : 'Disbursement account number'} />
+            </label>}
+            <p className="text-xs text-slate-500">
+              Immediate mode uses this provider's payout service. Accumulate mode leaves subscription revenue in its collection balance for manual payout. Account numbers are encrypted at rest and shown only as a mask.
+            </p>
           </div>
-          <details className="rounded-lg border border-slate-200 p-4">
-            <summary className="cursor-pointer text-sm font-medium text-slate-700">Separate Eganow Payout credentials (optional)</summary>
-            <p className="my-3 text-xs text-slate-500">Leave blank to use the platform Collection credentials for payouts.</p>
-            <div className="grid gap-4 md:grid-cols-3">
-              <label className="text-sm font-medium text-slate-700">Payout API username<input value={form.payoutApiUsername} onChange={e => setForm(f => ({ ...f, payoutApiUsername: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" /></label>
-              <label className="text-sm font-medium text-slate-700">Payout API password<input type="password" value={form.payoutApiPassword} onChange={e => setForm(f => ({ ...f, payoutApiPassword: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder={config?.hasPayoutApiPassword ? 'Leave blank to keep current' : ''} /></label>
-              <label className="text-sm font-medium text-slate-700">Payout x-Auth<input type="password" value={form.payoutXAuth} onChange={e => setForm(f => ({ ...f, payoutXAuth: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder={config?.hasPayoutXAuth ? 'Leave blank to keep current' : ''} /></label>
-            </div>
-          </details>
-          <p className="text-xs text-slate-500">
-            Immediate mode transfers Collection → Payout, then pays this beneficiary. Accumulate mode leaves subscription revenue in Collection for manual transfer and payout. Account numbers are encrypted at rest and shown only as a mask.
-          </p>
-        </div>
+        )}
 
         <div className="border-t border-slate-200 pt-6 space-y-4">
           <h4 className="text-sm font-semibold text-slate-800">Entitlement & Billing Policy</h4>
@@ -1014,7 +1064,7 @@ function BillingConfigTab({
         </div>
 
         <button type="submit" disabled={saving} className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 disabled:opacity-50">
-          {saving ? 'Saving...' : 'Save Configuration'}
+          {saving ? 'Saving...' : `Save ${form.provider} payment configuration`}
         </button>
       </form>
 
@@ -1045,6 +1095,8 @@ interface PlatformSettlementPayout {
   id: string;
   sourceInvoiceId: string | null;
   transactionId: string;
+  provider: string;
+  providerReference: string | null;
   eganowReferenceNo: string | null;
   accountName: string;
   accountNumberMasked: string;
@@ -1065,7 +1117,13 @@ interface PlatformSettlementTransfer {
   createdAt: string;
 }
 
+export function PlatformAdminTransactionsPage() {
+  const { token } = usePlatformAdminAuth();
+  return <PlatformSettlementPanel token={token} />;
+}
+
 function PlatformSettlementPanel({ token }: { token: string | null }) {
+  const [config, setConfig] = useState<PlatformBillingConfig | null>(null);
   const [balances, setBalances] = useState<PlatformSettlementBalances | null>(null);
   const [payouts, setPayouts] = useState<PlatformSettlementPayout[]>([]);
   const [transfers, setTransfers] = useState<PlatformSettlementTransfer[]>([]);
@@ -1085,15 +1143,27 @@ function PlatformSettlementPanel({ token }: { token: string | null }) {
     return data as T;
   };
 
+  const postJson = async <T,>(path: string): Promise<T> => {
+    const response = await fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || data.message || `Request failed (${response.status})`);
+    return data as T;
+  };
+
   const refresh = async () => {
     setError('');
     try {
-      const [nextBalances, nextPayouts, nextTransfers, nextInvoices] = await Promise.all([
+      const [nextConfig, nextBalances, nextPayouts, nextTransfers, nextInvoices] = await Promise.all([
+        getJson<PlatformBillingConfig>('/platform-admin/subscriptions/billing-config'),
         getJson<PlatformSettlementBalances>('/platform-admin/subscriptions/billing-config/settlement-balances'),
         getJson<PlatformSettlementPayout[]>('/platform-admin/subscriptions/billing-config/payouts?limit=50'),
         getJson<PlatformSettlementTransfer[]>('/platform-admin/subscriptions/billing-config/transfers?limit=50'),
         getJson<SubscriptionInvoice[]>('/platform-admin/subscriptions/invoices'),
       ]);
+      setConfig(nextConfig);
       setBalances(nextBalances);
       setPayouts(nextPayouts);
       setTransfers(nextTransfers);
@@ -1186,12 +1256,13 @@ function PlatformSettlementPanel({ token }: { token: string | null }) {
   const selectedInvoiceRemainingAmount = selectedInvoice
     ? Math.max(0, selectedInvoice.amount - selectedInvoiceReservedAmount)
     : 0;
+  const supportsInternalTransfers = config?.provider.toLowerCase() !== 'paystack';
 
   const refreshPayout = async (payoutItem: PlatformSettlementPayout) => {
     setBusy(true);
     setError('');
     try {
-      await getJson(`/platform-admin/subscriptions/billing-config/payouts/${payoutItem.id}/refresh`);
+      await postJson(`/platform-admin/subscriptions/billing-config/payouts/${payoutItem.id}/refresh`);
       setMessage('Platform payout status refreshed.');
       await refresh();
     } catch (err) {
@@ -1205,7 +1276,7 @@ function PlatformSettlementPanel({ token }: { token: string | null }) {
     setBusy(true);
     setError('');
     try {
-      const result = await getJson<{ status: string }>(`/platform-admin/subscriptions/invoices/${invoice.id}/refresh`);
+      const result = await postJson<{ status: string }>(`/platform-admin/subscriptions/invoices/${invoice.id}/refresh`);
       setMessage(`Subscription collection status: ${result.status}.`);
       await refresh();
     } catch (err) {
@@ -1218,7 +1289,7 @@ function PlatformSettlementPanel({ token }: { token: string | null }) {
   return (
     <section className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <div><h3 className="font-semibold text-slate-800">Platform transactions</h3><p className="text-xs text-slate-500">Collections and payouts are reconciled automatically every 25 seconds. Platform GL mapping is not enabled.</p></div>
+        <div><h3 className="font-semibold text-slate-800">Platform transactions</h3><p className="text-xs text-slate-500">Pending transactions are checked every 25 seconds and marked failed after 10 minutes if unresolved; timed-out transactions remain manually reconcilable. Platform GL mapping is not enabled.</p></div>
         <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" disabled={busy} onClick={() => void refresh()}>Refresh balances</button>
       </div>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
@@ -1229,10 +1300,10 @@ function PlatformSettlementPanel({ token }: { token: string | null }) {
             <PlatformBalanceCard title="Platform Collection" accountId={balances.collectionAccountId} current={balances.collectionBalance} available={balances.collectionAvailableBalance} currency={balances.collectionCurrency} />
             <PlatformBalanceCard title="Platform Payout" accountId={balances.payoutAccountId} current={balances.payoutBalance} available={balances.payoutAvailableBalance} currency={balances.payoutCurrency} />
           </div>
-          <form onSubmit={transfer} className="grid gap-3 rounded-lg border p-4 md:grid-cols-2 md:items-end">
-            <p className="text-sm text-slate-600">Move accumulated funds from Collection → Payout.</p>
+          {supportsInternalTransfers && <form onSubmit={transfer} className="grid gap-3 rounded-lg border p-4 md:grid-cols-2 md:items-end">
+            <p className="text-sm text-slate-600">Move accumulated funds from this provider's Collection account to its Payout account.</p>
             <div className="flex gap-2"><input type="number" min="0.01" max={balances.collectionAvailableBalance ?? balances.collectionBalance} step="0.01" required aria-label="Transfer amount" className="w-full rounded-lg border px-3 py-2" value={transferAmount} onChange={event => setTransferAmount(event.target.value)} /><button className="rounded-lg bg-indigo-600 px-4 py-2 text-white disabled:opacity-50" disabled={busy || !transferAmount || Number(transferAmount) > (balances.collectionAvailableBalance ?? balances.collectionBalance)}>Transfer</button></div>
-          </form>
+          </form>}
           <form onSubmit={payout} className="grid gap-3 rounded-lg border p-4 md:grid-cols-4 md:items-end">
             <label className="text-sm font-medium">Paid invoice source<select required className="mt-1 w-full rounded-lg border px-3 py-2" value={sourceInvoiceId} onChange={event => setSourceInvoiceId(event.target.value)}><option value="">Select a paid invoice</option>{eligibleInvoices.map(invoice => <option key={invoice.id} value={invoice.id}>{invoice.planKey} · {invoice.purpose} · {invoice.currency} {invoice.amount.toFixed(2)}</option>)}</select></label>
             <label className="text-sm font-medium">Payout amount<input type="number" min="0.01" max={selectedInvoiceRemainingAmount || undefined} step="0.01" required className="mt-1 w-full rounded-lg border px-3 py-2" value={payoutAmount} onChange={event => setPayoutAmount(event.target.value)} /><span className="mt-1 block text-xs text-slate-500">Remaining eligible: {selectedInvoice?.currency ?? ''} {selectedInvoiceRemainingAmount.toFixed(2)}</span></label>
@@ -1244,15 +1315,15 @@ function PlatformSettlementPanel({ token }: { token: string | null }) {
       <div className="overflow-x-auto rounded-lg border">
         <h4 className="border-b px-4 py-3 text-sm font-semibold">Platform subscription collections</h4>
         <table className="min-w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-2">Transaction</th><th className="px-4 py-2">Tenant</th><th className="px-4 py-2">Amount</th><th className="px-4 py-2">Status</th><th className="px-4 py-2">Action</th></tr></thead><tbody className="divide-y">
-          {invoices.map(invoice => <tr key={invoice.id}><td className="px-4 py-2 font-mono text-xs">{invoice.paymentReference || invoice.id}</td><td className="px-4 py-2">{invoice.tenantId}</td><td className="px-4 py-2">{new Intl.NumberFormat(undefined, { style: 'currency', currency: invoice.currency }).format(invoice.amount)}</td><td className="px-4 py-2">{invoice.status}{invoice.failureReason ? `: ${invoice.failureReason}` : ''}</td><td className="px-4 py-2">{invoice.status === 'pending' && <button type="button" disabled={busy} className="text-indigo-700 hover:underline" onClick={() => void refreshInvoice(invoice)}>Check status</button>}</td></tr>)}
+          {invoices.map(invoice => <tr key={invoice.id}><td className="px-4 py-2 font-mono text-xs">{invoice.paymentReference || invoice.id}</td><td className="px-4 py-2">{invoice.tenantId}</td><td className="px-4 py-2">{new Intl.NumberFormat(undefined, { style: 'currency', currency: invoice.currency }).format(invoice.amount)}</td><td className="px-4 py-2">{invoice.status}{invoice.failureReason ? `: ${invoice.failureReason}` : ''}</td><td className="px-4 py-2">{(invoice.status === 'pending' || invoice.failureReason === 'Transaction timed out after 10 minutes; manual status reconciliation is available.') && <button type="button" disabled={busy} className="text-indigo-700 hover:underline" onClick={() => void refreshInvoice(invoice)}>Check status</button>}</td></tr>)}
           {!invoices.length && <tr><td className="px-4 py-3 text-slate-500" colSpan={5}>No subscription collections recorded.</td></tr>}
         </tbody></table>
       </div>
       <div className="overflow-x-auto rounded-lg border">
         <h4 className="border-b px-4 py-3 text-sm font-semibold">Platform external payouts</h4>
-        <table className="min-w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-2">Amount</th><th className="px-4 py-2">Source invoice</th><th className="px-4 py-2">Beneficiary</th><th className="px-4 py-2">Status</th><th className="px-4 py-2">Action</th></tr></thead><tbody className="divide-y">
-          {payouts.map(item => <tr key={item.id}><td className="px-4 py-2">{new Intl.NumberFormat(undefined, { style: 'currency', currency: item.currency }).format(item.amount)}</td><td className="px-4 py-2 font-mono text-xs">{item.sourceInvoiceId || '—'}</td><td className="px-4 py-2">{item.accountName} · {item.accountNumberMasked}</td><td className="px-4 py-2">{item.status}{item.failureReason ? `: ${item.failureReason}` : ''}</td><td className="px-4 py-2">{item.status === 'pending' && <button type="button" disabled={busy} className="text-indigo-700 hover:underline" onClick={() => void refreshPayout(item)}>Check status</button>}</td></tr>)}
-          {!payouts.length && <tr><td className="px-4 py-3 text-slate-500" colSpan={5}>No platform payouts recorded.</td></tr>}
+        <table className="min-w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-2">Provider</th><th className="px-4 py-2">Amount</th><th className="px-4 py-2">Source invoice</th><th className="px-4 py-2">Beneficiary</th><th className="px-4 py-2">Status</th><th className="px-4 py-2">Action</th></tr></thead><tbody className="divide-y">
+          {payouts.map(item => <tr key={item.id}><td className="px-4 py-2 capitalize">{item.provider}</td><td className="px-4 py-2">{new Intl.NumberFormat(undefined, { style: 'currency', currency: item.currency }).format(item.amount)}</td><td className="px-4 py-2 font-mono text-xs">{item.sourceInvoiceId || '—'}</td><td className="px-4 py-2">{item.accountName} · {item.accountNumberMasked}</td><td className="px-4 py-2">{item.status}{item.failureReason ? `: ${item.failureReason}` : ''}</td><td className="px-4 py-2">{(item.status === 'pending' || item.failureReason === 'Eganow returned an unrecognized payout status.' || item.failureReason === 'Transaction timed out after 10 minutes; manual status reconciliation is available.') && <button type="button" disabled={busy} className="text-indigo-700 hover:underline" onClick={() => void refreshPayout(item)}>Check status</button>}</td></tr>)}
+          {!payouts.length && <tr><td className="px-4 py-3 text-slate-500" colSpan={6}>No platform payouts recorded.</td></tr>}
         </tbody></table>
       </div>
       <div className="overflow-x-auto rounded-lg border">

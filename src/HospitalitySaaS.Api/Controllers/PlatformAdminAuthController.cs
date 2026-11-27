@@ -11,6 +11,11 @@ public record BootstrapPlatformAdminDto(
     string Password,
     [property: Required, StringLength(256, MinimumLength = 32)] string BootstrapToken);
 public record PlatformAdminLoginDto(string Email, string Password);
+public sealed class PlatformAdminRefreshDto
+{
+    [Required, StringLength(128, MinimumLength = 32)]
+    public string RefreshToken { get; init; } = string.Empty;
+}
 
 /// <summary>
 /// Routed under api/v1/platform-admin/..., which
@@ -42,9 +47,31 @@ public class PlatformAdminAuthController : ControllerBase
 
     [HttpPost("login")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> Login([FromBody] PlatformAdminLoginDto dto, CancellationToken ct)
     {
         var result = await _authService.LoginAsync(new PlatformAdminLoginRequest(dto.Email, dto.Password), ct);
-        return result.Success ? Ok(new { token = result.Token, expiresAt = result.ExpiresAt }) : Unauthorized(new { error = result.Error });
+        return result.Success
+            ? Ok(new { token = result.Token, expiresAt = result.ExpiresAt, refreshToken = result.RefreshToken })
+            : Unauthorized(new { error = result.Error });
+    }
+
+    [HttpPost("refresh")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> Refresh([FromBody] PlatformAdminRefreshDto dto, CancellationToken ct)
+    {
+        var result = await _authService.RefreshAsync(dto.RefreshToken, ct);
+        return result.Success
+            ? Ok(new { token = result.Token, expiresAt = result.ExpiresAt, refreshToken = result.RefreshToken })
+            : Unauthorized(new { error = result.Error });
+    }
+
+    [HttpPost("logout")]
+    [AllowAnonymous]
+    public async Task<IActionResult> Logout([FromBody] PlatformAdminRefreshDto dto, CancellationToken ct)
+    {
+        await _authService.LogoutAsync(dto.RefreshToken, ct);
+        return Ok();
     }
 }

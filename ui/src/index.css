@@ -220,6 +220,10 @@
 #root { min-height: 100vh; }
 .app-main { min-width: 0; }
 .app-main > * { width: 100%; max-width: 1680px; margin-inline: auto; }
+.platform-admin-header {
+  background-color: var(--surface);
+  border-color: var(--border);
+}
 h1, h2, h3, h4 { letter-spacing: -0.025em; }
 main h1 { font-size: clamp(1.35rem, 1.1rem + 1vw, 1.65rem); line-height: 1.2; }
 main h2 { font-size: clamp(1.25rem, 1.1rem + .8vw, 1.65rem); line-height: 1.25; }
@@ -310,7 +314,11 @@ input:not([type="checkbox"]):not([type="radio"]), select, textarea { border-radi
 [data-theme="dark"] .theme-control select { background: transparent; border-color: transparent; }
 [data-theme="dark"] input::placeholder, [data-theme="dark"] textarea::placeholder { color: #8190a5; }
 [data-theme="dark"] option { color: var(--text-primary); background: var(--surface); }
-[data-theme="dark"] .card { border-color: var(--border); }
+[data-theme="dark"] .card {
+  color: var(--text-primary);
+  background-color: var(--surface);
+  border-color: var(--border);
+}
 [data-theme="dark"] .dialog-error-toast { color: #fecaca !important; background-color: #351c25 !important; border-color: #70404a !important; }
 [data-theme="dark"] .shadow-sm { --tw-shadow-color: rgb(0 0 0 / 14%); }
 [data-theme="dark"] .theme-control { border-color: var(--border); }

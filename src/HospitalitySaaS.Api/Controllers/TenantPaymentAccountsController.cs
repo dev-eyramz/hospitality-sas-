@@ -108,6 +108,42 @@ public class TenantPaymentAccountsController : ControllerBase
         return result.Success ? Ok(result.Account) : BadRequest(new { error = result.Error });
     }
 
+    [HttpGet("beneficiaries")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> ListBeneficiaries(CancellationToken ct)
+        => Ok(await _service.ListBeneficiariesAsync(RequireTenantId(), ct));
+
+    [HttpPost("beneficiaries")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> CreateBeneficiary(
+        [FromBody] TenantPaymentAccountsService.BeneficiaryRequest request,
+        CancellationToken ct)
+    {
+        var result = await _service.CreateBeneficiaryAsync(RequireTenantId(), request, ct);
+        return result.Success ? Ok(result.Beneficiary) : BadRequest(new { error = result.Error });
+    }
+
+    [HttpPut("beneficiaries/{beneficiaryId:guid}")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> UpdateBeneficiary(
+        Guid beneficiaryId,
+        [FromBody] TenantPaymentAccountsService.BeneficiaryRequest request,
+        CancellationToken ct)
+    {
+        var result = await _service.UpdateBeneficiaryAsync(RequireTenantId(), beneficiaryId, request, ct);
+        return result.Success ? Ok(result.Beneficiary) : BadRequest(new { error = result.Error, beneficiary = result.Beneficiary });
+    }
+
+    [HttpPut("beneficiaries/{beneficiaryId:guid}/active")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> SetBeneficiaryActive(
+        Guid beneficiaryId, [FromBody] SetBeneficiaryActiveRequest request, CancellationToken ct)
+    {
+        var result = await _service.SetBeneficiaryActiveAsync(
+            RequireTenantId(), beneficiaryId, request.IsActive, ct);
+        return result.Success ? NoContent() : NotFound(new { error = result.Error });
+    }
+
     [HttpGet("payouts")]
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> ListPayouts([FromQuery] int limit = 50, CancellationToken ct = default)
@@ -175,4 +211,6 @@ public class TenantPaymentAccountsController : ControllerBase
         var transfers = await _service.ListTransfersAsync(tenantId, limit, ct);
         return Ok(transfers);
     }
+
+    public record SetBeneficiaryActiveRequest(bool IsActive);
 }

@@ -46,7 +46,22 @@ namespace HospitalitySaaS.Infrastructure.Payments;
 public class HubtelPaymentGateway : IPaymentGateway
 {
     private const string ReceiveMoneyBaseUrl = "https://rmp.hubtel.com";
-    private const string StatusCheckBaseUrl = "https://rmsc.hubtel.com";
+    private const string StatusCheckBaseUrl = "https://api-txnstatus.hubtel.com";
+    private const string SendMoneyBaseUrl = "https://smp.hubtel.com";
+    private const string PayoutStatusBaseUrl = "https://smrsc.hubtel.com";
+    private const string BalanceTransferBaseUrl = "https://trnf.hubtel.com";
+    private static readonly PaymentPartner[] MobileMoneyPartners =
+    [
+        new("mtn-gh", "momo", "MTN"),
+        new("vodafone-gh", "momo", "Telecel"),
+        new("tigo-gh", "momo", "AirtelTigo")
+    ];
+    private static readonly string[] GhanaBankCodes =
+    [
+        "300302", "300303", "300304", "300305", "300306", "300307", "300309", "300310",
+        "300311", "300312", "300313", "300316", "300317", "300318", "300319", "300320",
+        "300322", "300323", "300324", "300325", "300329", "300331", "300334", "300362"
+    ];
 
     private readonly PluggableGatewayConfig _config;
     private readonly HttpClient _http;
@@ -138,6 +153,68 @@ public class HubtelPaymentGateway : IPaymentGateway
         }
     }
 
+    public async Task<PaymentIntentResult> CreatePaymentIntentAsync(
+        decimal amount, string currency, Guid tenantId, Guid orderId,
+        PaymentCollectionDetails? details, CancellationToken ct)
+    {
+        if (details is null)
+            return await CreatePaymentIntentAsync(amount, currency, tenantId, orderId, ct);
+        if (amount <= 0 || decimal.Round(amount, 2) != amount)
+            return new(false, "Payment amount must be positive and no more than two decimal places.", null, null);
+        if (string.IsNullOrWhiteSpace(_config.WebhookUrl))
+            return new(false, "Hubtel collection callback URL is not configured.", null, null);
+        if (!string.Equals(currency, "GHS", StringComparison.OrdinalIgnoreCase))
+            return new(false, "Hubtel collections currently require GHS.", null, null);
+
+        var channel = MobileMoneyPartners.FirstOrDefault(item =>
+            string.Equals(item.Code, details.PartnerCode, StringComparison.OrdinalIgnoreCase));
+        var msisdn = NormalizeGhanaMobileNumber(details.AccountNumber);
+        if (channel is null || msisdn is null)
+            return new(false, "Select a supported Hubtel mobile-money network and enter a valid Ghanaian number.", null, null);
+
+        try
+        {
+            var clientReference = !string.IsNullOrWhiteSpace(details.TransactionId)
+                && details.TransactionId.Length <= 36
+                ? details.TransactionId
+                : Guid.NewGuid().ToString("N");
+            using var request = CreateAuthorizedRequest(HttpMethod.Post,
+                $"{ReceiveMoneyBaseUrl}/merchantaccount/merchants/{Uri.EscapeDataString(_config.XAuth!)}/receive/mobilemoney");
+            request.Content = JsonContent.Create(new
+            {
+                CustomerName = details.AccountName ?? "",
+                CustomerMsisdn = msisdn,
+                CustomerEmail = details.Email ?? "",
+                Channel = channel.Code,
+                Amount = amount,
+                PrimaryCallbackUrl = _config.WebhookUrl,
+                Description = details.Narration ?? $"Payment for order {orderId}",
+                ClientReference = clientReference
+            });
+
+            using var response = await _http.SendAsync(request, ct);
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+            var responseCode = GetString(body, "ResponseCode", "responseCode");
+            if (!response.IsSuccessStatusCode)
+                return new(false, $"Hubtel Receive Money request failed ({(int)response.StatusCode}).", null, null);
+            if (responseCode is "0000" or "0001")
+                return new(true, null, clientReference, null, responseCode == "0000" ? "successful" : "pending");
+            return new(false, $"Hubtel returned unexpected ResponseCode: {responseCode}", null, null);
+        }
+        catch (HttpRequestException ex)
+        {
+            return new(false, ex.Message, null, null);
+        }
+        catch (JsonException)
+        {
+            return new(false, "Hubtel returned an invalid Receive Money response.", null, null);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            return new(false, $"Hubtel Receive Money request timed out: {ex.Message}", null, null);
+        }
+    }
+
     /// <summary>
     /// Hubtel's Receive Money API doesn't have a documented refund
     /// endpoint in the Direct Receive Money docs. Mobile money
@@ -148,6 +225,294 @@ public class HubtelPaymentGateway : IPaymentGateway
     public Task<RefundResult> RefundAsync(string providerPaymentIntentId, decimal? amount, CancellationToken ct) =>
         Task.FromResult(new RefundResult(false,
             "Hubtel Receive Money API does not support automated refunds. Process refunds manually via the Hubtel dashboard or use the Send Money (disbursement) API."));
+
+    public Task<IReadOnlyList<PaymentPartner>> GetPartnersAsync(string countryCode, bool forPayout, CancellationToken ct)
+    {
+        if (!string.Equals(countryCode, "GH0233", StringComparison.OrdinalIgnoreCase))
+            return Task.FromResult<IReadOnlyList<PaymentPartner>>([]);
+
+        IReadOnlyList<PaymentPartner> partners = forPayout
+            ? MobileMoneyPartners.Concat(GhanaBankCodes.Select(code => new PaymentPartner(code, "bank", $"Bank code {code}"))).ToList()
+            : MobileMoneyPartners;
+        return Task.FromResult(partners);
+    }
+
+    public async Task<GatewayPayoutResult> InitiatePayoutAsync(GatewayPayoutRequest request, CancellationToken ct)
+    {
+        if (request.Amount <= 0 || decimal.Round(request.Amount, 2) != request.Amount)
+            return new(false, "failed", "Payout amount must be positive and no more than two decimal places.", null);
+        if (string.IsNullOrWhiteSpace(_config.PayoutXAuth))
+            return new(false, "failed", "Hubtel disbursement account number is not configured.", null);
+        if (string.IsNullOrWhiteSpace(request.Callback))
+            return new(false, "failed", "Hubtel payout callback URL is not configured.", null);
+        if (!string.Equals(request.Currency, "GHS", StringComparison.OrdinalIgnoreCase))
+            return new(false, "failed", "Hubtel payouts currently require GHS.", null);
+
+        var partner = (await GetPartnersAsync("GH0233", true, ct)).FirstOrDefault(item =>
+            string.Equals(item.Code, request.PartnerCode, StringComparison.OrdinalIgnoreCase));
+        if (partner is null || !string.Equals(partner.AccountType, request.AccountType, StringComparison.OrdinalIgnoreCase))
+            return new(false, "failed", "Selected Hubtel payout destination does not match the account type.", null);
+        if (request.TransactionId.Length > 36
+            || request.TransactionId.Any(character => !char.IsAsciiLetterOrDigit(character)))
+            return new(false, "failed", "Hubtel payout reference must be alphanumeric and no more than 36 characters.", null);
+        var recipientMsisdn = partner.AccountType == "momo"
+            ? NormalizeGhanaMobileNumber(request.AccountNumber)
+            : null;
+        if (partner.AccountType == "momo" && recipientMsisdn is null)
+            return new(false, "failed", "Enter a valid Ghanaian mobile-money number.", null);
+
+        var endpoint = partner.AccountType == "momo"
+            ? $"{SendMoneyBaseUrl}/api/merchants/{Uri.EscapeDataString(_config.PayoutXAuth)}/send/mobilemoney"
+            : $"{SendMoneyBaseUrl}/api/merchants/{Uri.EscapeDataString(_config.PayoutXAuth)}/send/bank/gh/{Uri.EscapeDataString(partner.Code)}";
+        object payload = partner.AccountType == "momo"
+            ? new
+            {
+                RecipientName = request.AccountName,
+                RecipientMsisdn = recipientMsisdn,
+                Channel = partner.Code,
+                Amount = request.Amount,
+                PrimaryCallbackURL = request.Callback,
+                Description = request.Narration ?? "Third-party payout",
+                ClientReference = request.TransactionId
+            }
+            : new
+            {
+                Amount = request.Amount,
+                BankName = partner.Name,
+                BankBranch = "",
+                BankBranchCode = "",
+                BankAccountNumber = request.AccountNumber,
+                BankAccountName = request.AccountName,
+                ClientReference = request.TransactionId,
+                PrimaryCallbackUrl = request.Callback,
+                Description = request.Narration ?? "Third-party payout",
+                RecipientPhoneNumber = ""
+            };
+
+        try
+        {
+            using var message = CreateAuthorizedRequest(HttpMethod.Post, endpoint);
+            message.Content = JsonContent.Create(payload);
+            using var response = await _http.SendAsync(message, ct);
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+            if (!response.IsSuccessStatusCode)
+                return new(false, "failed", $"Hubtel payout request failed ({(int)response.StatusCode}).", null);
+
+            var responseCode = GetString(body, "ResponseCode");
+            var data = GetObject(body, "Data");
+            var providerReference = GetString(data, "TransactionId", "ExternalTransactionId");
+            return responseCode switch
+            {
+                "0000" => new(true, "successful", null, providerReference),
+                "0001" => new(true, "pending", null, providerReference),
+                _ => new(false, "failed", GetString(data, "Description") ?? GetString(body, "Message")
+                    ?? $"Hubtel rejected the payout with response code {responseCode ?? "unknown"}.", providerReference)
+            };
+        }
+        catch (HttpRequestException ex)
+        {
+            return new(false, "failed", $"Hubtel payout request failed: {ex.Message}", null);
+        }
+        catch (JsonException)
+        {
+            return new(false, "failed", "Hubtel returned an invalid payout response.", null);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            return new(false, "failed", $"Hubtel payout request timed out: {ex.Message}", null);
+        }
+    }
+
+    public async Task<PaymentStatusCheckResult?> CheckPayoutStatusAsync(string transactionId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(_config.PayoutXAuth))
+            return null;
+        try
+        {
+            var uri = $"{PayoutStatusBaseUrl}/api/merchants/{Uri.EscapeDataString(_config.PayoutXAuth)}" +
+                $"/transactions/status?clientReference={Uri.EscapeDataString(transactionId)}";
+            using var request = CreateAuthorizedRequest(HttpMethod.Get, uri);
+            using var response = await _http.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode)
+                return null;
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+            var data = GetObject(body, "Data");
+            var status = GetString(data, "transactionStatus", "TransactionStatus", "Status")?.ToLowerInvariant();
+            return status switch
+            {
+                "success" or "successful" => PaymentStatusCheckResult.Succeeded(),
+                "failed" or "failure" or "expired" or "cancelled" =>
+                    PaymentStatusCheckResult.Failed(GetString(data, "Description") ?? "Hubtel payout failed."),
+                "pending" or "processing" => PaymentStatusCheckResult.Pending(),
+                _ => null
+            };
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    public async Task<AccountBalances?> GetAccountBalancesAsync(CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(_config.XAuth) || string.IsNullOrWhiteSpace(_config.PayoutXAuth))
+            return null;
+        try
+        {
+            var collectionBalance = await GetBalanceAsync(
+                $"{BalanceTransferBaseUrl}/api/inter-transfers/{Uri.EscapeDataString(_config.XAuth)}", ct);
+            var payoutBalance = await GetBalanceAsync(
+                $"{BalanceTransferBaseUrl}/api/inter-transfers/prepaid/{Uri.EscapeDataString(_config.PayoutXAuth)}", ct);
+            if (collectionBalance is null || payoutBalance is null)
+                return null;
+            return new AccountBalances(
+                _config.XAuth, collectionBalance.Value, "GHS",
+                _config.PayoutXAuth, payoutBalance.Value, "GHS",
+                collectionBalance, payoutBalance);
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    public async Task<InternalTransferResult> InternalTransferAsync(
+        decimal amount, string fromAccountType, string toAccountType, CancellationToken ct)
+    {
+        if (amount <= 0 || !string.Equals(fromAccountType, "collection", StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(toAccountType, "payout", StringComparison.OrdinalIgnoreCase))
+            return InternalTransferResult.Failed("Hubtel transfers must move a positive amount from collection to disbursement.");
+        if (string.IsNullOrWhiteSpace(_config.XAuth) || string.IsNullOrWhiteSpace(_config.PayoutXAuth)
+            || string.IsNullOrWhiteSpace(_config.WebhookUrl))
+            return InternalTransferResult.Failed("Hubtel collection/disbursement accounts and callback URL are required for transfers.");
+
+        try
+        {
+            using var request = CreateAuthorizedRequest(HttpMethod.Post,
+                $"{BalanceTransferBaseUrl}/api/inter-transfers/{Uri.EscapeDataString(_config.XAuth)}");
+            request.Content = JsonContent.Create(new
+            {
+                Description = "Collection to disbursement account transfer",
+                Amount = amount,
+                ClientReference = Guid.NewGuid().ToString("N"),
+                DestinationAccountNumber = _config.PayoutXAuth,
+                PrimaryCallbackUrl = _config.WebhookUrl
+            });
+            using var response = await _http.SendAsync(request, ct);
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+            var responseCode = GetString(body, "responseCode", "ResponseCode");
+            if (!response.IsSuccessStatusCode || responseCode is not ("0000" or "0001"))
+                return InternalTransferResult.Failed(GetString(body, "message", "Message")
+                    ?? $"Hubtel internal transfer failed ({(int)response.StatusCode}).");
+            return InternalTransferResult.Succeeded(GetString(GetObject(body, "data", "Data"), "clientReference", "ClientReference"));
+        }
+        catch (HttpRequestException ex)
+        {
+            return InternalTransferResult.Failed($"Hubtel internal transfer failed: {ex.Message}");
+        }
+        catch (JsonException)
+        {
+            return InternalTransferResult.Failed("Hubtel returned an invalid internal-transfer response.");
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            return InternalTransferResult.Failed($"Hubtel internal transfer timed out: {ex.Message}");
+        }
+    }
+
+    public bool SupportsInternalTransfers => true;
+
+    private HttpRequestMessage CreateAuthorizedRequest(HttpMethod method, string uri)
+    {
+        var request = new HttpRequestMessage(method, uri);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Basic",
+            Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{_config.ApiUsername}:{_config.ApiPassword}")));
+        return request;
+    }
+
+    private async Task<decimal?> GetBalanceAsync(string uri, CancellationToken ct)
+    {
+        using var request = CreateAuthorizedRequest(HttpMethod.Get, uri);
+        using var response = await _http.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode)
+            return null;
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+        if (!string.Equals(GetString(body, "responseCode", "ResponseCode"), "0000", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return GetDecimal(GetObject(body, "data", "Data"), "amount", "Amount");
+    }
+
+    private static string? NormalizeGhanaMobileNumber(string value)
+    {
+        var digits = new string(value.Where(char.IsAsciiDigit).ToArray());
+        if (digits.StartsWith("0", StringComparison.Ordinal) && digits.Length == 10)
+            digits = $"233{digits[1..]}";
+        else if (digits.StartsWith("233", StringComparison.Ordinal) && digits.Length == 12)
+            return digits;
+        return digits.Length == 12 && digits.StartsWith("233", StringComparison.Ordinal) ? digits : null;
+    }
+
+    private static JsonElement GetObject(JsonElement element, params string[] propertyNames)
+    {
+        foreach (var name in propertyNames)
+        {
+            if (element.ValueKind == JsonValueKind.Object
+                && element.TryGetProperty(name, out var value)
+                && value.ValueKind == JsonValueKind.Object)
+                return value;
+        }
+        return default;
+    }
+
+    private static string? GetString(JsonElement element, params string[] propertyNames)
+    {
+        foreach (var name in propertyNames)
+        {
+            if (element.ValueKind == JsonValueKind.Object
+                && element.TryGetProperty(name, out var value))
+            {
+                if (value.ValueKind == JsonValueKind.String)
+                    return value.GetString();
+                if (value.ValueKind == JsonValueKind.Number)
+                    return value.ToString();
+            }
+        }
+        return null;
+    }
+
+    private static decimal? GetDecimal(JsonElement element, params string[] propertyNames)
+    {
+        foreach (var name in propertyNames)
+        {
+            if (element.ValueKind == JsonValueKind.Object
+                && element.TryGetProperty(name, out var value))
+            {
+                if (value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number))
+                    return number;
+                if (value.ValueKind == JsonValueKind.String
+                    && decimal.TryParse(value.GetString(), System.Globalization.NumberStyles.Number,
+                        System.Globalization.CultureInfo.InvariantCulture, out number))
+                    return number;
+            }
+        }
+        return null;
+    }
 
     /// <summary>
     /// Parses the Hubtel webhook callback. Hubtel POSTs to the
@@ -186,36 +551,46 @@ public class HubtelPaymentGateway : IPaymentGateway
             return null;
         }
 
-        // Extract ClientReference (we set this to "tenantId:orderId")
-        if (!root.TryGetProperty("ClientReference", out var refProp))
+        var data = GetObject(root, "Data", "data");
+        if (data.ValueKind != JsonValueKind.Object)
+            data = root;
+        var clientReference = GetString(data, "ClientReference", "clientReference")
+            ?? GetString(root, "ClientReference", "clientReference");
+        if (string.IsNullOrWhiteSpace(clientReference))
             return null;
-        var parts = (refProp.GetString() ?? string.Empty).Split(':');
-        if (parts.Length != 2 || !Guid.TryParse(parts[0], out var tenantId) || !Guid.TryParse(parts[1], out var orderId))
-            return null;
-
-        // Transaction ID
-        var transactionId = root.TryGetProperty("InvoiceNumber", out var invProp)
-            ? invProp.ToString()
-            : root.TryGetProperty("Reference", out var refProp2) ? refProp2.GetString() : null;
-        if (string.IsNullOrEmpty(transactionId))
-            return null;
+        var parts = clientReference.Split(':');
+        var tenantId = Guid.Empty;
+        var orderId = Guid.Empty;
+        var hasPaymentContext = parts.Length >= 2
+            && Guid.TryParse(parts[0], out tenantId)
+            && Guid.TryParse(parts[1], out orderId);
+        if (!hasPaymentContext)
+        {
+            tenantId = Guid.Empty;
+            orderId = Guid.Empty;
+        }
+        var transactionId = hasPaymentContext
+            ? GetString(data, "InvoiceNumber", "Reference") ?? GetString(root, "InvoiceNumber", "Reference") ?? clientReference
+            : clientReference;
 
         // Status mapping
-        var responseCode = root.TryGetProperty("ResponseCode", out var codeProp) ? codeProp.GetString() : null;
-        var status = root.TryGetProperty("Status", out var statusProp) ? statusProp.GetString() : null;
+        var responseCode = GetString(data, "ResponseCode", "responseCode")
+            ?? GetString(root, "ResponseCode", "responseCode");
+        var status = GetString(data, "Status", "status", "transactionStatus")
+            ?? GetString(root, "Status", "status");
 
         var type = (responseCode, status) switch
         {
-            ("0000", _) or (_, "Success") => WebhookEventType.PaymentSucceeded,
-            (_, "Failed") or (_, "Failure") => WebhookEventType.PaymentFailed,
+            ("0000", _) or (_, "Success") or (_, "successful") => WebhookEventType.PaymentSucceeded,
+            ("2001", _) or (_, "Failed") or (_, "Failure") => WebhookEventType.PaymentFailed,
             _ => WebhookEventType.Unknown
         };
 
         var failureReason = type == WebhookEventType.PaymentFailed
-            ? (root.TryGetProperty("ResponseMsg", out var msgProp) ? msgProp.GetString() : status)
+            ? GetString(data, "ResponseMsg", "Description") ?? GetString(root, "ResponseMsg", "Description") ?? status
             : null;
 
-        return new PaymentWebhookEvent(type, transactionId, tenantId, orderId, failureReason);
+        return new PaymentWebhookEvent(type, transactionId, tenantId, orderId, failureReason, status ?? responseCode);
     }
 
     /// <summary>
@@ -230,20 +605,19 @@ public class HubtelPaymentGateway : IPaymentGateway
     {
         try
         {
-            var accountNumber = _config.XAuth;
-            using var request = new HttpRequestMessage(HttpMethod.Get,
-                $"{StatusCheckBaseUrl}/v1/merchantaccount/merchants/{accountNumber}/transactions/status?clientReference={Uri.EscapeDataString(clientReference)}");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Basic",
-                Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{_config.ApiUsername}:{_config.ApiPassword}")));
+            var accountNumber = Uri.EscapeDataString(_config.XAuth!);
+            using var request = CreateAuthorizedRequest(HttpMethod.Get,
+                $"{StatusCheckBaseUrl}/transactions/{accountNumber}/status?clientReference={Uri.EscapeDataString(clientReference)}");
 
-            var response = await _http.SendAsync(request, ct);
+            using var response = await _http.SendAsync(request, ct);
             var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
 
             if (!response.IsSuccessStatusCode)
                 return (false, null, null, $"Hubtel status check failed ({(int)response.StatusCode}).");
 
-            var statusCode = body.TryGetProperty("ResponseCode", out var codeProp) ? codeProp.GetString() : null;
-            var statusMsg = body.TryGetProperty("Status", out var statusProp) ? statusProp.GetString() : null;
+            var statusCode = GetString(body, "ResponseCode", "responseCode");
+            var data = GetObject(body, "Data", "data");
+            var statusMsg = GetString(data, "transactionStatus", "Status", "status");
             return (true, statusMsg, statusCode, null);
         }
         catch (HttpRequestException ex)
@@ -263,11 +637,18 @@ public class HubtelPaymentGateway : IPaymentGateway
         if (!success)
             return null;
 
-        return responseCode switch
+        return status?.ToLowerInvariant() switch
         {
-            "0000" => PaymentStatusCheckResult.Succeeded(),
-            "0001" => PaymentStatusCheckResult.Pending(), // Still waiting for customer PIN approval
-            _ => PaymentStatusCheckResult.Failed(status ?? error ?? "Transaction failed")
+            "success" or "successful" => PaymentStatusCheckResult.Succeeded(),
+            "pending" or "processing" => PaymentStatusCheckResult.Pending(),
+            "failed" or "failure" => PaymentStatusCheckResult.Failed(status ?? error ?? "Transaction failed"),
+            _ => responseCode switch
+            {
+                "0000" => PaymentStatusCheckResult.Succeeded(),
+                "0001" => PaymentStatusCheckResult.Pending(),
+                "2001" => PaymentStatusCheckResult.Failed(status ?? error ?? "Transaction failed"),
+                _ => null
+            }
         };
     }
 }

@@ -11,12 +11,15 @@ using Microsoft.Extensions.Logging;
 namespace HospitalitySaaS.Api.BackgroundServices;
 
 /// <summary>
-/// Reconciles pending collection and payout transactions every 25 seconds.
+/// Reconciles pending collection and payout transactions every 25 seconds,
+/// timing out unresolved transactions after ten minutes.
 /// Each tenant is processed through the normal app_user connection with
 /// tenant context set from the database, preserving query filters and RLS.
 /// </summary>
 public class PaymentStatusPoller : BackgroundService
 {
+    private const string UnrecognizedPayoutStatusFailureReason = "Eganow returned an unrecognized payout status.";
+
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<PaymentStatusPoller> _logger;
     private readonly Dictionary<Guid, int> _tenantPaymentOffsets = new();
@@ -26,7 +29,6 @@ public class PaymentStatusPoller : BackgroundService
     private int _platformPayoutOffset;
 
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(25);
-    private static readonly TimeSpan PaymentExpiryWindow = TimeSpan.FromMinutes(15);
     private const int BatchSize = 25;
     private const int PlatformInvoiceBatchSize = 5;
     private const int PlatformPayoutBatchSize = 5;
@@ -94,7 +96,8 @@ public class PaymentStatusPoller : BackgroundService
         }
 
         var pendingPlatformPayoutQuery = db.Set<PlatformPaymentPayout>().AsNoTracking()
-            .Where(payout => payout.Status == "pending");
+            .Where(payout => payout.Status == "pending"
+                || payout.Status == "failed" && payout.FailureReason == UnrecognizedPayoutStatusFailureReason);
         var pendingPlatformPayoutCount = await pendingPlatformPayoutQuery.CountAsync(ct);
         var platformPayoutOffset = pendingPlatformPayoutCount == 0 ? 0 : _platformPayoutOffset % pendingPlatformPayoutCount;
         List<Guid> pendingPlatformPayouts = [];
@@ -161,12 +164,12 @@ public class PaymentStatusPoller : BackgroundService
                     var result = await paymentService.RefreshPaymentStatusAsync(payment.Id, ct);
                     if (!result.Success)
                         _logger.LogWarning("Could not reconcile tenant payment {PaymentId}: {Error}", payment.Id, result.Error);
-                    else if (result.Status?.Status == nameof(PaymentRecordStatus.Pending)
-                        && payment.CreatedAt < DateTimeOffset.UtcNow - PaymentExpiryWindow)
+                    else if (PaymentReconciliationPolicy.HasTimedOut(payment.CreatedAt, DateTimeOffset.UtcNow)
+                        && (!result.Success || result.Status?.Status == nameof(PaymentRecordStatus.Pending)))
                     {
                         var expired = await paymentService.FailExpiredPaymentAsync(
                             payment.Id,
-                            "Payment remained pending after 15 minutes and was expired during status reconciliation.",
+                            PaymentReconciliationPolicy.TimedOutFailureReason,
                             ct);
                         if (!expired.Success)
                             _logger.LogWarning("Could not expire tenant payment {PaymentId}: {Error}", payment.Id, expired.Error);

@@ -6,6 +6,7 @@ import type {
   FinanceAccountDto,
   NotificationTemplateDto,
   TenantPaymentAccountDto,
+  TenantPaymentBeneficiaryDto,
   TenantPaymentPayoutDto,
   TenantPaymentSettlementDto,
   TenantPaymentTransferDto,
@@ -17,7 +18,7 @@ import { useApi } from '../../hooks/useApi';
 import { useAuth } from '../../hooks/useAuth';
 import { ErrorBanner, LoadingSpinner } from '../../components/shared';
 
-type IntegrationTab = 'api-keys' | 'webhooks' | 'templates' | 'payments';
+type IntegrationTab = 'api-keys' | 'webhooks' | 'templates';
 type ApiRole = 'Owner' | 'Manager' | 'Staff';
 type NotificationChannel = 'Email' | 'Push' | 'InApp';
 
@@ -38,7 +39,6 @@ export function IntegrationsPage() {
     ...(user.role === 'Owner' ? [{ id: 'api-keys' as const, label: 'API keys' }] : []),
     { id: 'webhooks', label: 'Webhooks' },
     { id: 'templates', label: 'Notification templates' },
-    { id: 'payments', label: 'Transactions' },
   ];
 
   return (
@@ -81,10 +81,13 @@ export function IntegrationsPage() {
         {tab === 'api-keys' && user.role === 'Owner' && <ApiKeysPanel />}
         {tab === 'webhooks' && <WebhooksPanel />}
         {tab === 'templates' && <NotificationTemplatesPanel />}
-        {tab === 'payments' && <PaymentAccountsPanel />}
       </div>
     </div>
   );
+}
+
+export function TenantTransactionsPage() {
+  return <PaymentAccountsPanel />;
 }
 
 function ApiKeysPanel() {
@@ -635,6 +638,8 @@ function PaymentAccountsPanel() {
     useApi(() => tenantPaymentAccountsApi.transfers());
   const { data: partners, loading: partnersLoading, error: partnersError, refresh: refreshPartners } =
     useApi(() => tenantPaymentAccountsApi.payoutPartners());
+  const { data: beneficiaries, loading: beneficiariesLoading, error: beneficiariesError, refresh: refreshBeneficiaries } =
+    useApi(() => tenantPaymentAccountsApi.beneficiaries());
   const { data: payouts, loading: payoutsLoading, error: payoutsError, refresh: refreshPayouts } =
     useApi(() => tenantPaymentAccountsApi.payouts());
   const { data: settlements, loading: settlementsLoading, error: settlementsError, refresh: refreshSettlements } =
@@ -645,6 +650,10 @@ function PaymentAccountsPanel() {
     useApi(() => tenantPaymentAccountsApi.accountingMapping());
   const { data: financeAccounts, loading: financeAccountsLoading } =
     useApi(() => financeApi.accounts());
+  const shownAccount: TenantPaymentAccountDto | null = account ?? null;
+  const hasPayoutDestination = Boolean(shownAccount?.payoutPartnerCode
+    && shownAccount.payoutAccountType && shownAccount.payoutAccountName
+    && shownAccount.payoutAccountNumberMasked);
   const [amount, setAmount] = useState('');
   const [payoutAmount, setPayoutAmount] = useState('');
   const [payoutNarration, setPayoutNarration] = useState('');
@@ -655,6 +664,15 @@ function PaymentAccountsPanel() {
   const [partnerCode, setPartnerCode] = useState('');
   const [accountName, setAccountName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
+  const [beneficiaryId, setBeneficiaryId] = useState('');
+  const [editingBeneficiaryId, setEditingBeneficiaryId] = useState<string | null>(null);
+  const [beneficiaryCategory, setBeneficiaryCategory] = useState('supplier');
+  const [customBeneficiaryCategory, setCustomBeneficiaryCategory] = useState('');
+  const [beneficiaryLabel, setBeneficiaryLabel] = useState('');
+  const [beneficiaryAccountType, setBeneficiaryAccountType] = useState<'bank' | 'momo'>('momo');
+  const [beneficiaryPartnerCode, setBeneficiaryPartnerCode] = useState('');
+  const [beneficiaryAccountName, setBeneficiaryAccountName] = useState('');
+  const [beneficiaryAccountNumber, setBeneficiaryAccountNumber] = useState('');
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const [message, setMessage] = useState('');
@@ -667,6 +685,8 @@ function PaymentAccountsPanel() {
     providerFeeExpenseAccountId: '',
   });
   const [mappingBusy, setMappingBusy] = useState(false);
+  const activeBeneficiaries = beneficiaries?.filter(item => item.isActive) ?? [];
+  const manualPayoutAvailable = activeBeneficiaries.length > 0 || hasPayoutDestination;
 
   useEffect(() => {
     if (!account) return;
@@ -691,6 +711,12 @@ function PaymentAccountsPanel() {
   }, [accountingMapping]);
 
   useEffect(() => {
+    const firstBeneficiary = activeBeneficiaries[0];
+    if (!beneficiaryId && firstBeneficiary)
+      setBeneficiaryId(firstBeneficiary.id);
+  }, [activeBeneficiaries, beneficiaryId]);
+
+  useEffect(() => {
     const timer = window.setInterval(() => {
       void Promise.all([
         refreshCollections(),
@@ -705,6 +731,9 @@ function PaymentAccountsPanel() {
 
   const availablePartners = partners?.filter(partner =>
     partner.transType.toLowerCase() === (accountType === 'bank' ? 'bank' : 'momo')) ?? [];
+  const availableBeneficiaryPartners = partners?.filter(partner =>
+    partner.transType.toLowerCase() === (beneficiaryAccountType === 'bank' ? 'bank' : 'momo')) ?? [];
+  const selectedBeneficiary = activeBeneficiaries.find(item => item.id === beneficiaryId) ?? null;
   const selectedPayoutVenueId = payoutVenueId || (venues?.length === 1 ? venues[0]?.id ?? '' : '');
   const mappingFields = [
     { key: 'collectionAssetAccountId', label: 'Collection clearing asset', accepts: (account: FinanceAccountDto) => account.accountType === 'Asset' && account.normalBalance === 'Debit' },
@@ -785,6 +814,80 @@ function PaymentAccountsPanel() {
     }
   };
 
+  const resetBeneficiaryForm = () => {
+    setEditingBeneficiaryId(null);
+    setBeneficiaryCategory('supplier');
+    setCustomBeneficiaryCategory('');
+    setBeneficiaryLabel('');
+    setBeneficiaryAccountType('momo');
+    setBeneficiaryPartnerCode('');
+    setBeneficiaryAccountName('');
+    setBeneficiaryAccountNumber('');
+  };
+
+  const saveBeneficiary = async (event: FormEvent) => {
+    event.preventDefault();
+    const category = beneficiaryCategory === 'other'
+      ? customBeneficiaryCategory.trim() || 'other'
+      : beneficiaryCategory;
+    setBusy(true);
+    setActionError('');
+    setMessage('');
+    try {
+      const request = {
+        category,
+        label: beneficiaryLabel.trim(),
+        partnerCode: beneficiaryPartnerCode,
+        accountType: beneficiaryAccountType,
+        accountName: beneficiaryAccountName.trim(),
+        accountNumber: beneficiaryAccountNumber.trim(),
+        currency: account?.payoutCurrency ?? 'GHS',
+      };
+      const saved = editingBeneficiaryId
+        ? await tenantPaymentAccountsApi.updateBeneficiary(editingBeneficiaryId, request)
+        : await tenantPaymentAccountsApi.createBeneficiary(request);
+      setBeneficiaryId(saved.id);
+      resetBeneficiaryForm();
+      setMessage(editingBeneficiaryId ? 'Beneficiary updated.' : 'Beneficiary saved. The full account number is not shown again.');
+      await refreshBeneficiaries();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not save beneficiary.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const editBeneficiary = (item: TenantPaymentBeneficiaryDto) => {
+    const knownCategories = ['salary', 'supplier', 'rider'];
+    const category = item.category.toLowerCase();
+    setEditingBeneficiaryId(item.id);
+    setBeneficiaryCategory(knownCategories.includes(category) ? category : 'other');
+    setCustomBeneficiaryCategory(knownCategories.includes(category) || category === 'other' ? '' : item.category);
+    setBeneficiaryLabel(item.label);
+    setBeneficiaryAccountType(item.accountType === 'bank' ? 'bank' : 'momo');
+    setBeneficiaryPartnerCode(item.paypartnerCode);
+    setBeneficiaryAccountName(item.accountName);
+    setBeneficiaryAccountNumber('');
+  };
+
+  const toggleBeneficiary = async (item: TenantPaymentBeneficiaryDto) => {
+    if (item.isActive && !await confirmAction(`Deactivate ${item.label}? Existing payout history will be retained.`)) return;
+    setBusy(true);
+    setActionError('');
+    setMessage('');
+    try {
+      await tenantPaymentAccountsApi.setBeneficiaryActive(item.id, !item.isActive);
+      if (item.id === beneficiaryId && item.isActive)
+        setBeneficiaryId(activeBeneficiaries.find(candidate => candidate.id !== item.id)?.id ?? '');
+      setMessage(item.isActive ? 'Beneficiary deactivated.' : 'Beneficiary reactivated.');
+      await refreshBeneficiaries();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not update beneficiary.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const initiatePayout = async (event: FormEvent) => {
     event.preventDefault();
     const value = Number(payoutAmount);
@@ -796,9 +899,15 @@ function PaymentAccountsPanel() {
       setActionError('Select a venue for this payout.');
       return;
     }
+    if (activeBeneficiaries.length > 0 && !selectedBeneficiary) {
+      setActionError('Select an active beneficiary for this payout.');
+      return;
+    }
     const currency = account?.payoutCurrency ?? '';
     const formattedAmount = new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(value);
-    const destination = `${account?.payoutAccountName ?? 'saved payout destination'} (${account?.payoutAccountNumberMasked ?? 'account on file'})`;
+    const destination = selectedBeneficiary
+      ? `${selectedBeneficiary.label}: ${selectedBeneficiary.accountName} (${selectedBeneficiary.accountNumberMasked})`
+      : `${account?.payoutAccountName ?? 'saved payout destination'} (${account?.payoutAccountNumberMasked ?? 'account on file'})`;
     if (!await confirmAction(`Send ${formattedAmount} to ${destination}? This submits a real payout to the external bank or mobile-money account.`)) return;
 
     const idempotencyKey = payoutIdempotencyKey || crypto.randomUUID();
@@ -812,6 +921,7 @@ function PaymentAccountsPanel() {
         amount: value,
         narration: payoutNarration.trim() || null,
         venueId: selectedPayoutVenueId,
+        ...(selectedBeneficiary ? { beneficiaryId: selectedBeneficiary.id } : {}),
       });
       setPayoutAmount('');
       setPayoutNarration('');
@@ -873,10 +983,6 @@ function PaymentAccountsPanel() {
   };
 
   const accountError = error === 'No payment account configured. Sync balances first.';
-  const shownAccount: TenantPaymentAccountDto | null = account;
-  const hasPayoutDestination = Boolean(shownAccount?.payoutPartnerCode
-    && shownAccount.payoutAccountType && shownAccount.payoutAccountName
-    && shownAccount.payoutAccountNumberMasked);
 
   return (
     <section className="space-y-5">
@@ -903,7 +1009,7 @@ function PaymentAccountsPanel() {
           <div className="card overflow-hidden">
             <div className="border-b border-gray-200 px-5 py-4">
               <h3 className="font-semibold">Collections</h3>
-              <p className="mt-1 text-xs text-gray-500">Pending transactions are checked automatically every 25 seconds; this list refreshes on the same interval.</p>
+              <p className="mt-1 text-xs text-gray-500">Pending transactions are checked every 25 seconds and marked failed after 10 minutes if still unresolved. Use Check status to reconcile a late provider success.</p>
             </div>
             {collectionsError ? <ErrorBanner error={collectionsError} onRetry={refreshCollections} /> : collectionsLoading ? <LoadingSpinner message="Loading collections..." /> : !collections?.length ? <p className="p-5 text-sm text-gray-500">Customer collections appear here when an order is paid.</p> : (
               <div className="overflow-x-auto">
@@ -917,7 +1023,7 @@ function PaymentAccountsPanel() {
                         <td className="px-5 py-3">{new Intl.NumberFormat(undefined, { style: 'currency', currency: payment.currency }).format(payment.amount)}</td>
                         <td className="px-5 py-3">{payment.status}{payment.failureReason ? `: ${payment.failureReason}` : ''}</td>
                         <td className="px-5 py-3">{formatDate(payment.createdAt)}</td>
-                        <td className="px-5 py-3">{payment.status === 'Pending' && <button type="button" className="text-indigo-700 hover:underline" disabled={busy} onClick={() => refreshCollection(payment.id)}>Check status</button>}</td>
+                        <td className="px-5 py-3">{(payment.status === 'Pending' || payment.failureReason === 'Transaction timed out after 10 minutes; manual status reconciliation is available.') && <button type="button" className="text-indigo-700 hover:underline" disabled={busy} onClick={() => refreshCollection(payment.id)}>Check status</button>}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -994,13 +1100,101 @@ function PaymentAccountsPanel() {
         </div>
         {accountingMapping && <p className="text-xs text-gray-500">Mappings last saved {formatDate(accountingMapping.updatedAt)}. Review generated drafts in Finance.</p>}
       </form>
+      <section className="card space-y-4 p-5">
+        <div>
+          <h3 className="font-semibold text-gray-900">Third-party beneficiaries</h3>
+          <p className="mt-1 text-sm text-gray-600">
+            Maintain payout accounts for salaries, suppliers, delivery riders, and other payees. This directory is separate from the gateway credentials and the default destination used by automatic collection settlement.
+          </p>
+        </div>
+        {beneficiariesError && <ErrorBanner error={beneficiariesError} onRetry={refreshBeneficiaries} />}
+        {partnersError && <ErrorBanner error={partnersError} onRetry={refreshPartners} />}
+        <form onSubmit={saveBeneficiary} className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <label className="text-sm font-medium text-gray-700">
+            Category
+            <select className={`${inputClass} mt-1`} value={beneficiaryCategory} onChange={event => {
+              setBeneficiaryCategory(event.target.value);
+              if (event.target.value !== 'other') setCustomBeneficiaryCategory('');
+            }}>
+              <option value="salary">Salary</option>
+              <option value="supplier">Supplier</option>
+              <option value="rider">Delivery rider</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+          {beneficiaryCategory === 'other' && (
+            <label className="text-sm font-medium text-gray-700">
+              Other category (optional)
+              <input className={`${inputClass} mt-1`} maxLength={40} value={customBeneficiaryCategory} onChange={event => setCustomBeneficiaryCategory(event.target.value)} placeholder="e.g. contractor" />
+            </label>
+          )}
+          <label className="text-sm font-medium text-gray-700">
+            Payee label
+            <input className={`${inputClass} mt-1`} required maxLength={120} value={beneficiaryLabel} onChange={event => setBeneficiaryLabel(event.target.value)} placeholder="e.g. Green Valley Produce" />
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Destination type
+            <select className={`${inputClass} mt-1`} value={beneficiaryAccountType} onChange={event => {
+              setBeneficiaryAccountType(event.target.value as 'bank' | 'momo');
+              setBeneficiaryPartnerCode('');
+            }}>
+              <option value="momo">Mobile money</option>
+              <option value="bank">Bank</option>
+            </select>
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Network / bank
+            <select className={`${inputClass} mt-1`} required value={beneficiaryPartnerCode} onChange={event => setBeneficiaryPartnerCode(event.target.value)}>
+              <option value="">{partnersLoading ? 'Loading options…' : 'Select network or bank'}</option>
+              {availableBeneficiaryPartners.map(partner => (
+                <option key={partner.paypartnerCode} value={partner.paypartnerCode}>{partner.name || partner.paypartnerCode}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Account holder
+            <input className={`${inputClass} mt-1`} required maxLength={120} value={beneficiaryAccountName} onChange={event => setBeneficiaryAccountName(event.target.value)} />
+          </label>
+          <label className="text-sm font-medium text-gray-700">
+            Account number
+            <input className={`${inputClass} mt-1`} required={!editingBeneficiaryId} autoComplete="off" maxLength={100} value={beneficiaryAccountNumber} onChange={event => setBeneficiaryAccountNumber(event.target.value)} placeholder={editingBeneficiaryId ? 'Leave blank to keep saved number' : 'Bank or mobile-money number'} />
+          </label>
+          <div className="flex items-end gap-2">
+            <button type="submit" className={buttonClass} disabled={busy || partnersLoading || !beneficiaryLabel.trim() || !beneficiaryAccountName.trim() || !beneficiaryPartnerCode || (!editingBeneficiaryId && !beneficiaryAccountNumber.trim())}>
+              {busy ? 'Saving…' : editingBeneficiaryId ? 'Update beneficiary' : 'Save beneficiary'}
+            </button>
+            {editingBeneficiaryId && <button type="button" className={secondaryButtonClass} disabled={busy} onClick={resetBeneficiaryForm}>Cancel</button>}
+          </div>
+        </form>
+        {beneficiariesLoading ? <LoadingSpinner message="Loading beneficiaries..." /> : beneficiaries?.length ? (
+          <div className="overflow-x-auto border-t border-gray-200 pt-3">
+            <table className="min-w-full text-left text-sm">
+              <thead className="bg-gray-50 text-xs uppercase text-gray-500"><tr><th className="px-3 py-2">Category</th><th className="px-3 py-2">Payee</th><th className="px-3 py-2">Destination</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Actions</th></tr></thead>
+              <tbody className="divide-y divide-gray-100">
+                {beneficiaries.map(item => (
+                  <tr key={item.id}>
+                    <td className="px-3 py-2 capitalize">{item.category}</td>
+                    <td className="px-3 py-2">{item.label}<span className="block text-xs text-gray-500">{item.accountName}</span></td>
+                    <td className="px-3 py-2">{item.accountType === 'momo' ? 'Mobile money' : 'Bank'} · {item.paypartnerCode} · {item.accountNumberMasked}</td>
+                    <td className="px-3 py-2">{item.isActive ? 'Active' : 'Inactive'}</td>
+                    <td className="px-3 py-2">
+                      <button type="button" className="mr-3 text-indigo-700 hover:underline" disabled={busy} onClick={() => editBeneficiary(item)}>Edit</button>
+                      <button type="button" className="text-indigo-700 hover:underline" disabled={busy} onClick={() => void toggleBeneficiary(item)}>{item.isActive ? 'Deactivate' : 'Reactivate'}</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="text-sm text-gray-500">No third-party beneficiaries saved.</p>}
+      </section>
       <div className="card space-y-4 p-5">
         <div>
-          <h3 className="font-semibold text-gray-900">External payout destination</h3>
+          <h3 className="font-semibold text-gray-900">Default collection-settlement destination</h3>
           <p className="mt-1 text-sm text-gray-500">
             {hasPayoutDestination
               ? `Saved ${shownAccount?.payoutAccountType} destination: ${shownAccount?.payoutAccountName} · ${shownAccount?.payoutAccountNumberMasked} · ${shownAccount?.payoutPartnerCode}`
-              : 'Configure the owner’s bank or mobile-money account before requesting a payout.'}
+              : 'Optional: set the default destination for automatic settlement of confirmed customer collections.'}
           </p>
         </div>
         {partnersError && <ErrorBanner error={partnersError} onRetry={refreshPartners} />}
@@ -1047,15 +1241,24 @@ function PaymentAccountsPanel() {
           </button>
         </form>
         <p className="text-xs text-gray-500">
-          Immediate settlement automatically transfers each confirmed customer collection from Collection to Payout, then sends it to this destination. Accumulate keeps funds in Collection until you manually transfer and pay out.
+          Immediate settlement automatically transfers each confirmed customer collection from Collection to Payout, then sends it to this default destination. Accumulate keeps funds in Collection until you manually transfer and pay out.
         </p>
       </div>
-      {hasPayoutDestination && (
+      {manualPayoutAvailable && (
         <form onSubmit={initiatePayout} className="card grid gap-4 p-5 md:grid-cols-5 md:items-end">
           <div className="md:col-span-1">
             <h3 className="font-semibold text-gray-900">Send external payout</h3>
-            <p className="mt-1 text-xs text-gray-500">Payouts use the Eganow Payout balance and go to the saved destination.</p>
+            <p className="mt-1 text-xs text-gray-500">Send funds to a saved third-party beneficiary.</p>
           </div>
+          {activeBeneficiaries.length > 0
+            ? <label className="text-sm font-medium text-gray-700">
+                Beneficiary
+                <select className={`${inputClass} mt-1`} required value={beneficiaryId} onChange={event => setBeneficiaryId(event.target.value)}>
+                  <option value="">Select a beneficiary</option>
+                  {activeBeneficiaries.map(item => <option key={item.id} value={item.id}>{item.label} · {item.accountNumberMasked}</option>)}
+                </select>
+              </label>
+            : <p className="text-sm text-gray-600">Destination: {account?.payoutAccountName} · {account?.payoutAccountNumberMasked}</p>}
           <label className="text-sm font-medium text-gray-700">
             Amount ({shownAccount?.payoutCurrency})
             <input type="number" min="0.01" step="0.01" required className={`${inputClass} mt-1`} value={payoutAmount} onChange={event => setPayoutAmount(event.target.value)} />
@@ -1071,7 +1274,7 @@ function PaymentAccountsPanel() {
             Narration (optional)
             <input className={`${inputClass} mt-1`} maxLength={160} value={payoutNarration} onChange={event => setPayoutNarration(event.target.value)} />
           </label>
-          <button className={buttonClass} disabled={busy || venuesLoading || !selectedPayoutVenueId || !payoutAmount || Number(payoutAmount) > (shownAccount?.payoutAvailableBalance ?? shownAccount?.payoutBalance ?? 0)}>
+          <button className={buttonClass} disabled={busy || venuesLoading || !selectedPayoutVenueId || activeBeneficiaries.length > 0 && !selectedBeneficiary || !payoutAmount || Number(payoutAmount) > (shownAccount?.payoutAvailableBalance ?? shownAccount?.payoutBalance ?? 0)}>
             {busy ? 'Submitting…' : 'Review and pay out'}
           </button>
         </form>
@@ -1087,11 +1290,11 @@ function PaymentAccountsPanel() {
                   <tr key={payout.id}>
                     <td className="px-5 py-3">{new Intl.NumberFormat(undefined, { style: 'currency', currency: payout.currency }).format(payout.amount)}</td>
                     <td className="px-5 py-3">{venues?.find((venue: VenueDto) => venue.id === payout.venueId)?.name || '—'}</td>
-                    <td className="px-5 py-3">{payout.accountName} · {payout.accountNumberMasked}</td>
+                    <td className="px-5 py-3">{beneficiaries?.find(item => item.id === payout.beneficiaryId)?.label || payout.accountName} · {payout.accountNumberMasked}</td>
                     <td className="px-5 py-3">{payout.status}{payout.failureReason ? `: ${payout.failureReason}` : ''}</td>
                     <td className="px-5 py-3 font-mono text-xs">{payout.eganowReferenceNo || payout.transactionId}</td>
                     <td className="px-5 py-3">{formatDate(payout.createdAt)}</td>
-                    <td className="px-5 py-3">{payout.status === 'pending' && <button type="button" className="text-indigo-700 hover:underline" disabled={busy} onClick={() => refreshPayout(payout)}>Check status</button>}</td>
+                    <td className="px-5 py-3">{(payout.status === 'pending' || payout.failureReason === 'Transaction timed out after 10 minutes; manual status reconciliation is available.') && <button type="button" className="text-indigo-700 hover:underline" disabled={busy} onClick={() => refreshPayout(payout)}>Check status</button>}</td>
                   </tr>
                 ))}
               </tbody>

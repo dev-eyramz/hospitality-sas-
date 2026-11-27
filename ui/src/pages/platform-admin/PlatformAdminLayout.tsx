@@ -1,6 +1,6 @@
 import { NavLink, useLocation, Outlet } from 'react-router-dom';
 import {
-  LayoutDashboard, Building2, ScrollText, CreditCard,
+  LayoutDashboard, Building2, ScrollText, CreditCard, ArrowLeftRight,
   LogOut, X, Menu, Shield, Settings, Server, Plug, Receipt, ExternalLink, Wallet,
   Sun, Moon, Monitor,
 } from 'lucide-react';
@@ -22,6 +22,7 @@ const navItems: NavItem[] = [
   { to: '/admin/audit-log', label: 'Audit Log', icon: <ScrollText size={18} />, description: 'Activity trail' },
   { to: '/admin/payment-gateways', label: 'Gateways', icon: <CreditCard size={18} />, description: 'Payment providers' },
   { to: '/admin/payment-accounts', label: 'Payment Accounts', icon: <Wallet size={18} />, description: 'Tenant balances & transfers' },
+  { to: '/admin/transactions', label: 'Transactions', icon: <ArrowLeftRight size={18} />, description: 'Platform collections & payouts' },
   { to: '/admin/integrations', label: 'Integrations', icon: <Plug size={18} />, description: 'Email, SMS, Maps' },
   { to: '/admin/billing', label: 'Billing', icon: <Receipt size={18} />, description: 'Subscriptions & revenue' },
   { to: '/admin/settings', label: 'Settings', icon: <Settings size={18} />, description: 'Platform config' },
@@ -132,7 +133,7 @@ export function PlatformAdminHeader({ onMenuToggle }: { onMenuToggle: () => void
   };
 
   return (
-    <header className="sticky top-0 z-30 bg-white/80 backdrop-blur-md border-b border-slate-200/80 px-4 lg:px-8 h-16 flex items-center justify-between">
+    <header className="platform-admin-header sticky top-0 z-30 backdrop-blur-md border-b px-4 lg:px-8 h-16 flex items-center justify-between">
       <div className="flex items-center gap-4">
         <button onClick={onMenuToggle} className="lg:hidden text-slate-600 hover:text-slate-900">
           <Menu size={24} />

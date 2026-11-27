@@ -39,6 +39,17 @@ public class PlatformAdmin
     public DateTimeOffset CreatedAt { get; set; }
 }
 
+public class PlatformAdminRefreshToken
+{
+    public Guid Id { get; set; }
+    public Guid PlatformAdminId { get; set; }
+    public string TokenHash { get; set; } = string.Empty;
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? RevokedAt { get; set; }
+    public Guid? ReplacedByTokenId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
 /// <summary>
 /// Backs the tenant_feature_flags table from
 /// 008_tenant_lifecycle_and_feature_flags.sql, which existed with no
@@ -203,6 +214,7 @@ public class PlatformSubscriptionInvoice
     public string Currency { get; set; } = "GHS";
     /// <summary>pending, paid, failed, refunded</summary>
     public string Status { get; set; } = "pending";
+    public string Provider { get; set; } = "eganow";
     public string? PaymentReference { get; set; }
     public string? PaymentMethod { get; set; }
     public string? PaymentPhone { get; set; }
@@ -226,7 +238,7 @@ public class PlatformBillingConfig
     public Guid Id { get; set; }
     public string ConfigKey { get; set; } = "eganow_platform";
     public string Provider { get; set; } = "eganow";
-    public string ApiBaseUrl { get; set; } = string.Empty;
+    public string? ApiBaseUrl { get; set; }
     public string ApiUsername { get; set; } = string.Empty;
     public string ApiPassword { get; set; } = string.Empty;
     public string MerchantCode { get; set; } = string.Empty;
@@ -286,6 +298,24 @@ public class TenantPaymentAccount
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
+public class TenantPaymentBeneficiary : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public string Category { get; set; } = "other";
+    public string Label { get; set; } = string.Empty;
+    public string Provider { get; set; } = "eganow";
+    public string PaypartnerCode { get; set; } = string.Empty;
+    public string AccountType { get; set; } = string.Empty;
+    public string AccountName { get; set; } = string.Empty;
+    public string AccountNumberProtected { get; set; } = string.Empty;
+    public string AccountNumberMasked { get; set; } = string.Empty;
+    public string Currency { get; set; } = "GHS";
+    public bool IsActive { get; set; } = true;
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
 public class TenantPaymentAccountMapping : IMustHaveTenant
 {
     public Guid Id { get; set; }
@@ -321,6 +351,8 @@ public class PlatformPaymentPayout
     public Guid? SourceInvoiceId { get; set; }
     public Guid? SourceTenantId { get; set; }
     public string TransactionId { get; set; } = string.Empty;
+    public string Provider { get; set; } = "eganow";
+    public string? ProviderReference { get; set; }
     public string? EganowReferenceNo { get; set; }
     public string PaypartnerCode { get; set; } = string.Empty;
     public string AccountType { get; set; } = string.Empty;
@@ -356,8 +388,11 @@ public class TenantPaymentPayout : IMustHaveTenant
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }
     public Guid? VenueId { get; set; }
+    public Guid? BeneficiaryId { get; set; }
     public Guid IdempotencyKey { get; set; }
     public string TransactionId { get; set; } = string.Empty;
+    public string Provider { get; set; } = "eganow";
+    public string? ProviderReference { get; set; }
     public string? EganowReferenceNo { get; set; }
     public string PaypartnerCode { get; set; } = string.Empty;
     public string AccountType { get; set; } = string.Empty;

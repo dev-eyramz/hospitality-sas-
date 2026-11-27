@@ -12,7 +12,9 @@ public record EganowCollectionDetails(
     int ExpiryDateMonth = 0,
     int ExpiryDateYear = 0,
     string? Cvv = null,
-    string? TransactionId = null);
+    string? TransactionId = null,
+    bool PerformKycBeforeCollection = false,
+    string? Email = null);
 public record EganowPayoutRequest(
     string TransactionId,
     string PaypartnerCode,
@@ -24,6 +26,28 @@ public record EganowPayoutRequest(
     string Callback);
 public record EganowPayoutResult(bool Success, string Status, string? Error, string? EganowReferenceNo);
 public record EganowPartner(string PaypartnerCode, string TransType, string? Name = null);
+public record PaymentPartner(string Code, string AccountType, string? Name = null);
+public record PaymentCollectionDetails(
+    string PartnerCode,
+    string AccountNumber,
+    string? AccountName = null,
+    string? Email = null,
+    string? Narration = null,
+    int ExpiryDateMonth = 0,
+    int ExpiryDateYear = 0,
+    string? Cvv = null,
+    string? TransactionId = null);
+public record GatewayPayoutRequest(
+    string TransactionId,
+    string PartnerCode,
+    string AccountType,
+    string AccountNumber,
+    string AccountName,
+    decimal Amount,
+    string Currency,
+    string? Narration,
+    string Callback);
+public record GatewayPayoutResult(bool Success, string Status, string? Error, string? ProviderReference);
 
 public enum WebhookEventType { PaymentSucceeded, PaymentFailed, Unknown }
 public record PaymentWebhookEvent(
@@ -49,13 +73,32 @@ public record PaymentWebhookEvent(
 public interface IPaymentGateway
 {
     Task<PaymentIntentResult> CreatePaymentIntentAsync(decimal amount, string currency, Guid tenantId, Guid orderId, CancellationToken ct);
-    Task<PaymentIntentResult> CreatePaymentIntentAsync(decimal amount, string currency, Guid tenantId, Guid orderId, EganowCollectionDetails? details, CancellationToken ct)
+    Task<PaymentIntentResult> CreatePaymentIntentAsync(
+        decimal amount, string currency, Guid tenantId, Guid orderId,
+        PaymentCollectionDetails? details, CancellationToken ct)
         => CreatePaymentIntentAsync(amount, currency, tenantId, orderId, ct);
+    Task<PaymentIntentResult> CreatePaymentIntentAsync(decimal amount, string currency, Guid tenantId, Guid orderId, EganowCollectionDetails? details, CancellationToken ct)
+        => CreatePaymentIntentAsync(amount, currency, tenantId, orderId,
+            details is null ? null : new PaymentCollectionDetails(
+                details.PaypartnerCode, details.AccountNoOrCardNoOrMSISDN, details.AccountName, details.Email,
+                details.Narration, details.ExpiryDateMonth, details.ExpiryDateYear, details.Cvv, details.TransactionId), ct);
     Task<RefundResult> RefundAsync(string providerPaymentIntentId, decimal? amount, CancellationToken ct);
+    Task<GatewayPayoutResult> InitiatePayoutAsync(GatewayPayoutRequest request, CancellationToken ct)
+        => Task.FromResult(new GatewayPayoutResult(false, "failed", "This payment provider does not support payouts.", null));
     Task<EganowPayoutResult> InitiatePayoutAsync(EganowPayoutRequest request, CancellationToken ct)
         => Task.FromResult(new EganowPayoutResult(false, "failed", "This provider does not support Eganow payouts.", null));
     Task<PaymentStatusCheckResult?> CheckPayoutStatusAsync(string transactionId, CancellationToken ct)
         => CheckTransactionStatusAsync(transactionId, ct);
+    async Task<IReadOnlyList<PaymentPartner>> GetPartnersAsync(string countryCode, bool forPayout, CancellationToken ct)
+    {
+        var partners = await SearchEganowPartnersAsync(countryCode, forPayout, ct);
+        return partners.Select(item => new PaymentPartner(
+            item.PaypartnerCode,
+            item.TransType.Equals("BANK", StringComparison.OrdinalIgnoreCase) ? "bank"
+                : item.TransType.Equals("MOMO", StringComparison.OrdinalIgnoreCase) ? "momo"
+                : item.TransType.ToLowerInvariant(),
+            item.Name)).ToList();
+    }
     Task<IReadOnlyList<EganowPartner>> SearchEganowPartnersAsync(string countryCode, bool forPayout, CancellationToken ct)
         => Task.FromResult<IReadOnlyList<EganowPartner>>(Array.Empty<EganowPartner>());
 
@@ -93,6 +136,7 @@ public interface IPaymentGateway
     /// </summary>
     Task<InternalTransferResult> InternalTransferAsync(decimal amount, string fromAccountType, string toAccountType, CancellationToken ct)
         => Task.FromResult(InternalTransferResult.Failed("This provider does not support internal transfers."));
+    bool SupportsInternalTransfers => false;
 }
 
 /// <summary>
