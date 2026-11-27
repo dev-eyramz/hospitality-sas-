@@ -54,9 +54,19 @@ try
 {
     var builder = WebApplication.CreateBuilder(args);
     var dataProtection = builder.Services.AddDataProtection();
+    var dataProtectionApplicationName = builder.Configuration["DataProtection:ApplicationName"];
+    if (string.IsNullOrWhiteSpace(dataProtectionApplicationName))
+        throw new InvalidOperationException("DataProtection:ApplicationName is not configured.");
+    dataProtection.SetApplicationName(dataProtectionApplicationName);
+
     var dataProtectionKeyRingPath = builder.Configuration["DataProtection:KeyRingPath"];
+    if (builder.Environment.IsProduction() && string.IsNullOrWhiteSpace(dataProtectionKeyRingPath))
+        throw new InvalidOperationException("DataProtection:KeyRingPath must point to a persistent shared volume in production.");
     if (!string.IsNullOrWhiteSpace(dataProtectionKeyRingPath))
+    {
+        Directory.CreateDirectory(dataProtectionKeyRingPath);
         dataProtection.PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeyRingPath));
+    }
 
     builder.Host.UseSerilog((context, services, configuration) => configuration
         .ReadFrom.Configuration(context.Configuration)
@@ -76,10 +86,35 @@ try
     // NOTE: this connection string must point at the `app_user` role
     // (no BYPASSRLS). Migrations run separately via `app_migrator` — see
     // db/migrations and the note in 007_roles_and_grants.sql.
+    var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+    if (string.IsNullOrWhiteSpace(connectionString))
+        throw new InvalidOperationException("ConnectionStrings:DefaultConnection is not configured.");
+    var workerConnectionString = builder.Configuration.GetConnectionString("OutboxWorkerConnection");
+    if (string.IsNullOrWhiteSpace(workerConnectionString))
+        throw new InvalidOperationException("ConnectionStrings:OutboxWorkerConnection is not configured.");
+
+    var fileStorageProvider = builder.Configuration["FileStorage:Provider"];
+    if (builder.Environment.IsProduction())
+    {
+        if (string.Equals(fileStorageProvider, "S3", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(builder.Configuration["FileStorage:S3:Bucket"]))
+                throw new InvalidOperationException("FileStorage:S3:Bucket is required when using S3 in production.");
+        }
+        else if (string.Equals(fileStorageProvider, "Local", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(builder.Configuration["FileStorage:LocalRootPath"]))
+                throw new InvalidOperationException("FileStorage:LocalRootPath must point to persistent storage when using local file storage in production.");
+        }
+        else
+        {
+            throw new InvalidOperationException("FileStorage:Provider must be explicitly set to S3 or Local in production.");
+        }
+    }
+
     builder.Services.AddScoped<TenantSessionCommandInterceptor>();
     builder.Services.AddDbContext<AppDbContext>((sp, options) =>
     {
-        var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
         options.UseSnakeCaseNamingConvention();
         options.UseNpgsql(connectionString);
         // Prepends SET LOCAL app.current_tenant_id + audit GUCs (now
@@ -93,7 +128,6 @@ try
     // OutboxDbContext's and OutboxDispatcherService's doc comments.
     builder.Services.AddDbContext<OutboxDbContext>(options =>
     {
-        var workerConnectionString = builder.Configuration.GetConnectionString("OutboxWorkerConnection");
         options.UseNpgsql(workerConnectionString);
     });
     // Real Twilio SMS when configured; fail closed otherwise.
@@ -211,7 +245,7 @@ try
     // production deployment should run. IFileStorage is the seam to
     // swap in an S3/Azure Blob implementation without touching
     // FileUploadService or its callers.
-    if (string.Equals(builder.Configuration["FileStorage:Provider"], "S3", StringComparison.OrdinalIgnoreCase))
+    if (string.Equals(fileStorageProvider, "S3", StringComparison.OrdinalIgnoreCase))
         builder.Services.AddSingleton<HospitalitySaaS.Infrastructure.Storage.IFileStorage, HospitalitySaaS.Infrastructure.Storage.S3FileStorage>();
     else
         builder.Services.AddSingleton<HospitalitySaaS.Infrastructure.Storage.IFileStorage, HospitalitySaaS.Infrastructure.Storage.LocalFileStorage>();
@@ -224,6 +258,8 @@ try
     // production auth system.
     var jwtSigningKey = builder.Configuration["Jwt:SigningKey"]
         ?? throw new InvalidOperationException("Jwt:SigningKey is not configured.");
+    if (string.IsNullOrWhiteSpace(jwtSigningKey) || Encoding.UTF8.GetByteCount(jwtSigningKey) < 32)
+        throw new InvalidOperationException("Jwt:SigningKey must contain at least 32 UTF-8 bytes.");
     var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "hospitality-saas";
     var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "hospitality-saas";
 
@@ -689,7 +725,7 @@ try
     // question that shouldn't depend on any particular tenant resolving
     // correctly first. Uses a raw connection with a short timeout so a
     // struggling DB fails the health check quickly rather than hanging.
-    app.MapGet("/health", async (IConfiguration config, CancellationToken ct) =>
+    app.MapGet("/health", async (IConfiguration config, ILogger<Program> logger, CancellationToken ct) =>
     {
         try
         {
@@ -706,27 +742,21 @@ try
 
             return Results.Ok(new { status = "ok", database = "reachable" });
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            return Results.Json(new { status = "unhealthy", database = "unreachable", error = ex.Message }, statusCode: 503);
+            logger.LogWarning(ex, "Database health check failed.");
+            return Results.Json(new { status = "unhealthy", database = "unreachable" }, statusCode: 503);
         }
     }).AllowAnonymous();
 
-    // Prometheus scrape endpoint (defaults to /metrics). DEPLOYMENT
-    // NOTE: AllowAnonymous here is intentional — Prometheus scrapers
-    // don't send bearer tokens — but that means this endpoint should
-    // be network-restricted (internal ingress / firewall) in any real
-    // deployment, not exposed publicly. It reveals operational and
-    // business volume data (order counts, payment failure rates) that
-    // shouldn't be internet-facing even though it's not
-    // tenant-specific PII.
-    // NAMESPACE CAVEAT: MapPrometheusScrapingEndpoint() is expected to
-    // resolve via Microsoft.AspNetCore.Builder, which is one of
-    // Microsoft.NET.Sdk.Web's implicit global usings (this project has
-    // ImplicitUsings enabled) — if it doesn't resolve, add
-    // `using OpenTelemetry.Exporter;` here. Not verified by compiling,
-    // same as everything else in this file.
-    app.MapPrometheusScrapingEndpoint().AllowAnonymous();
+    // Prometheus is anonymous for scrapers, so only expose it when the
+    // deployment explicitly enables it and restricts access at ingress.
+    if (builder.Configuration.GetValue<bool>("OpenTelemetry:PrometheusEnabled"))
+        app.MapPrometheusScrapingEndpoint().AllowAnonymous();
 
     // Order matters:
     //  0. Global exception handling FIRST — must wrap literally

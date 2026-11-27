@@ -15,7 +15,10 @@ BEGIN
     END IF;
 END $$;
 
-GRANT CONNECT ON DATABASE hospitality_db TO app_worker;
+DO $$
+BEGIN
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO app_worker', current_database());
+END $$;
 GRANT USAGE ON SCHEMA public TO app_worker;
 -- Intentionally narrower than app_migrator: SELECT/UPDATE only, and
 -- only needed on outbox_events. No DELETE, no other tables, no DDL.

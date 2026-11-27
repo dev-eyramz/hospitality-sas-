@@ -17,7 +17,10 @@ BEGIN
     END IF;
 END $$;
 
-GRANT CONNECT ON DATABASE hospitality_db TO app_user;
+DO $$
+BEGIN
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO app_user', current_database());
+END $$;
 GRANT USAGE ON SCHEMA public TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO app_user;
@@ -38,7 +41,10 @@ BEGIN
     END IF;
 END $$;
 
-GRANT ALL PRIVILEGES ON DATABASE hospitality_db TO app_migrator;
+DO $$
+BEGIN
+    EXECUTE format('GRANT ALL PRIVILEGES ON DATABASE %I TO app_migrator', current_database());
+END $$;
 GRANT ALL PRIVILEGES ON SCHEMA public TO app_migrator;
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO app_migrator;
 
