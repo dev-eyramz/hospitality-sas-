@@ -62,7 +62,6 @@ export function PlatformAdminPaymentAccountsPage() {
   const [message, setMessage] = useState('');
 
   const tenantNames = new Map((data?.tenants ?? []).map(tenant => [tenant.id, tenant.name]));
-
   const sync = async (tenantId: string) => {
     setBusy(true);
     setActionError('');

@@ -84,6 +84,8 @@ public class TenantPaymentGatewayConfig
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }
     public PaymentGatewayProvider Provider { get; set; }
+    /// <summary>collection credentials or separate third-party payment credentials.</summary>
+    public string ConfigurationPurpose { get; set; } = "collection";
     /// <summary>
     /// Disambiguates multiple credential sets for the same
     /// (tenant, provider) — e.g. Eganow's separate per-service
@@ -105,6 +107,7 @@ public class TenantPaymentGatewayConfig
     public string? PayoutApiPassword { get; set; }
     public string? PayoutXAuth { get; set; }
     public bool IsActive { get; set; } = true;
+    public bool IsThirdPartyPaymentActive { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }
@@ -188,10 +191,13 @@ public class TenantSubscription
     public DateTimeOffset? LastPaymentAt { get; set; }
     public string? LastPaymentReference { get; set; }
     public DateTimeOffset? NextPaymentAttempt { get; set; }
+    public bool AutoRenew { get; set; }
     /// <summary>Tenant's payment method: mobile_money, card, etc.</summary>
     public string? TenantPaymentMethod { get; set; }
     public string? TenantPaymentPhone { get; set; }
     public string? TenantPaymentNetwork { get; set; }
+    public string? TenantPaymentEmail { get; set; }
+    public string? TenantPaymentReturnUrl { get; set; }
     public string Metadata { get; set; } = "{}";
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -215,10 +221,16 @@ public class PlatformSubscriptionInvoice
     /// <summary>pending, paid, failed, refunded</summary>
     public string Status { get; set; } = "pending";
     public string Provider { get; set; } = "eganow";
+    public Guid? GatewayConfigId { get; set; }
     public string? PaymentReference { get; set; }
+    public string? ProviderReference { get; set; }
     public string? PaymentMethod { get; set; }
     public string? PaymentPhone { get; set; }
+    public string? PaymentNetwork { get; set; }
     public string? FailureReason { get; set; }
+    public string? ManualReconciledBy { get; set; }
+    public DateTimeOffset? ManualReconciledAt { get; set; }
+    public string? ManualReconciliationReference { get; set; }
     public DateTimeOffset DueDate { get; set; }
     public DateTimeOffset? PaidAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -229,9 +241,8 @@ public class PlatformSubscriptionInvoice
 }
 
 /// <summary>
-/// Platform owner's Eganow credentials for collecting subscription
-/// payments from tenants. Singleton config (one active row). Backs
-/// platform_billing_config from 053.
+/// Platform owner's payment-provider credentials and billing policy.
+/// Beneficiary and settlement settings are stored independently.
 /// </summary>
 public class PlatformBillingConfig
 {
@@ -245,6 +256,7 @@ public class PlatformBillingConfig
     public string? PayoutApiUsername { get; set; }
     public string? PayoutApiPassword { get; set; }
     public string? PayoutXAuth { get; set; }
+    // Legacy beneficiary fields; new settlement settings live in PlatformSettlementConfig.
     public string? PayoutPartnerCode { get; set; }
     public string? PayoutAccountType { get; set; }
     public string? PayoutAccountName { get; set; }
@@ -256,6 +268,19 @@ public class PlatformBillingConfig
     public string EntitlementUiMode { get; set; } = "hide"; // hide | lock
     public string UsageBillingMode { get; set; } = "tracked_only"; // tracked_only | bill_overage
     public bool PublicStorefrontBypass { get; set; } = true;
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public class PlatformSettlementConfig
+{
+    public string ConfigKey { get; set; } = "default";
+    public string? PayoutPartnerCode { get; set; }
+    public string? PayoutPartnerName { get; set; }
+    public string? PayoutAccountType { get; set; }
+    public string? PayoutAccountName { get; set; }
+    public string? PayoutAccountNumberProtected { get; set; }
+    public string SettlementMode { get; set; } = "accumulate";
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }
@@ -288,6 +313,7 @@ public class TenantPaymentAccount
     public string? PayoutAccountName { get; set; }
     public string? PayoutAccountNumberProtected { get; set; }
     public string SettlementMode { get; set; } = "accumulate";
+    public bool SettlementAdminApproved { get; set; }
     // Link to the gateway config that has payout credentials
     public Guid? PayoutGatewayConfigId { get; set; }
     // Sync tracking
@@ -302,6 +328,7 @@ public class TenantPaymentBeneficiary : IMustHaveTenant
 {
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }
+    public Guid? StaffMemberId { get; set; }
     public string Category { get; set; } = "other";
     public string Label { get; set; } = string.Empty;
     public string Provider { get; set; } = "eganow";
@@ -387,6 +414,7 @@ public class TenantPaymentPayout : IMustHaveTenant
 {
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }
+    public Guid? GatewayConfigId { get; set; }
     public Guid? VenueId { get; set; }
     public Guid? BeneficiaryId { get; set; }
     public Guid IdempotencyKey { get; set; }
@@ -469,6 +497,13 @@ public class PlatformBundle
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
+public class PlatformPlanBundle
+{
+    public Guid PlanId { get; set; }
+    public Guid BundleId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
 /// <summary>Module included in a bundle template.</summary>
 public class PlatformBundleModule
 {
@@ -502,6 +537,21 @@ public class TenantModuleSubscription
     public DateTimeOffset? EndsAt { get; set; }
     public DateTimeOffset? CancelledAt { get; set; }
     public string Metadata { get; set; } = "{}";
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+
+    public PlatformModule? Module { get; set; }
+}
+
+public class TenantModuleAddonRequest
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid ModuleId { get; set; }
+    public string? Reason { get; set; }
+    public string Status { get; set; } = "pending";
+    public string? ReviewedBy { get; set; }
+    public DateTimeOffset? ReviewedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 

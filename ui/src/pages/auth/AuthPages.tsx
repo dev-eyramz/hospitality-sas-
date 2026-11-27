@@ -3,6 +3,7 @@ import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { api } from '../../lib/api';
 import { ClipboardList, Eye, EyeOff, ShieldCheck } from 'lucide-react';
+import { ThemeToggle } from '../../components/shared/ThemeToggle';
 
 /// "Sign in with Google/Apple" buttons — step 1 of the OAuth flow.
 /// Requests an authorize URL from the API (which persists the PKCE
@@ -133,7 +134,10 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex">
+    <div className="relative min-h-screen flex">
+      <div className="absolute right-4 top-4 z-20">
+        <ThemeToggle />
+      </div>
       <div className="flex-1 flex items-center justify-center px-4 sm:px-6 lg:px-8">
         <div className="w-full max-w-md space-y-8">
           {mfaChallengeToken ? (
@@ -223,13 +227,13 @@ export function LoginPage() {
         </div>
       </div>
 
-      <div className="hidden lg:flex lg:flex-1 bg-linear-to-br from-brand-600 to-brand-800 items-center justify-center p-12">
+      <div className="hidden lg:flex lg:flex-1 bg-brand-800 items-center justify-center p-12">
         <div className="max-w-md text-white">
           <h3 className="text-3xl font-bold mb-4">Manage your hospitality business with confidence</h3>
           <p className="text-brand-100 text-lg mb-8">From staff scheduling to kitchen management, HospitalityOS brings everything together in one powerful platform.</p>
           <div className="grid grid-cols-2 gap-4">
             {['Staff Scheduling', 'Order Management', 'Kitchen Display', 'Payroll & Reports'].map(f => (
-              <div key={f} className="bg-white/10 rounded-lg p-3 text-sm font-medium backdrop-blur-xs">{f}</div>
+              <div key={f} className="rounded-lg border border-blue-300/30 bg-brand-950 p-3 text-sm font-semibold text-white">{f}</div>
             ))}
           </div>
         </div>

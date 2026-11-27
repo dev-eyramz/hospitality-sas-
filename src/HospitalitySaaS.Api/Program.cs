@@ -416,6 +416,7 @@ try
     builder.Services.AddScoped<TimeOffService>();
     builder.Services.AddScoped<StaffManagementService>();
     builder.Services.AddScoped<PayrollService>();
+    builder.Services.AddScoped<PayrollSalaryPaymentService>();
     builder.Services.AddScoped<InventoryService>();
     builder.Services.AddScoped<OrderService>();
     builder.Services.AddScoped<TaxService>();

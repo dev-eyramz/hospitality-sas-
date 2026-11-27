@@ -200,6 +200,7 @@ public class PayrollPayslip : IMustHaveTenant
     public string? CalculationSnapshotJson { get; set; }
     public byte[]? PdfContent { get; set; }
     public string? PdfSha256 { get; set; }
+    public Guid? SalaryPayoutId { get; set; }
 }
 
 public class PayrollFilingBatch : IMustHaveTenant

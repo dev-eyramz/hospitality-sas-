@@ -35,10 +35,14 @@ public class TenantSubscriptionController : ControllerBase
     [HttpGet("payment-partners")]
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> GetPaymentPartners(
-        [FromServices] PlatformSubscriptionService service, CancellationToken ct)
+        [FromServices] PlatformSubscriptionService service,
+        [FromServices] ITenantContext tenantContext,
+        CancellationToken ct)
     {
-        var result = await service.GetCollectionPartnersAsync(ct);
-        return result.Success ? Ok(result.Partners) : BadRequest(new { error = result.Error });
+        if (tenantContext.TenantId is null)
+            return Unauthorized(new { error = "Tenant context required" });
+        var result = await service.GetSubscriptionPaymentOptionsAsync(tenantContext.TenantId.Value, ct);
+        return result.Success ? Ok(result.Options) : BadRequest(new { error = result.Error });
     }
 
     /// <summary>Get the current tenant's subscription.</summary>
@@ -57,26 +61,33 @@ public class TenantSubscriptionController : ControllerBase
         return Ok(subscription);
     }
 
-    /// <summary>Subscribe to a plan. Charges the first payment via Eganow.</summary>
+    /// <summary>Subscribe to a plan using the tenant's active third-party payout provider.</summary>
     [HttpPost]
+    [Authorize(Roles = "Owner,Manager")]
     public async Task<ActionResult> Subscribe(
         [FromBody] CreateSubscriptionRequest request,
         [FromServices] PlatformSubscriptionService service,
         [FromServices] ITenantContext tenantContext,
+        [FromServices] IConfiguration configuration,
+        [FromServices] IWebHostEnvironment environment,
         CancellationToken ct)
     {
         if (tenantContext.TenantId is null)
             return Unauthorized(new { error = "Tenant context required" });
 
-        // Override tenant ID with the resolved tenant
-        var requestWithTenant = request with { TenantId = tenantContext.TenantId.Value };
+        string? paymentReturnUrl = null;
+        if (string.Equals(request.PaymentMethod, "card", StringComparison.OrdinalIgnoreCase))
+        {
+            var origin = Request.Headers.Origin.ToString();
+            if (!TryBuildTrustedSubscriptionReturnUrl(origin, configuration, environment, out paymentReturnUrl))
+                return BadRequest(new { error = "Card checkout requires a trusted application origin. Reload the subscription page and try again." });
+        }
 
-        if (!string.Equals(request.PaymentMethod, "mobile_money", StringComparison.OrdinalIgnoreCase))
-            return BadRequest(new { error = "Subscription billing currently supports mobile-money payments." });
-        if (string.IsNullOrWhiteSpace(request.PaymentPhone))
-            return BadRequest(new { error = "Payment phone number is required" });
-        if (string.IsNullOrWhiteSpace(request.PaymentNetwork))
-            return BadRequest(new { error = "Select a mobile-money payment partner." });
+        var requestWithTenant = request with
+        {
+            TenantId = tenantContext.TenantId.Value,
+            PaymentReturnUrl = paymentReturnUrl
+        };
 
         var result = await service.CreateSubscriptionAsync(requestWithTenant, ct);
         if (!result.Success)
@@ -89,12 +100,46 @@ public class TenantSubscriptionController : ControllerBase
         var response = new
         {
             message = result.Status == "pending"
-                ? "Payment is pending provider confirmation."
+                ? result.Error ?? "Payment is awaiting Platform Admin reconciliation."
                 : "Subscription created successfully.",
             subscriptionId = result.SubscriptionId,
-            status = result.Status
+            status = result.Status,
+            paymentUrl = result.PaymentUrl
         };
         return result.Status == "pending" ? Accepted(response) : Ok(response);
+    }
+
+    [HttpPut("auto-renew")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> SetAutoRenew(
+        [FromBody] SetSubscriptionAutoRenewRequest request,
+        [FromServices] PlatformSubscriptionService service,
+        [FromServices] ITenantContext tenantContext,
+        CancellationToken ct)
+    {
+        if (tenantContext.TenantId is null)
+            return Unauthorized(new { error = "Tenant context required" });
+        var result = await service.SetAutoRenewAsync(tenantContext.TenantId.Value, request.AutoRenew, ct);
+        return result.Success
+            ? Ok(new { message = request.AutoRenew ? "Automatic renewal enabled." : "Automatic renewal disabled." })
+            : BadRequest(new { error = result.Error });
+    }
+
+    [HttpPost("renew")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> Renew(
+        [FromServices] PlatformSubscriptionService service,
+        [FromServices] ITenantContext tenantContext,
+        CancellationToken ct)
+    {
+        if (tenantContext.TenantId is null)
+            return Unauthorized(new { error = "Tenant context required" });
+        var result = await service.ProcessTenantRenewalAsync(tenantContext.TenantId.Value, ct);
+        if (!result.Success)
+            return BadRequest(new { error = result.Error });
+        return result.Pending
+            ? Accepted(new { message = result.Error ?? "Subscription payment is awaiting Platform Admin reconciliation.", status = "pending", paymentUrl = result.PaymentUrl })
+            : Ok(new { message = result.Error ?? "Subscription renewed.", paymentUrl = result.PaymentUrl });
     }
 
     /// <summary>Get the current tenant's invoice history.</summary>
@@ -142,6 +187,50 @@ public class TenantSubscriptionController : ControllerBase
         [FromServices] PlatformModuleBillingService service, CancellationToken ct)
         => Ok((await service.ListModulesAsync(ct)).Where(m => m.IsActive).ToList());
 
+    [HttpGet("addons")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<ActionResult<TenantAddonCatalogDto>> GetAddons(
+        [FromServices] PlatformModuleBillingService service,
+        [FromServices] ITenantContext tenantContext,
+        CancellationToken ct)
+    {
+        if (tenantContext.TenantId is null)
+            return Unauthorized(new { error = "Tenant context required" });
+        var catalog = await service.GetTenantAddonCatalogAsync(tenantContext.TenantId.Value, ct);
+        return Ok(catalog ?? new TenantAddonCatalogDto([], [], [], []));
+    }
+
+    [HttpPost("addons/{moduleKey}")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> AddAddon(
+        string moduleKey,
+        [FromServices] PlatformModuleBillingService service,
+        [FromServices] ITenantContext tenantContext,
+        CancellationToken ct)
+    {
+        if (tenantContext.TenantId is null)
+            return Unauthorized(new { error = "Tenant context required" });
+        var (success, error) = await service.AddTenantAddonAsync(tenantContext.TenantId.Value, moduleKey, ct);
+        return success ? Ok(new { message = "Add-on scheduled for the next billing period." })
+            : BadRequest(new { error });
+    }
+
+    [HttpPost("addon-requests")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> RequestAddon(
+        [FromBody] CreateTenantAddonRequest request,
+        [FromServices] PlatformModuleBillingService service,
+        [FromServices] ITenantContext tenantContext,
+        CancellationToken ct)
+    {
+        if (tenantContext.TenantId is null)
+            return Unauthorized(new { error = "Tenant context required" });
+        var (success, error) = await service.RequestTenantAddonAsync(
+            tenantContext.TenantId.Value, request.ModuleKey, request.Reason, ct);
+        return success ? Accepted(new { message = "Add-on request sent to the platform administrator." })
+            : BadRequest(new { error });
+    }
+
     /// <summary>Get current tenant usage summary for the requested/current period.</summary>
     [HttpGet("usage")]
     public async Task<ActionResult<List<TenantUsageSummaryDto>>> GetMyUsage(
@@ -154,7 +243,41 @@ public class TenantSubscriptionController : ControllerBase
             return Unauthorized(new { error = "Tenant context required" });
         return Ok(await service.GetUsageSummaryAsync(tenantContext.TenantId.Value, periodStart, periodEnd, ct));
     }
+
+    private static bool TryBuildTrustedSubscriptionReturnUrl(
+        string origin, IConfiguration configuration, IWebHostEnvironment environment,
+        out string? returnUrl)
+    {
+        returnUrl = null;
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)
+            || uri.AbsolutePath != "/"
+            || !string.IsNullOrEmpty(uri.Query)
+            || !string.IsNullOrEmpty(uri.Fragment)
+            || !string.IsNullOrEmpty(uri.UserInfo))
+            return false;
+
+        var authority = uri.GetLeftPart(UriPartial.Authority);
+        var allowedOrigins = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+        var isConfiguredOrigin = allowedOrigins.Contains(authority, StringComparer.OrdinalIgnoreCase);
+        var isDevelopmentLocalOrigin = environment.IsDevelopment()
+            && uri.Scheme == Uri.UriSchemeHttp
+            && (uri.Host == "localhost" || uri.Host == "127.0.0.1");
+        var apexDomains = configuration.GetSection("Cors:StorefrontApexDomains").Get<string[]>()
+            ?? (environment.IsDevelopment() ? ["hospitality-sas.local"] : ["hospitality-sas.com"]);
+        var isTrustedApex = uri.Scheme == Uri.UriSchemeHttps
+            && apexDomains.Any(apex => string.Equals(uri.Host, apex, StringComparison.OrdinalIgnoreCase)
+                || uri.Host.EndsWith("." + apex, StringComparison.OrdinalIgnoreCase));
+
+        if (!isConfiguredOrigin && !isDevelopmentLocalOrigin && !isTrustedApex)
+            return false;
+
+        returnUrl = $"{authority}/settings/billing";
+        return true;
+    }
 }
+
+public record CreateTenantAddonRequest(string ModuleKey, string? Reason);
+public record SetSubscriptionAutoRenewRequest(bool AutoRenew);
 
 /// <summary>
 /// Webhook endpoint for Eganow payment callbacks. This is called by

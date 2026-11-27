@@ -62,6 +62,7 @@ export interface AuditEntry {
 
 export interface PaymentGatewayConfig {
   id: string;
+  purpose: 'collection' | 'third_party';
   provider: string;
   serviceLabel: string | null;
   apiBaseUrl: string | null;
@@ -72,6 +73,7 @@ export interface PaymentGatewayConfig {
   hasPayoutXAuth: boolean;
   webhookUrl: string | null;
   isActive: boolean;
+  isThirdPartyPaymentActive: boolean;
   createdAt: string;
 }
 
@@ -104,6 +106,7 @@ export interface SubscriptionPlan {
   maxVenues: number | null;
   maxStaff: number | null;
   moduleKeys?: string[];
+  bundleKeys?: string[];
 }
 
 export interface PlatformModuleCatalogItem {
@@ -112,7 +115,14 @@ export interface PlatformModuleCatalogItem {
   currency: string; usageUnit: string | null; isActive: boolean; sortOrder: number;
 }
 export interface PlatformBundleCatalogItem {
-  id: string; bundleKey: string; displayName: string; description: string | null; moduleKeys: string[];
+  id: string; bundleKey: string; displayName: string; description: string | null;
+  moduleKeys: string[]; commonAddonKeys: string[];
+  modules: { moduleKey: string; displayName: string; description: string | null; includedByDefault: boolean;
+    defaultMonthlyPrice: number | null; defaultAnnualPrice: number | null; currency: string; category: string }[];
+}
+export interface TenantAddonRequestItem {
+  id: string; tenantId: string; tenantName: string; moduleKey: string; moduleName: string;
+  reason: string | null; status: string; reviewedBy: string | null; reviewedAt: string | null; createdAt: string;
 }
 export interface TenantModuleSubscriptionItem {
   id: string; tenantId: string; moduleKey: string; moduleName: string;
@@ -161,6 +171,13 @@ export interface SubscriptionInvoice {
   paidAt: string | null;
   createdAt: string;
   provider: string;
+  providerReference: string | null;
+  paymentPhone: string | null;
+  paymentNetwork: string | null;
+  gatewayConfigId: string | null;
+  manualReconciledAt: string | null;
+  manualReconciledBy: string | null;
+  manualReconciliationReference: string | null;
 }
 
 export interface PlatformBillingConfig {
@@ -184,4 +201,14 @@ export interface PlatformBillingConfig {
   payoutAccountName: string | null;
   payoutAccountNumberMasked: string | null;
   settlementMode: 'immediate' | 'accumulate';
+}
+
+export interface PlatformSettlementConfig {
+  payoutPartnerCode: string | null;
+  payoutPartnerName: string | null;
+  payoutAccountType: 'bank' | 'momo' | null;
+  payoutAccountName: string | null;
+  payoutAccountNumberMasked: string | null;
+  settlementMode: 'immediate' | 'accumulate';
+  updatedAt: string | null;
 }

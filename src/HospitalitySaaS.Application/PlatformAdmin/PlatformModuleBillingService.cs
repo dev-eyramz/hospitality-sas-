@@ -14,7 +14,16 @@ public record PlatformModuleDto(
 
 public record PlatformBundleDto(
     Guid Id, string BundleKey, string DisplayName, string? Description,
-    bool IsActive, int SortOrder, IReadOnlyList<string> ModuleKeys, IReadOnlyList<string> CommonAddonKeys);
+    bool IsActive, int SortOrder, IReadOnlyList<string> ModuleKeys, IReadOnlyList<string> CommonAddonKeys,
+    IReadOnlyList<PlatformBundleModuleDto> Modules);
+
+public record PlatformBundleModuleDto(
+    string ModuleKey, string DisplayName, string? Description,
+    bool IncludedByDefault, decimal? DefaultMonthlyPrice, decimal? DefaultAnnualPrice,
+    string Currency, string Category);
+
+public record BundleModuleSelection(string ModuleKey, bool IncludedByDefault);
+public record UpsertBundleModulesRequest(string BundleKey, IReadOnlyList<BundleModuleSelection> Modules);
 
 public record TenantEntitlementDto(
     string ModuleKey, string DisplayName, string Category,
@@ -33,9 +42,21 @@ public record TenantUsageSummaryDto(
     string MeterKey, string DisplayName, string Unit, string Aggregation,
     string? ModuleKey, decimal Quantity, DateTimeOffset PeriodStart, DateTimeOffset PeriodEnd);
 
-public record UpsertPlanEntitlementsRequest(Guid PlanId, IReadOnlyList<string> ModuleKeys);
+public record UpsertPlanEntitlementsRequest(
+    Guid PlanId, IReadOnlyList<string> ModuleKeys, IReadOnlyList<string>? BundleKeys = null);
 public record UpsertTenantModuleSubscriptionRequest(Guid TenantId, string ModuleKey, string? BillingCycle, decimal? Amount, string? Currency, string? Status, string? Source);
 public record RecordUsageRequest(Guid TenantId, string MeterKey, decimal Quantity, DateTimeOffset? OccurredAt, string? SourceType, string? SourceId, DateTimeOffset? PeriodStart = null, DateTimeOffset? PeriodEnd = null);
+public record TenantAvailableAddonDto(
+    string ModuleKey, string DisplayName, string? Description, decimal? MonthlyPrice,
+    decimal? AnnualPrice, string Currency, string? UsageUnit);
+public record TenantAddonRequestDto(
+    Guid Id, Guid TenantId, string TenantName, string ModuleKey, string ModuleName,
+    string? Reason, string Status, string? ReviewedBy, DateTimeOffset? ReviewedAt, DateTimeOffset CreatedAt);
+public record TenantAddonCatalogDto(
+    IReadOnlyList<TenantAvailableAddonDto> AvailableAddons,
+    IReadOnlyList<TenantModuleSubscriptionDto> ActiveAddons,
+    IReadOnlyList<TenantAddonRequestDto> Requests,
+    IReadOnlyList<TenantAvailableAddonDto> RequestableModules);
 
 public class PlatformModuleBillingService
 {
@@ -69,17 +90,84 @@ public class PlatformModuleBillingService
 
     public async Task<List<PlatformBundleDto>> ListBundlesAsync(CancellationToken ct)
     {
-        var bundles = await _db.PlatformBundles.OrderBy(b => b.SortOrder).ToListAsync(ct);
-        var links = await _db.PlatformBundleModules.ToListAsync(ct);
-        var modules = await _db.PlatformModules.ToDictionaryAsync(m => m.Id, m => m.ModuleKey, ct);
+        var bundles = await _db.PlatformBundles.AsNoTracking().Where(b => b.IsActive)
+            .OrderBy(b => b.SortOrder).ToListAsync(ct);
+        var links = await _db.PlatformBundleModules.AsNoTracking().ToListAsync(ct);
+        var modules = await _db.PlatformModules.AsNoTracking().Where(m => m.IsActive)
+            .ToDictionaryAsync(m => m.Id, ct);
         return bundles.Select(b =>
         {
-            var moduleKeys = links.Where(l => l.BundleId == b.Id && l.IncludedByDefault)
-                .Select(l => modules.TryGetValue(l.ModuleId, out var k) ? k : null)
-                .Where(k => k != null).Cast<string>().Distinct().OrderBy(k => k).ToList();
-            var commonAddons = ParseStringArrayMetadata(b.Metadata, "common_addons");
-            return new PlatformBundleDto(b.Id, b.BundleKey, b.DisplayName, b.Description, b.IsActive, b.SortOrder, moduleKeys, commonAddons);
+            var bundleModules = links.Where(l => l.BundleId == b.Id && modules.ContainsKey(l.ModuleId))
+                .Select(link =>
+                {
+                    var module = modules[link.ModuleId];
+                    return new PlatformBundleModuleDto(
+                        module.ModuleKey, module.DisplayName, module.Description, link.IncludedByDefault,
+                        module.DefaultMonthlyPrice, module.DefaultAnnualPrice, module.Currency, module.Category);
+                })
+                .OrderBy(module => module.DisplayName)
+                .ToList();
+            var moduleKeys = bundleModules.Where(module => module.IncludedByDefault)
+                .Select(module => module.ModuleKey).ToList();
+            var addonKeys = bundleModules.Where(module => !module.IncludedByDefault)
+                .Select(module => module.ModuleKey).ToList();
+            return new PlatformBundleDto(
+                b.Id, b.BundleKey, b.DisplayName, b.Description, b.IsActive, b.SortOrder,
+                moduleKeys, addonKeys, bundleModules);
         }).ToList();
+    }
+
+    public async Task<(bool Success, string? Error)> UpsertBundleModulesAsync(
+        UpsertBundleModulesRequest request, CancellationToken ct)
+    {
+        var bundleKey = request.BundleKey.Trim().ToLowerInvariant();
+        var bundle = await _db.PlatformBundles.FirstOrDefaultAsync(
+            item => item.BundleKey == bundleKey && item.IsActive, ct);
+        if (bundle is null) return (false, "Active base bundle not found.");
+
+        var activeModules = await _db.PlatformModules.Where(module => module.IsActive).ToListAsync(ct);
+        var modulesByKey = activeModules.ToDictionary(module => module.ModuleKey, StringComparer.OrdinalIgnoreCase);
+        var selections = request.Modules
+            .Where(item => !string.IsNullOrWhiteSpace(item.ModuleKey))
+            .GroupBy(item => item.ModuleKey.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.Last())
+            .ToList();
+        var requestedKeys = selections.Select(item => item.ModuleKey.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var unknown = requestedKeys.Where(key => !modulesByKey.ContainsKey(key)).ToList();
+        if (unknown.Count > 0) return (false, $"Unknown module keys: {string.Join(", ", unknown)}");
+
+        var missing = modulesByKey.Keys.Where(key => !requestedKeys.Contains(key)).ToList();
+        if (missing.Count > 0)
+            return (false, $"Every active module must be classified for this base: {string.Join(", ", missing)}");
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var existing = await _db.PlatformBundleModules.Where(link => link.BundleId == bundle.Id).ToListAsync(ct);
+        var existingByModuleId = existing.ToDictionary(link => link.ModuleId);
+        var now = DateTimeOffset.UtcNow;
+        var selectedModuleIds = selections.Select(selection => modulesByKey[selection.ModuleKey.Trim()].Id).ToHashSet();
+        _db.PlatformBundleModules.RemoveRange(existing.Where(link => !selectedModuleIds.Contains(link.ModuleId)));
+        foreach (var selection in selections)
+        {
+            var moduleId = modulesByKey[selection.ModuleKey.Trim()].Id;
+            if (!existingByModuleId.TryGetValue(moduleId, out var link))
+            {
+                link = new PlatformBundleModule
+                {
+                    BundleId = bundle.Id,
+                    ModuleId = moduleId,
+                    CreatedAt = now
+                };
+                _db.PlatformBundleModules.Add(link);
+            }
+            link.IncludedByDefault = selection.IncludedByDefault;
+        }
+
+        await _db.SaveChangesAsync(ct);
+        await RefreshPlansForBundleAsync(bundle.Id, ct);
+        await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        InvalidateEntitlementCache();
+        return (true, null);
     }
 
     public async Task<List<UsageMeterDto>> ListUsageMetersAsync(CancellationToken ct)
@@ -97,30 +185,94 @@ public class PlatformModuleBillingService
             .Distinct().OrderBy(k => k).ToListAsync(ct);
     }
 
+    public async Task<List<string>> GetPlanBundleKeysAsync(Guid planId, CancellationToken ct)
+    {
+        return await _db.PlatformPlanBundles
+            .Where(link => link.PlanId == planId)
+            .Join(_db.PlatformBundles, link => link.BundleId, bundle => bundle.Id, (_, bundle) => bundle.BundleKey)
+            .Distinct().OrderBy(key => key).ToListAsync(ct);
+    }
+
     public async Task<(bool Success, string? Error)> UpsertPlanEntitlementsAsync(UpsertPlanEntitlementsRequest request, CancellationToken ct)
     {
         var plan = await _db.PlatformSubscriptionPlans.FirstOrDefaultAsync(p => p.Id == request.PlanId, ct);
         if (plan == null) return (false, "Plan not found");
 
-        var requestedKeys = request.ModuleKeys.Where(k => !string.IsNullOrWhiteSpace(k)).Select(k => k.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var modules = await _db.PlatformModules.Where(m => requestedKeys.Contains(m.ModuleKey)).ToListAsync(ct);
+        var requestedKeys = request.ModuleKeys.Where(k => !string.IsNullOrWhiteSpace(k))
+            .Select(k => k.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var modules = await _db.PlatformModules.Where(m => m.IsActive && requestedKeys.Contains(m.ModuleKey)).ToListAsync(ct);
         var missing = requestedKeys.Except(modules.Select(m => m.ModuleKey), StringComparer.OrdinalIgnoreCase).ToList();
         if (missing.Count > 0) return (false, $"Unknown module keys: {string.Join(", ", missing)}");
 
-        var existing = await _db.PlatformPlanModuleEntitlements.Where(e => e.PlanId == request.PlanId).ToListAsync(ct);
-        _db.PlatformPlanModuleEntitlements.RemoveRange(existing);
-        foreach (var module in modules)
+        List<Guid> bundleIds;
+        if (request.BundleKeys is not null)
         {
-            _db.PlatformPlanModuleEntitlements.Add(new PlatformPlanModuleEntitlement
+            var requestedBundleKeys = request.BundleKeys.Where(key => !string.IsNullOrWhiteSpace(key))
+                .Select(key => key.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (requestedBundleKeys.Count == 0)
+                return (false, "Select at least one base bundle for this package.");
+            var bundles = await _db.PlatformBundles
+                .Where(bundle => bundle.IsActive && requestedBundleKeys.Contains(bundle.BundleKey))
+                .ToListAsync(ct);
+            var missingBundles = requestedBundleKeys.Except(bundles.Select(bundle => bundle.BundleKey),
+                StringComparer.OrdinalIgnoreCase).ToList();
+            if (missingBundles.Count > 0)
+                return (false, $"Unknown or inactive base bundles: {string.Join(", ", missingBundles)}");
+
+            bundleIds = bundles.Select(bundle => bundle.Id).ToList();
+            var existingBundles = await _db.PlatformPlanBundles.Where(link => link.PlanId == request.PlanId).ToListAsync(ct);
+            var existingByBundleId = existingBundles.ToDictionary(link => link.BundleId);
+            var selectedBundleIds = bundleIds.ToHashSet();
+            _db.PlatformPlanBundles.RemoveRange(existingBundles.Where(link => !selectedBundleIds.Contains(link.BundleId)));
+            foreach (var bundleId in bundleIds)
             {
-                PlanId = request.PlanId,
-                ModuleId = module.Id,
-                EntitlementSource = "included",
-                CreatedAt = DateTimeOffset.UtcNow
-            });
+                if (!existingByBundleId.ContainsKey(bundleId))
+                    _db.PlatformPlanBundles.Add(new PlatformPlanBundle
+                    {
+                        PlanId = request.PlanId,
+                        BundleId = bundleId,
+                        CreatedAt = DateTimeOffset.UtcNow
+                    });
+            }
+        }
+
+        else
+            bundleIds = await _db.PlatformPlanBundles.Where(link => link.PlanId == request.PlanId)
+                .Select(link => link.BundleId).ToListAsync(ct);
+
+        var bundleDefaultModuleIds = await _db.PlatformBundleModules
+            .Where(link => bundleIds.Contains(link.BundleId) && link.IncludedByDefault)
+            .Select(link => link.ModuleId).Distinct().ToListAsync(ct);
+        var includedModuleIds = modules.Select(module => module.Id).Union(bundleDefaultModuleIds).Distinct().ToList();
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var existing = await _db.PlatformPlanModuleEntitlements.Where(e => e.PlanId == request.PlanId).ToListAsync(ct);
+        var existingByModuleId = existing.ToDictionary(item => item.ModuleId);
+        var includedModuleSet = includedModuleIds.ToHashSet();
+        _db.PlatformPlanModuleEntitlements.RemoveRange(existing.Where(item => !includedModuleSet.Contains(item.ModuleId)));
+        var now = DateTimeOffset.UtcNow;
+        foreach (var moduleId in includedModuleIds)
+        {
+            var isBundleDefault = bundleDefaultModuleIds.Contains(moduleId);
+            var source = isBundleDefault ? "bundle_default" : "included";
+            if (existingByModuleId.TryGetValue(moduleId, out var entitlement))
+            {
+                entitlement.EntitlementSource = source;
+            }
+            else
+            {
+                _db.PlatformPlanModuleEntitlements.Add(new PlatformPlanModuleEntitlement
+                {
+                    PlanId = request.PlanId,
+                    ModuleId = moduleId,
+                    EntitlementSource = source,
+                    CreatedAt = now
+                });
+            }
         }
         await _db.SaveChangesAsync(ct);
-        InvalidateAllEntitlementCache();
+        await transaction.CommitAsync(ct);
+        InvalidateEntitlementCache();
         return (true, null);
     }
 
@@ -137,13 +289,38 @@ public class PlatformModuleBillingService
 
     public async Task<(bool Success, string? Error)> UpsertTenantModuleSubscriptionAsync(UpsertTenantModuleSubscriptionRequest request, CancellationToken ct)
     {
-        var module = await _db.PlatformModules.FirstOrDefaultAsync(m => m.ModuleKey == request.ModuleKey.Trim(), ct);
-        if (module == null) return (false, "Module not found");
+        var module = await _db.PlatformModules.FirstOrDefaultAsync(
+            m => m.ModuleKey == request.ModuleKey.Trim() && m.IsActive, ct);
+        if (module == null) return (false, "Active module not found");
         if (!await _db.Tenants.AnyAsync(t => t.Id == request.TenantId, ct)) return (false, "Tenant not found");
+        if (request.Amount is < 0) return (false, "Add-on amount must be zero or greater.");
+
+        var tenantSubscription = await _db.TenantSubscriptions
+            .Where(item => item.TenantId == request.TenantId && item.Status == "active")
+            .OrderByDescending(item => item.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+        var billingCycle = string.IsNullOrWhiteSpace(request.BillingCycle)
+            ? tenantSubscription?.BillingCycle ?? "monthly"
+            : request.BillingCycle.Trim().ToLowerInvariant();
+        var currency = string.IsNullOrWhiteSpace(request.Currency)
+            ? module.Currency
+            : request.Currency.Trim().ToUpperInvariant();
+        if (tenantSubscription is not null
+            && !string.Equals(currency, tenantSubscription.Currency, StringComparison.OrdinalIgnoreCase))
+            return (false, $"Add-on currency ({currency}) must match the package currency ({tenantSubscription.Currency}).");
+        if (billingCycle is not ("monthly" or "annual"))
+            return (false, "A monthly or annual billing cycle is required for an add-on.");
+        var status = string.IsNullOrWhiteSpace(request.Status) ? "active" : request.Status.Trim().ToLowerInvariant();
+        if (status is not ("active" or "cancelled" or "expired"))
+            return (false, "Add-on status must be active, cancelled, or expired.");
+        if (tenantSubscription is not null
+            && !string.Equals(billingCycle, tenantSubscription.BillingCycle, StringComparison.OrdinalIgnoreCase))
+            return (false, "Add-ons must use the tenant package's billing cycle.");
+        if (request.Amount is null && billingCycle == "annual" && module.DefaultAnnualPrice is null)
+            return (false, $"Annual pricing is not configured for {module.DisplayName}.");
 
         var now = DateTimeOffset.UtcNow;
         var existing = await _db.TenantModuleSubscriptions.FirstOrDefaultAsync(s => s.TenantId == request.TenantId && s.ModuleId == module.Id, ct);
-        var status = string.IsNullOrWhiteSpace(request.Status) ? "active" : request.Status.Trim().ToLowerInvariant();
         if (existing == null)
         {
             existing = new TenantModuleSubscription
@@ -157,12 +334,227 @@ public class PlatformModuleBillingService
         }
         existing.Status = status;
         existing.Source = string.IsNullOrWhiteSpace(request.Source) ? "addon" : request.Source.Trim().ToLowerInvariant();
-        existing.BillingCycle = string.IsNullOrWhiteSpace(request.BillingCycle) ? existing.BillingCycle : request.BillingCycle.Trim().ToLowerInvariant();
-        existing.Amount = request.Amount ?? (request.BillingCycle == "annual" ? module.DefaultAnnualPrice ?? 0 : module.DefaultMonthlyPrice ?? 0);
-        existing.Currency = string.IsNullOrWhiteSpace(request.Currency) ? module.Currency : request.Currency.Trim().ToUpperInvariant();
-        existing.EndsAt = status is "cancelled" or "expired" ? (existing.EndsAt ?? now) : existing.EndsAt;
-        existing.CancelledAt = status == "cancelled" ? (existing.CancelledAt ?? now) : null;
+        existing.BillingCycle = billingCycle;
+        existing.Amount = request.Amount ?? (billingCycle == "annual" ? module.DefaultAnnualPrice!.Value : module.DefaultMonthlyPrice ?? 0);
+        existing.Currency = currency;
+        if (status == "active")
+        {
+            existing.StartsAt = existing.Source == "addon" && tenantSubscription is not null
+                ? tenantSubscription.CurrentPeriodEnd
+                : now;
+            existing.EndsAt = null;
+            existing.CancelledAt = null;
+        }
+        else
+        {
+            existing.EndsAt = existing.EndsAt ?? now;
+            existing.CancelledAt = status == "cancelled" ? existing.CancelledAt ?? now : null;
+        }
         existing.UpdatedAt = now;
+        await _db.SaveChangesAsync(ct);
+        _cache.Remove(CacheKey(request.TenantId));
+        return (true, null);
+    }
+
+    public async Task<TenantAddonCatalogDto?> GetTenantAddonCatalogAsync(Guid tenantId, CancellationToken ct)
+    {
+        var subscription = await _db.TenantSubscriptions.AsNoTracking()
+            .Where(item => item.TenantId == tenantId && item.Status == "active")
+            .OrderByDescending(item => item.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+        if (subscription is null) return null;
+
+        var bundleIds = await _db.PlatformPlanBundles.AsNoTracking()
+            .Where(link => link.PlanId == subscription.PlanId)
+            .Select(link => link.BundleId)
+            .ToListAsync(ct);
+        var includedModuleIds = await _db.PlatformPlanModuleEntitlements.AsNoTracking()
+            .Where(entitlement => entitlement.PlanId == subscription.PlanId)
+            .Select(entitlement => entitlement.ModuleId)
+            .ToListAsync(ct);
+        var activeAddons = await _db.TenantModuleSubscriptions.AsNoTracking()
+            .Where(item => item.TenantId == tenantId && item.Status == "active" && item.Source == "addon")
+            .Include(item => item.Module)
+            .OrderBy(item => item.Module!.DisplayName)
+            .Select(item => new TenantModuleSubscriptionDto(
+                item.Id, item.TenantId, item.Module!.ModuleKey, item.Module.DisplayName,
+                item.Status, item.Source, item.BillingCycle, item.Amount, item.Currency, item.StartsAt, item.EndsAt))
+            .ToListAsync(ct);
+        var assignedModuleKeys = (await _db.TenantModuleSubscriptions.AsNoTracking()
+                .Where(item => item.TenantId == tenantId && item.Status == "active")
+                .Join(_db.PlatformModules, item => item.ModuleId, module => module.Id, (_, module) => module.ModuleKey)
+                .ToListAsync(ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pendingRequestModuleIds = await _db.TenantModuleAddonRequests.AsNoTracking()
+            .Where(request => request.TenantId == tenantId && request.Status == "pending")
+            .Join(_db.PlatformModules, request => request.ModuleId, module => module.Id, (_, module) => module.ModuleKey)
+            .ToListAsync(ct);
+        var pendingKeys = pendingRequestModuleIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var includedKeys = await _db.PlatformModules.AsNoTracking()
+            .Where(module => includedModuleIds.Contains(module.Id))
+            .Select(module => module.ModuleKey)
+            .ToListAsync(ct);
+        var includedKeysSet = includedKeys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var offeredAddonIds = await _db.PlatformBundleModules.AsNoTracking()
+            .Where(link => bundleIds.Contains(link.BundleId) && !link.IncludedByDefault)
+            .Select(link => link.ModuleId)
+            .Distinct()
+            .ToListAsync(ct);
+        var availableModules = await _db.PlatformModules.AsNoTracking()
+            .Where(module => module.IsActive && offeredAddonIds.Contains(module.Id))
+            .OrderBy(module => module.DisplayName)
+            .ToListAsync(ct);
+        var availableAddons = availableModules
+            .Where(module => !includedKeysSet.Contains(module.ModuleKey)
+                && !assignedModuleKeys.Contains(module.ModuleKey))
+            .Select(ToTenantAvailableAddonDto)
+            .ToList();
+        var availableKeys = availableModules.Select(module => module.ModuleKey)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var requestableModules = await _db.PlatformModules.AsNoTracking()
+            .Where(module => module.IsActive
+                && !includedModuleIds.Contains(module.Id)
+                && !offeredAddonIds.Contains(module.Id))
+            .OrderBy(module => module.DisplayName)
+            .ToListAsync(ct);
+        var requestable = requestableModules
+            .Where(module => !assignedModuleKeys.Contains(module.ModuleKey)
+                && !pendingKeys.Contains(module.ModuleKey)
+                && !availableKeys.Contains(module.ModuleKey))
+            .Select(ToTenantAvailableAddonDto)
+            .ToList();
+        var requests = await ListTenantAddonRequestsAsync(tenantId, ct);
+
+        return new TenantAddonCatalogDto(availableAddons, activeAddons, requests, requestable);
+    }
+
+    public async Task<(bool Success, string? Error)> AddTenantAddonAsync(
+        Guid tenantId, string moduleKey, CancellationToken ct)
+    {
+        var module = await _db.PlatformModules.FirstOrDefaultAsync(
+            item => item.ModuleKey == moduleKey.Trim() && item.IsActive, ct);
+        if (module is null) return (false, "Active module not found.");
+
+        var subscription = await _db.TenantSubscriptions
+            .Where(item => item.TenantId == tenantId && item.Status == "active")
+            .OrderByDescending(item => item.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+        if (subscription is null) return (false, "An active subscription is required to add an add-on.");
+
+        var included = await _db.PlatformPlanModuleEntitlements.AnyAsync(
+            item => item.PlanId == subscription.PlanId && item.ModuleId == module.Id, ct);
+        if (included) return (false, "This module is already included in the tenant's package.");
+
+        var bundleIds = await _db.PlatformPlanBundles.Where(link => link.PlanId == subscription.PlanId)
+            .Select(link => link.BundleId).ToListAsync(ct);
+        var isOfferedAddon = await _db.PlatformBundleModules.AnyAsync(
+            link => bundleIds.Contains(link.BundleId) && link.ModuleId == module.Id && !link.IncludedByDefault, ct);
+        if (!isOfferedAddon)
+            return (false, "This module is not available as a self-service add-on for the tenant's package. Submit an add-on request instead.");
+
+        var activationError = await ActivateTenantAddonAsync(tenantId, module, subscription, ct);
+        if (activationError is not null) return (false, activationError);
+        await _db.SaveChangesAsync(ct);
+        _cache.Remove(CacheKey(tenantId));
+        return (true, null);
+    }
+
+    public async Task<(bool Success, string? Error)> RequestTenantAddonAsync(
+        Guid tenantId, string moduleKey, string? reason, CancellationToken ct)
+    {
+        var module = await _db.PlatformModules.FirstOrDefaultAsync(
+            item => item.ModuleKey == moduleKey.Trim() && item.IsActive, ct);
+        if (module is null) return (false, "Active module not found.");
+        var subscription = await _db.TenantSubscriptions
+            .Where(item => item.TenantId == tenantId && item.Status == "active")
+            .OrderByDescending(item => item.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+        if (subscription is null) return (false, "An active subscription is required to request an add-on.");
+
+        var included = await _db.PlatformPlanModuleEntitlements.AnyAsync(
+            item => item.PlanId == subscription.PlanId && item.ModuleId == module.Id, ct);
+        if (included) return (false, "This module is already included in the tenant's package.");
+        var activeAddon = await _db.TenantModuleSubscriptions.AnyAsync(
+            item => item.TenantId == tenantId && item.ModuleId == module.Id && item.Status == "active", ct);
+        if (activeAddon) return (false, "This add-on is already active.");
+
+        var bundleIds = await _db.PlatformPlanBundles.Where(link => link.PlanId == subscription.PlanId)
+            .Select(link => link.BundleId).ToListAsync(ct);
+        var isOfferedAddon = await _db.PlatformBundleModules.AnyAsync(
+            link => bundleIds.Contains(link.BundleId) && link.ModuleId == module.Id && !link.IncludedByDefault, ct);
+        if (isOfferedAddon)
+            return (false, "This module is available as a self-service add-on.");
+
+        var existingRequest = await _db.TenantModuleAddonRequests.FirstOrDefaultAsync(
+            request => request.TenantId == tenantId && request.ModuleId == module.Id && request.Status == "pending", ct);
+        if (existingRequest is not null) return (false, "An add-on request for this module is already pending.");
+
+        var now = DateTimeOffset.UtcNow;
+        _db.TenantModuleAddonRequests.Add(new TenantModuleAddonRequest
+        {
+            TenantId = tenantId,
+            ModuleId = module.Id,
+            Reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim(),
+            Status = "pending",
+            CreatedAt = now,
+            UpdatedAt = now
+        });
+        await _db.SaveChangesAsync(ct);
+        return (true, null);
+    }
+
+    public async Task<List<TenantAddonRequestDto>> ListTenantAddonRequestsAsync(
+        Guid? tenantId, CancellationToken ct)
+    {
+        var query = _db.TenantModuleAddonRequests.AsNoTracking()
+            .Join(_db.Tenants, request => request.TenantId, tenant => tenant.Id, (request, tenant) => new { request, tenant })
+            .Join(_db.PlatformModules, item => item.request.ModuleId, module => module.Id, (item, module) => new { item.request, item.tenant, module });
+        if (tenantId.HasValue)
+            query = query.Where(item => item.request.TenantId == tenantId.Value);
+
+        return await query.OrderByDescending(item => item.request.CreatedAt)
+            .Select(item => new TenantAddonRequestDto(
+                item.request.Id, item.request.TenantId, item.tenant.Name,
+                item.module.ModuleKey, item.module.DisplayName,
+                item.request.Reason, item.request.Status, item.request.ReviewedBy,
+                item.request.ReviewedAt, item.request.CreatedAt))
+            .ToListAsync(ct);
+    }
+
+    public async Task<(bool Success, string? Error)> ReviewTenantAddonRequestAsync(
+        Guid requestId, bool approve, string? reviewer, CancellationToken ct)
+    {
+        var request = await _db.TenantModuleAddonRequests
+            .Include(item => item.Module)
+            .FirstOrDefaultAsync(item => item.Id == requestId, ct);
+        if (request is null) return (false, "Add-on request not found.");
+        if (request.Status != "pending") return (false, "Add-on request has already been reviewed.");
+
+        if (approve)
+        {
+            var subscription = await _db.TenantSubscriptions
+                .Where(item => item.TenantId == request.TenantId && item.Status == "active")
+                .OrderByDescending(item => item.CreatedAt)
+                .FirstOrDefaultAsync(ct);
+            if (subscription is null) return (false, "The tenant no longer has an active subscription.");
+            if (request.Module is null || !request.Module.IsActive)
+                return (false, "The requested module is no longer active.");
+            var included = await _db.PlatformPlanModuleEntitlements.AnyAsync(
+                entitlement => entitlement.PlanId == subscription.PlanId
+                    && entitlement.ModuleId == request.ModuleId, ct);
+            if (included)
+                return (false, "This module is now included in the tenant's package and is not billed as an add-on.");
+            var activationError = await ActivateTenantAddonAsync(request.TenantId, request.Module, subscription, ct);
+            if (activationError is not null) return (false, activationError);
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        request.Status = approve ? "approved" : "rejected";
+        request.ReviewedBy = string.IsNullOrWhiteSpace(reviewer) ? null : reviewer.Trim();
+        request.ReviewedAt = now;
+        request.UpdatedAt = now;
         await _db.SaveChangesAsync(ct);
         _cache.Remove(CacheKey(request.TenantId));
         return (true, null);
@@ -223,8 +615,10 @@ public class PlatformModuleBillingService
             legacyAllowAll = !strict;
         }
 
+        var entitlementTime = DateTimeOffset.UtcNow;
         var tenantModules = await _db.TenantModuleSubscriptions.AsNoTracking()
-            .Where(s => s.TenantId == tenantId && s.Status == "active")
+            .Where(s => s.TenantId == tenantId && s.Status == "active"
+                && s.StartsAt <= entitlementTime && (s.EndsAt == null || s.EndsAt > entitlementTime))
             .Include(s => s.Module)
             .ToListAsync(ct);
         foreach (var tm in tenantModules)
@@ -338,16 +732,29 @@ public class PlatformModuleBillingService
     public async Task<List<PlatformSubscriptionInvoiceLine>> BuildInvoiceLinesAsync(PlatformSubscriptionInvoice invoice, TenantSubscription subscription, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
+        var periodStart = invoice.Purpose == "renewal"
+            ? subscription.CurrentPeriodEnd
+            : subscription.CurrentPeriodStart;
+        var periodEnd = invoice.Purpose == "renewal"
+            ? subscription.BillingCycle == "annual"
+                ? periodStart.AddYears(1)
+                : periodStart.AddMonths(1)
+            : subscription.CurrentPeriodEnd;
+        var plan = await _db.PlatformSubscriptionPlans.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == subscription.PlanId, ct);
+        var baseAmount = plan is null
+            ? subscription.Amount
+            : subscription.BillingCycle == "annual" ? plan.AnnualPrice ?? subscription.Amount : plan.MonthlyPrice;
         var lines = new List<PlatformSubscriptionInvoiceLine>
         {
             new()
             {
                 InvoiceId = invoice.Id,
                 LineType = "base_plan",
-                Description = $"Base plan ({subscription.BillingCycle})",
+                Description = $"{plan?.DisplayName ?? "Base package"} ({subscription.BillingCycle})",
                 Quantity = 1,
-                UnitAmount = invoice.Amount,
-                Amount = invoice.Amount,
+                UnitAmount = baseAmount,
+                Amount = baseAmount,
                 Currency = invoice.Currency,
                 IsBillable = true,
                 Metadata = "{}",
@@ -356,7 +763,10 @@ public class PlatformModuleBillingService
         };
 
         var addons = await _db.TenantModuleSubscriptions.AsNoTracking()
-            .Where(s => s.TenantId == invoice.TenantId && s.Status == "active" && s.Source == "addon")
+            .Where(s => s.TenantId == invoice.TenantId && s.Status == "active" && s.Source == "addon"
+                && s.Currency == invoice.Currency
+                && s.StartsAt < periodEnd
+                && (s.EndsAt == null || s.EndsAt > periodStart))
             .Include(s => s.Module)
             .ToListAsync(ct);
         foreach (var addon in addons)
@@ -379,8 +789,6 @@ public class PlatformModuleBillingService
         }
 
         // Usage is tracked/reported but not auto-charged in this pass.
-        var periodStart = subscription.CurrentPeriodStart;
-        var periodEnd = subscription.CurrentPeriodEnd;
         var usage = await GetUsageSummaryAsync(invoice.TenantId, periodStart, periodEnd, ct);
         foreach (var meter in usage.Where(u => u.Quantity > 0))
         {
@@ -403,6 +811,101 @@ public class PlatformModuleBillingService
 
         return lines;
     }
+
+    public async Task<decimal> GetBillableAddonTotalAsync(
+        Guid tenantId, DateTimeOffset periodStart, DateTimeOffset periodEnd, string currency, CancellationToken ct)
+    {
+        return await _db.TenantModuleSubscriptions.AsNoTracking()
+            .Where(item => item.TenantId == tenantId && item.Status == "active" && item.Source == "addon"
+                && item.Currency == currency && item.StartsAt < periodEnd
+                && (item.EndsAt == null || item.EndsAt > periodStart))
+            .SumAsync(item => item.Amount, ct);
+    }
+
+    private async Task RefreshPlansForBundleAsync(Guid bundleId, CancellationToken ct)
+    {
+        var planIds = await _db.PlatformPlanBundles.AsNoTracking()
+            .Where(link => link.BundleId == bundleId)
+            .Select(link => link.PlanId)
+            .ToListAsync(ct);
+        foreach (var planId in planIds)
+        {
+            var linkedBundleIds = await _db.PlatformPlanBundles.AsNoTracking()
+                .Where(link => link.PlanId == planId)
+                .Select(link => link.BundleId)
+                .ToListAsync(ct);
+            var defaultModuleIds = await _db.PlatformBundleModules.AsNoTracking()
+                .Where(link => linkedBundleIds.Contains(link.BundleId) && link.IncludedByDefault)
+                .Select(link => link.ModuleId)
+                .Distinct()
+                .ToListAsync(ct);
+            var entitlements = await _db.PlatformPlanModuleEntitlements
+                .Where(item => item.PlanId == planId)
+                .ToListAsync(ct);
+            var existingDefaults = entitlements.Where(item => item.EntitlementSource == "bundle_default").ToList();
+            var manualModuleIds = entitlements
+                .Where(item => item.EntitlementSource != "bundle_default")
+                .Select(item => item.ModuleId)
+                .ToHashSet();
+            var defaultModuleSet = defaultModuleIds.ToHashSet();
+            _db.PlatformPlanModuleEntitlements.RemoveRange(existingDefaults
+                .Where(item => !defaultModuleSet.Contains(item.ModuleId)));
+            var existingDefaultIds = existingDefaults
+                .Where(item => defaultModuleSet.Contains(item.ModuleId))
+                .Select(item => item.ModuleId)
+                .ToHashSet();
+            foreach (var moduleId in defaultModuleIds.Where(id =>
+                         !manualModuleIds.Contains(id) && !existingDefaultIds.Contains(id)))
+            {
+                _db.PlatformPlanModuleEntitlements.Add(new PlatformPlanModuleEntitlement
+                {
+                    PlanId = planId,
+                    ModuleId = moduleId,
+                    EntitlementSource = "bundle_default",
+                    CreatedAt = DateTimeOffset.UtcNow
+                });
+            }
+        }
+    }
+
+    private async Task<string?> ActivateTenantAddonAsync(
+        Guid tenantId, PlatformModule module, TenantSubscription subscription, CancellationToken ct)
+    {
+        if (!string.Equals(module.Currency, subscription.Currency, StringComparison.OrdinalIgnoreCase))
+            return $"The add-on currency ({module.Currency}) must match the package currency ({subscription.Currency}).";
+
+        var annual = string.Equals(subscription.BillingCycle, "annual", StringComparison.OrdinalIgnoreCase);
+        if (annual && module.DefaultAnnualPrice is null)
+            return $"Annual pricing is not configured for {module.DisplayName}.";
+
+        var now = DateTimeOffset.UtcNow;
+        var existing = await _db.TenantModuleSubscriptions.FirstOrDefaultAsync(
+            item => item.TenantId == tenantId && item.ModuleId == module.Id, ct);
+        if (existing is null)
+        {
+            existing = new TenantModuleSubscription
+            {
+                TenantId = tenantId,
+                ModuleId = module.Id,
+                CreatedAt = now
+            };
+            _db.TenantModuleSubscriptions.Add(existing);
+        }
+        existing.Status = "active";
+        existing.Source = "addon";
+        existing.BillingCycle = subscription.BillingCycle;
+        existing.Amount = annual ? module.DefaultAnnualPrice!.Value : module.DefaultMonthlyPrice ?? 0;
+        existing.Currency = module.Currency;
+        existing.StartsAt = subscription.CurrentPeriodEnd;
+        existing.EndsAt = null;
+        existing.CancelledAt = null;
+        existing.UpdatedAt = now;
+        return null;
+    }
+
+    private static TenantAvailableAddonDto ToTenantAvailableAddonDto(PlatformModule module) =>
+        new(module.ModuleKey, module.DisplayName, module.Description,
+            module.DefaultMonthlyPrice, module.DefaultAnnualPrice, module.Currency, module.UsageUnit);
 
     private static string CacheKey(Guid tenantId) => $"tenant-entitlements:{tenantId}";
     private void InvalidateAllEntitlementCache()

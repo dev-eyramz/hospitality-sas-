@@ -1,4 +1,5 @@
 using HospitalitySaaS.Domain.Entities;
+using HospitalitySaaS.Application.PlatformAdmin;
 using HospitalitySaaS.Infrastructure.Observability;
 using HospitalitySaaS.Infrastructure.Outbox;
 using HospitalitySaaS.Infrastructure.Payments;
@@ -25,6 +26,7 @@ public class PaymentService
     private readonly BusinessMetrics _metrics;
     private readonly TenantPaymentAccountsService _accountsService;
     private readonly PaymentAccountingService? _accountingService;
+    private readonly PlatformSubscriptionService? _platformSubscriptionService;
     private readonly ILogger<PaymentService>? _logger;
 
     public PaymentService(
@@ -34,6 +36,7 @@ public class PaymentService
         BusinessMetrics metrics,
         TenantPaymentAccountsService accountsService,
         PaymentAccountingService? accountingService = null,
+        PlatformSubscriptionService? platformSubscriptionService = null,
         ILogger<PaymentService>? logger = null)
     {
         _db = db;
@@ -42,6 +45,7 @@ public class PaymentService
         _metrics = metrics;
         _accountsService = accountsService;
         _accountingService = accountingService;
+        _platformSubscriptionService = platformSubscriptionService;
         _logger = logger;
     }
 
@@ -355,12 +359,21 @@ public class PaymentService
     public async Task<WebhookProcessResult> HandlePluggableWebhookAsync(
         Guid tenantId, PaymentGatewayProvider provider, string payload, string signatureHeader, CancellationToken ct)
     {
-        var gateway = await _gatewayFactory.GetPluggableGatewayAsync(tenantId, provider, ct);
-        if (gateway is null)
+        var gateways = await _gatewayFactory.GetPluggableGatewaysAsync(tenantId, provider, ct);
+        if (gateways.Count == 0)
             return new WebhookProcessResult(false, $"No {provider} configuration found for this tenant.");
 
-        var webhookEvent = gateway.VerifyAndParseWebhook(payload, signatureHeader);
-        if (webhookEvent is null)
+        var verifiedGateways = new List<TenantPluggableGateway>();
+        PaymentWebhookEvent? webhookEvent = null;
+        foreach (var configuredGateway in gateways)
+        {
+            var candidate = configuredGateway.Gateway.VerifyAndParseWebhook(payload, signatureHeader);
+            if (candidate is null)
+                continue;
+            verifiedGateways.Add(configuredGateway);
+            webhookEvent ??= candidate;
+        }
+        if (verifiedGateways.Count == 0 || webhookEvent is null)
             return new WebhookProcessResult(false, "Invalid webhook signature or payload.");
 
         if (webhookEvent.TenantId != Guid.Empty && webhookEvent.TenantId != tenantId)
@@ -376,6 +389,11 @@ public class PaymentService
                     || item.ProviderReference == webhookEvent.ProviderPaymentIntentId), ct);
         if (payout is not null)
         {
+            var verifiedGateway = payout.GatewayConfigId.HasValue
+                ? verifiedGateways.FirstOrDefault(item => item.ConfigId == payout.GatewayConfigId.Value)
+                : verifiedGateways.FirstOrDefault(item => item.Purpose == "collection");
+            if (verifiedGateway is null)
+                return new WebhookProcessResult(false, "Payout webhook was signed with an unrelated gateway configuration.");
             if (webhookEvent.Type == WebhookEventType.Unknown)
                 return new WebhookProcessResult(true, null);
             var timedOut = payout.Status == "failed"
@@ -383,7 +401,7 @@ public class PaymentService
             if (payout.Status != "pending" && !timedOut)
                 return new WebhookProcessResult(true, null);
 
-            var verifiedStatus = await gateway.CheckPayoutStatusAsync(payout.TransactionId, ct);
+            var verifiedStatus = await verifiedGateway.Gateway.CheckPayoutStatusAsync(payout.TransactionId, ct);
             if (verifiedStatus is null || verifiedStatus.Status == PaymentCheckStatus.Pending)
                 return new WebhookProcessResult(true, null);
             payout.Status = verifiedStatus.Status == PaymentCheckStatus.Succeeded ? "successful" : "failed";
@@ -395,7 +413,11 @@ public class PaymentService
             await _db.SaveChangesAsync(ct);
             await _accountsService.UpdateSettlementStatusForPayoutAsync(
                 payout.Id, payout.Status, payout.FailureReason, ct);
-            if (payout.Status == "successful" && _accountingService is not null)
+            var isSalaryPayout = payout.BeneficiaryId.HasValue
+                && await _db.TenantPaymentBeneficiaries.AsNoTracking().AnyAsync(
+                    item => item.TenantId == tenantId && item.Id == payout.BeneficiaryId.Value
+                        && item.Category == "salary", ct);
+            if (payout.Status == "successful" && !isSalaryPayout && _accountingService is not null)
             {
                 var draft = await _accountingService.CreatePayoutDraftAsync(payout.Id, ct);
                 if (!draft.Success)
@@ -404,16 +426,53 @@ public class PaymentService
             return new WebhookProcessResult(true, null);
         }
 
+        var subscriptionInvoice = await _db.PlatformSubscriptionInvoices
+            .FirstOrDefaultAsync(item => item.TenantId == tenantId
+                && item.Provider == providerName
+                && item.PaymentReference == webhookEvent.ProviderPaymentIntentId
+                && item.GatewayConfigId != null, ct);
+        if (subscriptionInvoice is not null)
+        {
+            var verifiedGateway = subscriptionInvoice.GatewayConfigId is Guid gatewayConfigId
+                ? verifiedGateways.FirstOrDefault(item =>
+                    item.ConfigId == gatewayConfigId && item.Purpose == "third_party")
+                : null;
+            if (verifiedGateway is null)
+                return new WebhookProcessResult(false, "Subscription payout webhook was signed with an unrelated gateway configuration.");
+            if (_platformSubscriptionService is null)
+                return new WebhookProcessResult(false, "Subscription payment reconciliation is unavailable.");
+            if (webhookEvent.Type == WebhookEventType.Unknown)
+                return new WebhookProcessResult(true, null);
+
+            var payoutStatus = await verifiedGateway.Gateway.CheckPayoutStatusAsync(
+                subscriptionInvoice.PaymentReference!, ct);
+            if (payoutStatus is null || payoutStatus.Status == PaymentCheckStatus.Pending)
+                return new WebhookProcessResult(true, null);
+
+            ((TenantContext)_tenantContext).Set(tenantId, "subscription-payment-webhook");
+            var handled = await _platformSubscriptionService.HandlePaymentWebhookAsync(
+                subscriptionInvoice.PaymentReference!,
+                subscriptionInvoice.Amount,
+                payoutStatus.Status == PaymentCheckStatus.Succeeded ? "successful" : "failed",
+                payoutStatus.FailureReason ?? webhookEvent.FailureReason,
+                ct,
+                subscriptionInvoice.GatewayConfigId);
+            return new WebhookProcessResult(handled.Success, handled.Error);
+        }
+
         var payment = await _db.Set<Payment>()
             .FirstOrDefaultAsync(item => item.TenantId == tenantId
                 && item.Provider == provider.ToString()
                 && item.ProviderPaymentIntentId == webhookEvent.ProviderPaymentIntentId, ct);
         if (payment is null)
             return new WebhookProcessResult(false, "No matching payment or payout record for this transaction.");
+        var verifiedCollectionGateway = verifiedGateways.FirstOrDefault(item => item.Purpose == "collection");
+        if (verifiedCollectionGateway is null)
+            return new WebhookProcessResult(false, "Third-party payment credentials cannot authenticate collection webhooks.");
         if (webhookEvent.Type == WebhookEventType.Unknown)
             return new WebhookProcessResult(true, null);
 
-        var paymentStatus = await gateway.CheckTransactionStatusAsync(payment.ProviderPaymentIntentId!, ct);
+        var paymentStatus = await verifiedCollectionGateway.Gateway.CheckTransactionStatusAsync(payment.ProviderPaymentIntentId!, ct);
         if (paymentStatus is null || paymentStatus.Status == PaymentCheckStatus.Pending)
             return new WebhookProcessResult(true, null);
         webhookEvent = webhookEvent with

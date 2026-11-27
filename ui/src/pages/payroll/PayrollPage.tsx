@@ -1,15 +1,26 @@
 import { confirmAction, promptAction } from '../../components/shared';
 import { useEffect, useState } from 'react';
-import { DollarSign, FileText, Eye, Ban, Trash2 } from 'lucide-react';
+import { CreditCard, DollarSign, FileText, Eye, Ban, Trash2, Users } from 'lucide-react';
 import { payrollApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
 import { PayrollCompliance } from './PayrollCompliance';
+import { SalaryBeneficiariesTab } from './SalaryBeneficiariesTab';
 
 const statusBadge: Record<string, string> = {
   Draft: 'bg-gray-100 text-gray-800', Finalized: 'bg-blue-100 text-blue-800',
   Paid: 'bg-green-100 text-green-800', Voided: 'bg-red-100 text-red-700',
+};
+const payoutStatusBadge: Record<string, string> = {
+  not_started: 'bg-blue-100 text-blue-800',
+  successful: 'bg-green-100 text-green-800',
+  pending: 'bg-amber-100 text-amber-800',
+  failed: 'bg-red-100 text-red-700',
+  expired: 'bg-red-100 text-red-700',
+  cancelled: 'bg-red-100 text-red-700',
+  missing_beneficiary: 'bg-red-100 text-red-700',
+  not_required: 'bg-gray-100 text-gray-700',
 };
 const weekDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const formatMoney = (amount: number, currencyCode: string | null) =>
@@ -37,8 +48,18 @@ export function PayrollPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [detailRunId, setDetailRunId] = useState<string | null>(null);
-  const [paymentRunId, setPaymentRunId] = useState<string | null>(null);
+  const [salaryPaymentRunId, setSalaryPaymentRunId] = useState<string | null>(null);
   const [paymentDate, setPaymentDate] = useState(localDateString);
+  const [section, setSection] = useState<'runs' | 'beneficiaries'>('runs');
+  const [salaryPaymentError, setSalaryPaymentError] = useState<string | null>(null);
+  const { data: salaryPayoutBatch, loading: salaryPayoutLoading, error: salaryPayoutError, refresh: refreshSalaryPayouts } = useApi(
+    () => salaryPaymentRunId ? payrollApi.listRunSalaryPayouts(salaryPaymentRunId) : Promise.resolve(null),
+    [salaryPaymentRunId]
+  );
+  const { data: salaryPayoutAccount, loading: salaryPayoutAccountLoading } = useApi(
+    () => salaryPaymentRunId ? payrollApi.getSalaryPayoutAccount() : Promise.resolve(null),
+    [salaryPaymentRunId]
+  );
   const { data: detail, loading: detailLoading } = useApi(
     () => detailRunId ? payrollApi.getRun(detailRunId) : Promise.resolve(null),
     [detailRunId]
@@ -96,10 +117,24 @@ export function PayrollPage() {
     finally { setProcessing(null); }
   };
 
-  const handleMarkPaid = async (id: string, paidOn: string) => {
+  const handlePaySalaries = async (retryFailed: boolean) => {
+    if (!salaryPaymentRunId || !paymentDate) return;
+    const id = salaryPaymentRunId;
     setProcessing(id);
-    try { await payrollApi.markPaid(id, paidOn); setPaymentRunId(null); setSuccessMsg('Marked as paid'); setTimeout(() => setSuccessMsg(null), 3000); refresh(); } catch (err) { setFormError(err instanceof Error ? err.message : 'Failed'); }
-    finally { setProcessing(null); }
+    setSalaryPaymentError(null);
+    try {
+      const result = await payrollApi.payRunSalaries(id, paymentDate, retryFailed);
+      setSalaryPaymentError(result.error);
+      await Promise.all([refresh(), refreshSalaryPayouts()]);
+      if (result.batch.isPaid) {
+        setSuccessMsg('All salary payouts are confirmed and the payroll payment journal is posted.');
+        setTimeout(() => setSuccessMsg(null), 4000);
+      }
+    } catch (err) {
+      setSalaryPaymentError(err instanceof Error ? err.message : 'Could not process salary payouts.');
+    } finally {
+      setProcessing(null);
+    }
   };
 
   const handleDeleteRun = async (id: string) => {
@@ -180,6 +215,28 @@ export function PayrollPage() {
       {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
       {rulesErrorMessage && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{rulesErrorMessage}</div>}
 
+      <div role="tablist" aria-label="Payroll sections" className="flex flex-wrap gap-2 border-b border-gray-200 pb-3">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'runs'}
+          onClick={() => setSection('runs')}
+          className={section === 'runs' ? 'btn-primary flex items-center gap-2' : 'btn-secondary flex items-center gap-2'}
+        >
+          <FileText size={16} /> Payroll runs
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'beneficiaries'}
+          onClick={() => setSection('beneficiaries')}
+          className={section === 'beneficiaries' ? 'btn-primary flex items-center gap-2' : 'btn-secondary flex items-center gap-2'}
+        >
+          <Users size={16} /> Salary beneficiaries
+        </button>
+      </div>
+
+      {section === 'beneficiaries' ? <SalaryBeneficiariesTab /> : <>
       <section className="card p-6 space-y-4">
         <div>
           <h3 className="text-lg font-semibold">Payroll calculation rules</h3>
@@ -268,7 +325,17 @@ export function PayrollPage() {
                     </>
                   )}
                   {run.status === 'Finalized' && (
-                    <button onClick={() => { setPaymentRunId(run.id); setPaymentDate(localDateString()); setFormError(null); }} disabled={processing === run.id} className="btn-primary text-sm">{processing === run.id ? '...' : 'Mark Paid'}</button>
+                    <button
+                      onClick={() => {
+                        setSalaryPaymentRunId(run.id);
+                        setPaymentDate(localDateString());
+                        setSalaryPaymentError(null);
+                      }}
+                      disabled={processing === run.id}
+                      className="btn-primary flex items-center gap-1 text-sm"
+                    >
+                      <CreditCard size={14} /> Pay Salaries
+                    </button>
                   )}
                 </div>
               </div>
@@ -302,22 +369,87 @@ export function PayrollPage() {
         </Modal>
       )}
 
-      {paymentRunId && (
-        <Modal onClose={() => setPaymentRunId(null)} title="Record Payroll Payment">
+      {salaryPaymentRunId && (
+        <Modal onClose={() => setSalaryPaymentRunId(null)} title="Pay Salary Run">
           <div className="space-y-4">
-            {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
+            {salaryPaymentError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{salaryPaymentError}</div>}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Payment Date</label>
               <input type="date" value={paymentDate} onChange={event => setPaymentDate(event.target.value)} className="input-field" required />
             </div>
             <p className="text-sm text-gray-600">
-              The latest approved exchange rate effective on this date will be used. Any difference from the accrued liability is posted to the configured realized FX gain or loss account.
+              One dashboard action sends one payout per employee through the tenant's active configured provider. The payroll run is marked Paid only after all transfers are confirmed and its payment journal posts.
             </p>
-            <div className="flex justify-end gap-3">
-              <button onClick={() => setPaymentRunId(null)} className="btn-secondary">Cancel</button>
-              <button onClick={() => handleMarkPaid(paymentRunId, paymentDate)} disabled={!paymentDate || processing === paymentRunId} className="btn-primary">
-                {processing === paymentRunId ? 'Posting...' : 'Confirm Payment'}
-              </button>
+            {salaryPayoutAccountLoading ? <LoadingSpinner message="Checking payout account..." /> : (
+              <div className="rounded-lg border border-gray-200 p-3 text-sm">
+                {salaryPayoutAccount?.configured ? (
+                  <>
+                    <p className="font-medium">Provider: {salaryPayoutAccount.provider}</p>
+                    <p className="text-gray-500">
+                      Available: {salaryPayoutAccount.availableBalance == null || !salaryPayoutAccount.currency
+                        ? 'Not synced'
+                        : formatMoney(salaryPayoutAccount.availableBalance, salaryPayoutAccount.currency)}
+                    </p>
+                  </>
+                ) : <p className="text-amber-800">The tenant payout account is not configured.</p>}
+              </div>
+            )}
+            {salaryPayoutLoading ? <LoadingSpinner message="Loading salary payout status..." /> : salaryPayoutError ? (
+              <ErrorBanner error={salaryPayoutError} onRetry={refreshSalaryPayouts} />
+            ) : salaryPayoutBatch && (
+              <div className="max-h-72 overflow-y-auto rounded-lg border border-gray-200">
+                <table className="w-full text-sm">
+                  <thead className="sticky top-0 bg-gray-50 text-left text-xs uppercase text-gray-500">
+                    <tr>
+                      <th className="px-3 py-2">Employee</th>
+                      <th className="px-3 py-2 text-right">Net pay</th>
+                      <th className="px-3 py-2">Payout</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {salaryPayoutBatch.payments.map(payment => (
+                      <tr key={payment.payslipId}>
+                        <td className="px-3 py-2">
+                          <span className="font-medium">{payment.staffName}</span>
+                          {payment.accountNumberMasked && <span className="block text-xs text-gray-500">{payment.accountNumberMasked}</span>}
+                          {payment.failureReason && <span className="mt-1 block text-xs text-red-700">{payment.failureReason}</span>}
+                        </td>
+                        <td className="px-3 py-2 text-right">{formatMoney(payment.netPay, payment.currencyCode)}</td>
+                        <td className="px-3 py-2">
+                          <span className={`badge ${payoutStatusBadge[payment.status] ?? 'bg-gray-100 text-gray-700'}`}>
+                            {payment.status.replace(/_/g, ' ')}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {salaryPayoutBatch.payments.some(payment => payment.status === 'missing_beneficiary') && (
+                  <div className="border-t border-gray-200 p-3 text-sm text-amber-800">
+                    Configure missing salary destinations in the Salary Beneficiaries tab before continuing.
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="flex flex-wrap justify-end gap-3">
+              <button onClick={() => setSalaryPaymentRunId(null)} className="btn-secondary">Close</button>
+              {salaryPayoutBatch && !salaryPayoutBatch.isPaid && (
+                <button
+                  onClick={() => void handlePaySalaries(salaryPayoutBatch.payments.some(payment =>
+                    ['failed', 'expired', 'cancelled'].includes(payment.status)))}
+                  disabled={!paymentDate || processing === salaryPaymentRunId
+                    || salaryPayoutLoading
+                    || salaryPayoutBatch.payments.some(payment => payment.status === 'missing_beneficiary')}
+                  className="btn-primary"
+                >
+                  {processing === salaryPaymentRunId ? 'Processing...' :
+                    salaryPayoutBatch.payments.some(payment => ['failed', 'expired', 'cancelled'].includes(payment.status))
+                      ? 'Retry failed payouts'
+                      : salaryPayoutBatch.payments.some(payment => payment.status === 'pending')
+                        ? 'Refresh payout statuses'
+                        : 'Pay all salaries'}
+                </button>
+              )}
             </div>
           </div>
         </Modal>
@@ -455,6 +587,7 @@ export function PayrollPage() {
           )}
         </Modal>
       )}
+      </>}
     </div>
   );
 }

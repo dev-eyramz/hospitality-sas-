@@ -11,8 +11,8 @@ using Microsoft.Extensions.Logging;
 namespace HospitalitySaaS.Api.BackgroundServices;
 
 /// <summary>
-/// Reconciles pending collection and payout transactions every 25 seconds,
-/// timing out unresolved transactions after ten minutes.
+/// Reconciles pending transactions and schedules opted-in subscription
+/// renewals every 25 seconds, timing out unresolved transactions after ten minutes.
 /// Each tenant is processed through the normal app_user connection with
 /// tenant context set from the database, preserving query filters and RLS.
 /// </summary>
@@ -27,6 +27,7 @@ public class PaymentStatusPoller : BackgroundService
     private Guid? _lastTenantId;
     private int _platformInvoiceOffset;
     private int _platformPayoutOffset;
+    private int _subscriptionRenewalOffset;
 
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(25);
     private const int BatchSize = 25;
@@ -70,7 +71,7 @@ public class PaymentStatusPoller : BackgroundService
         var remaining = BatchSize;
 
         var pendingInvoiceQuery = db.PlatformSubscriptionInvoices.AsNoTracking()
-            .Where(invoice => invoice.Status == "pending");
+            .Where(invoice => invoice.Status == "pending" && invoice.GatewayConfigId == null);
         var pendingInvoiceCount = await pendingInvoiceQuery.CountAsync(ct);
         var invoiceOffset = pendingInvoiceCount == 0 ? 0 : _platformInvoiceOffset % pendingInvoiceCount;
         List<Guid> pendingInvoices = [];
@@ -93,6 +94,41 @@ public class PaymentStatusPoller : BackgroundService
                 invoiceId,
                 () => platformSubscriptionService.RefreshInvoiceStatusAsync(invoiceId, ct));
             remaining--;
+        }
+
+        if (remaining > 0)
+        {
+            var dueSubscriptionQuery = db.TenantSubscriptions.AsNoTracking()
+                .Where(subscription => subscription.AutoRenew
+                    && subscription.TenantPaymentMethod == "eganow"
+                    && subscription.Status == "active"
+                    && subscription.NextPaymentAttempt <= DateTimeOffset.UtcNow);
+            var dueSubscriptionCount = await dueSubscriptionQuery.CountAsync(ct);
+            var renewalOffset = dueSubscriptionCount == 0 ? 0 : _subscriptionRenewalOffset % dueSubscriptionCount;
+            var dueSubscriptions = await dueSubscriptionQuery
+                .OrderBy(subscription => subscription.NextPaymentAttempt)
+                .ThenBy(subscription => subscription.Id)
+                .Skip(renewalOffset)
+                .Take(Math.Min(Math.Min(5, remaining), dueSubscriptionCount - renewalOffset))
+                .Select(subscription => new { subscription.Id, subscription.TenantId })
+                .ToListAsync(ct);
+            if (dueSubscriptionCount > 0 && dueSubscriptions.Count > 0)
+                _subscriptionRenewalOffset = (renewalOffset + dueSubscriptions.Count) % dueSubscriptionCount;
+
+            foreach (var subscription in dueSubscriptions)
+            {
+                tenantContext.Set(subscription.TenantId, "subscription-renewal-poller");
+                db.ChangeTracker.Clear();
+                await RunStatusCheckAsync(
+                    "automatic subscription renewal",
+                    subscription.Id,
+                    async () =>
+                    {
+                        var result = await platformSubscriptionService.ProcessRenewalAsync(subscription.Id, ct);
+                        return (result.Success, result.Error, result.Pending);
+                    });
+                remaining--;
+            }
         }
 
         var pendingPlatformPayoutQuery = db.Set<PlatformPaymentPayout>().AsNoTracking()

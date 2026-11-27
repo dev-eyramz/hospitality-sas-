@@ -5,13 +5,14 @@ using Microsoft.EntityFrameworkCore;
 namespace HospitalitySaaS.Application.PlatformAdmin;
 
 public record PaymentGatewayConfigDto(
-    Guid Id, Guid TenantId, string Provider, string ServiceLabel, string? ApiBaseUrl, string? ApiUsername,
+    Guid Id, Guid TenantId, string Provider, string Purpose, string ServiceLabel, string? ApiBaseUrl, string? ApiUsername,
     bool HasApiPassword, bool HasXAuth, bool HasPayoutApiPassword, bool HasPayoutXAuth,
-    string? WebhookUrl, bool IsActive, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+    string? WebhookUrl, bool IsActive, bool IsThirdPartyPaymentActive, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
 public record UpsertPaymentGatewayConfigRequest(
     string Provider, string? ServiceLabel, string? ApiBaseUrl, string? ApiUsername, string? ApiPassword,
-    string? XAuth, string? WebhookUrl, string? PayoutApiUsername, string? PayoutApiPassword, string? PayoutXAuth);
+    string? XAuth, string? WebhookUrl, string? PayoutApiUsername, string? PayoutApiPassword, string? PayoutXAuth,
+    string Purpose = "collection");
 
 /// <summary>
 /// The platform admin's "wire tenant X to Eganow/Hubtel/Paystack"
@@ -73,6 +74,11 @@ public class PlatformAdminPaymentGatewayService
     {
         if (!Enum.TryParse<PaymentGatewayProvider>(request.Provider, true, out var provider))
             return (false, $"Unknown payment gateway provider '{request.Provider}'.", null);
+        var purpose = string.IsNullOrWhiteSpace(request.Purpose)
+            ? "collection"
+            : request.Purpose.Trim().ToLowerInvariant();
+        if (purpose is not ("collection" or "third_party"))
+            return (false, "Gateway purpose must be collection or third_party.", null);
 
         var tenantExists = await _db.Tenants.AsNoTracking().AnyAsync(t => t.Id == tenantId, ct);
         if (!tenantExists)
@@ -80,8 +86,9 @@ public class PlatformAdminPaymentGatewayService
 
         var serviceLabel = request.ServiceLabel ?? string.Empty;
         var config = await _db.TenantPaymentGatewayConfigs
-            .FirstOrDefaultAsync(c => c.TenantId == tenantId && c.Provider == provider && c.ServiceLabel == serviceLabel, ct);
-        var validationError = Validate(provider, request, config);
+            .FirstOrDefaultAsync(c => c.TenantId == tenantId && c.Provider == provider
+                && c.ConfigurationPurpose == purpose && c.ServiceLabel == serviceLabel, ct);
+        var validationError = Validate(provider, request, config, purpose);
         if (validationError is not null)
             return (false, validationError, null);
 
@@ -93,8 +100,9 @@ public class PlatformAdminPaymentGatewayService
                 Id = Guid.NewGuid(),
                 TenantId = tenantId,
                 Provider = provider,
+                ConfigurationPurpose = purpose,
                 ServiceLabel = serviceLabel,
-                IsActive = true,
+                IsActive = purpose == "collection",
                 CreatedAt = DateTimeOffset.UtcNow
             };
             _db.TenantPaymentGatewayConfigs.Add(config);
@@ -108,10 +116,24 @@ public class PlatformAdminPaymentGatewayService
         if (!string.IsNullOrWhiteSpace(request.PayoutApiUsername)) config.PayoutApiUsername = request.PayoutApiUsername.Trim();
         if (!string.IsNullOrWhiteSpace(request.PayoutApiPassword)) config.PayoutApiPassword = request.PayoutApiPassword;
         if (!string.IsNullOrWhiteSpace(request.PayoutXAuth)) config.PayoutXAuth = request.PayoutXAuth;
-        if (config.IsActive)
+        if (purpose == "third_party")
+        {
+            config.IsThirdPartyPaymentActive = true;
+            var otherThirdPartyConfigs = await _db.TenantPaymentGatewayConfigs
+                .Where(item => item.TenantId == tenantId && item.Id != config.Id
+                    && item.ConfigurationPurpose == "third_party" && item.IsThirdPartyPaymentActive)
+                .ToListAsync(ct);
+            foreach (var other in otherThirdPartyConfigs)
+            {
+                other.IsThirdPartyPaymentActive = false;
+                other.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+        }
+        else if (config.IsActive)
         {
             var otherProviderConfigs = await _db.TenantPaymentGatewayConfigs
-                .Where(item => item.TenantId == tenantId && item.Provider != provider && item.IsActive)
+                .Where(item => item.TenantId == tenantId && item.ConfigurationPurpose == "collection"
+                    && item.Provider != provider && item.IsActive)
                 .ToListAsync(ct);
             foreach (var other in otherProviderConfigs)
             {
@@ -129,7 +151,9 @@ public class PlatformAdminPaymentGatewayService
         // audit_logs.new_data.
         await _auditLogger.LogAsync(actorAdminId, "tenant_payment_gateway_configs", config.Id,
             isNew ? "INSERT" : "UPDATE", tenantId,
-            newData: new { config.Id, TenantId = tenantId, Provider = provider.ToString(), ServiceLabel = serviceLabel, config.IsActive, HasWebhookUrl = config.WebhookUrl is not null }, ct);
+            newData: new { config.Id, TenantId = tenantId, Provider = provider.ToString(),
+                config.ConfigurationPurpose, ServiceLabel = serviceLabel, config.IsActive,
+                config.IsThirdPartyPaymentActive, HasWebhookUrl = config.WebhookUrl is not null }, ct);
 
         return (true, null, ToDto(config));
     }
@@ -142,13 +166,14 @@ public class PlatformAdminPaymentGatewayService
     public async Task<bool> SetActiveAsync(Guid actorAdminId, Guid tenantId, Guid configId, bool isActive, CancellationToken ct)
     {
         var config = await _db.TenantPaymentGatewayConfigs.FirstOrDefaultAsync(c => c.Id == configId && c.TenantId == tenantId, ct);
-        if (config is null) return false;
+        if (config is null || config.ConfigurationPurpose != "collection") return false;
 
         config.IsActive = isActive;
         if (isActive)
         {
             var otherProviderConfigs = await _db.TenantPaymentGatewayConfigs
-                .Where(item => item.TenantId == tenantId && item.Provider != config.Provider && item.IsActive)
+                .Where(item => item.TenantId == tenantId && item.ConfigurationPurpose == "collection"
+                    && item.Provider != config.Provider && item.IsActive)
                 .ToListAsync(ct);
             foreach (var other in otherProviderConfigs)
             {
@@ -161,6 +186,36 @@ public class PlatformAdminPaymentGatewayService
 
         await _auditLogger.LogAsync(actorAdminId, "tenant_payment_gateway_configs", config.Id, "UPDATE", tenantId,
             newData: new { config.Id, TenantId = tenantId, Provider = config.Provider.ToString(), IsActive = isActive }, ct);
+
+        return true;
+    }
+
+    public async Task<bool> SetThirdPartyPaymentActiveAsync(
+        Guid actorAdminId, Guid tenantId, Guid configId, bool isActive, CancellationToken ct)
+    {
+        var config = await _db.TenantPaymentGatewayConfigs
+            .FirstOrDefaultAsync(c => c.Id == configId && c.TenantId == tenantId, ct);
+        if (config is null || config.ConfigurationPurpose != "third_party") return false;
+
+        config.IsThirdPartyPaymentActive = isActive;
+        if (isActive)
+        {
+            var otherThirdPartyConfigs = await _db.TenantPaymentGatewayConfigs
+                .Where(item => item.TenantId == tenantId && item.Id != config.Id
+                    && item.ConfigurationPurpose == "third_party" && item.IsThirdPartyPaymentActive)
+                .ToListAsync(ct);
+            foreach (var other in otherThirdPartyConfigs)
+            {
+                other.IsThirdPartyPaymentActive = false;
+                other.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+        }
+        config.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        await _auditLogger.LogAsync(actorAdminId, "tenant_payment_gateway_configs", config.Id, "UPDATE", tenantId,
+            newData: new { config.Id, TenantId = tenantId, Provider = config.Provider.ToString(),
+                config.ConfigurationPurpose, config.IsThirdPartyPaymentActive }, ct);
 
         return true;
     }
@@ -189,11 +244,13 @@ public class PlatformAdminPaymentGatewayService
     /// first time a tenant on this config tries to pay.
     /// </summary>
     private static string? Validate(
-        PaymentGatewayProvider provider, UpsertPaymentGatewayConfigRequest request, TenantPaymentGatewayConfig? existing)
+        PaymentGatewayProvider provider, UpsertPaymentGatewayConfigRequest request, TenantPaymentGatewayConfig? existing,
+        string purpose)
     {
         var apiUsername = string.IsNullOrWhiteSpace(request.ApiUsername) ? existing?.ApiUsername : request.ApiUsername;
         var apiPassword = string.IsNullOrWhiteSpace(request.ApiPassword) ? existing?.ApiPassword : request.ApiPassword;
         var xAuth = string.IsNullOrWhiteSpace(request.XAuth) ? existing?.XAuth : request.XAuth;
+        var payoutXAuth = string.IsNullOrWhiteSpace(request.PayoutXAuth) ? existing?.PayoutXAuth : request.PayoutXAuth;
         var apiBaseUrl = string.IsNullOrWhiteSpace(request.ApiBaseUrl) ? existing?.ApiBaseUrl : request.ApiBaseUrl.Trim();
 
         if (provider is PaymentGatewayProvider.Eganow or PaymentGatewayProvider.Hubtel
@@ -212,16 +269,19 @@ public class PlatformAdminPaymentGatewayService
                 || uri.Host.Contains("sandbox", StringComparison.OrdinalIgnoreCase))
                 return "Eganow requires a configured production HTTPS API base URL.";
         }
-        if (provider == PaymentGatewayProvider.Hubtel && string.IsNullOrWhiteSpace(xAuth))
-            return "Hubtel requires a merchant account number (POS sales number) in the xAuth field.";
+        if (provider == PaymentGatewayProvider.Hubtel
+            && (purpose == "third_party" ? string.IsNullOrWhiteSpace(payoutXAuth) : string.IsNullOrWhiteSpace(xAuth)))
+            return purpose == "third_party"
+                ? "Hubtel third-party payments require a disbursement merchant account number."
+                : "Hubtel requires a merchant account number (POS sales number) in the xAuth field.";
         if (provider == PaymentGatewayProvider.Paystack && string.IsNullOrWhiteSpace(apiPassword))
             return "Paystack requires a secret key (submitted as apiPassword).";
         return null;
     }
 
     private static PaymentGatewayConfigDto ToDto(TenantPaymentGatewayConfig c) => new(
-        c.Id, c.TenantId, c.Provider.ToString(), c.ServiceLabel, c.ApiBaseUrl, c.ApiUsername,
+        c.Id, c.TenantId, c.Provider.ToString(), c.ConfigurationPurpose, c.ServiceLabel, c.ApiBaseUrl, c.ApiUsername,
         HasApiPassword: !string.IsNullOrEmpty(c.ApiPassword), HasXAuth: !string.IsNullOrEmpty(c.XAuth),
         HasPayoutApiPassword: !string.IsNullOrEmpty(c.PayoutApiPassword), HasPayoutXAuth: !string.IsNullOrEmpty(c.PayoutXAuth),
-        c.WebhookUrl, c.IsActive, c.CreatedAt, c.UpdatedAt);
+        c.WebhookUrl, c.IsActive, c.IsThirdPartyPaymentActive, c.CreatedAt, c.UpdatedAt);
 }

@@ -1,5 +1,5 @@
 import { confirmAction, Modal as SharedModal, showError } from '../../components/shared';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type FormEvent } from 'react';
 import { api } from '../../lib/api';
 import type { TenantSummary, TenantDetail, TenantUsage, FeatureFlag, IntegrationConfig, PlatformAdminRole } from '../../lib/platformAdminTypes';
 import { usePlatformAdminAuth } from '../../hooks/usePlatformAdminAuth';
@@ -507,6 +507,7 @@ import type { PaymentGatewayConfig } from '../../lib/platformAdminTypes';
 const PROVIDERS = ['Eganow', 'Hubtel', 'Paystack'];
 
 interface GatewayForm {
+  purpose: 'collection' | 'third_party';
   provider: string;
   serviceLabel: string;
   apiBaseUrl: string;
@@ -519,11 +520,29 @@ interface GatewayForm {
   payoutXAuth: string;
 }
 
-const emptyForm: GatewayForm = { provider: 'Eganow', serviceLabel: '', apiBaseUrl: '', apiUsername: '', apiPassword: '', xAuth: '', webhookUrl: '', payoutApiUsername: '', payoutApiPassword: '', payoutXAuth: '' };
+interface SettlementDestination {
+  configured: boolean;
+  provider: string | null;
+  partnerCode: string | null;
+  accountType: 'bank' | 'momo' | null;
+  accountName: string | null;
+  accountNumberMasked: string | null;
+  settlementMode: 'immediate' | 'accumulate';
+  adminApproved: boolean;
+}
+
+interface SettlementPartner {
+  paypartnerCode: string;
+  transType: string;
+  name: string | null;
+}
+
+const emptyForm: GatewayForm = { purpose: 'collection', provider: 'Eganow', serviceLabel: '', apiBaseUrl: '', apiUsername: '', apiPassword: '', xAuth: '', webhookUrl: '', payoutApiUsername: '', payoutApiPassword: '', payoutXAuth: '' };
 
 export function PlatformAdminPaymentGatewaysPage() {
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
   const [selectedTenantId, setSelectedTenantId] = useState<string>('');
+  const [activePurpose, setActivePurpose] = useState<GatewayForm['purpose']>('collection');
   const [configs, setConfigs] = useState<PaymentGatewayConfig[]>([]);
   const [loading, setLoading] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -531,6 +550,19 @@ export function PlatformAdminPaymentGatewaysPage() {
   const [editId, setEditId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  const [settlementDestination, setSettlementDestination] = useState<SettlementDestination | null>(null);
+  const [settlementPartners, setSettlementPartners] = useState<SettlementPartner[]>([]);
+  const [settlementType, setSettlementType] = useState<'bank' | 'momo'>('momo');
+  const [settlementPartnerCode, setSettlementPartnerCode] = useState('');
+  const [settlementAccountName, setSettlementAccountName] = useState('');
+  const [settlementAccountNumber, setSettlementAccountNumber] = useState('');
+  const [settlementMode, setSettlementMode] = useState<'immediate' | 'accumulate'>('accumulate');
+  const [settlementLoading, setSettlementLoading] = useState(false);
+  const [settlementLoaded, setSettlementLoaded] = useState(false);
+  const [settlementSaving, setSettlementSaving] = useState(false);
+  const [settlementError, setSettlementError] = useState('');
+  const [settlementMessage, setSettlementMessage] = useState('');
+  const [settlementReload, setSettlementReload] = useState(0);
 
   useEffect(() => {
     api.get<TenantSummary[]>('/platform-admin/tenants').then(setTenants);
@@ -544,10 +576,58 @@ export function PlatformAdminPaymentGatewaysPage() {
   };
 
   useEffect(() => { loadConfigs(); }, [selectedTenantId]);
+  useEffect(() => { setActivePurpose('collection'); }, [selectedTenantId]);
+  useEffect(() => {
+    if (!selectedTenantId) {
+      setSettlementDestination(null);
+      setSettlementPartners([]);
+      setSettlementLoaded(false);
+      return;
+    }
+    let active = true;
+    setSettlementLoading(true);
+    setSettlementLoaded(false);
+    setSettlementDestination(null);
+    setSettlementPartners([]);
+    setSettlementError('');
+    setSettlementMessage('');
+    Promise.all([
+      api.get<SettlementDestination>(`/platform-admin/payment-accounts/${selectedTenantId}/settlement-destination`),
+      api.get<SettlementPartner[]>(`/platform-admin/payment-accounts/${selectedTenantId}/settlement-partners`),
+    ])
+      .then(([destination, partners]) => {
+        if (!active) return;
+        setSettlementDestination(destination);
+        setSettlementPartners(partners);
+        setSettlementType(destination.accountType || 'momo');
+        setSettlementPartnerCode(destination.partnerCode || '');
+        setSettlementAccountName(destination.accountName || '');
+        setSettlementAccountNumber('');
+        setSettlementMode(destination.settlementMode || 'accumulate');
+        setSettlementLoaded(true);
+      })
+      .catch(error => {
+        if (active) setSettlementError(error instanceof Error ? error.message : 'Could not load tenant settlement settings.');
+      })
+      .finally(() => { if (active) setSettlementLoading(false); });
+    return () => { active = false; };
+  }, [selectedTenantId, settlementReload]);
 
-  const openAdd = () => { setForm(emptyForm); setEditId(null); setFormError(''); setShowForm(true); };
+  const settlementPartnerAvailable = settlementPartners.some(partner =>
+    partner.paypartnerCode === settlementPartnerCode
+    && partner.transType.toLowerCase() === settlementType);
+
+  const collectionConfigs = configs.filter(config => config.purpose === 'collection');
+  const thirdPartyConfigs = configs.filter(config => config.purpose === 'third_party');
+
+  const openAdd = (purpose: GatewayForm['purpose'] = 'collection') => {
+    setActivePurpose(purpose);
+    setForm({ ...emptyForm, purpose });
+    setEditId(null); setFormError(''); setShowForm(true);
+  };
   const openEdit = (c: PaymentGatewayConfig) => {
-    setForm({ provider: c.provider, serviceLabel: c.serviceLabel || '', apiBaseUrl: c.apiBaseUrl || '', apiUsername: c.apiUsername || '', apiPassword: '', xAuth: '', webhookUrl: c.webhookUrl || '', payoutApiUsername: '', payoutApiPassword: '', payoutXAuth: '' });
+    setActivePurpose(c.purpose);
+    setForm({ purpose: c.purpose, provider: c.provider, serviceLabel: c.serviceLabel || '', apiBaseUrl: c.apiBaseUrl || '', apiUsername: c.apiUsername || '', apiPassword: '', xAuth: '', webhookUrl: c.webhookUrl || '', payoutApiUsername: '', payoutApiPassword: '', payoutXAuth: '' });
     setEditId(c.id); setFormError(''); setShowForm(true);
   };
 
@@ -556,6 +636,7 @@ export function PlatformAdminPaymentGatewaysPage() {
     setSaving(true); setFormError('');
     try {
       await api.put(`/platform-admin/tenants/${selectedTenantId}/payment-gateways`, {
+        purpose: form.purpose,
         provider: form.provider,
         serviceLabel: form.serviceLabel || null,
         apiBaseUrl: form.apiBaseUrl || null,
@@ -569,10 +650,38 @@ export function PlatformAdminPaymentGatewaysPage() {
       });
       setShowForm(false);
       loadConfigs();
+      setSettlementReload(value => value + 1);
     } catch (err: any) {
       setFormError(err.message || 'Failed to save');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const saveSettlementDestination = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedTenantId) return;
+    setSettlementSaving(true);
+    setSettlementError('');
+    setSettlementMessage('');
+    try {
+      const saved = await api.put<SettlementDestination>(
+        `/platform-admin/payment-accounts/${selectedTenantId}/settlement-destination`,
+        {
+          partnerCode: settlementPartnerCode,
+          accountType: settlementType,
+          accountName: settlementAccountName.trim(),
+          accountNumber: settlementAccountNumber.trim() || null,
+          settlementMode,
+        },
+      );
+      setSettlementDestination(saved);
+      setSettlementAccountNumber('');
+      setSettlementMessage('Default collection-settlement destination saved.');
+    } catch (error) {
+      setSettlementError(error instanceof Error ? error.message : 'Could not save tenant settlement destination.');
+    } finally {
+      setSettlementSaving(false);
     }
   };
 
@@ -581,6 +690,7 @@ export function PlatformAdminPaymentGatewaysPage() {
     try {
       await api.delete(`/platform-admin/tenants/${selectedTenantId}/payment-gateways/${configId}`);
       loadConfigs();
+      setSettlementReload(value => value + 1);
     } catch (err: any) {
       showError(err.message || 'Failed to delete the gateway configuration.');
     }
@@ -590,8 +700,18 @@ export function PlatformAdminPaymentGatewaysPage() {
     try {
       await api.post(`/platform-admin/tenants/${selectedTenantId}/payment-gateways/${configId}/active`, { isActive: !currentActive });
       loadConfigs();
+      setSettlementReload(value => value + 1);
     } catch (err: any) {
       showError(err.message || 'Failed to update the gateway configuration.');
+    }
+  };
+
+  const handleToggleThirdPartyActive = async (configId: string, currentActive: boolean) => {
+    try {
+      await api.post(`/platform-admin/tenants/${selectedTenantId}/payment-gateways/${configId}/third-party-active`, { isActive: !currentActive });
+      loadConfigs();
+    } catch (err: any) {
+      showError(err.message || 'Failed to update the third-party payment gateway.');
     }
   };
 
@@ -610,19 +730,47 @@ export function PlatformAdminPaymentGatewaysPage() {
       </div>
 
       {selectedTenantId && (
+        <div className="workspace-tabs" role="tablist" aria-label="Tenant payment gateway configuration">
+          <button
+            type="button"
+            role="tab"
+            id="tenant-collection-tab"
+            aria-selected={activePurpose === 'collection'}
+            aria-controls="tenant-collection-panel"
+            className="workspace-tab"
+            onClick={() => setActivePurpose('collection')}
+          >
+            Customer Collections
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tenant-third-party-tab"
+            aria-selected={activePurpose === 'third_party'}
+            aria-controls="tenant-third-party-panel"
+            className="workspace-tab"
+            onClick={() => setActivePurpose('third_party')}
+          >
+            Third-Party Payouts
+          </button>
+        </div>
+      )}
+
+      {selectedTenantId && activePurpose === 'collection' && (
+        <div id="tenant-collection-panel" role="tabpanel" aria-labelledby="tenant-collection-tab">
         <div className="bg-white rounded-2xl border border-slate-200/60 shadow-xs overflow-hidden">
           <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between">
             <div>
               <h2 className="text-base font-semibold text-slate-800">Payment Gateway Configurations</h2>
-              <p className="text-xs text-slate-400 mt-0.5">Provider settings for this tenant</p>
+              <p className="text-xs text-slate-400 mt-0.5">Default payment API for customer orders and external collections.</p>
             </div>
-            <button onClick={openAdd} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-xs shadow-indigo-200 transition">
+            <button onClick={() => openAdd('collection')} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-xs shadow-indigo-200 transition">
               <Plus size={16} /> Add Gateway
             </button>
           </div>
           {loading ? (
             <p className="px-6 py-10 text-center text-slate-400 text-sm">Loading...</p>
-          ) : configs.length === 0 ? (
+          ) : collectionConfigs.length === 0 ? (
             <p className="px-6 py-10 text-center text-slate-400 text-sm">No gateway configurations for this tenant. Click "Add Gateway" to create one.</p>
           ) : (
             <table className="w-full text-sm">
@@ -638,7 +786,7 @@ export function PlatformAdminPaymentGatewaysPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {configs.map(c => (
+                {collectionConfigs.map(c => (
                   <tr key={c.id} className="hover:bg-slate-50/50 transition-colors">
                     <td className="px-5 py-3.5 font-medium text-slate-800">{c.provider}</td>
                     <td className="px-5 py-3.5 text-slate-500">{c.serviceLabel || '-'}</td>
@@ -646,7 +794,6 @@ export function PlatformAdminPaymentGatewaysPage() {
                     <td className="px-5 py-3.5 text-xs space-x-2">
                       <span className={c.hasApiPassword ? 'text-emerald-600' : 'text-slate-400'}>Pwd:{c.hasApiPassword ? '✓' : '✗'}</span>
                       <span className={c.hasXAuth ? 'text-emerald-600' : 'text-slate-400'}>XAuth:{c.hasXAuth ? '✓' : '✗'}</span>
-                      {c.provider === 'Eganow' && <span className={c.hasPayoutXAuth ? 'text-emerald-600' : 'text-slate-400'}>Payout:{c.hasPayoutXAuth ? '✓' : 'fallback'}</span>}
                     </td>
                     <td className="px-5 py-3.5 text-slate-500 text-xs font-mono max-w-[150px] truncate" title={c.webhookUrl || ''}>{c.webhookUrl || '-'}</td>
                     <td className="px-5 py-3.5">
@@ -664,10 +811,169 @@ export function PlatformAdminPaymentGatewaysPage() {
             </table>
           )}
         </div>
+        <section className="mt-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+          <div className="mb-4">
+            <h2 className="text-base font-semibold text-slate-800">Default collection-settlement destination</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Optional: set this tenant’s default destination for automatic settlement of confirmed customer collections. Settlement uses the tenant’s active collection gateway credentials.
+            </p>
+          </div>
+          {settlementLoading ? (
+            <p className="text-sm text-slate-500">Loading destination and supported providers…</p>
+          ) : !settlementLoaded ? (
+            <p role="alert" className="text-sm text-red-700">{settlementError}</p>
+          ) : (
+            <form onSubmit={saveSettlementDestination} className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {settlementDestination?.configured && (
+                <div className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700 md:col-span-2 xl:col-span-3">
+                  Saved destination: {settlementDestination.accountName} · {settlementDestination.accountNumberMasked} · {settlementDestination.partnerCode} ({settlementDestination.provider})
+                  {!settlementDestination.adminApproved && (
+                    <p className="mt-1 text-amber-700">Existing destination needs Platform Admin approval. Saving these settings will authorize the selected settlement mode.</p>
+                  )}
+                </div>
+              )}
+              {settlementError && <p role="alert" className="text-sm text-red-700 md:col-span-2 xl:col-span-3">{settlementError}</p>}
+              {settlementMessage && <p role="status" className="text-sm text-emerald-700 md:col-span-2 xl:col-span-3">{settlementMessage}</p>}
+              <label className="block text-sm font-medium text-slate-700">
+                Destination type
+                <select
+                  value={settlementType}
+                  onChange={event => {
+                    setSettlementType(event.target.value as 'bank' | 'momo');
+                    setSettlementPartnerCode('');
+                  }}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                >
+                  <option value="momo">Mobile money</option>
+                  <option value="bank">Bank</option>
+                </select>
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Provider / bank
+                <select
+                  required
+                  value={settlementPartnerCode}
+                  onChange={event => setSettlementPartnerCode(event.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                >
+                  <option value="">Select provider</option>
+                  {settlementPartners
+                    .filter(partner => partner.transType.toLowerCase() === settlementType)
+                    .map(partner => (
+                      <option key={partner.paypartnerCode} value={partner.paypartnerCode}>
+                        {partner.name || partner.paypartnerCode}
+                      </option>
+                    ))}
+                </select>
+                {!settlementPartners.length && (
+                  <span className="mt-1 block text-xs text-amber-700">Save and activate a collection gateway first to load supported providers.</span>
+                )}
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Account holder
+                <input
+                  required
+                  maxLength={120}
+                  value={settlementAccountName}
+                  onChange={event => setSettlementAccountName(event.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Account number
+                <input
+                  required={!settlementDestination?.configured}
+                  maxLength={100}
+                  autoComplete="off"
+                  value={settlementAccountNumber}
+                  onChange={event => setSettlementAccountNumber(event.target.value)}
+                  placeholder={settlementDestination?.accountNumberMasked
+                    ? `Saved ${settlementDestination.accountNumberMasked} - leave blank to keep`
+                    : 'Bank or mobile-money number'}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Settlement
+                <select
+                  value={settlementMode}
+                  onChange={event => setSettlementMode(event.target.value as 'immediate' | 'accumulate')}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                >
+                  <option value="immediate">Pay out each confirmed collection</option>
+                  <option value="accumulate">Accumulate in Collection</option>
+                </select>
+              </label>
+              <div className="flex items-end">
+                <button
+                  type="submit"
+                  disabled={settlementSaving || !settlementPartnerCode || !settlementAccountName.trim()
+                    || !settlementPartnerAvailable
+                    || (!settlementDestination?.configured && !settlementAccountNumber.trim())}
+                  className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {settlementSaving ? 'Saving…' : 'Save destination'}
+                </button>
+              </div>
+              <p className="text-xs text-slate-500 md:col-span-2 xl:col-span-3">
+                Immediate settlement transfers each confirmed customer collection from Collection to Payout, then sends it to this destination. Accumulate keeps funds in Collection until you manually transfer and pay out.
+              </p>
+            </form>
+          )}
+        </section>
+        </div>
+      )}
+
+      {selectedTenantId && activePurpose === 'third_party' && (
+        <section id="tenant-third-party-panel" role="tabpanel" aria-labelledby="tenant-third-party-tab" className="bg-white rounded-2xl border border-slate-200/60 shadow-xs overflow-hidden">
+          <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-semibold text-slate-800">Third-Party Payments</h2>
+              <p className="text-xs text-slate-400 mt-0.5">Dedicated tenant payment API for salaries, suppliers, and other beneficiary payouts. This does not change the default gateway used for customer orders or collections.</p>
+            </div>
+            <button onClick={() => openAdd('third_party')} className="flex shrink-0 items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-xs shadow-indigo-200 transition">
+              <Plus size={16} /> Add Payment Provider
+            </button>
+          </div>
+          {loading ? (
+            <p className="px-6 py-8 text-center text-slate-400 text-sm">Loading...</p>
+          ) : thirdPartyConfigs.length === 0 ? (
+            <p className="px-6 py-8 text-center text-slate-400 text-sm">No dedicated third-party payment gateway is configured.</p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {thirdPartyConfigs.map(config => (
+                <div key={config.id} className="flex flex-wrap items-center justify-between gap-4 px-6 py-4">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-slate-800">{config.provider}</span>
+                      {config.serviceLabel && <span className="text-xs text-slate-500">{config.serviceLabel}</span>}
+                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${config.isThirdPartyPaymentActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                        {config.isThirdPartyPaymentActive ? 'Active for third-party payments' : 'Inactive'}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Credentials: {config.hasApiPassword ? 'API key set' : 'API key missing'}
+                      {config.provider === 'Hubtel' && ` · Disbursement account ${config.hasPayoutXAuth ? 'set' : 'missing'}`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button onClick={() => handleToggleThirdPartyActive(config.id, config.isThirdPartyPaymentActive)} className="text-xs font-semibold text-indigo-600 hover:text-indigo-800">
+                      {config.isThirdPartyPaymentActive ? 'Disable' : 'Use for third-party payments'}
+                    </button>
+                    <button onClick={() => openEdit(config)} className="text-xs font-semibold text-indigo-600 hover:text-indigo-800">Edit</button>
+                    <button onClick={() => handleDelete(config.id)} className="text-xs font-semibold text-red-500 hover:text-red-700">Delete</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       )}
 
       {showForm && (
-        <Modal title={editId ? 'Edit Gateway Configuration' : 'Add Gateway Configuration'} onClose={() => setShowForm(false)}>
+        <Modal title={form.purpose === 'third_party'
+          ? editId ? 'Edit Third-Party Payment Gateway' : 'Add Third-Party Payment Gateway'
+          : editId ? 'Edit Collection Gateway' : 'Add Collection Gateway'} onClose={() => setShowForm(false)}>
           <div className="space-y-4">
             {formError && <div role="alert" className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-lg text-sm">{formError}</div>}
             <div>
@@ -680,13 +986,8 @@ export function PlatformAdminPaymentGatewaysPage() {
             {form.provider === 'Eganow' && <Input label="Production API Base URL" value={form.apiBaseUrl} onChange={v => setForm(f => ({ ...f, apiBaseUrl: v }))} placeholder="https://your-production-eganow-host" />}
             <Input label={form.provider === 'Hubtel' ? 'API ID' : 'API Username'} value={form.apiUsername} onChange={v => setForm(f => ({ ...f, apiUsername: v }))} placeholder={editId ? '(leave blank to keep current)' : ''} />
             <Input label={form.provider === 'Hubtel' ? 'API Key' : form.provider === 'Paystack' ? 'Secret Key' : 'API Password'} value={form.apiPassword} onChange={v => setForm(f => ({ ...f, apiPassword: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : ''} />
-            <Input label={form.provider === 'Hubtel' ? 'Merchant Account Number' : 'X-Auth'} value={form.xAuth} onChange={v => setForm(f => ({ ...f, xAuth: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : form.provider === 'Hubtel' ? 'Merchant account number (POS sales #)' : form.provider === 'Eganow' ? 'x-Auth value' : ''} />
-            {form.provider === 'Eganow' && <>
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Optional separate payout-service credentials (defaults to collection credentials)</p>
-              <Input label="Payout API Username" value={form.payoutApiUsername} onChange={v => setForm(f => ({ ...f, payoutApiUsername: v }))} placeholder={editId ? '(leave blank to keep current)' : ''} />
-              <Input label="Payout API Password" value={form.payoutApiPassword} onChange={v => setForm(f => ({ ...f, payoutApiPassword: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : ''} />
-              <Input label="Payout X-Auth" value={form.payoutXAuth} onChange={v => setForm(f => ({ ...f, payoutXAuth: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : ''} />
-            </>}
+            {(form.provider !== 'Hubtel' || form.purpose === 'collection') && <Input label={form.provider === 'Hubtel' ? 'Merchant Account Number' : 'X-Auth'} value={form.xAuth} onChange={v => setForm(f => ({ ...f, xAuth: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : form.provider === 'Hubtel' ? 'Merchant account number (POS sales #)' : form.provider === 'Eganow' ? 'x-Auth value' : ''} />}
+            {form.purpose === 'third_party' && form.provider === 'Hubtel' && <Input label="Disbursement Merchant Account Number" value={form.payoutXAuth} onChange={v => setForm(f => ({ ...f, payoutXAuth: v }))} type="password" placeholder={editId ? '(leave blank to keep current)' : 'Hubtel send-money merchant account'} />}
             <Input label="Webhook URL" value={form.webhookUrl} onChange={v => setForm(f => ({ ...f, webhookUrl: v }))} placeholder="https://..." />
             <div className="flex gap-3 pt-2">
               <button onClick={handleSave} disabled={saving} className="flex-1 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold disabled:opacity-50">

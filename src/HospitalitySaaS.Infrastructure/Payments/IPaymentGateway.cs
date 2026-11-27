@@ -36,7 +36,9 @@ public record PaymentCollectionDetails(
     int ExpiryDateMonth = 0,
     int ExpiryDateYear = 0,
     string? Cvv = null,
-    string? TransactionId = null);
+    string? TransactionId = null,
+    string? Channel = null,
+    string? CallbackUrl = null);
 public record GatewayPayoutRequest(
     string TransactionId,
     string PartnerCode,

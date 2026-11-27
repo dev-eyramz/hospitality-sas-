@@ -2,7 +2,7 @@ import { confirmAction } from '../../components/shared';
 import { useState, useEffect } from 'react';
 import { Receipt, Settings, CreditCard, FileText, RefreshCw, XCircle, CheckCircle, AlertCircle, Boxes, ArrowLeftRight } from 'lucide-react';
 import { usePlatformAdminAuth } from '../../hooks/usePlatformAdminAuth';
-import type { SubscriptionPlan, TenantSubscription, SubscriptionInvoice, PlatformBillingConfig, PlatformModuleCatalogItem, TenantModuleSubscriptionItem, TenantEntitlementsResult, TenantUsageSummaryItem } from '../../lib/platformAdminTypes';
+import type { SubscriptionPlan, TenantSubscription, SubscriptionInvoice, PlatformBillingConfig, PlatformSettlementConfig, PlatformModuleCatalogItem, PlatformBundleCatalogItem, TenantModuleSubscriptionItem, TenantEntitlementsResult, TenantUsageSummaryItem, TenantAddonRequestItem } from '../../lib/platformAdminTypes';
 
 const API_BASE = '/api/v1';
 
@@ -13,7 +13,9 @@ export function PlatformAdminBillingPage() {
   const [subscriptions, setSubscriptions] = useState<TenantSubscription[]>([]);
   const [invoices, setInvoices] = useState<SubscriptionInvoice[]>([]);
   const [billingConfig, setBillingConfig] = useState<PlatformBillingConfig | null>(null);
+  const [settlementConfig, setSettlementConfig] = useState<PlatformSettlementConfig | null>(null);
   const [modules, setModules] = useState<PlatformModuleCatalogItem[]>([]);
+  const [bundles, setBundles] = useState<PlatformBundleCatalogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
@@ -29,15 +31,17 @@ export function PlatformAdminBillingPage() {
     setLoading(true);
     setError(null);
     try {
-      const [plansRes, subsRes, invoicesRes, configRes, modulesRes] = await Promise.all([
+      const [plansRes, subsRes, invoicesRes, configRes, settlementRes, modulesRes, bundlesRes] = await Promise.all([
         fetch(`${API_BASE}/platform-admin/subscriptions/plans`, { headers }),
         fetch(`${API_BASE}/platform-admin/subscriptions`, { headers }),
         fetch(`${API_BASE}/platform-admin/subscriptions/invoices`, { headers }),
         fetch(`${API_BASE}/platform-admin/subscriptions/billing-config`, { headers }),
+        fetch(`${API_BASE}/platform-admin/subscriptions/billing-config/beneficiary`, { headers }),
         fetch(`${API_BASE}/platform-admin/subscriptions/modules`, { headers }),
+        fetch(`${API_BASE}/platform-admin/subscriptions/bundles`, { headers }),
       ]);
 
-      if ([plansRes, subsRes, invoicesRes, configRes, modulesRes].some(response => response.status === 401)) {
+      if ([plansRes, subsRes, invoicesRes, configRes, settlementRes, modulesRes, bundlesRes].some(response => response.status === 401)) {
         setLoading(false);
         logout();
         return;
@@ -66,7 +70,12 @@ export function PlatformAdminBillingPage() {
         const configFailure = await readError(configRes, 'Billing config');
         if (configFailure) failures.push(configFailure);
       }
+      if (settlementRes.ok) setSettlementConfig(await settlementRes.json());
+      else failures.push((await readError(settlementRes, 'Platform beneficiary')) || 'Platform beneficiary: failed to load');
       if (modulesRes.ok) setModules(await modulesRes.json());
+      else failures.push((await readError(modulesRes, 'Modules')) || 'Modules: failed to load');
+      if (bundlesRes.ok) setBundles(await bundlesRes.json());
+      else failures.push((await readError(bundlesRes, 'Base bundles')) || 'Base bundles: failed to load');
 
       if (failures.length) setError(failures.join('\n'));
     } catch (e: any) {
@@ -111,6 +120,28 @@ export function PlatformAdminBillingPage() {
       }
     } catch (e: any) {
       setActionError(e?.message || 'Failed to renew subscription.');
+    }
+  }
+
+  async function reconcileInvoice(invoice: SubscriptionInvoice, externalReference: string) {
+    if (!await confirmAction(`Confirm that ${invoice.currency} ${invoice.amount.toFixed(2)} has been received for this invoice? This manually marks it paid and activates or extends the subscription.`)) return;
+    setActionMessage(null);
+    setActionError(null);
+    try {
+      const res = await fetch(`${API_BASE}/platform-admin/subscriptions/invoices/${invoice.id}/reconcile`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ externalReference: externalReference.trim() || null }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionError(data.error || data.message || 'Failed to reconcile subscription payment.');
+        return;
+      }
+      setActionMessage(data.message || 'Payment reconciled.');
+      await loadAll();
+    } catch (e: any) {
+      setActionError(e?.message || 'Failed to reconcile subscription payment.');
     }
   }
 
@@ -211,12 +242,17 @@ export function PlatformAdminBillingPage() {
               onRenew={renewSubscription}
             />
           )}
-          {activeTab === 'plans' && <PlansTab plans={plans} modules={modules} onCreated={loadAll} />}
-          {activeTab === 'modules' && <ModulesTab modules={modules} plans={plans} subscriptions={subscriptions} onChanged={loadAll} />}
-          {activeTab === 'invoices' && <InvoicesTab invoices={invoices} />}
+          {activeTab === 'plans' && <PlansTab plans={plans} modules={modules} bundles={bundles} onCreated={loadAll} />}
+          {activeTab === 'modules' && <ModulesTab modules={modules} bundles={bundles} plans={plans} subscriptions={subscriptions} onChanged={loadAll} />}
+          {activeTab === 'invoices' && <InvoicesTab invoices={invoices} onReconcile={reconcileInvoice} />}
           {activeTab === 'transactions' && <PlatformSettlementPanel token={token} />}
           {activeTab === 'config' && (
-            <BillingConfigTab config={billingConfig} onSaved={loadAll} />
+            <BillingConfigTab
+              config={billingConfig}
+              settlementConfig={settlementConfig}
+              onSaved={loadAll}
+              onBeneficiarySaved={setSettlementConfig}
+            />
           )}
         </>
       )}
@@ -340,7 +376,10 @@ function SubscriptionsTab({
   );
 }
 
-function PlansTab({ plans, modules, onCreated }: { plans: SubscriptionPlan[]; modules: PlatformModuleCatalogItem[]; onCreated: () => void }) {
+function PlansTab({ plans, modules, bundles, onCreated }: {
+  plans: SubscriptionPlan[]; modules: PlatformModuleCatalogItem[];
+  bundles: PlatformBundleCatalogItem[]; onCreated: () => void;
+}) {
   const { token } = usePlatformAdminAuth();
   const [form, setForm] = useState({
     planKey: '',
@@ -353,6 +392,7 @@ function PlansTab({ plans, modules, onCreated }: { plans: SubscriptionPlan[]; mo
     maxStaff: '',
     sortOrder: '',
     moduleKeys: [] as string[],
+    bundleKeys: [] as string[],
   });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -373,6 +413,7 @@ function PlansTab({ plans, modules, onCreated }: { plans: SubscriptionPlan[]; mo
         maxStaff: form.maxStaff.trim() === '' ? null : Number(form.maxStaff),
         sortOrder: form.sortOrder.trim() === '' ? null : Number(form.sortOrder),
         moduleKeys: form.moduleKeys,
+        bundleKeys: form.bundleKeys,
       };
       const res = await fetch(`${API_BASE}/platform-admin/subscriptions/plans`, {
         method: 'POST',
@@ -392,6 +433,7 @@ function PlansTab({ plans, modules, onCreated }: { plans: SubscriptionPlan[]; mo
           maxStaff: '',
           sortOrder: '',
           moduleKeys: [],
+          bundleKeys: [],
         });
         onCreated();
       } else {
@@ -521,7 +563,29 @@ function PlansTab({ plans, modules, onCreated }: { plans: SubscriptionPlan[]; mo
             />
           </div>
           <div className="md:col-span-2">
-            <label className="block text-sm font-medium text-slate-700 mb-1">Included modules</label>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Base bundles in this tier</label>
+            <div className="border border-slate-200 rounded-lg p-3 grid grid-cols-1 md:grid-cols-2 gap-2">
+              {bundles.map(bundle => (
+                <label key={bundle.bundleKey} className="flex items-start gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={form.bundleKeys.includes(bundle.bundleKey)}
+                    onChange={event => setForm(current => ({
+                      ...current,
+                      bundleKeys: event.target.checked
+                        ? [...current.bundleKeys, bundle.bundleKey]
+                        : current.bundleKeys.filter(key => key !== bundle.bundleKey),
+                    }))}
+                  />
+                  <span><span className="font-medium">{bundle.displayName}</span><span className="block text-xs text-slate-500">{bundle.modules.filter(module => module.includedByDefault).length} default modules</span></span>
+                </label>
+              ))}
+              {!bundles.length && <span className="text-xs text-slate-400">Run the configurable package migration to load base bundles.</span>}
+            </div>
+            <p className="mt-1 text-xs text-slate-500">The tier automatically includes modules marked default in each selected base. You can also include additional modules below.</p>
+          </div>
+          <div className="md:col-span-2">
+            <label className="block text-sm font-medium text-slate-700 mb-1">Additional modules included in this tier</label>
             <div className="max-h-48 overflow-auto border border-slate-200 rounded-lg p-2 grid grid-cols-1 md:grid-cols-2 gap-1">
               {modules.map(m => (
                 <label key={m.moduleKey} className="flex items-center gap-2 text-xs text-slate-700">
@@ -535,10 +599,10 @@ function PlansTab({ plans, modules, onCreated }: { plans: SubscriptionPlan[]; mo
           <div className="md:col-span-2">
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || form.bundleKeys.length === 0}
               className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 disabled:opacity-50"
             >
-              {saving ? 'Creating...' : 'Create plan'}
+              {saving ? 'Creating...' : 'Create package tier'}
             </button>
           </div>
         </form>
@@ -581,6 +645,7 @@ function PlansTab({ plans, modules, onCreated }: { plans: SubscriptionPlan[]; mo
               <div className="mt-4 text-xs text-slate-400">
                 Plan key: <code className="bg-slate-100 px-1.5 py-0.5 rounded-sm">{plan.planKey}</code>
               </div>
+              {!!plan.bundleKeys?.length && <div className="mt-2 text-xs text-slate-500">Bases: {plan.bundleKeys.map(key => bundles.find(bundle => bundle.bundleKey === key)?.displayName || key).join(' + ')}</div>}
             </div>
           ))}
         </div>
@@ -589,7 +654,15 @@ function PlansTab({ plans, modules, onCreated }: { plans: SubscriptionPlan[]; mo
   );
 }
 
-function InvoicesTab({ invoices }: { invoices: SubscriptionInvoice[] }) {
+function InvoicesTab({
+  invoices,
+  onReconcile,
+}: {
+  invoices: SubscriptionInvoice[];
+  onReconcile: (invoice: SubscriptionInvoice, externalReference: string) => Promise<void>;
+}) {
+  const [externalReferences, setExternalReferences] = useState<Record<string, string>>({});
+  const [reconcilingId, setReconcilingId] = useState<string | null>(null);
   const statusColors: Record<string, string> = {
     paid: 'bg-emerald-50 text-emerald-700',
     pending: 'bg-amber-50 text-amber-700',
@@ -608,13 +681,14 @@ function InvoicesTab({ invoices }: { invoices: SubscriptionInvoice[] }) {
               <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Status</th>
               <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Method</th>
               <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Reference</th>
+              <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Reconciliation</th>
               <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Notes</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {invoices.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-400">
+                <td colSpan={7} className="px-4 py-8 text-center text-sm text-slate-400">
                   No invoices yet
                 </td>
               </tr>
@@ -634,9 +708,41 @@ function InvoicesTab({ invoices }: { invoices: SubscriptionInvoice[] }) {
                   </td>
                   <td className="px-4 py-3 text-sm text-slate-500">
                     {inv.paymentMethod || '-'}
+                    {inv.paymentNetwork ? ` · ${inv.paymentNetwork}` : ''}
+                    {inv.paymentPhone ? ` · ${inv.paymentPhone}` : ''}
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-400 font-mono">
                     {inv.paymentReference || '-'}
+                  </td>
+                  <td className="px-4 py-3 text-xs text-slate-500">
+                    {inv.manualReconciledAt
+                      ? `Confirmed by ${inv.manualReconciledBy || 'Platform Admin'} · ${new Date(inv.manualReconciledAt).toLocaleString()}${inv.manualReconciliationReference ? ` · ${inv.manualReconciliationReference}` : ''}`
+                      : inv.status === 'pending' && inv.gatewayConfigId
+                        ? <div className="flex min-w-56 flex-col gap-2">
+                            <input
+                              className="rounded border border-slate-300 px-2 py-1 text-xs"
+                              maxLength={120}
+                              placeholder="External reference (optional)"
+                              value={externalReferences[inv.id] ?? ''}
+                              onChange={event => setExternalReferences(current => ({ ...current, [inv.id]: event.target.value }))}
+                            />
+                            <button
+                              type="button"
+                              className="self-start rounded bg-emerald-600 px-2 py-1 text-xs font-medium text-white disabled:opacity-50"
+                              disabled={reconcilingId !== null}
+                              onClick={async () => {
+                                setReconcilingId(inv.id);
+                                try {
+                                  await onReconcile(inv, externalReferences[inv.id] ?? '');
+                                } finally {
+                                  setReconcilingId(null);
+                                }
+                              }}
+                            >
+                              {reconcilingId === inv.id ? 'Reconciling…' : 'Confirm receipt'}
+                            </button>
+                          </div>
+                        : '-'}
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-400">
                     {inv.failureReason || (inv.paidAt ? `Paid ${new Date(inv.paidAt).toLocaleDateString()}` : '-')}
@@ -651,14 +757,18 @@ function InvoicesTab({ invoices }: { invoices: SubscriptionInvoice[] }) {
   );
 }
 
-function ModulesTab({ modules, plans, subscriptions, onChanged }: {
-  modules: PlatformModuleCatalogItem[]; plans: SubscriptionPlan[]; subscriptions: TenantSubscription[];
+function ModulesTab({ modules, bundles, plans, subscriptions, onChanged }: {
+  modules: PlatformModuleCatalogItem[]; bundles: PlatformBundleCatalogItem[];
+  plans: SubscriptionPlan[]; subscriptions: TenantSubscription[];
   onChanged: () => void;
 }) {
   const { token } = usePlatformAdminAuth();
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   const [planId, setPlanId] = useState('');
   const [planModuleKeys, setPlanModuleKeys] = useState<string[]>([]);
+  const [planBundleKeys, setPlanBundleKeys] = useState<string[]>([]);
+  const [bundleKey, setBundleKey] = useState('');
+  const [bundleSelections, setBundleSelections] = useState<Record<string, boolean>>({});
   const [tenantId, setTenantId] = useState('');
   const [addonModuleId, setAddonModuleId] = useState('');
   const [addonCycle, setAddonCycle] = useState<'monthly' | 'annual'>('monthly');
@@ -667,10 +777,38 @@ function ModulesTab({ modules, plans, subscriptions, onChanged }: {
   const [usage, setUsage] = useState<TenantUsageSummaryItem[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [addonRequests, setAddonRequests] = useState<TenantAddonRequestItem[]>([]);
+  const selectedTenantSubscription = subscriptions.find(subscription =>
+    subscription.tenantId === tenantId && subscription.status === 'active');
 
   useEffect(() => { if (plans[0] && !planId) setPlanId(plans[0].id); }, [plans, planId]);
-  useEffect(() => { const p = plans.find(x => x.id === planId); setPlanModuleKeys(p?.moduleKeys ?? []); }, [planId, plans]);
+  useEffect(() => {
+    if (bundles[0] && !bundleKey) setBundleKey(bundles[0].bundleKey);
+  }, [bundles, bundleKey]);
+  useEffect(() => {
+    const bundle = bundles.find(item => item.bundleKey === bundleKey);
+    if (!bundle) return;
+    const configured = new Map(bundle.modules.map(module => [module.moduleKey, module.includedByDefault]));
+    setBundleSelections(Object.fromEntries(modules.filter(module => module.isActive)
+      .map(module => [module.moduleKey, configured.get(module.moduleKey) ?? false])));
+  }, [bundleKey, bundles, modules]);
+  useEffect(() => {
+    const plan = plans.find(item => item.id === planId);
+    const baseModuleKeys = new Set((plan?.bundleKeys ?? []).flatMap(key =>
+      bundles.find(bundle => bundle.bundleKey === key)?.modules
+        .filter(module => module.includedByDefault).map(module => module.moduleKey) ?? []));
+    setPlanModuleKeys((plan?.moduleKeys ?? []).filter(key => !baseModuleKeys.has(key)));
+    setPlanBundleKeys(plan?.bundleKeys ?? []);
+  }, [planId, plans, bundles]);
   useEffect(() => { if (subscriptions[0] && !tenantId) setTenantId(subscriptions[0].tenantId); }, [subscriptions, tenantId]);
+  useEffect(() => {
+    void fetch(`${API_BASE}/platform-admin/subscriptions/addon-requests`, { headers })
+      .then(async response => {
+        if (!response.ok) throw new Error(`Could not load add-on requests (${response.status}).`);
+        setAddonRequests(await response.json());
+      })
+      .catch(error => setMsg(error instanceof Error ? error.message : 'Could not load add-on requests.'));
+  }, [token]);
 
   const loadTenantDetails = async (tid: string) => {
     if (!tid) {
@@ -692,9 +830,56 @@ function ModulesTab({ modules, plans, subscriptions, onChanged }: {
 
   const savePlanModules = async () => {
     if (!planId) return; setBusy(true); setMsg(null);
-    const res = await fetch(`${API_BASE}/platform-admin/subscriptions/plans/${planId}/entitlements`, { method: 'PUT', headers, body: JSON.stringify({ moduleKeys: planModuleKeys }) });
+    const res = await fetch(`${API_BASE}/platform-admin/subscriptions/plans/${planId}/entitlements`, {
+      method: 'PUT', headers, body: JSON.stringify({ moduleKeys: planModuleKeys, bundleKeys: planBundleKeys }),
+    });
     setMsg(res.ok ? 'Plan entitlements updated.' : `Error: ${(await res.json().catch(() => ({}))).error || res.status}`);
     setBusy(false); onChanged();
+  };
+  const saveBundleModules = async () => {
+    if (!bundleKey) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const response = await fetch(`${API_BASE}/platform-admin/subscriptions/bundles/${encodeURIComponent(bundleKey)}/modules`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          modules: modules.filter(module => module.isActive).map(module => ({
+            moduleKey: module.moduleKey,
+            includedByDefault: bundleSelections[module.moduleKey] ?? false,
+          })),
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || `Could not save bundle modules (${response.status}).`);
+      setMsg(`${bundles.find(bundle => bundle.bundleKey === bundleKey)?.displayName || bundleKey} services updated.`);
+      onChanged();
+    } catch (error) {
+      setMsg(`Error: ${error instanceof Error ? error.message : 'Could not save bundle modules.'}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const reviewAddonRequest = async (requestId: string, approve: boolean) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const response = await fetch(`${API_BASE}/platform-admin/subscriptions/addon-requests/${requestId}/review`, {
+        method: 'POST', headers, body: JSON.stringify({ approve }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || `Could not review add-on request (${response.status}).`);
+      setMsg(data.message || 'Add-on request reviewed.');
+      const requestsResponse = await fetch(`${API_BASE}/platform-admin/subscriptions/addon-requests`, { headers });
+      if (!requestsResponse.ok) throw new Error(`Could not refresh add-on requests (${requestsResponse.status}).`);
+      setAddonRequests(await requestsResponse.json());
+      onChanged();
+    } catch (error) {
+      setMsg(`Error: ${error instanceof Error ? error.message : 'Could not review add-on request.'}`);
+    } finally {
+      setBusy(false);
+    }
   };
   const assignAddon = async () => {
     if (!tenantId || !addonModuleId) return; setBusy(true); setMsg(null);
@@ -707,9 +892,9 @@ function ModulesTab({ modules, plans, subscriptions, onChanged }: {
     const res = await fetch(`${API_BASE}/platform-admin/subscriptions/tenants/${tenantId}/module-subscriptions`, {
       method: 'PUT',
       headers,
-      body: JSON.stringify({ moduleKey, billingCycle: addonCycle, source: 'addon' }),
+      body: JSON.stringify({ moduleKey, billingCycle: selectedTenantSubscription?.billingCycle ?? addonCycle, source: 'addon' }),
     });
-    setMsg(res.ok ? 'Tenant module add-on assigned.' : `Error: ${(await res.json().catch(() => ({}))).error || res.status}`);
+    setMsg(res.ok ? 'Tenant module add-on scheduled for the next billing period.' : `Error: ${(await res.json().catch(() => ({}))).error || res.status}`);
     setBusy(false); onChanged(); await loadTenantDetails(tenantId);
   };
 
@@ -730,20 +915,107 @@ function ModulesTab({ modules, plans, subscriptions, onChanged }: {
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
+        <div>
+          <h3 className="text-lg font-semibold text-slate-800">Base bundle services</h3>
+          <p className="text-sm text-slate-500">For each base, classify every active module as included by default or available as an add-on.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="text-sm font-medium text-slate-700">
+            Base bundle
+            <select className="ml-2 px-3 py-2 border border-slate-200 rounded-lg text-sm" value={bundleKey} onChange={event => setBundleKey(event.target.value)}>
+              {bundles.map(bundle => <option key={bundle.bundleKey} value={bundle.bundleKey}>{bundle.displayName}</option>)}
+            </select>
+          </label>
+          <button type="button" disabled={busy || !bundleKey} onClick={() => void saveBundleModules()} className="px-3 py-2 bg-indigo-600 text-white text-sm rounded-lg disabled:opacity-50">Save bundle services</button>
+        </div>
+        {!bundles.length ? <p className="text-sm text-amber-700">Run migration 109 to create SPOT, LOUNGE, RESTAURANT, and HOTEL base bundles.</p> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 border-b border-slate-200"><tr><th className="text-left px-3 py-2">Service / module</th><th className="text-left px-3 py-2">Category</th><th className="text-left px-3 py-2">Monthly add-on price</th><th className="text-left px-3 py-2">Package treatment</th></tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {modules.filter(module => module.isActive).map(module => (
+                  <tr key={module.moduleKey}>
+                    <td className="px-3 py-2"><div className="font-medium">{module.displayName}</div><div className="text-xs text-slate-400">{module.moduleKey}</div></td>
+                    <td className="px-3 py-2 text-slate-600">{module.category}</td>
+                    <td className="px-3 py-2">{module.defaultMonthlyPrice == null ? '—' : `${module.currency} ${module.defaultMonthlyPrice}`}</td>
+                    <td className="px-3 py-2">
+                      <select
+                        aria-label={`${module.displayName} package treatment`}
+                        className="px-2 py-1 border border-slate-200 rounded-md"
+                        value={bundleSelections[module.moduleKey] ? 'included' : 'addon'}
+                        onChange={event => setBundleSelections(current => ({
+                          ...current, [module.moduleKey]: event.target.value === 'included',
+                        }))}
+                      >
+                        <option value="included">Included by default</option>
+                        <option value="addon">Available as an add-on</option>
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
         <h3 className="text-lg font-semibold text-slate-800">Plan entitlements</h3>
+        <p className="text-sm text-slate-500">Build a named tier from one or more base bundles; their default modules are included automatically.</p>
         <div className="flex gap-3 items-center">
           <select className="px-3 py-2 border border-slate-200 rounded-lg text-sm" value={planId} onChange={e => setPlanId(e.target.value)}>
             {plans.map(p => <option key={p.id} value={p.id}>{p.displayName} ({p.planKey})</option>)}
           </select>
           <button disabled={busy || !planId} onClick={savePlanModules} className="px-3 py-2 bg-indigo-600 text-white text-sm rounded-lg disabled:opacity-50">Save plan modules</button>
         </div>
+        <div className="border border-slate-200 rounded-lg p-3 grid grid-cols-1 md:grid-cols-2 gap-2">
+          {bundles.map(bundle => (
+            <label key={bundle.bundleKey} className="flex items-start gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={planBundleKeys.includes(bundle.bundleKey)}
+                onChange={event => setPlanBundleKeys(current => event.target.checked
+                  ? [...current, bundle.bundleKey]
+                  : current.filter(key => key !== bundle.bundleKey))}
+              />
+              <span><span className="font-medium">{bundle.displayName}</span><span className="block text-xs text-slate-500">{bundle.modules.filter(module => module.includedByDefault).length} default services</span></span>
+            </label>
+          ))}
+          {!bundles.length && <span className="text-xs text-amber-700">No active base bundles loaded.</span>}
+        </div>
         <div className="max-h-56 overflow-auto border border-slate-200 rounded-lg p-2 grid grid-cols-1 md:grid-cols-2 gap-1">
           {modules.map(m => (
             <label key={m.moduleKey} className="flex items-center gap-2 text-xs text-slate-700">
-              <input type="checkbox" checked={planModuleKeys.includes(m.moduleKey)} onChange={e => setPlanModuleKeys(prev => e.target.checked ? [...prev, m.moduleKey] : prev.filter(k => k !== m.moduleKey))} />
-              <span>{m.displayName}</span>
+              {(() => {
+                const isDefault = planBundleKeys.some(key => bundles.find(bundle => bundle.bundleKey === key)
+                  ?.modules.some(module => module.moduleKey === m.moduleKey && module.includedByDefault));
+                return <input type="checkbox" checked={isDefault || planModuleKeys.includes(m.moduleKey)} disabled={isDefault}
+                  onChange={e => setPlanModuleKeys(prev => e.target.checked ? [...prev, m.moduleKey] : prev.filter(k => k !== m.moduleKey))} />;
+              })()}
+              <span>{m.displayName}{planBundleKeys.some(key => bundles.find(bundle => bundle.bundleKey === key)?.modules.some(module => module.moduleKey === m.moduleKey && module.includedByDefault)) ? ' · base default' : ''}</span>
             </label>
           ))}
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
+        <h3 className="text-lg font-semibold text-slate-800">Tenant add-on requests</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50"><tr><th className="text-left px-3 py-2">Tenant</th><th className="text-left px-3 py-2">Requested module</th><th className="text-left px-3 py-2">Reason</th><th className="text-left px-3 py-2">Status</th><th className="text-left px-3 py-2">Actions</th></tr></thead>
+            <tbody className="divide-y divide-slate-100">
+              {addonRequests.map(request => (
+                <tr key={request.id}>
+                  <td className="px-3 py-2">{request.tenantName}</td>
+                  <td className="px-3 py-2">{request.moduleName}</td>
+                  <td className="px-3 py-2">{request.reason || '—'}</td>
+                  <td className="px-3 py-2 capitalize">{request.status}</td>
+                  <td className="px-3 py-2">{request.status === 'pending' && <div className="flex gap-3"><button type="button" disabled={busy} className="text-emerald-700 hover:underline" onClick={() => void reviewAddonRequest(request.id, true)}>Approve</button><button type="button" disabled={busy} className="text-red-700 hover:underline" onClick={() => void reviewAddonRequest(request.id, false)}>Decline</button></div>}</td>
+                </tr>
+              ))}
+              {!addonRequests.length && <tr><td className="px-3 py-3 text-slate-400" colSpan={5}>No add-on requests.</td></tr>}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -758,7 +1030,7 @@ function ModulesTab({ modules, plans, subscriptions, onChanged }: {
             <option value="">Select add-on module</option>
             {modules.filter(m => m.isAddon).map(m => <option key={m.id} value={m.id}>{m.displayName}</option>)}
           </select>
-          <select className="px-3 py-2 border border-slate-200 rounded-lg text-sm" value={addonCycle} onChange={e => setAddonCycle(e.target.value as any)}>
+          <select className="px-3 py-2 border border-slate-200 rounded-lg text-sm" value={selectedTenantSubscription?.billingCycle ?? addonCycle} disabled={!!selectedTenantSubscription} onChange={e => setAddonCycle(e.target.value as 'monthly' | 'annual')}>
             <option value="monthly">Monthly</option><option value="annual">Annual</option>
           </select>
           <button disabled={busy || !tenantId || !addonModuleId} onClick={assignAddon} className="px-3 py-2 bg-indigo-600 text-white text-sm rounded-lg disabled:opacity-50">Assign add-on</button>
@@ -792,10 +1064,14 @@ function ModulesTab({ modules, plans, subscriptions, onChanged }: {
 
 function BillingConfigTab({
   config,
+  settlementConfig,
   onSaved,
+  onBeneficiarySaved,
 }: {
   config: PlatformBillingConfig | null;
+  settlementConfig: PlatformSettlementConfig | null;
   onSaved: () => void;
+  onBeneficiarySaved: (config: PlatformSettlementConfig) => void;
 }) {
   const { token } = usePlatformAdminAuth();
   const [form, setForm] = useState({
@@ -809,17 +1085,20 @@ function BillingConfigTab({
     entitlementUiMode: (config?.entitlementUiMode || 'hide') as 'hide' | 'lock',
     usageBillingMode: (config?.usageBillingMode || 'tracked_only') as 'tracked_only' | 'bill_overage',
     publicStorefrontBypass: config?.publicStorefrontBypass ?? true,
-    payoutApiUsername: '',
-    payoutApiPassword: '',
     payoutXAuth: '',
-    payoutPartnerCode: config?.payoutPartnerCode || '',
-    payoutAccountType: (config?.payoutAccountType || 'momo') as 'bank' | 'momo',
-    payoutAccountName: config?.payoutAccountName || '',
+  });
+  const [beneficiaryForm, setBeneficiaryForm] = useState({
+    payoutPartnerCode: settlementConfig?.payoutPartnerCode || config?.payoutPartnerCode || '',
+    payoutPartnerName: settlementConfig?.payoutPartnerName || '',
+    payoutAccountType: (settlementConfig?.payoutAccountType || config?.payoutAccountType || 'momo') as 'bank' | 'momo',
+    payoutAccountName: settlementConfig?.payoutAccountName || config?.payoutAccountName || '',
     payoutAccountNumber: '',
-    settlementMode: (config?.settlementMode || 'accumulate') as 'immediate' | 'accumulate',
+    settlementMode: (settlementConfig?.settlementMode || config?.settlementMode || 'accumulate') as 'immediate' | 'accumulate',
   });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [savingBeneficiary, setSavingBeneficiary] = useState(false);
+  const [beneficiaryMessage, setBeneficiaryMessage] = useState<string | null>(null);
 
   const [payoutPartners, setPayoutPartners] = useState<{ paypartnerCode: string; transType: string; name: string | null }[]>([]);
   const [payoutPartnersError, setPayoutPartnersError] = useState('');
@@ -840,13 +1119,20 @@ function BillingConfigTab({
         entitlementUiMode: config.entitlementUiMode || 'hide',
         usageBillingMode: config.usageBillingMode || 'tracked_only',
         publicStorefrontBypass: config.publicStorefrontBypass ?? true,
-        payoutPartnerCode: config.payoutPartnerCode || '',
-        payoutAccountType: config.payoutAccountType || 'momo',
-        payoutAccountName: config.payoutAccountName || '',
-        settlementMode: config.settlementMode || 'accumulate',
       }));
     }
   }, [config]);
+
+  useEffect(() => {
+    setBeneficiaryForm(current => ({
+      ...current,
+      payoutPartnerCode: settlementConfig?.payoutPartnerCode || config?.payoutPartnerCode || '',
+      payoutPartnerName: settlementConfig?.payoutPartnerName || '',
+      payoutAccountType: settlementConfig?.payoutAccountType || config?.payoutAccountType || 'momo',
+      payoutAccountName: settlementConfig?.payoutAccountName || config?.payoutAccountName || '',
+      settlementMode: settlementConfig?.settlementMode || config?.settlementMode || 'accumulate',
+    }));
+  }, [config, settlementConfig]);
 
   useEffect(() => {
     if (!selectedProviderConfigured || !config?.hasApiPassword) {
@@ -890,8 +1176,170 @@ function BillingConfigTab({
     setSaving(false);
   }
 
+  async function handleSaveBeneficiary(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingBeneficiary(true);
+    setBeneficiaryMessage(null);
+    try {
+      const response = await fetch(`${API_BASE}/platform-admin/subscriptions/billing-config/beneficiary`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(beneficiaryForm),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok)
+        throw new Error(data.error || data.message || 'Could not save platform beneficiary.');
+      onBeneficiarySaved(data as PlatformSettlementConfig);
+      setBeneficiaryForm(current => ({ ...current, payoutAccountNumber: '' }));
+      setBeneficiaryMessage('Platform beneficiary and settlement settings saved.');
+    } catch (error) {
+      setBeneficiaryMessage(`Error: ${error instanceof Error ? error.message : 'Could not save platform beneficiary.'}`);
+    } finally {
+      setSavingBeneficiary(false);
+    }
+  }
+
   return (
-    <div className="bg-white rounded-xl border border-slate-200 p-6 max-w-3xl space-y-8">
+    <div className="max-w-3xl space-y-6">
+      <form onSubmit={handleSaveBeneficiary} className="bg-white rounded-xl border border-slate-200 p-6 space-y-5">
+        <div>
+          <h3 className="text-lg font-semibold text-slate-800">Platform Beneficiary &amp; Settlement</h3>
+          <p className="mt-1 text-sm text-slate-500">
+            Configure the platform destination independently from collection credentials. Tenant subscription bills are paid from each tenant’s active third-party provider to this beneficiary.
+          </p>
+        </div>
+        <div className="grid gap-4 md:grid-cols-2">
+          <label className="block text-sm font-medium text-slate-700">
+            Settlement timing
+            <select
+              value={beneficiaryForm.settlementMode}
+              onChange={event => setBeneficiaryForm(current => ({
+                ...current,
+                settlementMode: event.target.value as 'immediate' | 'accumulate',
+              }))}
+              className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+            >
+              <option value="immediate">Transfer and pay out each confirmed subscription collection</option>
+              <option value="accumulate">Accumulate in Collection until manual transfer/payout</option>
+            </select>
+          </label>
+          <label className="block text-sm font-medium text-slate-700">
+            Beneficiary account type
+            <select
+              value={beneficiaryForm.payoutAccountType}
+              onChange={event => setBeneficiaryForm(current => ({
+                ...current,
+                payoutAccountType: event.target.value as 'bank' | 'momo',
+                payoutPartnerCode: '',
+                payoutPartnerName: '',
+              }))}
+              className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+            >
+              <option value="momo">Mobile money</option>
+              <option value="bank">Bank</option>
+            </select>
+          </label>
+          <label className="block text-sm font-medium text-slate-700">
+            Bank or mobile-money partner code
+            <input
+              list="platform-payout-partners"
+              value={beneficiaryForm.payoutPartnerCode}
+              onChange={event => {
+                const code = event.target.value;
+                const match = payoutPartners.find(partner => partner.paypartnerCode === code);
+                setBeneficiaryForm(current => ({
+                  ...current,
+                  payoutPartnerCode: code,
+                  payoutPartnerName: match?.name || '',
+                }));
+              }}
+              maxLength={100}
+              className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              placeholder="For example, MTNGH"
+              autoComplete="off"
+            />
+            <datalist id="platform-payout-partners">
+              {payoutPartners
+                .filter(partner => partner.transType.toLowerCase() === beneficiaryForm.payoutAccountType)
+                .map(partner => (
+                  <option key={partner.paypartnerCode} value={partner.paypartnerCode}>
+                    {partner.name || partner.paypartnerCode}
+                  </option>
+                ))}
+            </datalist>
+          </label>
+          <label className="block text-sm font-medium text-slate-700">
+            Partner name
+            <input
+              value={beneficiaryForm.payoutPartnerName}
+              onChange={event => setBeneficiaryForm(current => ({
+                ...current,
+                payoutPartnerName: event.target.value,
+              }))}
+              maxLength={120}
+              className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              placeholder="For example, MTN Ghana"
+            />
+          </label>
+          <label className="block text-sm font-medium text-slate-700">
+            Beneficiary account holder
+            <input
+              value={beneficiaryForm.payoutAccountName}
+              onChange={event => setBeneficiaryForm(current => ({
+                ...current,
+                payoutAccountName: event.target.value,
+              }))}
+              maxLength={120}
+              className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+            />
+          </label>
+          <label className="block text-sm font-medium text-slate-700">
+            Beneficiary bank account / MoMo number
+            <input
+              value={beneficiaryForm.payoutAccountNumber}
+              onChange={event => setBeneficiaryForm(current => ({
+                ...current,
+                payoutAccountNumber: event.target.value,
+              }))}
+              autoComplete="off"
+              className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              placeholder={settlementConfig?.payoutAccountNumberMasked
+                ? `Saved ${settlementConfig.payoutAccountNumberMasked} - leave blank to keep`
+                : 'Enter account number'}
+              required={!settlementConfig?.payoutAccountNumberMasked}
+            />
+          </label>
+          <div className="text-sm text-slate-600">
+            Saved destination
+            <p className="mt-1">
+              {settlementConfig?.payoutAccountName
+                ? `${settlementConfig.payoutAccountName} · ${settlementConfig.payoutAccountNumberMasked} · ${settlementConfig.payoutPartnerCode}`
+                : 'Not configured'}
+            </p>
+          </div>
+        </div>
+        {!selectedProviderConfigured && (
+          <p className="text-xs text-slate-500">
+            You can save the beneficiary before provider credentials. Enter the exact partner code and provider-reported partner name; the destination is resolved against each tenant’s configured payout provider.
+          </p>
+        )}
+        {payoutPartnersError && (
+          <p role="alert" className="text-xs text-amber-700">{payoutPartnersError}</p>
+        )}
+        {beneficiaryMessage && (
+          <div role={beneficiaryMessage.startsWith('Error') ? 'alert' : 'status'}
+            className={`p-3 rounded-lg text-sm ${beneficiaryMessage.startsWith('Error') ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>
+            {beneficiaryMessage}
+          </div>
+        )}
+        <p className="text-xs text-slate-500">
+          Account numbers are encrypted at rest and shown only as a mask. Immediate mode uses the platform provider’s payout service; accumulate mode leaves subscription revenue in Collection for manual payout.
+        </p>
+        <button type="submit" disabled={savingBeneficiary} className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 disabled:opacity-50">
+          {savingBeneficiary ? 'Saving beneficiary...' : 'Save beneficiary & settlement'}
+        </button>
+      </form>
+
       <div className="flex items-center gap-3">
         <div className="w-10 h-10 bg-indigo-50 rounded-lg flex items-center justify-center">
           <Settings size={20} className="text-indigo-600" />
@@ -908,7 +1356,7 @@ function BillingConfigTab({
         </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-6">
+      <form onSubmit={handleSave} className="bg-white rounded-xl border border-slate-200 p-6 space-y-6">
         <div className="space-y-4">
           <label className="block text-sm font-medium text-slate-700">
             Active platform payment provider
@@ -924,12 +1372,7 @@ function BillingConfigTab({
                   apiPassword: '',
                   merchantCode: '',
                   webhookUrl: '',
-                  payoutApiUsername: '',
-                  payoutApiPassword: '',
                   payoutXAuth: '',
-                  payoutPartnerCode: '',
-                  payoutAccountName: '',
-                  payoutAccountNumber: '',
                 }));
               }}
               className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
@@ -962,70 +1405,11 @@ function BillingConfigTab({
             <input type="url" value={form.webhookUrl} onChange={e => setForm(f => ({ ...f, webhookUrl: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" placeholder={`https://your-domain.com/api/v1/platform-admin/subscriptions/webhook/${form.provider}`} />
             <p className="text-xs text-slate-400 mt-1">Register this provider-specific URL for both collection and payout events.</p>
           </div>
+          {isHubtel && <label className="block text-sm font-medium text-slate-700">
+            Hubtel disbursement account number
+            <input value={form.payoutXAuth} onChange={e => setForm(f => ({ ...f, payoutXAuth: e.target.value }))} autoComplete="off" className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder={config?.hasPayoutXAuth && selectedProviderConfigured ? 'Leave blank to keep current' : 'Disbursement account number'} />
+          </label>}
         </div>
-
-        {(
-          <div className="border-t border-slate-200 pt-6 space-y-4">
-            <h4 className="text-sm font-semibold text-slate-800">Platform Beneficiary &amp; Settlement</h4>
-            <p className="text-xs text-slate-500">
-              Tenants are the payer/source for platform bills. Confirmed collections credit the platform collection account; the saved beneficiary receives external payouts.
-            </p>
-            <div className="grid gap-4 md:grid-cols-2">
-              <label className="block text-sm font-medium text-slate-700">
-                Settlement timing
-                <select value={form.settlementMode} onChange={e => setForm(f => ({ ...f, settlementMode: e.target.value as 'immediate' | 'accumulate' }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                  <option value="immediate">{form.provider === 'paystack' ? 'Pay out directly from the provider balance' : 'Transfer and pay out each confirmed subscription collection'}</option>
-                  <option value="accumulate">Accumulate in Collection until manual transfer/payout</option>
-                </select>
-              </label>
-              <label className="block text-sm font-medium text-slate-700">
-                Beneficiary account type
-                <select value={form.payoutAccountType} onChange={e => setForm(f => ({ ...f, payoutAccountType: e.target.value as 'bank' | 'momo', payoutPartnerCode: '' }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
-                  <option value="momo">Mobile money</option>
-                  <option value="bank">Bank</option>
-                </select>
-              </label>
-              <label className="block text-sm font-medium text-slate-700">
-                Bank or mobile-money partner
-                <select value={form.payoutPartnerCode} onChange={e => setForm(f => ({ ...f, payoutPartnerCode: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" disabled={!selectedProviderConfigured || !config?.hasApiPassword}>
-                  <option value="">{payoutPartnersError || !selectedProviderConfigured || !config?.hasApiPassword ? 'Save provider credentials first' : 'Select partner'}</option>
-                  {payoutPartners.filter(partner => partner.transType.toLowerCase() === form.payoutAccountType).map(partner => (
-                    <option key={partner.paypartnerCode} value={partner.paypartnerCode}>{partner.name || partner.paypartnerCode}</option>
-                  ))}
-                </select>
-                {payoutPartnersError && <span role="alert" className="mt-1 block text-xs text-red-600">{payoutPartnersError}</span>}
-              </label>
-              <label className="block text-sm font-medium text-slate-700">
-                Beneficiary account holder
-                <input value={form.payoutAccountName} onChange={e => setForm(f => ({ ...f, payoutAccountName: e.target.value }))} maxLength={120} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" />
-              </label>
-              <label className="block text-sm font-medium text-slate-700">
-                Beneficiary bank account / MoMo number
-                <input value={form.payoutAccountNumber} onChange={e => setForm(f => ({ ...f, payoutAccountNumber: e.target.value }))} autoComplete="off" className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder={config?.payoutAccountNumberMasked ? `Saved ${config.payoutAccountNumberMasked} — leave blank to keep` : 'Enter account number'} required={!config?.payoutAccountNumberMasked} />
-              </label>
-              <div className="text-sm text-slate-600">
-                Saved destination
-                <p className="mt-1">{config?.payoutAccountName ? `${config.payoutAccountName} · ${config.payoutAccountNumberMasked} · ${config.payoutPartnerCode}` : 'Not configured'}</p>
-              </div>
-            </div>
-            {isEganow && <details className="rounded-lg border border-slate-200 p-4">
-              <summary className="cursor-pointer text-sm font-medium text-slate-700">Separate Eganow Payout credentials (optional)</summary>
-              <p className="my-3 text-xs text-slate-500">Leave blank to use the platform Collection credentials for payouts.</p>
-              <div className="grid gap-4 md:grid-cols-3">
-                <label className="text-sm font-medium text-slate-700">Payout API username<input value={form.payoutApiUsername} onChange={e => setForm(f => ({ ...f, payoutApiUsername: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" /></label>
-                <label className="text-sm font-medium text-slate-700">Payout API password<input type="password" value={form.payoutApiPassword} onChange={e => setForm(f => ({ ...f, payoutApiPassword: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder={config?.hasPayoutApiPassword ? 'Leave blank to keep current' : ''} /></label>
-                <label className="text-sm font-medium text-slate-700">Payout x-Auth<input type="password" value={form.payoutXAuth} onChange={e => setForm(f => ({ ...f, payoutXAuth: e.target.value }))} className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder={config?.hasPayoutXAuth ? 'Leave blank to keep current' : ''} /></label>
-              </div>
-            </details>}
-            {isHubtel && <label className="block text-sm font-medium text-slate-700">
-              Hubtel disbursement account number
-              <input value={form.payoutXAuth} onChange={e => setForm(f => ({ ...f, payoutXAuth: e.target.value }))} autoComplete="off" className="mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" placeholder={config?.hasPayoutXAuth && selectedProviderConfigured ? 'Leave blank to keep current' : 'Disbursement account number'} />
-            </label>}
-            <p className="text-xs text-slate-500">
-              Immediate mode uses this provider's payout service. Accumulate mode leaves subscription revenue in its collection balance for manual payout. Account numbers are encrypted at rest and shown only as a mask.
-            </p>
-          </div>
-        )}
 
         <div className="border-t border-slate-200 pt-6 space-y-4">
           <h4 className="text-sm font-semibold text-slate-800">Entitlement & Billing Policy</h4>
@@ -1289,7 +1673,7 @@ function PlatformSettlementPanel({ token }: { token: string | null }) {
   return (
     <section className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <div><h3 className="font-semibold text-slate-800">Platform transactions</h3><p className="text-xs text-slate-500">Pending transactions are checked every 25 seconds and marked failed after 10 minutes if unresolved; timed-out transactions remain manually reconcilable. Platform GL mapping is not enabled.</p></div>
+        <div><h3 className="font-semibold text-slate-800">Platform transactions</h3><p className="text-xs text-slate-500">These balances belong to the platform billing provider. Tenant third-party subscription payments are reconciled manually from the Invoices tab. Platform GL mapping is not enabled.</p></div>
         <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" disabled={busy} onClick={() => void refresh()}>Refresh balances</button>
       </div>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
@@ -1313,10 +1697,10 @@ function PlatformSettlementPanel({ token }: { token: string | null }) {
         </>
       )}
       <div className="overflow-x-auto rounded-lg border">
-        <h4 className="border-b px-4 py-3 text-sm font-semibold">Platform subscription collections</h4>
+        <h4 className="border-b px-4 py-3 text-sm font-semibold">Platform-provider subscription collections</h4>
         <table className="min-w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-2">Transaction</th><th className="px-4 py-2">Tenant</th><th className="px-4 py-2">Amount</th><th className="px-4 py-2">Status</th><th className="px-4 py-2">Action</th></tr></thead><tbody className="divide-y">
-          {invoices.map(invoice => <tr key={invoice.id}><td className="px-4 py-2 font-mono text-xs">{invoice.paymentReference || invoice.id}</td><td className="px-4 py-2">{invoice.tenantId}</td><td className="px-4 py-2">{new Intl.NumberFormat(undefined, { style: 'currency', currency: invoice.currency }).format(invoice.amount)}</td><td className="px-4 py-2">{invoice.status}{invoice.failureReason ? `: ${invoice.failureReason}` : ''}</td><td className="px-4 py-2">{(invoice.status === 'pending' || invoice.failureReason === 'Transaction timed out after 10 minutes; manual status reconciliation is available.') && <button type="button" disabled={busy} className="text-indigo-700 hover:underline" onClick={() => void refreshInvoice(invoice)}>Check status</button>}</td></tr>)}
-          {!invoices.length && <tr><td className="px-4 py-3 text-slate-500" colSpan={5}>No subscription collections recorded.</td></tr>}
+          {invoices.filter(invoice => !invoice.gatewayConfigId).map(invoice => <tr key={invoice.id}><td className="px-4 py-2 font-mono text-xs">{invoice.paymentReference || invoice.id}</td><td className="px-4 py-2">{invoice.tenantId}</td><td className="px-4 py-2">{new Intl.NumberFormat(undefined, { style: 'currency', currency: invoice.currency }).format(invoice.amount)}</td><td className="px-4 py-2">{invoice.status}{invoice.failureReason ? `: ${invoice.failureReason}` : ''}</td><td className="px-4 py-2">{(invoice.status === 'pending' || invoice.failureReason === 'Transaction timed out after 10 minutes; manual status reconciliation is available.') && <button type="button" disabled={busy} className="text-indigo-700 hover:underline" onClick={() => void refreshInvoice(invoice)}>Check status</button>}</td></tr>)}
+          {!invoices.some(invoice => !invoice.gatewayConfigId) && <tr><td className="px-4 py-3 text-slate-500" colSpan={5}>No platform-provider subscription collections recorded.</td></tr>}
         </tbody></table>
       </div>
       <div className="overflow-x-auto rounded-lg border">

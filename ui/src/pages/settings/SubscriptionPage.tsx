@@ -2,7 +2,10 @@ import { confirmAction } from '../../components/shared';
 import { useEffect, useState, type FormEvent } from 'react';
 import { tenantSubscriptionApi } from '../../lib/services';
 import type {
+  PlatformModuleDto,
   SubscriptionInvoiceDto,
+  TenantSubscriptionPaymentOptionsDto,
+  TenantAddonCatalogDto,
   TenantEntitlementsResponse,
   TenantUsageSummaryDto,
 } from '../../lib/services';
@@ -19,58 +22,160 @@ export function SubscriptionPage() {
   const { user } = useAuth();
   const { data: plans, loading: plansLoading, error: plansError, refresh: refreshPlans } =
     useApi(() => tenantSubscriptionApi.plans());
-  const { data: paymentPartners, loading: partnersLoading, error: partnersError, refresh: refreshPartners } =
-    useApi(() => tenantSubscriptionApi.paymentPartners());
   const { data: subscription, loading: subscriptionLoading, error: subscriptionError, refresh: refreshSubscription } =
     useApi(() => tenantSubscriptionApi.get());
   const { data: invoices, loading: invoicesLoading, error: invoicesError, refresh: refreshInvoices } =
     useApi(() => tenantSubscriptionApi.invoices());
+  const { data: paymentOptions, error: paymentOptionsError } =
+    useApi(() => tenantSubscriptionApi.paymentPartners() as Promise<TenantSubscriptionPaymentOptionsDto>);
   const { data: entitlements } = useApi(() => tenantSubscriptionApi.entitlements() as Promise<TenantEntitlementsResponse>);
   const { data: usage } = useApi(() => tenantSubscriptionApi.usage() as Promise<TenantUsageSummaryDto[]>);
+  const { data: moduleCatalog } = useApi(() => tenantSubscriptionApi.modules() as Promise<PlatformModuleDto[]>);
+  const { data: addonCatalog, error: addonsError, refresh: refreshAddons } =
+    useApi(() => tenantSubscriptionApi.addons() as Promise<TenantAddonCatalogDto>);
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
+  const [paymentMethod, setPaymentMethod] = useState('eganow');
   const [paymentPhone, setPaymentPhone] = useState('');
   const [paymentNetwork, setPaymentNetwork] = useState('');
+  const [paymentEmail, setPaymentEmail] = useState('');
+  const [autoRenew, setAutoRenew] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [autoRenewBusy, setAutoRenewBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [paymentUrl, setPaymentUrl] = useState('');
   const [actionError, setActionError] = useState('');
+  const [requestModuleKey, setRequestModuleKey] = useState('');
+  const [addonRequestReason, setAddonRequestReason] = useState('');
+  const [addonBusyKey, setAddonBusyKey] = useState('');
 
   const selectedPlan = plans?.find(plan => plan.id === selectedPlanId) ?? null;
-  const momoPartners = paymentPartners?.filter(partner => partner.transType.toLowerCase() === 'momo') ?? [];
-  const firstMomoPartnerCode = momoPartners[0]?.paypartnerCode ?? '';
   const activeSubscription = subscription?.status.toLowerCase() === 'active';
   const selectedPrice = selectedPlan
     ? billingCycle === 'annual' ? selectedPlan.annualPrice : selectedPlan.monthlyPrice
     : null;
+  const mobileMoneyPartners = paymentOptions?.partners.filter(partner =>
+    partner.accountType.toLowerCase() === 'momo') ?? [];
+  const supportedPaymentMethods = [
+    ...(paymentOptions?.supportsEganowPayout ? ['eganow'] : []),
+    ...(paymentOptions?.supportsMobileMoney ? ['mobile_money'] : []),
+    ...(paymentOptions?.supportsHostedCardCheckout ? ['card'] : []),
+  ];
+  const canAutoRenew = paymentMethod === 'eganow' && paymentOptions?.supportsAutoRenew === true;
 
   useEffect(() => {
-    if (!paymentNetwork && firstMomoPartnerCode) setPaymentNetwork(firstMomoPartnerCode);
-  }, [firstMomoPartnerCode, paymentNetwork]);
+    if (!paymentOptions) return;
+    const methods = [
+      ...(paymentOptions.supportsEganowPayout ? ['eganow'] : []),
+      ...(paymentOptions.supportsMobileMoney ? ['mobile_money'] : []),
+      ...(paymentOptions.supportsHostedCardCheckout ? ['card'] : []),
+    ];
+    setPaymentMethod(current => methods.includes(current)
+      ? current
+      : methods[0] ?? '');
+  }, [paymentOptions]);
+
+  useEffect(() => {
+    if (user?.email) setPaymentEmail(current => current || user.email);
+  }, [user?.email]);
 
   const subscribe = async (event: FormEvent) => {
     event.preventDefault();
     if (!user || !selectedPlan || selectedPrice === null) return;
-    if (!await confirmAction(`Start ${selectedPlan.displayName} (${billingCycle}) and charge ${formatAmount(selectedPrice, selectedPlan.currency)} now?`)) return;
+    if (!await confirmAction(`Start ${selectedPlan.displayName} (${billingCycle}) using ${paymentMethod === 'eganow' ? 'the tenant’s Eganow payout account' : paymentMethod === 'mobile_money' ? 'the selected mobile-money account' : 'secure hosted card checkout'}? Platform Admin will reconcile the payment before activating the subscription.${autoRenew ? ' Automatic renewal will also be enabled.' : ''}`)) return;
 
     setBusy(true);
     setActionError('');
     setMessage('');
+    setPaymentUrl('');
     try {
       const result = await tenantSubscriptionApi.subscribe({
         tenantId: user.tenantId,
         planId: selectedPlan.id,
         billingCycle,
-        paymentMethod: 'mobile_money',
-        paymentPhone: paymentPhone.trim(),
-        paymentNetwork,
+        paymentMethod,
+        paymentPhone: paymentMethod === 'mobile_money' ? paymentPhone : null,
+        paymentNetwork: paymentMethod === 'mobile_money' ? paymentNetwork : null,
+        paymentEmail: paymentOptions?.provider === 'paystack' || paymentMethod === 'card' ? paymentEmail : null,
+        autoRenew: autoRenew && canAutoRenew,
       });
       setMessage(result.message);
+      setPaymentUrl(result.paymentUrl ?? '');
       await Promise.all([refreshSubscription(), refreshInvoices()]);
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Could not start the subscription.');
       await Promise.all([refreshSubscription(), refreshInvoices()]);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const updateAutoRenew = async (enabled: boolean) => {
+    setAutoRenewBusy(true);
+    setActionError('');
+    setMessage('');
+    setPaymentUrl('');
+    try {
+      const result = await tenantSubscriptionApi.setAutoRenew(enabled);
+      setMessage(result.message);
+      await refreshSubscription();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not update automatic renewal.');
+    } finally {
+      setAutoRenewBusy(false);
+    }
+  };
+
+  const renewNow = async () => {
+    if (!await confirmAction('Pay the next subscription period now using your active third-party provider?')) return;
+    setBusy(true);
+    setActionError('');
+    setMessage('');
+    try {
+      const result = await tenantSubscriptionApi.renew();
+      setMessage(result.message);
+      setPaymentUrl(result.paymentUrl ?? '');
+      await Promise.all([refreshSubscription(), refreshInvoices()]);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not renew the subscription.');
+      await Promise.all([refreshSubscription(), refreshInvoices()]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addAddon = async (moduleKey: string, displayName: string, price: number, currency: string) => {
+    if (!await confirmAction(`Add ${displayName} for ${formatAmount(price, currency)} starting next billing period?`)) return;
+    setAddonBusyKey(moduleKey);
+    setActionError('');
+    setMessage('');
+    try {
+      const result = await tenantSubscriptionApi.addAddon(moduleKey);
+      setMessage(result.message);
+      await Promise.all([refreshAddons(), refreshInvoices()]);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not add this module.');
+    } finally {
+      setAddonBusyKey('');
+    }
+  };
+
+  const requestAddon = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!requestModuleKey) return;
+    setAddonBusyKey(requestModuleKey);
+    setActionError('');
+    setMessage('');
+    try {
+      const result = await tenantSubscriptionApi.requestAddon(requestModuleKey, addonRequestReason.trim() || null);
+      setMessage(result.message);
+      setRequestModuleKey('');
+      setAddonRequestReason('');
+      await refreshAddons();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not request this module.');
+    } finally {
+      setAddonBusyKey('');
     }
   };
 
@@ -91,7 +196,7 @@ export function SubscriptionPage() {
 
       {message && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">{message}</p>}
       {actionError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{actionError}</p>}
-      {partnersError && <ErrorBanner error={partnersError} onRetry={refreshPartners} />}
+      {paymentUrl && <a className="inline-flex text-sm font-medium text-brand-700 underline" href={paymentUrl} target="_blank" rel="noopener noreferrer">Continue to secure payment</a>}
 
       {subscription && (
         <section className="card p-5">
@@ -106,8 +211,28 @@ export function SubscriptionPage() {
           <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-3">
             <div><dt className="text-gray-500">Period started</dt><dd className="font-medium">{formatDate(subscription.currentPeriodStart)}</dd></div>
             <div><dt className="text-gray-500">Last payment</dt><dd className="font-medium">{formatDate(subscription.lastPaymentAt)}</dd></div>
-            <div><dt className="text-gray-500">Payment method</dt><dd className="font-medium">{subscription.tenantPaymentMethod || '—'}{subscription.tenantPaymentPhone ? ` · ${subscription.tenantPaymentPhone}` : ''}</dd></div>
+            <div><dt className="text-gray-500">Payment method</dt><dd className="font-medium">{subscription.tenantPaymentMethod || 'Tenant third-party provider'}{subscription.tenantPaymentNetwork ? ` · ${subscription.tenantPaymentNetwork}` : ''}</dd></div>
           </dl>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-4">
+            <label className="flex items-start gap-2 text-sm text-gray-700">
+              <input
+                type="checkbox"
+                checked={subscription.autoRenew}
+                disabled={autoRenewBusy || (!subscription.supportsAutoRenew && !subscription.autoRenew)}
+                onChange={event => void updateAutoRenew(event.target.checked)}
+                className="mt-1"
+              />
+              <span>
+                Automatically pay from the tenant’s Eganow payout account before renewal.
+                {!subscription.supportsAutoRenew && !subscription.autoRenew && ' Eganow is required; MoMo and card renewals require the tenant to complete each payment.'}
+              </span>
+            </label>
+            {!subscription.autoRenew && (
+              <button type="button" className="btn-secondary disabled:opacity-50" disabled={busy} onClick={() => void renewNow()}>
+                {busy ? 'Processing…' : 'Pay next period now'}
+              </button>
+            )}
+          </div>
         </section>
       )}
 
@@ -115,7 +240,7 @@ export function SubscriptionPage() {
         <section className="space-y-4">
           <div>
             <h3 className="text-lg font-semibold text-gray-900">{subscription ? 'Choose a new plan' : 'Available plans'}</h3>
-            <p className="text-sm text-gray-600">Starting a plan charges the first payment immediately through the configured payment provider.</p>
+            <p className="text-sm text-gray-600">Choose a payment method supported by the tenant’s active third-party provider. Platform Admin manually reconciles receipt before activating the subscription.</p>
           </div>
           {!plans?.length ? <div className="card p-5 text-sm text-gray-500">No subscription plans are currently available. Contact the platform administrator.</div> : (
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -133,9 +258,16 @@ export function SubscriptionPage() {
                       <span className="rounded-sm bg-gray-100 px-2 py-1 text-xs text-gray-600">{plan.planKey}</span>
                     </span>
                     {plan.description && <span className="mt-2 block text-sm text-gray-600">{plan.description}</span>}
+                    {!!plan.bundleKeys?.length && <span className="mt-3 block text-xs font-medium uppercase tracking-wide text-brand-700">Includes {plan.bundleKeys.map(key => key.toUpperCase()).join(' + ')}</span>}
                     <span className="mt-4 block text-2xl font-bold text-gray-900">{price === null ? 'Annual unavailable' : formatAmount(price, plan.currency)}</span>
                     <span className="block text-xs text-gray-500">{billingCycle === 'annual' ? 'per year' : 'per month'}</span>
                     <span className="mt-4 block text-xs text-gray-500">{plan.maxVenues ?? 'Unlimited'} venues · {plan.maxStaff ?? 'Unlimited'} staff</span>
+                    {!!plan.moduleKeys?.length && (
+                      <span className="mt-3 block text-xs text-gray-600">
+                        {plan.moduleKeys.slice(0, 5).map(key => moduleCatalog?.find(module => module.moduleKey === key)?.displayName || key).join(' · ')}
+                        {plan.moduleKeys.length > 5 ? ` · +${plan.moduleKeys.length - 5} more` : ''}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -143,7 +275,7 @@ export function SubscriptionPage() {
           )}
 
           {!!plans?.length && (
-            <form onSubmit={subscribe} className="card grid gap-4 p-5 md:grid-cols-4 md:items-end">
+            <form onSubmit={subscribe} className="card grid gap-4 p-5 md:grid-cols-3 md:items-end">
               <label className="text-sm font-medium text-gray-700">
                 Billing cycle
                 <select className="input-field mt-1" value={billingCycle} onChange={event => setBillingCycle(event.target.value as BillingCycle)}>
@@ -152,21 +284,71 @@ export function SubscriptionPage() {
                 </select>
               </label>
               <label className="text-sm font-medium text-gray-700">
-                Mobile money provider
-                <select className="input-field mt-1" required value={paymentNetwork} onChange={event => setPaymentNetwork(event.target.value)}>
-                  <option value="">{partnersLoading ? 'Loading providers…' : 'Select provider'}</option>
-                  {momoPartners.map(partner => (
-                    <option key={partner.paypartnerCode} value={partner.paypartnerCode}>
-                      {partner.name || partner.paypartnerCode}
-                    </option>
-                  ))}
+                Payment method
+                <select
+                  className="input-field mt-1"
+                  value={paymentMethod}
+                  required
+                  onChange={event => {
+                    const selected = event.target.value;
+                    setPaymentMethod(selected);
+                    setPaymentUrl('');
+                    if (selected !== 'eganow') setAutoRenew(false);
+                  }}
+                  disabled={!supportedPaymentMethods.length}
+                >
+                  {paymentOptions?.supportsEganowPayout && <option value="eganow">Eganow · tenant payout account</option>}
+                  {paymentOptions?.supportsMobileMoney && <option value="mobile_money">Mobile money</option>}
+                  {paymentOptions?.supportsHostedCardCheckout && <option value="card">Card · secure hosted checkout</option>}
                 </select>
               </label>
-              <label className="text-sm font-medium text-gray-700">
-                Payment phone
-                <input type="tel" required maxLength={32} className="input-field mt-1" value={paymentPhone} onChange={event => setPaymentPhone(event.target.value)} placeholder="+233… or 0…" />
+              {paymentMethod === 'mobile_money' && (
+                <>
+                  <label className="text-sm font-medium text-gray-700">
+                    Mobile-money partner
+                    <select className="input-field mt-1" value={paymentNetwork} onChange={event => setPaymentNetwork(event.target.value)} required>
+                      <option value="">Select partner</option>
+                      {mobileMoneyPartners.map(partner => <option key={partner.code} value={partner.code}>{partner.name || partner.code}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-sm font-medium text-gray-700">
+                    Payer phone number
+                    <input className="input-field mt-1" type="tel" autoComplete="tel" value={paymentPhone} onChange={event => setPaymentPhone(event.target.value)} required />
+                  </label>
+                </>
+              )}
+              {(paymentMethod === 'card' || paymentOptions?.provider === 'paystack') && (
+                <label className="text-sm font-medium text-gray-700">
+                  Checkout email
+                  <input className="input-field mt-1" type="email" autoComplete="email" value={paymentEmail} onChange={event => setPaymentEmail(event.target.value)} required />
+                </label>
+              )}
+              {paymentMethod === 'card' && (
+                <p className="text-sm text-gray-600 md:col-span-2">Card details are entered only on Paystack’s secure checkout. This app never stores card numbers or security codes.</p>
+              )}
+              {paymentOptionsError && <p role="alert" className="text-sm text-red-700 md:col-span-3">{paymentOptionsError}</p>}
+              {!paymentOptionsError && paymentOptions && !supportedPaymentMethods.length && (
+                <p role="alert" className="text-sm text-amber-700 md:col-span-3">The active third-party provider does not currently offer a supported subscription payment method.</p>
+              )}
+              <label className="flex items-start gap-2 text-sm font-medium text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={autoRenew}
+                  disabled={!canAutoRenew}
+                  onChange={event => setAutoRenew(event.target.checked)}
+                  className="mt-1"
+                />
+                <span>
+                  Automatically renew using the tenant’s Eganow payout account.
+                  {!canAutoRenew && ' Automatic renewal is available only for Eganow; MoMo and card require the tenant to complete each renewal.'}
+                </span>
               </label>
-              <button className="btn-primary disabled:opacity-50" disabled={busy || partnersLoading || !paymentNetwork || !selectedPlan || selectedPrice === null || !paymentPhone.trim()}>
+              <button
+                className="btn-primary disabled:opacity-50"
+                disabled={busy || !paymentOptions || !supportedPaymentMethods.length || !selectedPlan || selectedPrice === null || !paymentMethod
+                  || paymentMethod === 'mobile_money' && (!paymentPhone.trim() || !paymentNetwork)
+                  || (paymentMethod === 'card' || paymentOptions?.provider === 'paystack') && !paymentEmail.trim()}
+              >
                 {busy ? 'Processing…' : selectedPrice === null ? 'Select an available plan' : `Subscribe · ${formatAmount(selectedPrice, selectedPlan!.currency)}`}
               </button>
             </form>
@@ -189,6 +371,79 @@ export function SubscriptionPage() {
           ))}
           {!entitlements?.entitlements?.length && <p className="text-sm text-gray-500">No entitlements found.</p>}
         </div>
+      </section>
+
+      <section className="card p-5 space-y-4">
+        <div>
+          <h3 className="font-semibold">Add-on services</h3>
+          <p className="text-xs text-gray-500">Self-service add-ons are scheduled for your next billing period. Other modules can be requested for platform-admin approval.</p>
+        </div>
+        {addonsError && <ErrorBanner error={addonsError} onRetry={refreshAddons} />}
+        {!activeSubscription && <p className="text-sm text-gray-500">Start an active package subscription before adding services.</p>}
+        {!!activeSubscription && (
+          <>
+            <div className="grid gap-3 md:grid-cols-2">
+              {(addonCatalog?.availableAddons ?? []).map(addon => {
+                const isAnnual = subscription?.billingCycle === 'annual';
+                const price = isAnnual ? addon.annualPrice : addon.monthlyPrice;
+                return (
+                  <div key={addon.moduleKey} className="rounded-lg border border-gray-200 p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div><h4 className="font-medium text-gray-900">{addon.displayName}</h4>{addon.description && <p className="mt-1 text-xs text-gray-500">{addon.description}</p>}</div>
+                      <span className="shrink-0 text-sm font-semibold text-gray-700">{price === null ? 'Price unavailable' : formatAmount(price ?? 0, addon.currency)}{price !== null ? ` / ${isAnnual ? 'year' : 'month'}` : ''}</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!!addonBusyKey || price === null}
+                      className="btn-primary mt-3 disabled:opacity-50"
+                      onClick={() => price !== null && void addAddon(addon.moduleKey, addon.displayName, price, addon.currency)}
+                    >
+                      {addonBusyKey === addon.moduleKey ? 'Adding…' : 'Add for next billing period'}
+                    </button>
+                  </div>
+                );
+              })}
+              {!addonCatalog?.availableAddons.length && <p className="text-sm text-gray-500">No self-service add-ons are available for this package.</p>}
+            </div>
+
+            {!!addonCatalog?.activeAddons.length && (
+              <div>
+                <h4 className="text-sm font-medium text-gray-800">Active or scheduled add-ons</h4>
+                <ul className="mt-2 space-y-1 text-sm text-gray-600">
+                  {addonCatalog.activeAddons.map(addon => (
+                    <li key={addon.id}>{addon.moduleName} · {formatAmount(addon.amount, addon.currency)} / {addon.billingCycle || subscription.billingCycle} · starts {formatDate(addon.startsAt)}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <form onSubmit={requestAddon} className="grid gap-3 rounded-lg bg-gray-50 p-4 md:grid-cols-[1fr_2fr_auto] md:items-end">
+              <label className="text-sm font-medium text-gray-700">
+                Request another module
+                <select required className="input-field mt-1" value={requestModuleKey} onChange={event => setRequestModuleKey(event.target.value)}>
+                  <option value="">Select a module</option>
+                  {(addonCatalog?.requestableModules ?? []).map(module => <option key={module.moduleKey} value={module.moduleKey}>{module.displayName}</option>)}
+                </select>
+              </label>
+              <label className="text-sm font-medium text-gray-700">
+                Reason (optional)
+                <input className="input-field mt-1" maxLength={500} value={addonRequestReason} onChange={event => setAddonRequestReason(event.target.value)} />
+              </label>
+              <button type="submit" className="btn-secondary disabled:opacity-50" disabled={!requestModuleKey || !!addonBusyKey}>
+                {addonBusyKey === requestModuleKey ? 'Sending…' : 'Request add-on'}
+              </button>
+            </form>
+
+            {!!addonCatalog?.requests.length && (
+              <div className="text-sm">
+                <h4 className="font-medium text-gray-800">Your add-on requests</h4>
+                <ul className="mt-2 space-y-1 text-gray-600">
+                  {addonCatalog.requests.map(request => <li key={request.id}>{request.moduleName} · <span className="capitalize">{request.status}</span>{request.reason ? ` · ${request.reason}` : ''}</li>)}
+                </ul>
+              </div>
+            )}
+          </>
+        )}
       </section>
 
       <section className="card p-5 space-y-3">
@@ -217,13 +472,14 @@ export function SubscriptionPage() {
         {invoicesError ? <ErrorBanner error={invoicesError} onRetry={refreshInvoices} /> : invoicesLoading ? <LoadingSpinner message="Loading invoices..." /> : !invoices?.length ? <p className="p-5 text-sm text-gray-500">No subscription invoices yet.</p> : (
           <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">
-              <thead className="bg-gray-50 text-xs uppercase text-gray-500"><tr><th className="px-5 py-3">Due</th><th className="px-5 py-3">Amount</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Payment reference</th><th className="px-5 py-3">Paid</th></tr></thead>
+              <thead className="bg-gray-50 text-xs uppercase text-gray-500"><tr><th className="px-5 py-3">Due</th><th className="px-5 py-3">Amount</th><th className="px-5 py-3">Method</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Payment reference</th><th className="px-5 py-3">Paid</th></tr></thead>
               <tbody className="divide-y divide-gray-100">
                 {invoices.map((invoice: SubscriptionInvoiceDto) => (
                   <tr key={invoice.id}>
                     <td className="px-5 py-3">{formatDate(invoice.dueDate)}</td>
                     <td className="px-5 py-3">{formatAmount(invoice.amount, invoice.currency)}</td>
-                    <td className="px-5 py-3">{invoice.status}{invoice.failureReason ? ` · ${invoice.failureReason}` : ''}</td>
+                    <td className="px-5 py-3">{invoice.paymentMethod || '—'}{invoice.paymentNetwork ? ` · ${invoice.paymentNetwork}` : ''}{invoice.paymentPhone ? ` · ${invoice.paymentPhone}` : ''}</td>
+                    <td className="px-5 py-3">{invoice.status}{invoice.status === 'pending' && invoice.gatewayConfigId ? ' · awaiting Platform Admin reconciliation' : ''}{invoice.failureReason ? ` · ${invoice.failureReason}` : ''}</td>
                     <td className="px-5 py-3 font-mono text-xs">{invoice.paymentReference || '—'}</td>
                     <td className="px-5 py-3">{formatDate(invoice.paidAt)}</td>
                   </tr>

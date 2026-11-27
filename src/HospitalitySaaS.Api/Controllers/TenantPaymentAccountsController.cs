@@ -98,15 +98,21 @@ public class TenantPaymentAccountsController : ControllerBase
         return Ok(partners);
     }
 
+    [HttpGet("collection-payout-partners")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> GetCollectionPayoutPartners(CancellationToken ct)
+    {
+        var partners = await _service.GetCollectionPayoutPartnersAsync(RequireTenantId(), ct);
+        return Ok(partners);
+    }
+
     [HttpPut("payout-destination")]
     [Authorize(Roles = "Owner,Manager")]
-    public async Task<IActionResult> UpdatePayoutDestination(
-        [FromBody] TenantPaymentAccountsService.PayoutDestinationRequest request,
-        CancellationToken ct)
-    {
-        var result = await _service.UpdatePayoutDestinationAsync(RequireTenantId(), request, ct);
-        return result.Success ? Ok(result.Account) : BadRequest(new { error = result.Error });
-    }
+    public IActionResult UpdatePayoutDestination() =>
+        StatusCode(StatusCodes.Status403Forbidden, new
+        {
+            error = "Platform Admin controls the default collection-settlement destination and mode."
+        });
 
     [HttpGet("beneficiaries")]
     [Authorize(Roles = "Owner,Manager")]

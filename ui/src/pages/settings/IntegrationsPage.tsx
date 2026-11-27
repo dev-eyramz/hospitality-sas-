@@ -1,5 +1,6 @@
 import { confirmAction } from '../../components/shared';
 import { useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { apiKeysApi, financeApi, notificationTemplatesApi, paymentsApi, tenantPaymentAccountsApi, venuesApi, webhooksApi } from '../../lib/services';
 import type {
   ApiKeyDto,
@@ -636,7 +637,7 @@ function PaymentAccountsPanel() {
     useApi(() => paymentsApi.list());
   const { data: transfers, loading: transfersLoading, error: transfersError, refresh: refreshTransfers } =
     useApi(() => tenantPaymentAccountsApi.transfers());
-  const { data: partners, loading: partnersLoading, error: partnersError, refresh: refreshPartners } =
+  const { data: partners, loading: partnersLoading } =
     useApi(() => tenantPaymentAccountsApi.payoutPartners());
   const { data: beneficiaries, loading: beneficiariesLoading, error: beneficiariesError, refresh: refreshBeneficiaries } =
     useApi(() => tenantPaymentAccountsApi.beneficiaries());
@@ -651,19 +652,11 @@ function PaymentAccountsPanel() {
   const { data: financeAccounts, loading: financeAccountsLoading } =
     useApi(() => financeApi.accounts());
   const shownAccount: TenantPaymentAccountDto | null = account ?? null;
-  const hasPayoutDestination = Boolean(shownAccount?.payoutPartnerCode
-    && shownAccount.payoutAccountType && shownAccount.payoutAccountName
-    && shownAccount.payoutAccountNumberMasked);
   const [amount, setAmount] = useState('');
   const [payoutAmount, setPayoutAmount] = useState('');
   const [payoutNarration, setPayoutNarration] = useState('');
   const [payoutIdempotencyKey, setPayoutIdempotencyKey] = useState('');
   const [payoutVenueId, setPayoutVenueId] = useState('');
-  const [accountType, setAccountType] = useState<'bank' | 'momo'>('momo');
-  const [settlementMode, setSettlementMode] = useState<'immediate' | 'accumulate'>('accumulate');
-  const [partnerCode, setPartnerCode] = useState('');
-  const [accountName, setAccountName] = useState('');
-  const [accountNumber, setAccountNumber] = useState('');
   const [beneficiaryId, setBeneficiaryId] = useState('');
   const [editingBeneficiaryId, setEditingBeneficiaryId] = useState<string | null>(null);
   const [beneficiaryCategory, setBeneficiaryCategory] = useState('supplier');
@@ -685,18 +678,9 @@ function PaymentAccountsPanel() {
     providerFeeExpenseAccountId: '',
   });
   const [mappingBusy, setMappingBusy] = useState(false);
-  const activeBeneficiaries = beneficiaries?.filter(item => item.isActive) ?? [];
-  const manualPayoutAvailable = activeBeneficiaries.length > 0 || hasPayoutDestination;
-
-  useEffect(() => {
-    if (!account) return;
-    if (account.payoutAccountType === 'bank' || account.payoutAccountType === 'momo')
-      setAccountType(account.payoutAccountType);
-    if (account.settlementMode === 'immediate' || account.settlementMode === 'accumulate')
-      setSettlementMode(account.settlementMode);
-    if (account.payoutPartnerCode) setPartnerCode(account.payoutPartnerCode);
-    if (account.payoutAccountName) setAccountName(account.payoutAccountName);
-  }, [account]);
+  const nonSalaryBeneficiaries = beneficiaries?.filter(item => item.category.toLowerCase() !== 'salary') ?? [];
+  const activeBeneficiaries = nonSalaryBeneficiaries.filter(item => item.isActive);
+  const manualPayoutAvailable = activeBeneficiaries.length > 0;
 
   useEffect(() => {
     if (!accountingMapping) return;
@@ -729,8 +713,6 @@ function PaymentAccountsPanel() {
     return () => window.clearInterval(timer);
   }, [refresh, refreshCollections, refreshPayouts, refreshTransfers, refreshSettlements]);
 
-  const availablePartners = partners?.filter(partner =>
-    partner.transType.toLowerCase() === (accountType === 'bank' ? 'bank' : 'momo')) ?? [];
   const availableBeneficiaryPartners = partners?.filter(partner =>
     partner.transType.toLowerCase() === (beneficiaryAccountType === 'bank' ? 'bank' : 'momo')) ?? [];
   const selectedBeneficiary = activeBeneficiaries.find(item => item.id === beneficiaryId) ?? null;
@@ -791,29 +773,6 @@ function PaymentAccountsPanel() {
     }
   };
 
-  const savePayoutDestination = async (event: FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    setActionError('');
-    setMessage('');
-    try {
-      await tenantPaymentAccountsApi.updatePayoutDestination({
-        partnerCode,
-        accountType,
-        accountName: accountName.trim(),
-        accountNumber: accountNumber.trim(),
-        settlementMode,
-      });
-      setAccountNumber('');
-      setMessage('External payout destination saved. The full account number is not shown again.');
-      await refresh();
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not save payout destination.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const resetBeneficiaryForm = () => {
     setEditingBeneficiaryId(null);
     setBeneficiaryCategory('supplier');
@@ -858,7 +817,7 @@ function PaymentAccountsPanel() {
   };
 
   const editBeneficiary = (item: TenantPaymentBeneficiaryDto) => {
-    const knownCategories = ['salary', 'supplier', 'rider'];
+    const knownCategories = ['supplier', 'rider'];
     const category = item.category.toLowerCase();
     setEditingBeneficiaryId(item.id);
     setBeneficiaryCategory(knownCategories.includes(category) ? category : 'other');
@@ -1108,7 +1067,6 @@ function PaymentAccountsPanel() {
           </p>
         </div>
         {beneficiariesError && <ErrorBanner error={beneficiariesError} onRetry={refreshBeneficiaries} />}
-        {partnersError && <ErrorBanner error={partnersError} onRetry={refreshPartners} />}
         <form onSubmit={saveBeneficiary} className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <label className="text-sm font-medium text-gray-700">
             Category
@@ -1116,7 +1074,6 @@ function PaymentAccountsPanel() {
               setBeneficiaryCategory(event.target.value);
               if (event.target.value !== 'other') setCustomBeneficiaryCategory('');
             }}>
-              <option value="salary">Salary</option>
               <option value="supplier">Supplier</option>
               <option value="rider">Delivery rider</option>
               <option value="other">Other</option>
@@ -1166,12 +1123,17 @@ function PaymentAccountsPanel() {
             {editingBeneficiaryId && <button type="button" className={secondaryButtonClass} disabled={busy} onClick={resetBeneficiaryForm}>Cancel</button>}
           </div>
         </form>
-        {beneficiariesLoading ? <LoadingSpinner message="Loading beneficiaries..." /> : beneficiaries?.length ? (
+        {beneficiaries?.some(item => item.category.toLowerCase() === 'salary') && (
+          <p className="text-sm text-gray-500">
+            Salary beneficiaries are managed and paid from <Link className="text-brand-600 hover:underline" to="/payroll">Payroll</Link>.
+          </p>
+        )}
+        {beneficiariesLoading ? <LoadingSpinner message="Loading beneficiaries..." /> : nonSalaryBeneficiaries.length ? (
           <div className="overflow-x-auto border-t border-gray-200 pt-3">
             <table className="min-w-full text-left text-sm">
               <thead className="bg-gray-50 text-xs uppercase text-gray-500"><tr><th className="px-3 py-2">Category</th><th className="px-3 py-2">Payee</th><th className="px-3 py-2">Destination</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Actions</th></tr></thead>
               <tbody className="divide-y divide-gray-100">
-                {beneficiaries.map(item => (
+                {nonSalaryBeneficiaries.map(item => (
                   <tr key={item.id}>
                     <td className="px-3 py-2 capitalize">{item.category}</td>
                     <td className="px-3 py-2">{item.label}<span className="block text-xs text-gray-500">{item.accountName}</span></td>
@@ -1192,56 +1154,16 @@ function PaymentAccountsPanel() {
         <div>
           <h3 className="font-semibold text-gray-900">Default collection-settlement destination</h3>
           <p className="mt-1 text-sm text-gray-500">
-            {hasPayoutDestination
-              ? `Saved ${shownAccount?.payoutAccountType} destination: ${shownAccount?.payoutAccountName} · ${shownAccount?.payoutAccountNumberMasked} · ${shownAccount?.payoutPartnerCode}`
-              : 'Optional: set the default destination for automatic settlement of confirmed customer collections.'}
+            {shownAccount?.payoutPartnerCode
+              ? `Platform Admin manages the saved ${shownAccount.payoutAccountType} destination: ${shownAccount.payoutAccountName} · ${shownAccount.payoutAccountNumberMasked} · ${shownAccount.payoutPartnerCode}.`
+              : 'Platform Admin must configure the default destination before automatic settlement can be enabled.'}
           </p>
+          {shownAccount?.payoutPartnerCode && !shownAccount.settlementAdminApproved && (
+            <p className="mt-2 text-sm text-amber-700">This saved destination is awaiting Platform Admin approval before automatic settlement can run.</p>
+          )}
         </div>
-        {partnersError && <ErrorBanner error={partnersError} onRetry={refreshPartners} />}
-        <form onSubmit={savePayoutDestination} className="grid gap-4 md:grid-cols-2 xl:grid-cols-5 xl:items-end">
-          <label className="text-sm font-medium text-gray-700">
-            Destination type
-            <select className={`${inputClass} mt-1`} value={accountType} onChange={event => {
-              const next = event.target.value as 'bank' | 'momo';
-              setAccountType(next);
-              setPartnerCode('');
-            }}>
-              <option value="momo">Mobile money</option>
-              <option value="bank">Bank</option>
-            </select>
-          </label>
-          <label className="text-sm font-medium text-gray-700">
-            Provider / bank
-            <select className={`${inputClass} mt-1`} required value={partnerCode} onChange={event => setPartnerCode(event.target.value)}>
-              <option value="">{partnersLoading ? 'Loading partners…' : 'Select provider'}</option>
-              {availablePartners.map(partner => (
-                <option key={partner.paypartnerCode} value={partner.paypartnerCode}>
-                  {partner.name || partner.paypartnerCode}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="text-sm font-medium text-gray-700">
-            Account holder
-            <input className={`${inputClass} mt-1`} required maxLength={120} value={accountName} onChange={event => setAccountName(event.target.value)} />
-          </label>
-          <label className="text-sm font-medium text-gray-700">
-            Account number
-            <input className={`${inputClass} mt-1`} required={!hasPayoutDestination} autoComplete="off" value={accountNumber} onChange={event => setAccountNumber(event.target.value)} placeholder={hasPayoutDestination ? 'Leave blank to keep saved number' : 'Bank or mobile-money number'} />
-          </label>
-          <label className="text-sm font-medium text-gray-700">
-            Settlement
-            <select className={`${inputClass} mt-1`} value={settlementMode} onChange={event => setSettlementMode(event.target.value as 'immediate' | 'accumulate')}>
-              <option value="immediate">Pay out each confirmed collection</option>
-              <option value="accumulate">Accumulate in Collection</option>
-            </select>
-          </label>
-          <button className={buttonClass} disabled={busy || partnersLoading || !partnerCode || !accountName.trim() || (!hasPayoutDestination && !accountNumber.trim())}>
-            {busy ? 'Saving…' : 'Save destination'}
-          </button>
-        </form>
         <p className="text-xs text-gray-500">
-          Immediate settlement automatically transfers each confirmed customer collection from Collection to Payout, then sends it to this default destination. Accumulate keeps funds in Collection until you manually transfer and pay out.
+          Immediate settlement transfers each confirmed customer collection from Collection to Payout and sends it to the saved destination. Accumulate keeps funds in Collection until an authorized user manually transfers and pays out.
         </p>
       </div>
       {manualPayoutAvailable && (
@@ -1274,7 +1196,7 @@ function PaymentAccountsPanel() {
             Narration (optional)
             <input className={`${inputClass} mt-1`} maxLength={160} value={payoutNarration} onChange={event => setPayoutNarration(event.target.value)} />
           </label>
-          <button className={buttonClass} disabled={busy || venuesLoading || !selectedPayoutVenueId || activeBeneficiaries.length > 0 && !selectedBeneficiary || !payoutAmount || Number(payoutAmount) > (shownAccount?.payoutAvailableBalance ?? shownAccount?.payoutBalance ?? 0)}>
+          <button className={buttonClass} disabled={busy || venuesLoading || !selectedPayoutVenueId || !selectedBeneficiary || !payoutAmount}>
             {busy ? 'Submitting…' : 'Review and pay out'}
           </button>
         </form>
@@ -1302,7 +1224,7 @@ function PaymentAccountsPanel() {
           </div>
         )}
       </div>
-      {settlementMode === 'immediate' && (
+      {shownAccount?.settlementMode === 'immediate' && (
         <div className="card overflow-hidden">
           <div className="border-b border-gray-200 px-5 py-4"><h3 className="font-semibold">Automatic settlement history</h3><p className="mt-1 text-xs text-gray-500">Every successful customer collection is transferred to Payout and sent to the saved destination.</p></div>
           {settlementsError ? <ErrorBanner error={settlementsError} onRetry={refreshSettlements} /> : settlementsLoading ? <LoadingSpinner message="Loading settlements..." /> : !settlements?.length ? <p className="p-5 text-sm text-gray-500">No automatic settlements recorded.</p> : (

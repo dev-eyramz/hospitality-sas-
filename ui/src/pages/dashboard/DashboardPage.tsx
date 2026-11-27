@@ -204,11 +204,15 @@ export function DashboardPage() {
   (recentOrders ?? []).forEach(o => {
     fulfillmentCounts[o.fulfillmentType] = (fulfillmentCounts[o.fulfillmentType] ?? 0) + 1;
   });
-  const pieColors: Record<string, string> = { DineIn: '#3b82f6', Pickup: '#10b981', Delivery: '#f59e0b' };
+  const pieColors: Record<string, string> = {
+    DineIn: 'var(--chart-blue)',
+    Pickup: 'var(--chart-green)',
+    Delivery: 'var(--chart-amber)',
+  };
   const pieData = Object.entries(fulfillmentCounts).map(([name, value]) => ({
     name: name === 'DineIn' ? 'Dine-in' : name,
     value,
-    color: pieColors[name] ?? '#6b7280',
+    color: pieColors[name] ?? 'var(--chart-muted)',
   }));
 
   // Top 5 items for bar chart
@@ -259,11 +263,16 @@ export function DashboardPage() {
           ) : (
             <ResponsiveContainer width="100%" height={280}>
               <BarChart data={topItems}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                <XAxis dataKey="menuItemName" stroke="#94a3b8" fontSize={11} angle={-15} textAnchor="end" height={50} />
-                <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={v => `$${v}`} />
-                <Tooltip formatter={value => [typeof value === 'number' ? `$${value.toFixed(2)}` : String(value ?? ''), 'Revenue']} />
-                <Bar dataKey="revenue" fill="#3b82f6" radius={[6, 6, 0, 0]} />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
+                <XAxis dataKey="menuItemName" stroke="var(--chart-axis)" tick={{ fill: 'var(--chart-axis)' }} fontSize={11} angle={-15} textAnchor="end" height={50} />
+                <YAxis stroke="var(--chart-axis)" tick={{ fill: 'var(--chart-axis)' }} fontSize={12} tickFormatter={v => `$${v}`} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)', borderRadius: '0.75rem' }}
+                  labelStyle={{ color: 'var(--text-primary)' }}
+                  itemStyle={{ color: 'var(--text-secondary)' }}
+                  formatter={value => [typeof value === 'number' ? `$${value.toFixed(2)}` : String(value ?? ''), 'Revenue']}
+                />
+                <Bar dataKey="revenue" fill="var(--chart-blue)" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           )}
@@ -282,7 +291,11 @@ export function DashboardPage() {
                       <Cell key={i} fill={entry.color} />
                     ))}
                   </Pie>
-                  <Tooltip />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)', borderRadius: '0.75rem' }}
+                    labelStyle={{ color: 'var(--text-primary)' }}
+                    itemStyle={{ color: 'var(--text-secondary)' }}
+                  />
                 </PieChart>
               </ResponsiveContainer>
               <div className="flex justify-center gap-4 mt-2">

@@ -169,11 +169,14 @@ public class AppDbContext : DbContext
     public DbSet<TenantSubscription> TenantSubscriptions => Set<TenantSubscription>();
     public DbSet<PlatformSubscriptionInvoice> PlatformSubscriptionInvoices => Set<PlatformSubscriptionInvoice>();
     public DbSet<PlatformBillingConfig> PlatformBillingConfigs => Set<PlatformBillingConfig>();
+    public DbSet<PlatformSettlementConfig> PlatformSettlementConfigs => Set<PlatformSettlementConfig>();
     public DbSet<PlatformModule> PlatformModules => Set<PlatformModule>();
     public DbSet<PlatformBundle> PlatformBundles => Set<PlatformBundle>();
     public DbSet<PlatformBundleModule> PlatformBundleModules => Set<PlatformBundleModule>();
+    public DbSet<PlatformPlanBundle> PlatformPlanBundles => Set<PlatformPlanBundle>();
     public DbSet<PlatformPlanModuleEntitlement> PlatformPlanModuleEntitlements => Set<PlatformPlanModuleEntitlement>();
     public DbSet<TenantModuleSubscription> TenantModuleSubscriptions => Set<TenantModuleSubscription>();
+    public DbSet<TenantModuleAddonRequest> TenantModuleAddonRequests => Set<TenantModuleAddonRequest>();
     public DbSet<PlatformUsageMeterDefinition> PlatformUsageMeterDefinitions => Set<PlatformUsageMeterDefinition>();
     public DbSet<TenantUsageRecord> TenantUsageRecords => Set<TenantUsageRecord>();
     public DbSet<TenantUsagePeriodAggregate> TenantUsagePeriodAggregates => Set<TenantUsagePeriodAggregate>();
@@ -327,6 +330,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<PayrollPayslip>().ToTable("payroll_payslips")
             .Property(p => p.PayeeSnapshotJson).HasColumnType("jsonb");
         modelBuilder.Entity<PayrollPayslip>().Property(p => p.CalculationSnapshotJson).HasColumnType("jsonb");
+        modelBuilder.Entity<PayrollPayslip>().Property(p => p.SalaryPayoutId).HasColumnName("salary_payout_id");
         modelBuilder.Entity<PayrollFilingBatch>().ToTable("payroll_filing_batches")
             .Property(batch => batch.PayloadJson).HasColumnType("jsonb");
         modelBuilder.Entity<PayrollAccountMapping>().ToTable("payroll_account_mappings")
@@ -631,6 +635,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.Id).HasColumnName("id");
         modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.TenantId).HasColumnName("tenant_id");
         modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.Provider).HasColumnName("provider");
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.ConfigurationPurpose).HasColumnName("configuration_purpose");
         modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.ServiceLabel).HasColumnName("service_label");
         modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.ApiBaseUrl).HasColumnName("api_base_url");
         modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.ApiUsername).HasColumnName("api_username");
@@ -638,6 +643,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.XAuth).HasColumnName("x_auth");
         modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.WebhookUrl).HasColumnName("webhook_url");
         modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.IsActive).HasColumnName("is_active");
+        modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.IsThirdPartyPaymentActive).HasColumnName("is_third_party_payment_active");
         modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.CreatedAt).HasColumnName("created_at");
         modelBuilder.Entity<TenantPaymentGatewayConfig>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
         modelBuilder.Entity<WebhookSubscription>().ToTable("webhook_subscriptions");
@@ -717,9 +723,12 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TenantSubscription>().Property(e => e.LastPaymentAt).HasColumnName("last_payment_at");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.LastPaymentReference).HasColumnName("last_payment_reference");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.NextPaymentAttempt).HasColumnName("next_payment_attempt");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.AutoRenew).HasColumnName("auto_renew");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.TenantPaymentMethod).HasColumnName("tenant_payment_method");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.TenantPaymentPhone).HasColumnName("tenant_payment_phone");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.TenantPaymentNetwork).HasColumnName("tenant_payment_network");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.TenantPaymentEmail).HasColumnName("tenant_payment_email");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.TenantPaymentReturnUrl).HasColumnName("tenant_payment_return_url");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.Metadata).HasColumnName("metadata").HasColumnType("jsonb");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.CreatedAt).HasColumnName("created_at");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
@@ -734,10 +743,16 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.Currency).HasColumnName("currency");
         modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.Status).HasColumnName("status");
         modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.Provider).HasColumnName("provider");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.GatewayConfigId).HasColumnName("gateway_config_id");
         modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.PaymentReference).HasColumnName("payment_reference");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.ProviderReference).HasColumnName("provider_reference");
         modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.PaymentMethod).HasColumnName("payment_method");
         modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.PaymentPhone).HasColumnName("payment_phone");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.PaymentNetwork).HasColumnName("payment_network");
         modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.FailureReason).HasColumnName("failure_reason");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.ManualReconciledBy).HasColumnName("manual_reconciled_by");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.ManualReconciledAt).HasColumnName("manual_reconciled_at");
+        modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.ManualReconciliationReference).HasColumnName("manual_reconciliation_reference");
         modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.DueDate).HasColumnName("due_date");
         modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.PaidAt).HasColumnName("paid_at");
         modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.CreatedAt).HasColumnName("created_at");
@@ -769,6 +784,18 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.CreatedAt).HasColumnName("created_at");
         modelBuilder.Entity<PlatformBillingConfig>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
 
+        modelBuilder.Entity<PlatformSettlementConfig>().ToTable("platform_settlement_config");
+        modelBuilder.Entity<PlatformSettlementConfig>().HasKey(e => e.ConfigKey);
+        modelBuilder.Entity<PlatformSettlementConfig>().Property(e => e.ConfigKey).HasColumnName("config_key");
+        modelBuilder.Entity<PlatformSettlementConfig>().Property(e => e.PayoutPartnerCode).HasColumnName("payout_partner_code");
+        modelBuilder.Entity<PlatformSettlementConfig>().Property(e => e.PayoutPartnerName).HasColumnName("payout_partner_name");
+        modelBuilder.Entity<PlatformSettlementConfig>().Property(e => e.PayoutAccountType).HasColumnName("payout_account_type");
+        modelBuilder.Entity<PlatformSettlementConfig>().Property(e => e.PayoutAccountName).HasColumnName("payout_account_name");
+        modelBuilder.Entity<PlatformSettlementConfig>().Property(e => e.PayoutAccountNumberProtected).HasColumnName("payout_account_number_protected");
+        modelBuilder.Entity<PlatformSettlementConfig>().Property(e => e.SettlementMode).HasColumnName("settlement_mode");
+        modelBuilder.Entity<PlatformSettlementConfig>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<PlatformSettlementConfig>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
         // Tenant payment accounts (collection + payout)
         modelBuilder.Entity<TenantPaymentAccount>().ToTable("tenant_payment_accounts");
         modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.Id).HasColumnName("id");
@@ -787,6 +814,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.PayoutAccountName).HasColumnName("payout_account_name");
         modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.PayoutAccountNumberProtected).HasColumnName("payout_account_number_protected");
         modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.SettlementMode).HasColumnName("settlement_mode");
+        modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.SettlementAdminApproved).HasColumnName("settlement_admin_approved");
         modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.PayoutGatewayConfigId).HasColumnName("payout_gateway_config_id");
         modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.LastSyncedAt).HasColumnName("last_synced_at");
         modelBuilder.Entity<TenantPaymentAccount>().Property(e => e.Metadata).HasColumnType("jsonb");
@@ -797,8 +825,13 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TenantPaymentBeneficiary>().HasKey(e => e.Id);
         modelBuilder.Entity<TenantPaymentBeneficiary>()
             .HasIndex(e => new { e.TenantId, e.IsActive, e.Label });
+        modelBuilder.Entity<TenantPaymentBeneficiary>()
+            .HasIndex(e => new { e.TenantId, e.StaffMemberId })
+            .IsUnique()
+            .HasFilter("staff_member_id IS NOT NULL");
         modelBuilder.Entity<TenantPaymentBeneficiary>().Property(e => e.Id).HasColumnName("id");
         modelBuilder.Entity<TenantPaymentBeneficiary>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<TenantPaymentBeneficiary>().Property(e => e.StaffMemberId).HasColumnName("staff_member_id");
         modelBuilder.Entity<TenantPaymentBeneficiary>().Property(e => e.Category).HasColumnName("category");
         modelBuilder.Entity<TenantPaymentBeneficiary>().Property(e => e.Label).HasColumnName("label");
         modelBuilder.Entity<TenantPaymentBeneficiary>().Property(e => e.Provider).HasColumnName("provider");
@@ -819,6 +852,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TenantPaymentPayout>().HasIndex(e => new { e.TenantId, e.BeneficiaryId });
         modelBuilder.Entity<TenantPaymentPayout>().Property(e => e.Id).HasColumnName("id");
         modelBuilder.Entity<TenantPaymentPayout>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<TenantPaymentPayout>().Property(e => e.GatewayConfigId).HasColumnName("gateway_config_id");
         modelBuilder.Entity<TenantPaymentPayout>().Property(e => e.VenueId).HasColumnName("venue_id");
         modelBuilder.Entity<TenantPaymentPayout>().Property(e => e.BeneficiaryId).HasColumnName("beneficiary_id");
         modelBuilder.Entity<TenantPaymentPayout>().Property(e => e.IdempotencyKey).HasColumnName("idempotency_key");
@@ -948,6 +982,12 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<PlatformBundleModule>().Property(e => e.IncludedByDefault).HasColumnName("included_by_default");
         modelBuilder.Entity<PlatformBundleModule>().Property(e => e.CreatedAt).HasColumnName("created_at");
 
+        modelBuilder.Entity<PlatformPlanBundle>().ToTable("platform_plan_bundles");
+        modelBuilder.Entity<PlatformPlanBundle>().HasKey(e => new { e.PlanId, e.BundleId });
+        modelBuilder.Entity<PlatformPlanBundle>().Property(e => e.PlanId).HasColumnName("plan_id");
+        modelBuilder.Entity<PlatformPlanBundle>().Property(e => e.BundleId).HasColumnName("bundle_id");
+        modelBuilder.Entity<PlatformPlanBundle>().Property(e => e.CreatedAt).HasColumnName("created_at");
+
         modelBuilder.Entity<PlatformPlanModuleEntitlement>().ToTable("platform_plan_module_entitlements");
         modelBuilder.Entity<PlatformPlanModuleEntitlement>().HasKey(e => new { e.PlanId, e.ModuleId });
         modelBuilder.Entity<PlatformPlanModuleEntitlement>().Property(e => e.PlanId).HasColumnName("plan_id");
@@ -971,6 +1011,18 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.CreatedAt).HasColumnName("created_at");
         modelBuilder.Entity<TenantModuleSubscription>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
         modelBuilder.Entity<TenantModuleSubscription>().HasOne(e => e.Module).WithMany().HasForeignKey(e => e.ModuleId);
+
+        modelBuilder.Entity<TenantModuleAddonRequest>().ToTable("tenant_module_addon_requests");
+        modelBuilder.Entity<TenantModuleAddonRequest>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<TenantModuleAddonRequest>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<TenantModuleAddonRequest>().Property(e => e.ModuleId).HasColumnName("module_id");
+        modelBuilder.Entity<TenantModuleAddonRequest>().Property(e => e.Reason).HasColumnName("reason");
+        modelBuilder.Entity<TenantModuleAddonRequest>().Property(e => e.Status).HasColumnName("status");
+        modelBuilder.Entity<TenantModuleAddonRequest>().Property(e => e.ReviewedBy).HasColumnName("reviewed_by");
+        modelBuilder.Entity<TenantModuleAddonRequest>().Property(e => e.ReviewedAt).HasColumnName("reviewed_at");
+        modelBuilder.Entity<TenantModuleAddonRequest>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<TenantModuleAddonRequest>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        modelBuilder.Entity<TenantModuleAddonRequest>().HasOne(e => e.Module).WithMany().HasForeignKey(e => e.ModuleId);
 
         modelBuilder.Entity<PlatformUsageMeterDefinition>().ToTable("platform_usage_meter_definitions");
         modelBuilder.Entity<PlatformUsageMeterDefinition>().Property(e => e.Id).HasColumnName("id");

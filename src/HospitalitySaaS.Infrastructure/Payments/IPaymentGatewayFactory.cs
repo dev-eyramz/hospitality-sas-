@@ -24,8 +24,12 @@ public record PluggableGatewayConfig(
     string? PayoutXAuth = null
 );
 
+public record TenantPluggableGateway(Guid ConfigId, string Purpose, IPaymentGateway Gateway);
+
 /// <summary>
-/// Resolves a tenant's own pluggable provider (Eganow/Hubtel/Paystack).
+/// Resolves tenant-specific pluggable providers (Eganow/Hubtel/Paystack).
+/// Collection requests use the collection-purpose credentials; explicit
+/// third-party disbursements resolve their purpose-specific config.
 /// Tenant collections fail closed when no tenant-specific config is
 /// active; platform subscription credentials are never a fallback.
 ///
@@ -49,6 +53,8 @@ public interface IPaymentGatewayFactory
     /// tenant+provider's inbound webhook.
     /// </summary>
     Task<IPaymentGateway?> GetPluggableGatewayAsync(Guid tenantId, PaymentGatewayProvider provider, CancellationToken ct);
+    Task<IReadOnlyList<TenantPluggableGateway>> GetPluggableGatewaysAsync(
+        Guid tenantId, PaymentGatewayProvider provider, CancellationToken ct);
 }
 
 public class PaymentGatewayFactory : IPaymentGatewayFactory
@@ -77,7 +83,8 @@ public class PaymentGatewayFactory : IPaymentGatewayFactory
         // tenant requests (InitiatePaymentAsync) and from webhook
         // requests that never had tenant context resolved.
         var config = await _db.TenantPaymentGatewayConfigs.AsNoTracking()
-            .Where(c => c.TenantId == tenantId && c.IsActive)
+            .Where(c => c.TenantId == tenantId
+                && c.ConfigurationPurpose == "collection" && c.IsActive)
             // Deterministic pick when a tenant has multiple active rows
             // for the same provider (multi-service Eganow credentials —
             // see migration's KNOWN REMAINING GAP note): the ''
@@ -95,12 +102,32 @@ public class PaymentGatewayFactory : IPaymentGatewayFactory
     public async Task<IPaymentGateway?> GetPluggableGatewayAsync(Guid tenantId, PaymentGatewayProvider provider, CancellationToken ct)
     {
         var config = await _db.TenantPaymentGatewayConfigs.AsNoTracking()
-            .Where(c => c.TenantId == tenantId && c.Provider == provider)
+            .Where(c => c.TenantId == tenantId && c.Provider == provider
+                && c.ConfigurationPurpose == "collection")
             .OrderBy(c => c.IsActive ? 0 : 1)
             .ThenBy(c => c.ServiceLabel == "" ? 0 : 1).ThenBy(c => c.ServiceLabel)
             .FirstOrDefaultAsync(ct);
 
         return config is null ? null : CreateGateway(provider, ToPluggableConfig(config));
+    }
+
+    public async Task<IReadOnlyList<TenantPluggableGateway>> GetPluggableGatewaysAsync(
+        Guid tenantId, PaymentGatewayProvider provider, CancellationToken ct)
+    {
+        var configs = await _db.TenantPaymentGatewayConfigs.AsNoTracking()
+            .Where(item => item.TenantId == tenantId && item.Provider == provider)
+            .OrderBy(item => item.ConfigurationPurpose == "collection" ? 0 : 1)
+            .ThenBy(item => item.IsActive || item.IsThirdPartyPaymentActive ? 0 : 1)
+            .ThenBy(item => item.ServiceLabel == "" ? 0 : 1)
+            .ThenBy(item => item.ServiceLabel)
+            .ToListAsync(ct);
+
+        return configs
+            .Select(config => new TenantPluggableGateway(
+                config.Id,
+                config.ConfigurationPurpose,
+                CreateGateway(provider, ToPluggableConfig(config))))
+            .ToList();
     }
 
     public IPaymentGateway CreateGateway(PaymentGatewayProvider provider, PluggableGatewayConfig config) => provider switch

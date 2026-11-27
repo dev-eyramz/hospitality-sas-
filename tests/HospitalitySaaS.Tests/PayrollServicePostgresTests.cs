@@ -2,10 +2,13 @@ using System.Text;
 using System.Security.Cryptography;
 using EFCore.NamingConventions;
 using HospitalitySaaS.Application.Finance;
+using HospitalitySaaS.Application.Payments;
 using HospitalitySaaS.Application.Payroll;
 using HospitalitySaaS.Domain.Entities;
+using HospitalitySaaS.Infrastructure.Payments;
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Xunit;
@@ -17,7 +20,7 @@ public sealed class PayrollPostgresFactAttribute : FactAttribute
     public PayrollPostgresFactAttribute()
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYROLL_TEST_CONNECTION_STRING")))
-            Skip = "Set PAYROLL_TEST_CONNECTION_STRING to a disposable PostgreSQL database migrated through 075.";
+            Skip = "Set PAYROLL_TEST_CONNECTION_STRING to a disposable PostgreSQL database migrated through 110.";
     }
 }
 
@@ -260,9 +263,112 @@ public sealed class PayrollServicePostgresTests
         Assert.False(voidFinalized.Success);
         Assert.Contains("immutable payslips", voidFinalized.Error);
 
-        var paid = await service.MarkPaidAsync(
-            recalculated.PayrollRunId.Value, new DateOnly(2026, 10, 31), CancellationToken.None);
-        Assert.True(paid.Success, paid.Error);
+        var fakeGateway = new TestPaymentGateway
+        {
+            PayoutAvailableBalance = 1_000m,
+            PayoutResult = new GatewayPayoutResult(false, "failed", "Not enough balance", null)
+        };
+        var gatewayFactory = new TestPaymentGatewayFactory(fakeGateway);
+        db.TenantPaymentGatewayConfigs.Add(new TenantPaymentGatewayConfig
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            Provider = PaymentGatewayProvider.Eganow,
+            ConfigurationPurpose = "collection",
+            ServiceLabel = string.Empty,
+            ApiUsername = "collection-user",
+            ApiPassword = "collection-password",
+            XAuth = "collection-xauth",
+            ApiBaseUrl = "https://gateway.test",
+            WebhookUrl = "https://test.invalid/collection-callback",
+            IsActive = true,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow
+        });
+        var thirdPartyGatewayConfigId = Guid.NewGuid();
+        db.TenantPaymentGatewayConfigs.Add(new TenantPaymentGatewayConfig
+        {
+            Id = thirdPartyGatewayConfigId,
+            TenantId = tenantId,
+            Provider = PaymentGatewayProvider.Paystack,
+            ConfigurationPurpose = "third_party",
+            ServiceLabel = string.Empty,
+            ApiUsername = "test-user",
+            ApiPassword = "test-password",
+            WebhookUrl = "https://test.invalid/paystack-callback",
+            IsActive = false,
+            IsThirdPartyPaymentActive = true,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow
+        });
+        await db.SaveChangesAsync();
+
+        var paymentAccounts = new TenantPaymentAccountsService(
+            db, gatewayFactory, new TestDataProtectionProvider());
+        var salaryPayments = new PayrollSalaryPaymentService(db, paymentAccounts, service);
+        var missingBeneficiary = await salaryPayments.PayRunAsync(
+            tenantId, recalculated.PayrollRunId.Value, new DateOnly(2026, 10, 31),
+            retryFailed: false, "test-accountant", CancellationToken.None);
+        Assert.False(missingBeneficiary.Success);
+        Assert.Contains("salary beneficiary", missingBeneficiary.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(PayrollRunStatus.Finalized,
+            (await db.PayrollRuns.AsNoTracking().SingleAsync(run => run.Id == recalculated.PayrollRunId.Value)).Status);
+        Assert.Equal(0, fakeGateway.PayoutCalls);
+
+        var beneficiary = await paymentAccounts.CreateBeneficiaryAsync(
+            tenantId,
+            new TenantPaymentAccountsService.BeneficiaryRequest(
+                "salary", "Payroll Test", "test-bank", "bank", "Payroll Test",
+                "5550100", "GHS", staffId),
+            CancellationToken.None);
+        Assert.True(beneficiary.Success, beneficiary.Error);
+        Assert.Equal("paystack", beneficiary.Beneficiary!.Provider);
+
+        var insufficientBalance = await salaryPayments.PayRunAsync(
+            tenantId, recalculated.PayrollRunId.Value, new DateOnly(2026, 10, 31),
+            retryFailed: false, "test-accountant", CancellationToken.None);
+        Assert.False(insufficientBalance.Success);
+        Assert.Contains("Insufficient payout balance", insufficientBalance.Error);
+        Assert.Equal(0, fakeGateway.PayoutCalls);
+
+        fakeGateway.PayoutAvailableBalance = 10_000m;
+        var failedPayout = await salaryPayments.PayRunAsync(
+            tenantId, recalculated.PayrollRunId.Value, new DateOnly(2026, 10, 31),
+            retryFailed: false, "test-accountant", CancellationToken.None);
+        Assert.True(failedPayout.Success, failedPayout.Error);
+        Assert.False(failedPayout.Batch!.IsPaid);
+        Assert.Equal("failed", Assert.Single(failedPayout.Batch.Payments).Status);
+        Assert.Equal(PayrollRunStatus.Finalized,
+            (await db.PayrollRuns.AsNoTracking().SingleAsync(run => run.Id == recalculated.PayrollRunId.Value)).Status);
+        Assert.Equal(1, fakeGateway.PayoutCalls);
+
+        fakeGateway.PayoutResult = new GatewayPayoutResult(true, "successful", null, "provider-success");
+        var retriedPayout = await salaryPayments.PayRunAsync(
+            tenantId, recalculated.PayrollRunId.Value, new DateOnly(2026, 10, 31),
+            retryFailed: true, "test-accountant", CancellationToken.None);
+        Assert.True(retriedPayout.Success, retriedPayout.Error);
+        Assert.True(retriedPayout.Batch!.IsPaid);
+        Assert.Equal("successful", Assert.Single(retriedPayout.Batch.Payments).Status);
+        Assert.Equal(2, fakeGateway.PayoutCalls);
+        Assert.Equal(PaymentGatewayProvider.Paystack, gatewayFactory.LastCreatedProvider);
+        var payoutRecords = await db.Set<TenantPaymentPayout>().AsNoTracking()
+            .Where(item => item.TenantId == tenantId && item.BeneficiaryId == beneficiary.Beneficiary.Id)
+            .OrderBy(item => item.CreatedAt)
+            .ToListAsync();
+        Assert.Equal(2, payoutRecords.Count);
+        Assert.All(payoutRecords, item => Assert.Equal(thirdPartyGatewayConfigId, item.GatewayConfigId));
+        Assert.NotEqual(payoutRecords[0].IdempotencyKey, payoutRecords[1].IdempotencyKey);
+        Assert.Contains(payoutRecords, item => item.Status == "failed");
+        Assert.Contains(payoutRecords, item => item.Status == "successful");
+
+        var repeatedPayout = await salaryPayments.PayRunAsync(
+            tenantId, recalculated.PayrollRunId.Value, new DateOnly(2026, 10, 31),
+            retryFailed: true, "test-accountant", CancellationToken.None);
+        Assert.True(repeatedPayout.Batch!.IsPaid);
+        Assert.Equal(2, fakeGateway.PayoutCalls);
+        var paidPayslip = await db.PayrollPayslips.AsNoTracking()
+            .SingleAsync(item => item.PayrollRunId == recalculated.PayrollRunId.Value);
+        Assert.NotNull(paidPayslip.SalaryPayoutId);
         var paymentJournalId = await db.PayrollRuns.AsNoTracking()
             .Where(run => run.Id == recalculated.PayrollRunId.Value)
             .Select(run => run.PaymentJournalEntryId)
@@ -411,5 +517,95 @@ public sealed class PayrollServicePostgresTests
         Assert.Equal(new DateOnly(2026, 11, 15), foreignRun.PaymentDate);
         Assert.Equal(1, await db.JournalEntries.AsNoTracking()
             .CountAsync(entry => entry.IdempotencyKey == paymentKey));
+    }
+
+    private sealed class TestPaymentGatewayFactory(TestPaymentGateway gateway) : IPaymentGatewayFactory
+    {
+        public PaymentGatewayProvider? LastCreatedProvider { get; private set; }
+
+        public Task<IPaymentGateway> GetGatewayAsync(Guid tenantId, CancellationToken ct)
+            => Task.FromResult<IPaymentGateway>(gateway);
+
+        public IPaymentGateway CreateGateway(PaymentGatewayProvider provider, PluggableGatewayConfig config)
+        {
+            LastCreatedProvider = provider;
+            return gateway;
+        }
+
+        public Task<IPaymentGateway?> GetPluggableGatewayAsync(
+            Guid tenantId, PaymentGatewayProvider provider, CancellationToken ct)
+        {
+            LastCreatedProvider = provider;
+            return Task.FromResult<IPaymentGateway?>(gateway);
+        }
+
+        public Task<IReadOnlyList<TenantPluggableGateway>> GetPluggableGatewaysAsync(
+            Guid tenantId, PaymentGatewayProvider provider, CancellationToken ct)
+        {
+            LastCreatedProvider = provider;
+            return Task.FromResult<IReadOnlyList<TenantPluggableGateway>>(
+                [new TenantPluggableGateway(Guid.Empty, "collection", gateway)]);
+        }
+    }
+
+    private sealed class TestPaymentGateway : IPaymentGateway
+    {
+        public decimal PayoutAvailableBalance { get; set; }
+        public GatewayPayoutResult PayoutResult { get; set; } =
+            new(true, "successful", null, "provider-success");
+        public int PayoutCalls { get; private set; }
+
+        public Task<PaymentIntentResult> CreatePaymentIntentAsync(
+            decimal amount, string currency, Guid tenantId, Guid orderId, CancellationToken ct)
+            => throw new NotSupportedException();
+
+        public Task<RefundResult> RefundAsync(string providerPaymentIntentId, decimal? amount, CancellationToken ct)
+            => throw new NotSupportedException();
+
+        public PaymentWebhookEvent? VerifyAndParseWebhook(string payload, string signatureHeader) => null;
+
+        public Task<PaymentStatusCheckResult?> CheckTransactionStatusAsync(
+            string providerPaymentIntentId, CancellationToken ct)
+            => Task.FromResult<PaymentStatusCheckResult?>(null);
+
+        public Task<IReadOnlyList<PaymentPartner>> GetPartnersAsync(
+            string countryCode, bool forPayout, CancellationToken ct)
+            => Task.FromResult<IReadOnlyList<PaymentPartner>>(
+                [new PaymentPartner("test-bank", "bank", "Test Bank")]);
+
+        public Task<AccountBalances?> GetAccountBalancesAsync(CancellationToken ct)
+            => Task.FromResult<AccountBalances?>(new AccountBalances(
+                "collection-account", 0m, "GHS", "payout-account",
+                PayoutAvailableBalance, "GHS", 0m, PayoutAvailableBalance));
+
+        public Task<GatewayPayoutResult> InitiatePayoutAsync(
+            GatewayPayoutRequest request, CancellationToken ct)
+        {
+            PayoutCalls++;
+            return Task.FromResult(PayoutResult);
+        }
+    }
+
+    private sealed class TestDataProtectionProvider : IDataProtectionProvider
+    {
+        public IDataProtector CreateProtector(string purpose) => new TestDataProtector();
+    }
+
+    private sealed class TestDataProtector : IDataProtector
+    {
+        private const string Prefix = "test-protected:";
+
+        public byte[] Protect(byte[] plaintext)
+            => Encoding.UTF8.GetBytes(Prefix + Convert.ToBase64String(plaintext));
+
+        public byte[] Unprotect(byte[] protectedData)
+        {
+            var value = Encoding.UTF8.GetString(protectedData);
+            if (!value.StartsWith(Prefix, StringComparison.Ordinal))
+                throw new CryptographicException("Invalid test-protected value.");
+            return Convert.FromBase64String(value[Prefix.Length..]);
+        }
+
+        public IDataProtector CreateProtector(string purpose) => this;
     }
 }

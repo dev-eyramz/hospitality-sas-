@@ -2,6 +2,7 @@ using HospitalitySaaS.Application.PlatformAdmin;
 using HospitalitySaaS.Infrastructure.Payments;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Security.Claims;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -85,12 +86,12 @@ public class PlatformAdminSubscriptionsController : ControllerBase
         [FromServices] PlatformSubscriptionService service,
         CancellationToken ct)
     {
-        var (success, error, pending) = await service.ProcessRenewalAsync(subscriptionId, ct);
+        var (success, error, pending, paymentUrl) = await service.ProcessRenewalAsync(subscriptionId, ct);
         if (pending)
-            return Accepted(new { message = error, status = "pending" });
+            return Accepted(new { message = error, status = "pending", paymentUrl });
         if (!success)
             return BadRequest(new { error });
-        return Ok(new { message = "Payment processed" });
+        return Ok(new { message = "Payment submitted for Platform Admin reconciliation.", paymentUrl });
     }
 
     // ── Invoices ───────────────────────────────────────────────────
@@ -116,6 +117,24 @@ public class PlatformAdminSubscriptionsController : ControllerBase
         if (!result.Success)
             return BadRequest(new { error = result.Error, status = result.Status });
         return Ok(new { status = result.Status });
+    }
+
+    [HttpPost("invoices/{invoiceId:guid}/reconcile")]
+    [Authorize(Policy = "PlatformAdminWrite")]
+    public async Task<IActionResult> ReconcileInvoice(
+        Guid invoiceId,
+        [FromBody] ManualReconcileSubscriptionInvoiceRequest request,
+        [FromServices] PlatformSubscriptionService service,
+        CancellationToken ct)
+    {
+        var adminId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.Identity?.Name;
+        if (string.IsNullOrWhiteSpace(adminId))
+            return Unauthorized(new { error = "Authenticated Platform Admin identity is required." });
+        var result = await service.ManuallyReconcileInvoiceAsync(
+            invoiceId, adminId, request.ExternalReference, ct);
+        if (!result.Success)
+            return BadRequest(new { error = result.Error });
+        return Ok(new { message = "Payment reconciled and subscription activated." });
     }
 
     // ── Platform Billing Config ────────────────────────────────────
@@ -148,6 +167,24 @@ public class PlatformAdminSubscriptionsController : ControllerBase
         if (!success)
             return BadRequest(new { error });
         return Ok(new { message = "Billing configuration saved" });
+    }
+
+    [HttpGet("billing-config/beneficiary")]
+    public async Task<ActionResult<PlatformSettlementConfigDto>> GetPlatformSettlementConfig(
+        [FromServices] PlatformSubscriptionService service,
+        CancellationToken ct) =>
+        Ok(await service.GetPlatformSettlementConfigAsync(ct));
+
+    [HttpPut("billing-config/beneficiary")]
+    public async Task<ActionResult> UpsertPlatformSettlementConfig(
+        [FromBody] UpdatePlatformSettlementConfigRequest request,
+        [FromServices] PlatformSubscriptionService service,
+        CancellationToken ct)
+    {
+        var (success, error) = await service.UpsertPlatformSettlementConfigAsync(request, ct);
+        if (!success)
+            return BadRequest(new { error });
+        return Ok(await service.GetPlatformSettlementConfigAsync(ct));
     }
 
     [HttpGet("billing-config/payout-partners")]
@@ -210,6 +247,16 @@ public class PlatformAdminSubscriptionsController : ControllerBase
         [FromServices] PlatformModuleBillingService service, CancellationToken ct)
         => Ok(await service.ListBundlesAsync(ct));
 
+    [HttpPut("bundles/{bundleKey}/modules")]
+    public async Task<ActionResult> UpsertBundleModules(
+        string bundleKey, [FromBody] UpsertBundleModulesRequest request,
+        [FromServices] PlatformModuleBillingService service, CancellationToken ct)
+    {
+        var (success, error) = await service.UpsertBundleModulesAsync(request with { BundleKey = bundleKey }, ct);
+        if (!success) return BadRequest(new { error });
+        return Ok(new { message = "Base bundle modules updated." });
+    }
+
     [HttpGet("usage-meters")]
     public async Task<ActionResult<List<UsageMeterDto>>> ListUsageMeters(
         [FromServices] PlatformModuleBillingService service, CancellationToken ct)
@@ -269,4 +316,22 @@ public class PlatformAdminSubscriptionsController : ControllerBase
         if (!success) return BadRequest(new { error });
         return Ok(new { message = "Usage recorded" });
     }
+
+    [HttpGet("addon-requests")]
+    public async Task<ActionResult<List<TenantAddonRequestDto>>> ListAddonRequests(
+        [FromQuery] Guid? tenantId, [FromServices] PlatformModuleBillingService service, CancellationToken ct)
+        => Ok(await service.ListTenantAddonRequestsAsync(tenantId, ct));
+
+    [HttpPost("addon-requests/{requestId:guid}/review")]
+    public async Task<ActionResult> ReviewAddonRequest(
+        Guid requestId, [FromBody] ReviewTenantAddonRequest request,
+        [FromServices] PlatformModuleBillingService service, CancellationToken ct)
+    {
+        var (success, error) = await service.ReviewTenantAddonRequestAsync(
+            requestId, request.Approve, User.Identity?.Name, ct);
+        if (!success) return BadRequest(new { error });
+        return Ok(new { message = request.Approve ? "Add-on request approved." : "Add-on request declined." });
+    }
 }
+
+public record ReviewTenantAddonRequest(bool Approve);

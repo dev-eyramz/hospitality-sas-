@@ -697,6 +697,28 @@ export interface PayrollPayslipSummary {
   id: string; staffMemberId: string; staffName: string; grossPay: number;
   netPay: number; currencyCode: string; issuedAt: string | null;
 }
+export interface SalaryBeneficiarySummary {
+  staffMemberId: string; staffName: string; beneficiaryId: string | null;
+  provider: string | null; paypartnerCode: string | null; accountType: string | null;
+  accountName: string | null; accountNumberMasked: string | null; currency: string | null;
+  isActive: boolean;
+}
+export interface SalaryPayoutPartner {
+  paypartnerCode: string; accountType: string; name: string | null;
+}
+export interface SalaryPayoutAccount {
+  configured: boolean; provider: string | null; currency: string | null;
+  availableBalance: number | null; accountNumberMasked: string | null;
+}
+export interface SalaryPayoutItem {
+  payslipId: string; staffMemberId: string; staffName: string; netPay: number;
+  currencyCode: string; beneficiaryId: string | null; accountNumberMasked: string | null;
+  payoutId: string | null; status: string; failureReason: string | null;
+}
+export interface SalaryPayoutBatch {
+  payrollRunId: string; runStatus: string; isPaid: boolean; currencyCode: string;
+  payments: SalaryPayoutItem[];
+}
 
 export const payrollApi = {
   getRules: () =>
@@ -793,6 +815,31 @@ export const payrollApi = {
 
   finalize: (id: string) =>
     api.post<void>(`/payroll/runs/${id}/finalize`),
+
+  listSalaryBeneficiaries: () =>
+    api.get<SalaryBeneficiarySummary[]>('/payroll/salary-beneficiaries'),
+
+  saveSalaryBeneficiary: (staffMemberId: string, data: {
+    partnerCode: string; accountType: string; accountName: string;
+    accountNumber: string; currency: string;
+  }) =>
+    api.put<SalaryBeneficiarySummary>(`/payroll/staff/${staffMemberId}/salary-beneficiary`, data),
+
+  setSalaryBeneficiaryActive: (staffMemberId: string, isActive: boolean) =>
+    api.put<void>(`/payroll/staff/${staffMemberId}/salary-beneficiary/active`, { isActive }),
+
+  listSalaryPayoutPartners: () =>
+    api.get<SalaryPayoutPartner[]>('/payroll/salary-payout-partners'),
+
+  getSalaryPayoutAccount: () =>
+    api.get<SalaryPayoutAccount | null>('/payroll/salary-payout-account'),
+
+  listRunSalaryPayouts: (id: string) =>
+    api.get<SalaryPayoutBatch>(`/payroll/runs/${id}/salary-payouts`),
+
+  payRunSalaries: (id: string, paymentDate: string, retryFailed = false) =>
+    api.post<{ error: string | null; batch: SalaryPayoutBatch }>(
+      `/payroll/runs/${id}/salary-payouts`, { paymentDate, retryFailed }),
 
   markPaid: (id: string, paymentDate: string) =>
     api.post<void>(`/payroll/runs/${id}/mark-paid`, { paymentDate }),
@@ -1387,6 +1434,7 @@ export interface TenantPaymentAccountDto {
   payoutAccountName: string | null;
   payoutAccountNumberMasked: string | null;
   settlementMode: 'immediate' | 'accumulate';
+  settlementAdminApproved: boolean;
 }
 
 interface TenantPaymentAccountResponseDto {
@@ -1427,6 +1475,7 @@ export interface TenantPaymentBeneficiaryDto {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+  staffMemberId?: string | null;
 }
 
 export interface TenantPaymentPayoutDto {
@@ -1484,6 +1533,7 @@ export const tenantPaymentAccountsApi = {
   transfers: (limit = 50) =>
     api.get<TenantPaymentTransferDto[]>('/payment-accounts/transfers', { limit: String(limit) }),
   payoutPartners: () => api.get<EganowPartnerDto[]>('/payment-accounts/partners'),
+  collectionPayoutPartners: () => api.get<EganowPartnerDto[]>('/payment-accounts/collection-payout-partners'),
   beneficiaries: () => api.get<TenantPaymentBeneficiaryDto[]>('/payment-accounts/beneficiaries'),
   createBeneficiary: (data: {
     category: string;
@@ -1505,13 +1555,6 @@ export const tenantPaymentAccountsApi = {
   }) => api.put<TenantPaymentBeneficiaryDto>(`/payment-accounts/beneficiaries/${id}`, data),
   setBeneficiaryActive: (id: string, isActive: boolean) =>
     api.put<void>(`/payment-accounts/beneficiaries/${id}/active`, { isActive }),
-  updatePayoutDestination: (data: {
-    partnerCode: string;
-    accountType: string;
-    accountName: string;
-    accountNumber: string;
-    settlementMode: 'immediate' | 'accumulate';
-  }) => api.put<TenantPaymentAccountDto>('/payment-accounts/payout-destination', data),
   payouts: (limit = 50) =>
     api.get<TenantPaymentPayoutDto[]>('/payment-accounts/payouts', { limit: String(limit) }),
   settlements: (limit = 50) =>
@@ -1538,6 +1581,7 @@ export interface SubscriptionPlanDto {
   maxVenues: number | null;
   maxStaff: number | null;
   moduleKeys?: string[];
+  bundleKeys?: string[];
 }
 
 export interface TenantSubscriptionDto {
@@ -1557,7 +1601,10 @@ export interface TenantSubscriptionDto {
   lastPaymentAt: string | null;
   tenantPaymentMethod: string | null;
   tenantPaymentPhone: string | null;
+  tenantPaymentNetwork?: string | null;
   createdAt: string;
+  autoRenew: boolean;
+  supportsAutoRenew?: boolean;
 }
 
 export interface SubscriptionInvoiceDto {
@@ -1573,6 +1620,23 @@ export interface SubscriptionInvoiceDto {
   dueDate: string;
   paidAt: string | null;
   createdAt: string;
+  provider?: string;
+  providerReference?: string | null;
+  paymentPhone?: string | null;
+  paymentNetwork?: string | null;
+  gatewayConfigId?: string | null;
+  manualReconciledAt?: string | null;
+  manualReconciledBy?: string | null;
+  manualReconciliationReference?: string | null;
+}
+
+export interface TenantSubscriptionPaymentOptionsDto {
+  provider: string;
+  supportsEganowPayout: boolean;
+  supportsMobileMoney: boolean;
+  supportsHostedCardCheckout: boolean;
+  supportsAutoRenew: boolean;
+  partners: { code: string; accountType: string; name: string | null }[];
 }
 
 export interface PlatformModuleDto {
@@ -1580,17 +1644,40 @@ export interface PlatformModuleDto {
   category: string; isAddon: boolean; defaultMonthlyPrice: number | null; defaultAnnualPrice: number | null;
   currency: string; usageUnit: string | null; isActive: boolean; sortOrder: number;
 }
+export interface TenantAvailableAddonDto {
+  moduleKey: string; displayName: string; description: string | null;
+  monthlyPrice: number | null; annualPrice: number | null; currency: string; usageUnit: string | null;
+}
+export interface TenantModuleSubscriptionDto {
+  id: string; tenantId: string; moduleKey: string; moduleName: string;
+  status: string; source: string; billingCycle: string | null; amount: number; currency: string;
+  startsAt: string; endsAt: string | null;
+}
+export interface TenantAddonRequestDto {
+  id: string; tenantId: string; tenantName: string; moduleKey: string; moduleName: string;
+  reason: string | null; status: string; reviewedBy: string | null; reviewedAt: string | null; createdAt: string;
+}
+export interface TenantAddonCatalogDto {
+  availableAddons: TenantAvailableAddonDto[];
+  activeAddons: TenantModuleSubscriptionDto[];
+  requests: TenantAddonRequestDto[];
+  requestableModules: TenantAvailableAddonDto[];
+}
 export interface TenantEntitlementDto { moduleKey: string; displayName: string; category: string; isAddon: boolean; source: string; status: string; }
 export interface TenantEntitlementsResponse { tenantId: string; planKey: string | null; subscriptionStatus: string | null; legacyAllowAll: boolean; entitlementUiMode?: 'hide' | 'lock'; strictEnforcement?: boolean; usageBillingMode?: 'tracked_only' | 'bill_overage'; publicStorefrontBypass?: boolean; entitlements: TenantEntitlementDto[]; }
 export interface TenantUsageSummaryDto { meterKey: string; displayName: string; unit: string; aggregation: string; moduleKey: string | null; quantity: number; periodStart: string; periodEnd: string; }
 
 export const tenantSubscriptionApi = {
   plans: () => api.get<SubscriptionPlanDto[]>('/subscription/plans'),
-  paymentPartners: () => api.get<EganowPartnerDto[]>('/subscription/payment-partners'),
+  paymentPartners: () => api.get<TenantSubscriptionPaymentOptionsDto>('/subscription/payment-partners'),
   get: async () => (await api.get<TenantSubscriptionDto | null>('/subscription')) ?? null,
   invoices: () => api.get<SubscriptionInvoiceDto[]>('/subscription/invoices'),
   entitlements: () => api.get<TenantEntitlementsResponse>('/subscription/entitlements'),
   modules: () => api.get<PlatformModuleDto[]>('/subscription/modules'),
+  addons: () => api.get<TenantAddonCatalogDto>('/subscription/addons'),
+  addAddon: (moduleKey: string) => api.post<{ message: string }>(`/subscription/addons/${encodeURIComponent(moduleKey)}`),
+  requestAddon: (moduleKey: string, reason: string | null) =>
+    api.post<{ message: string }>('/subscription/addon-requests', { moduleKey, reason }),
   usage: (periodStart?: string, periodEnd?: string) => api.get<TenantUsageSummaryDto[]>('/subscription/usage', {
     ...(periodStart ? { periodStart } : {}),
     ...(periodEnd ? { periodEnd } : {}),
@@ -1602,7 +1689,12 @@ export const tenantSubscriptionApi = {
     paymentMethod: string;
     paymentPhone: string | null;
     paymentNetwork: string | null;
-  }) => api.post<{ message: string; subscriptionId: string; status: string }>('/subscription', data),
+    autoRenew: boolean;
+    paymentEmail?: string | null;
+  }) => api.post<{ message: string; subscriptionId: string; status: string; paymentUrl?: string | null }>('/subscription', data),
+  setAutoRenew: (autoRenew: boolean) =>
+    api.put<{ message: string }>('/subscription/auto-renew', { autoRenew }),
+  renew: () => api.post<{ message: string; status?: string; paymentUrl?: string | null }>('/subscription/renew', {}),
 };
 
 // ─── Finance ──────────────────────────────────────────────────────

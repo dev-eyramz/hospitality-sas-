@@ -363,6 +363,22 @@ public class EganowPaymentGatewayTests
     }
 
     [Fact]
+    public void WebhookParserAcceptsConfiguredPayoutCredential()
+    {
+        var gateway = CreateGateway(
+            _ => throw new InvalidOperationException("No provider request should be sent."),
+            payoutXAuth: "payout-secret");
+
+        var result = gateway.VerifyAndParseWebhook(
+            """{"transactionId":"payout-transaction","transactionStatus":"SUCCESSFUL"}""",
+            "payout-secret");
+
+        Assert.NotNull(result);
+        Assert.Equal("payout-transaction", result.ProviderPaymentIntentId);
+        Assert.Equal(WebhookEventType.PaymentSucceeded, result.Type);
+    }
+
+    [Fact]
     public async Task StatusTimeoutLeavesTransactionUnresolvedWithoutThrowing()
     {
         var gateway = CreateGateway(request => request.RequestUri!.AbsolutePath switch
@@ -413,7 +429,9 @@ public class EganowPaymentGatewayTests
         Assert.Null(balances.PayoutAvailableBalance);
     }
 
-    private static EganowPaymentGateway CreateGateway(Func<HttpRequestMessage, HttpResponseMessage> responder)
+    private static EganowPaymentGateway CreateGateway(
+        Func<HttpRequestMessage, HttpResponseMessage> responder,
+        string? payoutXAuth = null)
     {
         var config = new PluggableGatewayConfig(
             Guid.NewGuid(),
@@ -421,7 +439,8 @@ public class EganowPaymentGatewayTests
             "collection-password",
             "collection-secret",
             "https://callback.example.test/eganow",
-            "https://api.example.test");
+            "https://api.example.test",
+            PayoutXAuth: payoutXAuth);
         return new EganowPaymentGateway(config, new HttpClient(new StubHttpMessageHandler(responder)));
     }
 

@@ -7,7 +7,8 @@ namespace HospitalitySaaS.Api.Controllers;
 
 public record UpsertPaymentGatewayConfigDto(
     string Provider, string? ServiceLabel, string? ApiBaseUrl, string? ApiUsername, string? ApiPassword,
-    string? XAuth, string? WebhookUrl, string? PayoutApiUsername, string? PayoutApiPassword, string? PayoutXAuth);
+    string? XAuth, string? WebhookUrl, string? PayoutApiUsername, string? PayoutApiPassword, string? PayoutXAuth,
+    string Purpose = "collection");
 public record SetPaymentGatewayActiveDto(bool IsActive);
 
 /// <summary>
@@ -53,7 +54,8 @@ public class PlatformAdminPaymentGatewaysController : ControllerBase
     {
         var result = await _service.UpsertAsync(CurrentAdminId, tenantId,
             new UpsertPaymentGatewayConfigRequest(dto.Provider, dto.ServiceLabel, dto.ApiBaseUrl, dto.ApiUsername,
-                dto.ApiPassword, dto.XAuth, dto.WebhookUrl, dto.PayoutApiUsername, dto.PayoutApiPassword, dto.PayoutXAuth), ct);
+                dto.ApiPassword, dto.XAuth, dto.WebhookUrl, dto.PayoutApiUsername, dto.PayoutApiPassword,
+                dto.PayoutXAuth, dto.Purpose), ct);
 
         if (!result.Success)
             return BadRequest(new { error = result.Error });
@@ -65,6 +67,14 @@ public class PlatformAdminPaymentGatewaysController : ControllerBase
     public async Task<IActionResult> SetActive(Guid tenantId, Guid configId, [FromBody] SetPaymentGatewayActiveDto dto, CancellationToken ct)
     {
         var updated = await _service.SetActiveAsync(CurrentAdminId, tenantId, configId, dto.IsActive, ct);
+        return updated ? Ok() : NotFound();
+    }
+
+    [HttpPost("{configId:guid}/third-party-active")]
+    public async Task<IActionResult> SetThirdPartyPaymentActive(
+        Guid tenantId, Guid configId, [FromBody] SetPaymentGatewayActiveDto dto, CancellationToken ct)
+    {
+        var updated = await _service.SetThirdPartyPaymentActiveAsync(CurrentAdminId, tenantId, configId, dto.IsActive, ct);
         return updated ? Ok() : NotFound();
     }
 

@@ -85,39 +85,64 @@ public class PaystackPaymentGateway : IPaymentGateway
     {
         if (details is null)
             return await CreatePaymentIntentAsync(amount, currency, tenantId, orderId, ct);
+        var channel = string.Equals(details.Channel, "card", StringComparison.OrdinalIgnoreCase)
+            ? "card"
+            : "mobile_money";
         if (!string.Equals(currency, "GHS", StringComparison.OrdinalIgnoreCase))
-            return new(false, "Paystack mobile-money collection currently requires GHS.", null, null);
+            return new(false, $"Paystack {channel} checkout currently requires GHS.", null, null);
         if (string.IsNullOrWhiteSpace(details.Email))
-            return new(false, "An email address is required for Paystack collection.", null, null);
+            return new(false, $"An email address is required for Paystack {channel} checkout.", null, null);
+        if (channel == "mobile_money"
+            && (string.IsNullOrWhiteSpace(details.AccountNumber) || string.IsNullOrWhiteSpace(details.PartnerCode)))
+            return new(false, "Select a mobile-money partner and enter the payer's phone number.", null, null);
 
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl}/transaction/initialize");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _secretKey);
-            request.Content = JsonContent.Create(new
-            {
-                amount = (long)Math.Round(amount * 100, MidpointRounding.AwayFromZero),
-                currency = currency.ToUpperInvariant(),
-                email = details.Email,
-                reference = string.IsNullOrWhiteSpace(details.TransactionId)
-                    ? $"{tenantId:N}:{orderId:N}:{Guid.NewGuid():N}"
-                    : details.TransactionId,
-                callback_url = _callbackUrl,
-                channel = "mobile_money",
-                mobile_money = new
+            var callbackUrl = details.CallbackUrl ?? _callbackUrl;
+            object payload = channel == "card"
+                ? new
                 {
-                    phone = details.AccountNumber,
-                    provider = details.PartnerCode
-                },
-                metadata = new { tenant_id = tenantId, order_id = orderId }
-            });
+                    amount = (long)Math.Round(amount * 100, MidpointRounding.AwayFromZero),
+                    currency = currency.ToUpperInvariant(),
+                    email = details.Email,
+                    reference = string.IsNullOrWhiteSpace(details.TransactionId)
+                        ? $"{tenantId:N}:{orderId:N}:{Guid.NewGuid():N}"
+                        : details.TransactionId,
+                    callback_url = callbackUrl,
+                    channels = new[] { "card" },
+                    metadata = new { tenant_id = tenantId, order_id = orderId }
+                }
+                : new
+                {
+                    amount = (long)Math.Round(amount * 100, MidpointRounding.AwayFromZero),
+                    currency = currency.ToUpperInvariant(),
+                    email = details.Email,
+                    reference = string.IsNullOrWhiteSpace(details.TransactionId)
+                        ? $"{tenantId:N}:{orderId:N}:{Guid.NewGuid():N}"
+                        : details.TransactionId,
+                    callback_url = callbackUrl,
+                    channels = new[] { "mobile_money" },
+                    mobile_money = new
+                    {
+                        phone = details.AccountNumber,
+                        provider = details.PartnerCode
+                    },
+                    metadata = new { tenant_id = tenantId, order_id = orderId }
+                };
+            request.Content = JsonContent.Create(payload);
 
             using var response = await _http.SendAsync(request, ct);
             var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
             if (!response.IsSuccessStatusCode || !GetBoolean(body, "status"))
                 return new(false, GetString(body, "message") ?? $"Paystack initialize failed ({(int)response.StatusCode}).", null, null);
             var data = GetObject(body, "data");
-            return new(true, null, GetString(data, "reference"), GetString(data, "authorization_url"), "pending");
+            var authorizationUrl = GetString(data, "authorization_url");
+            if ((authorizationUrl is not null && !IsTrustedCheckoutUrl(authorizationUrl))
+                || (channel == "card" && authorizationUrl is null))
+                return new(false, "Paystack did not return a valid hosted checkout URL.", null, null);
+            return new(true, null, GetString(data, "reference"), authorizationUrl, "pending");
         }
         catch (HttpRequestException ex)
         {
@@ -471,6 +496,13 @@ public class PaystackPaymentGateway : IPaymentGateway
             return null;
         return value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     }
+
+    private static bool IsTrustedCheckoutUrl(string? value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri)
+        && uri.Scheme == Uri.UriSchemeHttps
+        && uri.Port == 443
+        && string.Equals(uri.Host, "checkout.paystack.com", StringComparison.OrdinalIgnoreCase)
+        && string.IsNullOrEmpty(uri.UserInfo);
 
     private static decimal? GetDecimal(JsonElement element, string property)
     {

@@ -4,14 +4,14 @@ import {
   Clock, CalendarOff, Package, UtensilsCrossed, ChefHat, ShoppingCart,
   CreditCard, Wallet, CalendarCheck, UsersRound, Armchair, BarChart3,
   Settings, ClipboardList, LogOut, ChevronDown, X, Menu, Timer, ShieldCheck,
-  UserCircle, Award, Gift, Truck, Percent, Soup, Bell, BookOpen, UserCheck, Store, BedDouble, Plug, Receipt, Tag, Layers, BadgePercent, ShoppingBag, Sun, Moon, Monitor
+  UserCircle, Award, Gift, Truck, Percent, Soup, Bell, BookOpen, UserCheck, Store, BedDouble, Plug, Receipt, Tag, Layers, BadgePercent, ShoppingBag
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { useEntitlements } from '../../hooks/useEntitlements';
 import { useMyPermissions } from '../../hooks/useMyPermissions';
 import { NotificationBell } from './NotificationBell';
-import { useTheme } from '../../hooks/useTheme';
+import { ThemeToggle } from '../shared/ThemeToggle';
 
 interface NavItem {
   to: string;
@@ -202,7 +202,6 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
 export function Header({ onMenuToggle }: { onMenuToggle: () => void }) {
   const { user, profilePhotoUrl } = useAuth();
-  const { preference, setPreference } = useTheme();
   const location = useLocation();
 
   const getPageTitle = () => {
@@ -231,15 +230,7 @@ export function Header({ onMenuToggle }: { onMenuToggle: () => void }) {
           <Timer size={14} className="text-gray-500" />
           <span className="text-sm text-gray-600">{new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
         </div>
-        <label className="theme-control" title="Choose appearance">
-          <span className="sr-only">Appearance</span>
-          {preference === 'system' ? <Monitor size={16} aria-hidden="true" /> : preference === 'dark' ? <Moon size={16} aria-hidden="true" /> : <Sun size={16} aria-hidden="true" />}
-          <select aria-label="Appearance preference" value={preference} onChange={event => setPreference(event.target.value as 'light' | 'dark' | 'system')}>
-            <option value="system">System</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </label>
+        <ThemeToggle />
         <NotificationBell />
         <Link
           to="/settings/profile"

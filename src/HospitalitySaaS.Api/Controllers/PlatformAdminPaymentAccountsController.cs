@@ -1,10 +1,17 @@
+using System.Security.Claims;
 using HospitalitySaaS.Application.Payments;
+using HospitalitySaaS.Application.PlatformAdmin;
 using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace HospitalitySaaS.Api.Controllers;
+
+public record PlatformTenantSettlementDestinationDto(
+    bool Configured, string? Provider, string? PartnerCode, string? AccountType,
+    string? AccountName, string? AccountNumberMasked, string SettlementMode,
+    bool AdminApproved);
 
 /// <summary>
 /// Platform admin endpoints for viewing all tenant payment accounts
@@ -17,12 +24,21 @@ public class PlatformAdminPaymentAccountsController : ControllerBase
 {
     private readonly TenantPaymentAccountsService _service;
     private readonly AppDbContext _db;
+    private readonly PlatformAdminAuditLogger _auditLogger;
 
-    public PlatformAdminPaymentAccountsController(TenantPaymentAccountsService service, AppDbContext db)
+    public PlatformAdminPaymentAccountsController(
+        TenantPaymentAccountsService service,
+        AppDbContext db,
+        PlatformAdminAuditLogger auditLogger)
     {
         _service = service;
         _db = db;
+        _auditLogger = auditLogger;
     }
+
+    private Guid CurrentAdminId =>
+        Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? throw new InvalidOperationException("PlatformAdminOnly route reached without a NameIdentifier claim."));
 
     /// <summary>
     /// Lists all tenant payment accounts with their balances.
@@ -80,6 +96,64 @@ public class PlatformAdminPaymentAccountsController : ControllerBase
             account.LastSyncedAt,
             account.CreatedAt
         });
+    }
+
+    [HttpGet("{tenantId:guid}/settlement-destination")]
+    public async Task<ActionResult<PlatformTenantSettlementDestinationDto>> GetSettlementDestination(
+        Guid tenantId, CancellationToken ct)
+    {
+        var account = await _service.GetAccountAsync(tenantId, ct);
+        return Ok(account is null
+            ? new PlatformTenantSettlementDestinationDto(false, null, null, null, null, null, "accumulate", false)
+            : new PlatformTenantSettlementDestinationDto(
+                !string.IsNullOrWhiteSpace(account.PayoutPartnerCode)
+                    && !string.IsNullOrWhiteSpace(account.PayoutAccountType)
+                    && !string.IsNullOrWhiteSpace(account.PayoutAccountName)
+                    && !string.IsNullOrWhiteSpace(account.PayoutAccountNumberMasked),
+                account.Provider,
+                account.PayoutPartnerCode,
+                account.PayoutAccountType,
+                account.PayoutAccountName,
+                account.PayoutAccountNumberMasked,
+                account.SettlementMode,
+                account.SettlementAdminApproved));
+    }
+
+    [HttpGet("{tenantId:guid}/settlement-partners")]
+    public async Task<IActionResult> GetSettlementPartners(Guid tenantId, CancellationToken ct) =>
+        Ok(await _service.GetCollectionPayoutPartnersAsync(tenantId, ct));
+
+    [HttpPut("{tenantId:guid}/settlement-destination")]
+    public async Task<IActionResult> UpdateSettlementDestination(
+        Guid tenantId,
+        [FromBody] TenantPaymentAccountsService.PayoutDestinationRequest request,
+        CancellationToken ct)
+    {
+        var result = await _service.UpdatePayoutDestinationAsync(tenantId, request, ct);
+        if (!result.Success || result.Account is null)
+            return BadRequest(new { error = result.Error ?? "Could not save settlement destination." });
+
+        await _auditLogger.LogAsync(CurrentAdminId, "tenant_payment_accounts",
+            result.Account.Id, "UPDATE", tenantId,
+            new
+            {
+                result.Account.Provider,
+                result.Account.PayoutPartnerCode,
+                result.Account.PayoutAccountType,
+                result.Account.PayoutAccountName,
+                result.Account.PayoutAccountNumberMasked,
+                result.Account.SettlementMode,
+                result.Account.SettlementAdminApproved
+            }, ct);
+        return Ok(new PlatformTenantSettlementDestinationDto(
+            true,
+            result.Account.Provider,
+            result.Account.PayoutPartnerCode,
+            result.Account.PayoutAccountType,
+            result.Account.PayoutAccountName,
+            result.Account.PayoutAccountNumberMasked,
+            result.Account.SettlementMode,
+            result.Account.SettlementAdminApproved));
     }
 
     /// <summary>

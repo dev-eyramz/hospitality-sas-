@@ -13,6 +13,8 @@ namespace HospitalitySaaS.Api.Controllers;
 
 public record RunPayrollDto(DateOnly PeriodStart, DateOnly PeriodEnd, string? CurrencyCode = null);
 public record MarkPayrollPaidDto(DateOnly PaymentDate);
+public record PayPayrollSalariesDto(DateOnly PaymentDate, bool RetryFailed = false);
+public record SetPayrollSalaryBeneficiaryActiveDto(bool IsActive);
 public record UpdatePayrollRunDto(DateOnly? PeriodStart, DateOnly? PeriodEnd);
 public record UpdatePayrollSettingsDto(
     decimal OvertimeThresholdHours,
@@ -77,14 +79,85 @@ public record UpdatePayrollAccountMappingDto(
 public class PayrollController : ControllerBase
 {
     private readonly PayrollService _payrollService;
+    private readonly PayrollSalaryPaymentService _salaryPaymentService;
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
 
-    public PayrollController(PayrollService payrollService, AppDbContext db, ITenantContext tenantContext)
+    public PayrollController(
+        PayrollService payrollService,
+        PayrollSalaryPaymentService salaryPaymentService,
+        AppDbContext db,
+        ITenantContext tenantContext)
     {
         _payrollService = payrollService;
+        _salaryPaymentService = salaryPaymentService;
         _db = db;
         _tenantContext = tenantContext;
+    }
+
+    private Guid RequireTenantId() => _tenantContext.TenantId
+        ?? throw new UnauthorizedAccessException("Tenant context not resolved.");
+
+    [HttpGet("salary-beneficiaries")]
+    [Authorize(Roles = "Owner,Manager,Finance,Accountant")]
+    public async Task<IActionResult> ListSalaryBeneficiaries(CancellationToken ct)
+        => Ok(await _salaryPaymentService.ListBeneficiariesAsync(RequireTenantId(), ct));
+
+    [HttpPut("staff/{staffMemberId:guid}/salary-beneficiary")]
+    [Authorize(Roles = "Owner,Manager,Finance,Accountant")]
+    public async Task<IActionResult> SaveSalaryBeneficiary(
+        Guid staffMemberId,
+        [FromBody] SalaryBeneficiaryUpdateRequest request,
+        CancellationToken ct)
+    {
+        var result = await _salaryPaymentService.SaveBeneficiaryAsync(
+            RequireTenantId(), staffMemberId, request, ct);
+        return result.Success ? Ok(result.Beneficiary) : BadRequest(new { error = result.Error });
+    }
+
+    [HttpPut("staff/{staffMemberId:guid}/salary-beneficiary/active")]
+    [Authorize(Roles = "Owner,Manager,Finance,Accountant")]
+    public async Task<IActionResult> SetSalaryBeneficiaryActive(
+        Guid staffMemberId,
+        [FromBody] SetPayrollSalaryBeneficiaryActiveDto request,
+        CancellationToken ct)
+    {
+        var result = await _salaryPaymentService.SetBeneficiaryActiveAsync(
+            RequireTenantId(), staffMemberId, request.IsActive, ct);
+        return result.Success ? NoContent() : NotFound(new { error = result.Error });
+    }
+
+    [HttpGet("salary-payout-partners")]
+    [Authorize(Roles = "Owner,Manager,Finance,Accountant")]
+    public async Task<IActionResult> ListSalaryPayoutPartners(CancellationToken ct)
+        => Ok(await _salaryPaymentService.ListPayoutPartnersAsync(RequireTenantId(), ct));
+
+    [HttpGet("salary-payout-account")]
+    [Authorize(Roles = "Owner,Manager,Finance,Accountant")]
+    public async Task<IActionResult> GetSalaryPayoutAccount(CancellationToken ct)
+        => Ok(await _salaryPaymentService.GetPayoutAccountAsync(RequireTenantId(), ct));
+
+    [HttpGet("runs/{id:guid}/salary-payouts")]
+    [Authorize(Roles = "Owner,Manager,Finance,Accountant")]
+    public async Task<IActionResult> GetSalaryPayouts(Guid id, CancellationToken ct)
+    {
+        var batch = await _salaryPaymentService.GetRunPayoutsAsync(RequireTenantId(), id, ct);
+        return batch is null ? NotFound() : Ok(batch);
+    }
+
+    [HttpPost("runs/{id:guid}/salary-payouts")]
+    [Authorize(Roles = "Owner,Manager,Finance,Accountant")]
+    public async Task<IActionResult> PaySalaries(
+        Guid id,
+        [FromBody] PayPayrollSalariesDto request,
+        CancellationToken ct)
+    {
+        var initiatedBy = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "tenant";
+        var result = await _salaryPaymentService.PayRunAsync(
+            RequireTenantId(), id, request.PaymentDate, request.RetryFailed, initiatedBy, ct);
+        if (!result.Success)
+            return Conflict(new { error = result.Error });
+        return Ok(new { error = result.Error, batch = result.Batch });
     }
 
     [HttpGet("account-mapping")]
@@ -890,10 +963,21 @@ public class PayrollController : ControllerBase
     }
 
     [HttpPost("runs/{id:guid}/mark-paid")]
+    [Authorize(Roles = "Owner,Manager,Finance,Accountant")]
     public async Task<IActionResult> MarkPaid(Guid id, [FromBody] MarkPayrollPaidDto dto, CancellationToken ct)
     {
-        var result = await _payrollService.MarkPaidAsync(id, dto.PaymentDate, ct);
-        return result.Success ? Ok() : Conflict(new { error = result.Error });
+        var initiatedBy = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "tenant";
+        var result = await _salaryPaymentService.PayRunAsync(
+            RequireTenantId(), id, dto.PaymentDate, retryFailed: false, initiatedBy, ct);
+        if (!result.Success)
+            return Conflict(new { error = result.Error });
+        if (result.Batch?.IsPaid != true)
+            return Conflict(new
+            {
+                error = result.Error ?? "The payroll run remains unpaid until all salary payouts are confirmed.",
+                batch = result.Batch
+            });
+        return Ok();
     }
 
     [HttpPost("runs/{id:guid}/void")]

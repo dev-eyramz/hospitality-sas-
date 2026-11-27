@@ -343,7 +343,8 @@ public sealed class EganowPaymentGateway : IPaymentGateway
         if (string.IsNullOrEmpty(signatureHeader))
             return null;
 
-        if (!FixedTimeEquals(signatureHeader, _config.XAuth))
+        if (!FixedTimeEquals(signatureHeader, _config.XAuth)
+            && !FixedTimeEquals(signatureHeader, _config.PayoutXAuth))
             return null;
 
         JsonElement body;
