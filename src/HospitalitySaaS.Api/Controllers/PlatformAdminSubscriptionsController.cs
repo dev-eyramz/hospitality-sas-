@@ -24,14 +24,15 @@ public class PlatformAdminSubscriptionsController : ControllerBase
         [FromServices] PlatformSubscriptionService service,
         CancellationToken ct)
     {
-        var plans = await service.ListPlansAsync(ct);
+        var plans = await service.ListPlansAsync(ct, includeInactive: true);
         return Ok(plans);
     }
 
     /// <summary>Create a new subscription plan.</summary>
     [HttpPost("plans")]
+    [Authorize(Policy = "PlatformAdminWrite")]
     public async Task<ActionResult<SubscriptionPlanDto>> CreatePlan(
-        [FromBody] CreateSubscriptionPlanRequest request,
+        [FromBody] SaveSubscriptionPlanRequest request,
         [FromServices] PlatformSubscriptionService service,
         CancellationToken ct)
     {
@@ -39,6 +40,33 @@ public class PlatformAdminSubscriptionsController : ControllerBase
         if (!success)
             return BadRequest(new { error });
         return Ok(plan);
+    }
+
+    [HttpPut("plans/{planId:guid}")]
+    [Authorize(Policy = "PlatformAdminWrite")]
+    public async Task<ActionResult<SubscriptionPlanDto>> UpdatePlan(
+        Guid planId,
+        [FromBody] SaveSubscriptionPlanRequest request,
+        [FromServices] PlatformSubscriptionService service,
+        CancellationToken ct)
+    {
+        var (success, error, plan) = await service.UpdatePlanAsync(planId, request, ct);
+        if (!success)
+            return error == "Plan not found." ? NotFound(new { error }) : BadRequest(new { error });
+        return Ok(plan);
+    }
+
+    [HttpDelete("plans/{planId:guid}")]
+    [Authorize(Policy = "PlatformAdminWrite")]
+    public async Task<IActionResult> ArchivePlan(
+        Guid planId,
+        [FromServices] PlatformSubscriptionService service,
+        CancellationToken ct)
+    {
+        var (success, error) = await service.ArchivePlanAsync(planId, ct);
+        if (!success)
+            return NotFound(new { error });
+        return NoContent();
     }
 
     // ── Tenant Subscriptions ───────────────────────────────────────
@@ -153,6 +181,7 @@ public class PlatformAdminSubscriptionsController : ControllerBase
 
     /// <summary>Create or update the platform's Eganow billing configuration.</summary>
     [HttpPut("billing-config")]
+    [Authorize(Policy = "PlatformAdminWrite")]
     public async Task<ActionResult> UpsertBillingConfig(
         [FromBody] UpdatePlatformBillingConfigRequest request,
         [FromServices] PlatformSubscriptionService service,
@@ -176,6 +205,7 @@ public class PlatformAdminSubscriptionsController : ControllerBase
         Ok(await service.GetPlatformSettlementConfigAsync(ct));
 
     [HttpPut("billing-config/beneficiary")]
+    [Authorize(Policy = "PlatformAdminWrite")]
     public async Task<ActionResult> UpsertPlatformSettlementConfig(
         [FromBody] UpdatePlatformSettlementConfigRequest request,
         [FromServices] PlatformSubscriptionService service,

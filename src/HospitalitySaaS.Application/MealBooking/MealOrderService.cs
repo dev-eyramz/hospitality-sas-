@@ -1,4 +1,5 @@
 using HospitalitySaaS.Domain.Entities;
+using HospitalitySaaS.Infrastructure.Outbox;
 using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -217,6 +218,17 @@ public class MealOrderService
             _db.CreditLedger.Add(ledgerEntry);
         }
 
+        _db.PublishOutboxEvent(order.TenantId, "MealOrder.Placed", new
+        {
+            OrderId = order.Id,
+            MemberName = $"{member.FirstName} {member.LastName}",
+            CustomerEmail = member.Email,
+            CustomerPhone = member.Phone,
+            order.MealDate,
+            order.MealType,
+            order.MenuItemName,
+            Status = order.Status
+        });
         await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
         await transaction.CommitAsync(ct);
         return ToDto(order, member);
@@ -280,6 +292,17 @@ public class MealOrderService
         }
         order.UpdatedAt = DateTimeOffset.UtcNow;
 
+        _db.PublishOutboxEvent(order.TenantId, "MealOrder.StatusChanged", new
+        {
+            OrderId = order.Id,
+            MemberName = $"{order.Member!.FirstName} {order.Member.LastName}",
+            CustomerEmail = order.Member.Email,
+            CustomerPhone = order.Member.Phone,
+            order.MealDate,
+            order.MealType,
+            order.MenuItemName,
+            Status = order.Status
+        });
         await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
         return ToDto(order, order.Member!);
     }
@@ -314,6 +337,18 @@ public class MealOrderService
         order.CancelledAt = DateTimeOffset.UtcNow;
         order.CancellationReason = reason;
         order.UpdatedAt = DateTimeOffset.UtcNow;
+
+        _db.PublishOutboxEvent(order.TenantId, "MealOrder.StatusChanged", new
+        {
+            OrderId = order.Id,
+            MemberName = $"{order.Member!.FirstName} {order.Member.LastName}",
+            CustomerEmail = order.Member.Email,
+            CustomerPhone = order.Member.Phone,
+            order.MealDate,
+            order.MealType,
+            order.MenuItemName,
+            Status = order.Status
+        });
 
         // Refund credit if prepaid
         if (order.ContractEntity?.BillingMode == BillingMode.Prepaid && order.TotalPrice > 0)

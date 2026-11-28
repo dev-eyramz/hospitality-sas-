@@ -12,6 +12,7 @@ public class InventoryItem : IMustHaveTenant
     public Guid TenantId { get; set; }
     public Guid VenueId { get; set; }
     public string Name { get; set; } = string.Empty;
+    public string? Sku { get; set; }
     public StockUnit Unit { get; set; }
     public decimal CurrentQuantity { get; set; }
     public decimal ReorderThreshold { get; set; }
@@ -101,6 +102,7 @@ public class MenuItem : IMustHaveTenant
     public Guid TenantId { get; set; }
     public Guid VenueId { get; set; }
     public string Name { get; set; } = string.Empty;
+    public string? Sku { get; set; }
     public string? Description { get; set; }
     public string? Category { get; set; }
     public Guid? MenuCategoryId { get; set; }
@@ -268,6 +270,8 @@ public class Order : IMustHaveTenant
     public decimal Total { get; set; }
     public Guid? ServedByStaffMemberId { get; set; }
     public PaymentStatus PaymentStatus { get; set; } = PaymentStatus.Unpaid;
+    public string? ExternalChannel { get; set; }
+    public string? ExternalOrderId { get; set; }
 
     public DateTimeOffset PlacedAt { get; set; }
     public DateTimeOffset? ReadyAt { get; set; }

@@ -20,12 +20,12 @@ export function MenuItemsPage() {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [showModal, setShowModal] = useState(false);
-  const [newItem, setNewItem] = useState({ name: '', category: '', menuCategoryId: '', price: '', description: '' });
+  const [newItem, setNewItem] = useState({ name: '', sku: '', category: '', menuCategoryId: '', price: '', description: '' });
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [editItem, setEditItem] = useState<MenuItemDto | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', category: '', menuCategoryId: '', price: '', description: '' });
+  const [editForm, setEditForm] = useState({ name: '', sku: '', category: '', menuCategoryId: '', price: '', description: '' });
 
   const categories = ['all', ...new Set((items ?? []).map(i => i.category).filter(Boolean) as string[])];
   const filtered = (items ?? []).filter(i => {
@@ -56,9 +56,10 @@ export function MenuItemsPage() {
         venueId, name: newItem.name, category: newItem.category || undefined,
         menuCategoryId: newItem.menuCategoryId || undefined,
         price: parseFloat(newItem.price) || 0, description: newItem.description || undefined,
+        sku: newItem.sku.trim() || undefined,
       });
       setShowModal(false);
-      setNewItem({ name: '', category: '', menuCategoryId: '', price: '', description: '' });
+      setNewItem({ name: '', sku: '', category: '', menuCategoryId: '', price: '', description: '' });
       setSuccessMsg('Menu item created');
       setTimeout(() => setSuccessMsg(null), 3000);
       refresh();
@@ -79,6 +80,7 @@ export function MenuItemsPage() {
         menuCategoryId: editForm.menuCategoryId || undefined,
         clearMenuCategory: !editForm.menuCategoryId,
         price: parseFloat(editForm.price) || 0, description: editForm.description || undefined,
+        sku: editForm.sku.trim() || undefined, clearSku: !editForm.sku.trim(),
       });
       setEditItem(null);
       setSuccessMsg('Menu item updated');
@@ -144,11 +146,12 @@ export function MenuItemsPage() {
                 </button>
               </div>
               <h3 className="font-semibold text-gray-900">{item.name}</h3>
+              {item.sku && <p className="text-xs text-gray-500">SKU: {item.sku}</p>}
               {categoryName(item) && <p className="text-xs text-gray-500 mt-0.5">{categoryName(item)}</p>}
               <div className="flex items-center justify-between mt-3 pt-3 border-t border-gray-100">
                 <span className="text-lg font-bold text-brand-600">${item.price.toFixed(2)}</span>
                 <div className="flex gap-1">
-                  <button onClick={() => { setEditItem(item); setEditForm({ name: item.name, category: item.category ?? '', menuCategoryId: item.menuCategoryId ?? '', price: String(item.price), description: '' }); setFormError(null); }} className="btn-ghost text-xs py-1 flex items-center gap-0.5"><Edit2 size={10} /> Edit</button>
+                  <button onClick={() => { setEditItem(item); setEditForm({ name: item.name, sku: item.sku ?? '', category: item.category ?? '', menuCategoryId: item.menuCategoryId ?? '', price: String(item.price), description: '' }); setFormError(null); }} className="btn-ghost text-xs py-1 flex items-center gap-0.5"><Edit2 size={10} /> Edit</button>
                   <button onClick={() => handleDeactivate(item)} className="btn-ghost text-xs py-1 text-red-600 flex items-center gap-0.5"><Trash2 size={10} /></button>
                 </div>
               </div>
@@ -163,6 +166,7 @@ export function MenuItemsPage() {
           <div className="space-y-4">
             {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Name</label><input value={newItem.name} onChange={e => setNewItem({ ...newItem, name: e.target.value })} className="input-field" /></div>
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">SKU (optional)</label><input value={newItem.sku} onChange={e => setNewItem({ ...newItem, sku: e.target.value })} className="input-field" maxLength={100} /></div>
             <div className="grid grid-cols-2 gap-4">
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Managed Category</label><select value={newItem.menuCategoryId} onChange={e => setNewItem({ ...newItem, menuCategoryId: e.target.value })} className="input-field"><option value="">Uncategorized</option>{(managedCategories ?? []).map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div>
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Price</label><input type="number" step="0.01" value={newItem.price} onChange={e => setNewItem({ ...newItem, price: e.target.value })} className="input-field" /></div>
@@ -179,6 +183,7 @@ export function MenuItemsPage() {
           <div className="space-y-4">
             {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Name</label><input value={editForm.name} onChange={e => setEditForm({ ...editForm, name: e.target.value })} className="input-field" /></div>
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">SKU</label><input value={editForm.sku} onChange={e => setEditForm({ ...editForm, sku: e.target.value })} className="input-field" maxLength={100} /></div>
             <div className="grid grid-cols-2 gap-4">
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Managed Category</label><select value={editForm.menuCategoryId} onChange={e => setEditForm({ ...editForm, menuCategoryId: e.target.value })} className="input-field"><option value="">Uncategorized</option>{(managedCategories ?? []).map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div>
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Price</label><input type="number" step="0.01" value={editForm.price} onChange={e => setEditForm({ ...editForm, price: e.target.value })} className="input-field" /></div>

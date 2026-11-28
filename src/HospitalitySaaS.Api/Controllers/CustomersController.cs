@@ -8,8 +8,8 @@ using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record CreateCustomerDto(string FirstName, string LastName, string? Email, string? Phone, string? Tags, string? Notes);
-public record UpdateCustomerDto(string? FirstName, string? LastName, string? Email, string? Phone, string? Tags, string? Notes);
+public record CreateCustomerDto(string FirstName, string LastName, string? Email, string? Phone, string? Tags, string? Notes, bool EmailMarketingOptIn = false, bool SmsMarketingOptIn = false);
+public record UpdateCustomerDto(string? FirstName, string? LastName, string? Email, string? Phone, string? Tags, string? Notes, bool? EmailMarketingOptIn = null, bool? SmsMarketingOptIn = null);
 public record SubmitFeedbackDto(int Rating, string? Comment, Guid? OrderId);
 
 [ApiController]
@@ -49,6 +49,8 @@ public class CustomersController : ControllerBase
             .Select(c => new
             {
                 c.Id, c.FirstName, c.LastName, c.Email, c.Phone,
+                c.EmailMarketingOptIn, c.EmailMarketingConsentAt, c.EmailMarketingConsentSource,
+                c.SmsMarketingOptIn, c.SmsMarketingConsentAt, c.SmsMarketingConsentSource,
                 c.Tags, c.LifetimeValue, c.VisitCount, c.Notes,
                 c.CreatedAt
             })
@@ -76,6 +78,8 @@ public class CustomersController : ControllerBase
         {
             customer.Id, customer.FirstName, customer.LastName, customer.Email,
             customer.Phone, customer.Tags, customer.LifetimeValue, customer.VisitCount,
+            customer.EmailMarketingOptIn, customer.EmailMarketingConsentAt, customer.EmailMarketingConsentSource,
+            customer.SmsMarketingOptIn, customer.SmsMarketingConsentAt, customer.SmsMarketingConsentSource,
             customer.Notes, customer.CreatedAt, customer.UpdatedAt,
             Feedback = feedback
         });
@@ -86,7 +90,7 @@ public class CustomersController : ControllerBase
     public async Task<IActionResult> Create([FromBody] CreateCustomerDto dto, CancellationToken ct)
     {
         var result = await _service.CreateAsync(
-            new CreateCustomerRequest(dto.FirstName, dto.LastName, dto.Email, dto.Phone, dto.Tags, dto.Notes), ct);
+            new CreateCustomerRequest(dto.FirstName, dto.LastName, dto.Email, dto.Phone, dto.Tags, dto.Notes, dto.EmailMarketingOptIn, dto.SmsMarketingOptIn), ct);
         return result.Success ? Ok(new { id = result.CustomerId }) : Conflict(new { error = result.Error });
     }
 
@@ -95,7 +99,7 @@ public class CustomersController : ControllerBase
     public async Task<IActionResult> Update(Guid id, [FromBody] UpdateCustomerDto dto, CancellationToken ct)
     {
         var result = await _service.UpdateAsync(id,
-            new UpdateCustomerRequest(dto.FirstName, dto.LastName, dto.Email, dto.Phone, dto.Tags, dto.Notes), ct);
+            new UpdateCustomerRequest(dto.FirstName, dto.LastName, dto.Email, dto.Phone, dto.Tags, dto.Notes, dto.EmailMarketingOptIn, dto.SmsMarketingOptIn), ct);
         return result.Success ? Ok() : NotFound(new { error = result.Error });
     }
 

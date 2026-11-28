@@ -43,6 +43,12 @@ public class CustomerAccount : IMustHaveTenant
 
     public string Email { get; set; } = string.Empty;
     public string? Phone { get; set; }
+    public bool EmailMarketingOptIn { get; set; }
+    public DateTimeOffset? EmailMarketingConsentAt { get; set; }
+    public string? EmailMarketingConsentSource { get; set; }
+    public bool SmsMarketingOptIn { get; set; }
+    public DateTimeOffset? SmsMarketingConsentAt { get; set; }
+    public string? SmsMarketingConsentSource { get; set; }
     public string? PasswordHash { get; set; }
     public bool MustChangePassword { get; set; } = true;
 
@@ -191,10 +197,13 @@ public class CustomerRegistrationFile : IMustHaveTenant
 public class StorefrontSettings : IMustHaveTenant
 {
     public Guid TenantId { get; set; }
+    public string? ShopName { get; set; }
     public string? Tagline { get; set; }
     public string? Description { get; set; }
     public string? LogoUrl { get; set; }
     public string? PrimaryColor { get; set; }
+    public string? TermsAndConditions { get; set; }
+    public string? PrivacyPolicy { get; set; }
     public string? ContactPhone { get; set; }
     public string? ContactEmail { get; set; }
     public string? Address { get; set; }

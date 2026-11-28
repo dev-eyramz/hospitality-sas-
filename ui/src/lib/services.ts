@@ -341,10 +341,10 @@ export const timeOffApi = {
 // ─── Inventory ─────────────────────────────────────────────────────
 export interface InventoryItemDto {
   id: string; name: string; unit: string; currentQuantity: number; reorderThreshold: number;
-  inventoryCategoryId: string | null;
+  inventoryCategoryId: string | null; sku: string | null;
 }
 export interface CreateInventoryItemRequest {
-  venueId: string; name: string; unit: string; reorderThreshold: number; inventoryCategoryId?: string;
+  venueId: string; name: string; unit: string; reorderThreshold: number; inventoryCategoryId?: string; sku?: string;
 }
 export interface InventoryCategoryDto { id: string; venueId: string; name: string; }
 export const inventoryCategoriesApi = {
@@ -375,7 +375,7 @@ export const inventoryApi = {
   create: (data: CreateInventoryItemRequest) =>
     api.post<{ id: string }>('/inventory-items', data),
 
-  update: (id: string, data: { name?: string; reorderThreshold?: number; inventoryCategoryId?: string; clearInventoryCategory?: boolean }) =>
+  update: (id: string, data: { name?: string; reorderThreshold?: number; inventoryCategoryId?: string; clearInventoryCategory?: boolean; sku?: string; clearSku?: boolean }) =>
     api.put<InventoryItemDto>(`/inventory-items/${id}`, data),
 
   deactivate: (id: string) =>
@@ -409,11 +409,11 @@ export const inventoryApi = {
 // ─── Menu Items ────────────────────────────────────────────────────
 export interface MenuItemDto {
   id: string; name: string; category: string | null; price: number;
-  isAvailable: boolean; kitchenStationId: string | null; menuCategoryId: string | null;
+  isAvailable: boolean; kitchenStationId: string | null; menuCategoryId: string | null; sku: string | null;
 }
 export interface CreateMenuItemRequest {
   venueId: string; name: string; description?: string; category?: string;
-  price: number; kitchenStationId?: string; menuCategoryId?: string;
+  price: number; kitchenStationId?: string; menuCategoryId?: string; sku?: string;
 }
 
 export interface MenuCategoryDto { id: string; venueId: string; name: string; displayOrder: number; }
@@ -436,20 +436,46 @@ export const menuItemsApi = {
   create: (data: CreateMenuItemRequest) =>
     api.post<void>('/menu-items', data),
 
-  update: (id: string, data: { name?: string; description?: string; category?: string; price?: number; kitchenStationId?: string; menuCategoryId?: string; clearMenuCategory?: boolean }) =>
+  update: (id: string, data: { name?: string; description?: string; category?: string; price?: number; kitchenStationId?: string; menuCategoryId?: string; clearMenuCategory?: boolean; sku?: string; clearSku?: boolean }) =>
     api.put<MenuItemDto>(`/menu-items/${id}`, data),
 
   deactivate: (id: string) =>
     api.delete<void>(`/menu-items/${id}`),
+
+  setAvailability: (menuItemId: string, isAvailable: boolean, reason?: string) =>
+    api.post<void>(`/menu-items/${menuItemId}/availability`, { isAvailable, reason }),
 
   addIngredient: (menuItemId: string, inventoryItemId: string, quantityRequired: number) =>
     api.post<{ id: string }>(`/menu-items/${menuItemId}/ingredients`, { inventoryItemId, quantityRequired }),
 
   checkAvailability: (menuItemId: string) =>
     api.get<{ available: boolean; reason: string | null }>(`/menu-items/${menuItemId}/availability`),
+};
 
-  setAvailability: (menuItemId: string, isAvailable: boolean, reason?: string) =>
-    api.post<void>(`/menu-items/${menuItemId}/availability`, { isAvailable, reason }),
+export interface CatalogImportRowPreviewDto {
+  rowNumber: number;
+  action: string;
+  errors: string[];
+  values: Record<string, string | null>;
+}
+export interface CatalogImportPreviewDto {
+  batchId: string;
+  importType: string;
+  fileName: string;
+  totalRows: number;
+  validRows: number;
+  errorRows: number;
+  rows: CatalogImportRowPreviewDto[];
+}
+export const catalogImportsApi = {
+  preview: (data: {
+    importType: string;
+    fileName: string;
+    venueId: string | null;
+    rows: Record<string, string | null>[];
+  }) => api.post<CatalogImportPreviewDto>('/catalog-imports/preview', data),
+
+  apply: (batchId: string) => api.post<void>(`/catalog-imports/${batchId}/apply`, {}),
 };
 
 // ─── Kitchen ───────────────────────────────────────────────────────
@@ -1081,6 +1107,8 @@ export interface CustomerDto {
   id: string; firstName: string; lastName: string; email: string | null;
   phone: string | null; tags: string | null; lifetimeValue: number;
   visitCount: number; notes: string | null; createdAt: string;
+  emailMarketingOptIn: boolean; emailMarketingConsentAt: string | null; emailMarketingConsentSource: string | null;
+  smsMarketingOptIn: boolean; smsMarketingConsentAt: string | null; smsMarketingConsentSource: string | null;
 }
 export interface CustomerDetailDto extends CustomerDto {
   updatedAt: string;
@@ -1094,10 +1122,10 @@ export const customersApi = {
   get: (id: string) =>
     api.get<CustomerDetailDto>(`/customers/${id}`),
 
-  create: (data: { firstName: string; lastName: string; email?: string; phone?: string; tags?: string; notes?: string }) =>
+  create: (data: { firstName: string; lastName: string; email?: string; phone?: string; tags?: string; notes?: string; emailMarketingOptIn?: boolean; smsMarketingOptIn?: boolean }) =>
     api.post<{ id: string }>('/customers', data),
 
-  update: (id: string, data: { firstName?: string; lastName?: string; email?: string; phone?: string; tags?: string; notes?: string }) =>
+  update: (id: string, data: { firstName?: string; lastName?: string; email?: string; phone?: string; tags?: string; notes?: string; emailMarketingOptIn?: boolean; smsMarketingOptIn?: boolean }) =>
     api.put<void>(`/customers/${id}`, data),
 
   delete: (id: string) =>
@@ -1105,6 +1133,44 @@ export const customersApi = {
 
   submitFeedback: (id: string, data: { rating: number; comment?: string; orderId?: string }) =>
     api.post<{ id: string }>(`/customers/${id}/feedback`, data),
+};
+
+export interface CustomerCommunicationRecipientDto {
+  selectionId: string;
+  source: 'Crm' | 'Storefront';
+  name: string;
+  email: string | null;
+  phone: string | null;
+  emailMarketingOptIn: boolean;
+  smsMarketingOptIn: boolean;
+}
+
+export interface CustomerCampaignDto {
+  id: string;
+  name: string;
+  status: string;
+  createdAt: string;
+  completedAt: string | null;
+  recipientCount: number;
+  sentCount: number;
+  failedCount: number;
+  pendingCount: number;
+}
+
+export const customerCommunicationsApi = {
+  recipients: (params?: { search?: string; source?: 'all' | 'crm' | 'storefront' }) =>
+    api.get<CustomerCommunicationRecipientDto[]>('/customer-communications/recipients', stripUndefined(params)),
+
+  campaigns: () =>
+    api.get<CustomerCampaignDto[]>('/customer-communications/campaigns'),
+
+  createCampaign: (data: {
+    name: string;
+    subject: string;
+    body: string;
+    channels: ('Email' | 'Sms')[];
+    recipientIds?: string[];
+  }) => api.post<{ campaignId: string; queuedDeliveries: number }>('/customer-communications/campaigns', data),
 };
 
 // ─── Loyalty ───────────────────────────────────────────────────────
@@ -1379,6 +1445,77 @@ export const apiKeysApi = {
   delete: (id: string) => api.delete<void>(`/api-keys/${id}`),
 };
 
+export interface StorefrontChannelConnectionDto {
+  id: string;
+  venueId: string;
+  provider: string;
+  providerName: string;
+  externalAccountId: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StorefrontChannelProviderDto {
+  provider: string;
+  name: string;
+  endpointConfigured: boolean;
+  configurationMessage: string | null;
+  connection: StorefrontChannelConnectionDto | null;
+}
+
+export interface StorefrontChannelReviewDto {
+  id: string;
+  connectionId: string;
+  venueId: string;
+  provider: string;
+  providerName: string;
+  menuItemId: string;
+  operation: 'upsert' | 'delete';
+  snapshotJson: string;
+  status: 'pending_review' | 'queued' | 'rejected' | 'syncing' | 'synced' | 'failed';
+  lastError: string | null;
+  createdAt: string;
+  reviewedAt: string | null;
+  syncedAt: string | null;
+}
+
+export interface StorefrontChannelInboundOrderDto {
+  id: string;
+  connectionId: string;
+  venueId: string;
+  provider: string;
+  externalOrderId: string;
+  status: 'received' | 'processing' | 'imported' | 'failed';
+  localOrderId: string | null;
+  lastError: string | null;
+  createdAt: string;
+  processedAt: string | null;
+}
+
+export const storefrontChannelSyncApi = {
+  channels: (venueId?: string) =>
+    api.get<StorefrontChannelProviderDto[]>('/storefront/channels', stripUndefined({ venueId })),
+  configure: (data: { venueId: string; provider: string; externalAccountId: string; accessToken: string }) =>
+    api.post<StorefrontChannelConnectionDto>('/storefront/channels/connections', data),
+  disconnect: (id: string) =>
+    api.delete<void>(`/storefront/channels/connections/${id}`),
+  rotateWebhookSecret: (id: string) =>
+    api.post<{ webhookPath: string; webhookSecret: string }>(`/storefront/channels/connections/${id}/webhook-secret`, {}),
+  reviews: (venueId?: string) =>
+    api.get<StorefrontChannelReviewDto[]>('/storefront/channels/reviews', stripUndefined({ venueId })),
+  inboundOrders: (venueId?: string) =>
+    api.get<StorefrontChannelInboundOrderDto[]>('/storefront/channels/inbound-orders', stripUndefined({ venueId })),
+  retryInboundOrder: (id: string) =>
+    api.post<{ status: string }>(`/storefront/channels/inbound-orders/${id}/retry`, {}),
+  approve: (id: string) =>
+    api.post<{ status: string }>(`/storefront/channels/reviews/${id}/approve`, {}),
+  reject: (id: string) =>
+    api.post<{ status: string }>(`/storefront/channels/reviews/${id}/reject`, {}),
+  retry: (id: string) =>
+    api.post<{ status: string }>(`/storefront/channels/reviews/${id}/retry`, {}),
+};
+
 export interface WebhookSubscriptionDto {
   id: string;
   url: string;
@@ -1577,6 +1714,8 @@ export interface SubscriptionPlanDto {
   description: string | null;
   monthlyPrice: number;
   annualPrice: number | null;
+  discountType: 'none' | 'percentage' | 'fixed';
+  discountValue: number | null;
   currency: string;
   maxVenues: number | null;
   maxStaff: number | null;
@@ -2273,4 +2412,28 @@ export const hotelPmsApi = {
     api.get<HotelHousekeepingProductivityDto[]>('/hotel/reports/housekeeping-productivity', { venueId, from, to }),
   flashReport: (venueId: string, businessDate: string) =>
     api.get<HotelFlashReportDto>('/hotel/reports/flash', { venueId, businessDate }),
+};
+
+// ─── Storefront administration ─────────────────────────────────────
+export interface StorefrontCustomerAccountDto {
+  id: string;
+  entityType: 'Individual' | 'Team' | string;
+  teamKind: string | null;
+  email: string;
+  phone: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  teamName: string | null;
+  adminName: string | null;
+  teamRole: string | null;
+  contractEntityId: string | null;
+  status: 'PendingApproval' | 'Approved' | 'Rejected' | 'Suspended' | string;
+  isActive: boolean;
+  createdAt: string;
+  approvedAt: string | null;
+}
+
+export const storefrontAdminApi = {
+  accounts: (params?: { entityType?: string; status?: string }) =>
+    api.get<StorefrontCustomerAccountDto[]>('/storefront/admin/accounts', stripUndefined(params)),
 };

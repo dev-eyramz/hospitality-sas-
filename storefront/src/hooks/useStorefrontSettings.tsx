@@ -3,6 +3,7 @@ import { api } from '../lib/api';
 import { applyBrandColor } from '../lib/theme';
 
 export interface StorefrontSettings {
+  shopName: string | null;
   tagline: string | null;
   description: string | null;
   logoUrl: string | null;
@@ -14,6 +15,8 @@ export interface StorefrontSettings {
   minOrderAmount: number;
   orderingPaused: boolean;
   pausedMessage: string | null;
+  termsAndConditions: string | null;
+  privacyPolicy: string | null;
 }
 
 interface StorefrontSettingsState {

@@ -20,6 +20,7 @@ const OperationalShiftsPage = lazy(() => import('./pages/shifts/OperationalShift
 const TimeClockPage = lazy(() => import('./pages/time-clock/TimeClockPage').then(module => ({ default: module.TimeClockPage })));
 const TimeOffPage = lazy(() => import('./pages/time-off/TimeOffPage').then(module => ({ default: module.TimeOffPage })));
 const InventoryPage = lazy(() => import('./pages/inventory/InventoryPage').then(module => ({ default: module.InventoryPage })));
+const CatalogImportsPage = lazy(() => import('./pages/catalog/CatalogImportsPage').then(module => ({ default: module.CatalogImportsPage })));
 const InventoryCategoriesPage = lazy(() => import('./pages/catalog/CategoriesPages').then(module => ({ default: module.InventoryCategoriesPage })));
 const MenuCategoriesPage = lazy(() => import('./pages/catalog/CategoriesPages').then(module => ({ default: module.MenuCategoriesPage })));
 const MenuItemsPage = lazy(() => import('./pages/menu/MenuPage').then(module => ({ default: module.MenuItemsPage })));
@@ -34,6 +35,7 @@ const TablesPage = lazy(() => import('./pages/tables/TablesPage').then(module =>
 const ReportsPage = lazy(() => import('./pages/reports/ReportsPage').then(module => ({ default: module.ReportsPage })));
 const SettingsPage = lazy(() => import('./pages/settings/SettingsPage').then(module => ({ default: module.SettingsPage })));
 const CustomersPage = lazy(() => import('./pages/customers/CustomersPage').then(module => ({ default: module.CustomersPage })));
+const CustomerCommunicationsPage = lazy(() => import('./pages/customers/CustomerCommunicationsPage').then(module => ({ default: module.CustomerCommunicationsPage })));
 const LoyaltyPage = lazy(() => import('./pages/loyalty/LoyaltyPage').then(module => ({ default: module.LoyaltyPage })));
 const GiftCardsPage = lazy(() => import('./pages/gift-cards/GiftCardsPage').then(module => ({ default: module.GiftCardsPage })));
 const DeliveriesPage = lazy(() => import('./pages/deliveries/DeliveriesPage').then(module => ({ default: module.DeliveriesPage })));
@@ -54,6 +56,7 @@ const SubscriptionPage = lazy(() => import('./pages/settings/SubscriptionPage').
 const AuditLogsPage = lazy(() => import('./pages/audit/AuditLogsPage').then(module => ({ default: module.AuditLogsPage })));
 const StorefrontRegistrationsPage = lazy(() => import('./pages/storefront/StorefrontRegistrationsPage').then(module => ({ default: module.StorefrontRegistrationsPage })));
 const StorefrontOperationsPage = lazy(() => import('./pages/storefront/StorefrontOperationsPage').then(module => ({ default: module.StorefrontOperationsPage })));
+const StorefrontDashboardPage = lazy(() => import('./pages/storefront/StorefrontDashboardPage').then(module => ({ default: module.StorefrontDashboardPage })));
 const StorefrontSettingsPage = lazy(() => import('./pages/storefront/StorefrontSettingsPage').then(module => ({ default: module.StorefrontSettingsPage })));
 const PlatformAdminLoginPage = lazy(() => import('./pages/platform-admin/PlatformAdminLoginPage').then(module => ({ default: module.PlatformAdminLoginPage })));
 const PlatformAdminBillingPage = lazy(() => import('./pages/platform-admin/PlatformAdminBillingPage').then(module => ({ default: module.PlatformAdminBillingPage })));
@@ -139,6 +142,7 @@ export default function App() {
           <Route path="time-clock" element={<PermissionGate controllers="TimeClock"><ModuleGate moduleKey="time_scheduling_attendance"><TimeClockPage /></ModuleGate></PermissionGate>} />
           <Route path="time-off" element={<PermissionGate controllers="TimeOff"><ModuleGate moduleKey="time_scheduling_attendance"><TimeOffPage /></ModuleGate></PermissionGate>} />
           <Route path="inventory" element={<PermissionGate controllers={['Inventory', 'InventoryCounts']}><ModuleGate moduleKey="inventory_stock"><InventoryPage /></ModuleGate></PermissionGate>} />
+          <Route path="catalog/imports" element={<CatalogImportsPage />} />
           <Route path="inventory/categories" element={<PermissionGate controllers="InventoryCategories"><ModuleGate moduleKey="inventory_stock"><InventoryCategoriesPage /></ModuleGate></PermissionGate>} />
           <Route path="menu" element={<PermissionGate controllers="MenuItems"><ModuleGate moduleKey="menu_catalog"><MenuItemsPage /></ModuleGate></PermissionGate>} />
           <Route path="menu/categories" element={<PermissionGate controllers="MenuCategories"><ModuleGate moduleKey="menu_catalog"><MenuCategoriesPage /></ModuleGate></PermissionGate>} />
@@ -152,6 +156,7 @@ export default function App() {
           <Route path="waitlist" element={<PermissionGate controllers="Waitlist"><ModuleGate moduleKey="tables_reservations"><WaitlistPage /></ModuleGate></PermissionGate>} />
           <Route path="tables" element={<PermissionGate controllers={['DiningTables', 'DiningSections']}><ModuleGate moduleKey="tables_reservations"><TablesPage /></ModuleGate></PermissionGate>} />
           <Route path="customers" element={<PermissionGate controllers="Customers"><ModuleGate moduleKey="crm_loyalty_giftcards"><CustomersPage /></ModuleGate></PermissionGate>} />
+          <Route path="customer-communications" element={<PermissionGate controllers="Customers"><ModuleGate moduleKey="crm_loyalty_giftcards"><CustomerCommunicationsPage /></ModuleGate></PermissionGate>} />
           <Route path="loyalty" element={<PermissionGate controllers="Loyalty"><ModuleGate moduleKey="crm_loyalty_giftcards"><LoyaltyPage /></ModuleGate></PermissionGate>} />
           <Route path="gift-cards" element={<PermissionGate controllers="GiftCards"><ModuleGate moduleKey="crm_loyalty_giftcards"><GiftCardsPage /></ModuleGate></PermissionGate>} />
           <Route path="deliveries" element={<PermissionGate controllers="Deliveries"><ModuleGate moduleKey="delivery_fulfillment"><DeliveriesPage /></ModuleGate></PermissionGate>} />
@@ -164,12 +169,13 @@ export default function App() {
           <Route path="reports" element={<PermissionGate controllers="Reporting"><ModuleGate moduleKey="reporting_analytics"><ReportsPage /></ModuleGate></PermissionGate>} />
           <Route path="settings" element={<PermissionGate actions={[{ controller: 'TaxRates', action: 'List' }]}><SettingsPage /></PermissionGate>} />
           <Route path="settings/profile" element={<UserProfilePage />} />
-          <Route path="settings/integrations" element={<PermissionGate controllers="WebhookSubscriptions"><ModuleGate moduleKey="integrations_api_webhooks"><IntegrationsPage /></ModuleGate></PermissionGate>} />
+          <Route path="settings/integrations" element={<PermissionGate controllers={['WebhookSubscriptions', 'StorefrontChannels']}><IntegrationsPage /></PermissionGate>} />
           <Route path="settings/billing" element={<PermissionGate controllers="TenantSubscription"><SubscriptionPage /></PermissionGate>} />
           <Route path="settings/users" element={<PermissionGate actions={[{ controller: 'TenantJobRolePermissions', action: 'ListRoles' }, { controller: 'Auth', action: 'ListUsers' }, { controller: 'Auth', action: 'InviteUser', httpMethod: 'POST' }]}><ModuleGate moduleKey="staff_hr_access"><UserAccessPage /></ModuleGate></PermissionGate>} />
           <Route path="settings/security" element={<PermissionGate controllers={['Mfa', 'OAuth']}><SecuritySettingsPage /></PermissionGate>} />
           <Route path="settings/notifications" element={<PermissionGate controllers="Notifications"><NotificationPreferencesPage /></PermissionGate>} />
           <Route path="storefront/registrations" element={<PermissionGate controllers={['StorefrontRegistrationFiles', 'StorefrontAdmin']}><ModuleGate moduleKey="storefront_online_ordering"><StorefrontRegistrationsPage /></ModuleGate></PermissionGate>} />
+          <Route path="storefront" element={<PermissionGate controllers="StorefrontAdmin"><ModuleGate moduleKey="storefront_online_ordering"><StorefrontDashboardPage /></ModuleGate></PermissionGate>} />
           <Route path="storefront/operations" element={<PermissionGate controllers={['StorefrontAdmin', 'StorefrontOrders']}><ModuleGate moduleKey="storefront_online_ordering"><StorefrontOperationsPage /></ModuleGate></PermissionGate>} />
           <Route path="storefront/settings" element={<PermissionGate controllers="StorefrontSettings"><ModuleGate moduleKey="storefront_online_ordering"><StorefrontSettingsPage /></ModuleGate></PermissionGate>} />
         </Route>

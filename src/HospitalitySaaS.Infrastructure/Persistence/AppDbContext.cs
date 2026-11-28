@@ -204,10 +204,17 @@ public class AppDbContext : DbContext
     public DbSet<CustomerAuthToken> CustomerAuthTokens => Set<CustomerAuthToken>();
     public DbSet<CustomerRegistrationFile> CustomerRegistrationFiles => Set<CustomerRegistrationFile>();
     public DbSet<StorefrontSettings> StorefrontSettings => Set<StorefrontSettings>();
+    public DbSet<CatalogImportBatch> CatalogImportBatches => Set<CatalogImportBatch>();
+    public DbSet<StorefrontChannelConnection> StorefrontChannelConnections => Set<StorefrontChannelConnection>();
+    public DbSet<StorefrontChannelChangeReview> StorefrontChannelChangeReviews => Set<StorefrontChannelChangeReview>();
+    public DbSet<StorefrontChannelItemMapping> StorefrontChannelItemMappings => Set<StorefrontChannelItemMapping>();
+    public DbSet<StorefrontChannelInboundOrder> StorefrontChannelInboundOrders => Set<StorefrontChannelInboundOrder>();
     // Notification entities
     public DbSet<PushDeviceToken> PushDeviceTokens => Set<PushDeviceToken>();
     public DbSet<NotificationTemplate> NotificationTemplates => Set<NotificationTemplate>();
     public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
+    public DbSet<CustomerMessageCampaign> CustomerMessageCampaigns => Set<CustomerMessageCampaign>();
+    public DbSet<CustomerMessageDelivery> CustomerMessageDeliveries => Set<CustomerMessageDelivery>();
     public DbSet<InAppNotification> InAppNotifications => Set<InAppNotification>();
     public DbSet<PushDeliveryAttempt> PushDeliveryAttempts => Set<PushDeliveryAttempt>();
     // MFA / OAuth entities
@@ -339,14 +346,19 @@ public class AppDbContext : DbContext
             .HasIndex(mapping => mapping.TenantId).IsUnique();
         modelBuilder.Entity<Payment>().ToTable("payments");
         modelBuilder.Entity<TaxRate>().ToTable("tax_rates");
-        modelBuilder.Entity<Reservation>().ToTable("reservations");
+        modelBuilder.Entity<Reservation>().ToTable("reservations")
+            .Property(r => r.CustomerAccountId).HasColumnName("customer_account_id");
+        modelBuilder.Entity<Reservation>()
+            .HasIndex(r => new { r.TenantId, r.CustomerAccountId, r.ReservationTime });
         modelBuilder.Entity<WaitlistEntry>().ToTable("waitlist_entries");
-        modelBuilder.Entity<InventoryItem>().ToTable("inventory_items");
+        modelBuilder.Entity<InventoryItem>().ToTable("inventory_items")
+            .Property(item => item.Sku).HasColumnName("sku");
         modelBuilder.Entity<InventoryCategory>().ToTable("inventory_categories");
         modelBuilder.Entity<InventoryCount>().ToTable("inventory_counts");
         modelBuilder.Entity<InventoryCountLine>().ToTable("inventory_count_lines");
         modelBuilder.Entity<StockMovement>().ToTable("stock_movements");
-        modelBuilder.Entity<MenuItem>().ToTable("menu_items");
+        modelBuilder.Entity<MenuItem>().ToTable("menu_items")
+            .Property(item => item.Sku).HasColumnName("sku");
         modelBuilder.Entity<MenuCategory>().ToTable("menu_categories");
         modelBuilder.Entity<MenuItemIngredient>().ToTable("menu_item_ingredients");
         modelBuilder.Entity<DiningTable>().ToTable("dining_tables");
@@ -368,6 +380,12 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<OutboxEvent>().ToTable("outbox_events");
         modelBuilder.Entity<OutboxEvent>().Property(e => e.Payload).HasColumnType("jsonb");
         modelBuilder.Entity<Customer>().ToTable("customers");
+        modelBuilder.Entity<Customer>().Property(c => c.EmailMarketingOptIn).HasColumnName("email_marketing_opt_in");
+        modelBuilder.Entity<Customer>().Property(c => c.EmailMarketingConsentAt).HasColumnName("email_marketing_consent_at");
+        modelBuilder.Entity<Customer>().Property(c => c.EmailMarketingConsentSource).HasColumnName("email_marketing_consent_source");
+        modelBuilder.Entity<Customer>().Property(c => c.SmsMarketingOptIn).HasColumnName("sms_marketing_opt_in");
+        modelBuilder.Entity<Customer>().Property(c => c.SmsMarketingConsentAt).HasColumnName("sms_marketing_consent_at");
+        modelBuilder.Entity<Customer>().Property(c => c.SmsMarketingConsentSource).HasColumnName("sms_marketing_consent_source");
         modelBuilder.Entity<CustomerFeedback>().ToTable("customer_feedback");
         modelBuilder.Entity<LoyaltyProgram>().ToTable("loyalty_programs");
         modelBuilder.Entity<LoyaltyAccount>().ToTable("loyalty_accounts");
@@ -391,6 +409,36 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<PushDeviceToken>().Property(t => t.Provider).HasConversion<string>();
         modelBuilder.Entity<NotificationPreference>().ToTable("notification_preferences");
         modelBuilder.Entity<NotificationPreference>().Property(p => p.Channel).HasConversion<string>();
+        modelBuilder.Entity<CustomerMessageCampaign>().ToTable("customer_message_campaigns");
+        modelBuilder.Entity<CustomerMessageCampaign>().Property(c => c.Id).HasColumnName("id");
+        modelBuilder.Entity<CustomerMessageCampaign>().Property(c => c.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<CustomerMessageCampaign>().Property(c => c.Name).HasColumnName("name");
+        modelBuilder.Entity<CustomerMessageCampaign>().Property(c => c.Subject).HasColumnName("subject");
+        modelBuilder.Entity<CustomerMessageCampaign>().Property(c => c.Body).HasColumnName("body");
+        modelBuilder.Entity<CustomerMessageCampaign>().Property(c => c.Status).HasColumnName("status");
+        modelBuilder.Entity<CustomerMessageCampaign>().Property(c => c.CreatedByUserAccountId).HasColumnName("created_by_user_account_id");
+        modelBuilder.Entity<CustomerMessageCampaign>().Property(c => c.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<CustomerMessageCampaign>().Property(c => c.CompletedAt).HasColumnName("completed_at");
+        modelBuilder.Entity<CustomerMessageDelivery>().ToTable("customer_message_deliveries");
+        modelBuilder.Entity<CustomerMessageDelivery>().Property(d => d.Id).HasColumnName("id");
+        modelBuilder.Entity<CustomerMessageDelivery>().Property(d => d.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<CustomerMessageDelivery>().Property(d => d.CampaignId).HasColumnName("campaign_id");
+        modelBuilder.Entity<CustomerMessageDelivery>().Property(d => d.Channel).HasColumnName("channel");
+        modelBuilder.Entity<CustomerMessageDelivery>().Property(d => d.RecipientType).HasColumnName("recipient_type");
+        modelBuilder.Entity<CustomerMessageDelivery>().Property(d => d.RecipientId).HasColumnName("recipient_id");
+        modelBuilder.Entity<CustomerMessageDelivery>().Property(d => d.RecipientName).HasColumnName("recipient_name");
+        modelBuilder.Entity<CustomerMessageDelivery>().Property(d => d.Destination).HasColumnName("destination");
+        modelBuilder.Entity<CustomerMessageDelivery>().Property(d => d.Status).HasColumnName("status");
+        modelBuilder.Entity<CustomerMessageDelivery>().Property(d => d.AttemptCount).HasColumnName("attempt_count");
+        modelBuilder.Entity<CustomerMessageDelivery>().Property(d => d.LastError).HasColumnName("last_error");
+        modelBuilder.Entity<CustomerMessageDelivery>().Property(d => d.SentAt).HasColumnName("sent_at");
+        modelBuilder.Entity<CustomerMessageDelivery>().Property(d => d.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<CustomerMessageDelivery>().HasOne(d => d.Campaign).WithMany(c => c.Deliveries)
+            .HasForeignKey(d => new { d.TenantId, d.CampaignId })
+            .HasPrincipalKey(c => new { c.TenantId, c.Id })
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<CustomerMessageCampaign>().HasAlternateKey(c => new { c.TenantId, c.Id });
+        modelBuilder.Entity<CustomerMessageDelivery>().HasIndex(d => new { d.CampaignId, d.Channel, d.Destination }).IsUnique();
         modelBuilder.Entity<InAppNotification>().ToTable("in_app_notifications");
         modelBuilder.Entity<PushDeliveryAttempt>().ToTable("push_delivery_attempts");
         modelBuilder.Entity<NotificationTemplate>(entity =>
@@ -701,6 +749,8 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.Description).HasColumnName("description");
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.MonthlyPrice).HasColumnName("monthly_price");
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.AnnualPrice).HasColumnName("annual_price");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.DiscountType).HasColumnName("discount_type");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.DiscountValue).HasColumnName("discount_value");
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.Currency).HasColumnName("currency");
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.MaxVenues).HasColumnName("max_venues");
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.MaxStaff).HasColumnName("max_staff");
@@ -1317,6 +1367,12 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<CustomerAccount>().Property(e => e.TeamKind).HasConversion<string>().HasColumnName("team_kind");
         modelBuilder.Entity<CustomerAccount>().Property(e => e.Email).HasColumnName("email");
         modelBuilder.Entity<CustomerAccount>().Property(e => e.Phone).HasColumnName("phone");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.EmailMarketingOptIn).HasColumnName("email_marketing_opt_in");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.EmailMarketingConsentAt).HasColumnName("email_marketing_consent_at");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.EmailMarketingConsentSource).HasColumnName("email_marketing_consent_source");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.SmsMarketingOptIn).HasColumnName("sms_marketing_opt_in");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.SmsMarketingConsentAt).HasColumnName("sms_marketing_consent_at");
+        modelBuilder.Entity<CustomerAccount>().Property(e => e.SmsMarketingConsentSource).HasColumnName("sms_marketing_consent_source");
         modelBuilder.Entity<CustomerAccount>().Property(e => e.PasswordHash).HasColumnName("password_hash");
         modelBuilder.Entity<CustomerAccount>().Property(e => e.MustChangePassword).HasColumnName("must_change_password");
         modelBuilder.Entity<CustomerAccount>().Property(e => e.FirstName).HasColumnName("first_name");

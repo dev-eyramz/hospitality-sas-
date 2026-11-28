@@ -141,7 +141,7 @@ function CategoriesPage({ kind }: { kind: CategoryKind }) {
               <input className="input-field mt-1" type="number" step="1" value={displayOrder} onChange={event => setDisplayOrder(event.target.value)} />
             </label>
           )}
-          <button className="btn-primary" disabled={creating || !name.trim()}><Plus size={16} className="mr-1" />Add category</button>
+          <button className="btn-primary" disabled={creating}><Plus size={16} className="mr-1" />Add category</button>
         </form>
       )}
 

@@ -90,3 +90,48 @@ public class PushDeliveryAttempt : IMustHaveTenant
     public string? Error { get; set; }
     public DateTimeOffset AttemptedAt { get; set; }
 }
+
+public class CustomerMessageCampaign : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Subject { get; set; } = string.Empty;
+    public string Body { get; set; } = string.Empty;
+    public string Status { get; set; } = "Queued";
+    public Guid? CreatedByUserAccountId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public List<CustomerMessageDelivery> Deliveries { get; set; } = new();
+}
+
+public class CustomerMessageDelivery : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid CampaignId { get; set; }
+    public string Channel { get; set; } = string.Empty;
+    public string RecipientType { get; set; } = string.Empty;
+    public Guid RecipientId { get; set; }
+    public string RecipientName { get; set; } = string.Empty;
+    public string Destination { get; set; } = string.Empty;
+    public string Status { get; set; } = "Pending";
+    public int AttemptCount { get; set; }
+    public string? LastError { get; set; }
+    public DateTimeOffset? SentAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public CustomerMessageCampaign? Campaign { get; set; }
+}
+
+public class CustomerMessageContactState
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public string? Email { get; set; }
+    public string? Phone { get; set; }
+    public bool EmailMarketingOptIn { get; set; }
+    public bool SmsMarketingOptIn { get; set; }
+    public bool IsActive { get; set; }
+    public string Status { get; set; } = string.Empty;
+}

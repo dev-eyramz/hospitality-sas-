@@ -6,7 +6,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HospitalitySaaS.Application.Reservations;
 
-public record CreateReservationRequest(Guid VenueId, string CustomerName, string? CustomerPhone, int PartySize, DateTimeOffset ReservationTime, string? Notes);
+public record CreateReservationRequest(
+    Guid VenueId, string CustomerName, string? CustomerPhone, int PartySize, DateTimeOffset ReservationTime,
+    string? Notes, Guid? CustomerAccountId = null);
+public record StorefrontReservationRequest(Guid VenueId, int PartySize, DateTimeOffset ReservationTime, string? Notes);
+public record StorefrontReservationSummary(
+    Guid Id, Guid VenueId, string VenueName, int PartySize, DateTimeOffset ReservationTime, string Status,
+    string? Notes, DateTimeOffset CreatedAt);
 public record ReservationOperationResult(bool Success, string? Error, Guid? ReservationId = null);
 
 /// <summary>
@@ -49,6 +55,7 @@ public class ReservationService
             Id = Guid.NewGuid(),
             TenantId = _tenantContext.TenantId.Value,
             VenueId = request.VenueId,
+            CustomerAccountId = request.CustomerAccountId,
             CustomerName = request.CustomerName,
             CustomerPhone = request.CustomerPhone,
             PartySize = request.PartySize,
@@ -67,6 +74,88 @@ public class ReservationService
             request.PartySize
         });
 
+        await _db.SaveChangesAsync(ct);
+        return new ReservationOperationResult(true, null, reservation.Id);
+    }
+
+    public async Task<ReservationOperationResult> CreateForCustomerAsync(
+        Guid customerAccountId, StorefrontReservationRequest request, CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return new ReservationOperationResult(false, "No tenant resolved for this request.");
+        if (request.PartySize is < 1 or > 20)
+            return new ReservationOperationResult(false, "Party size must be between 1 and 20.");
+        if (request.ReservationTime <= DateTimeOffset.UtcNow)
+            return new ReservationOperationResult(false, "Choose a reservation time in the future.");
+        if (request.Notes?.Length > 500)
+            return new ReservationOperationResult(false, "Notes cannot exceed 500 characters.");
+
+        var account = await _db.CustomerAccounts.FirstOrDefaultAsync(
+            a => a.Id == customerAccountId && a.TenantId == tenantId, ct);
+        if (account is null || account.Status != CustomerAccountStatus.Approved || !account.IsActive)
+            return new ReservationOperationResult(false, "This customer account is not active.");
+
+        var venueExists = await _db.Venues.AnyAsync(
+            venue => venue.Id == request.VenueId && venue.TenantId == tenantId && venue.IsActive, ct);
+        if (!venueExists)
+            return new ReservationOperationResult(false, "Venue not found or unavailable.");
+
+        var customerName = account.EntityType == CustomerEntityType.Team
+            ? account.AdminName ?? account.TeamName
+            : $"{account.FirstName} {account.LastName}".Trim();
+        if (string.IsNullOrWhiteSpace(customerName))
+            customerName = account.Email;
+
+        return await CreateAsync(new CreateReservationRequest(
+            request.VenueId, customerName, account.Phone, request.PartySize, request.ReservationTime,
+            request.Notes?.Trim(), account.Id), ct);
+    }
+
+    public async Task<List<StorefrontReservationSummary>> ListForCustomerAsync(
+        Guid customerAccountId, CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            throw new InvalidOperationException("No tenant resolved for this request.");
+
+        var reservations = await _db.Set<Reservation>().AsNoTracking()
+            .Where(reservation => reservation.TenantId == tenantId
+                && reservation.CustomerAccountId == customerAccountId)
+            .OrderByDescending(reservation => reservation.ReservationTime)
+            .Select(reservation => new
+            {
+                reservation.Id,
+                reservation.VenueId,
+                VenueName = reservation.Venue!.Name,
+                reservation.PartySize,
+                reservation.ReservationTime,
+                reservation.Status,
+                reservation.Notes,
+                reservation.CreatedAt
+            })
+            .ToListAsync(ct);
+
+        return reservations.Select(reservation => new StorefrontReservationSummary(
+            reservation.Id, reservation.VenueId, reservation.VenueName, reservation.PartySize,
+            reservation.ReservationTime, reservation.Status.ToString(), reservation.Notes,
+            reservation.CreatedAt)).ToList();
+    }
+
+    public async Task<ReservationOperationResult> CancelForCustomerAsync(
+        Guid customerAccountId, Guid reservationId, CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return new ReservationOperationResult(false, "No tenant resolved for this request.");
+
+        var reservation = await _db.Set<Reservation>().FirstOrDefaultAsync(
+            item => item.Id == reservationId && item.TenantId == tenantId
+                && item.CustomerAccountId == customerAccountId, ct);
+        if (reservation is null)
+            return new ReservationOperationResult(false, "Reservation not found.");
+        if (reservation.Status is not (ReservationStatus.Requested or ReservationStatus.Confirmed))
+            return new ReservationOperationResult(false, "This reservation can no longer be cancelled online.");
+
+        reservation.Status = ReservationStatus.Cancelled;
+        reservation.CancelledAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);
         return new ReservationOperationResult(true, null, reservation.Id);
     }

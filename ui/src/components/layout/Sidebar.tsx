@@ -4,7 +4,7 @@ import {
   Clock, CalendarOff, Package, UtensilsCrossed, ChefHat, ShoppingCart,
   CreditCard, Wallet, CalendarCheck, UsersRound, Armchair, BarChart3,
   Settings, ClipboardList, LogOut, ChevronDown, X, Menu, Timer, ShieldCheck,
-  UserCircle, Award, Gift, Truck, Percent, Soup, Bell, BookOpen, UserCheck, Store, BedDouble, Plug, Receipt, Tag, Layers, BadgePercent, ShoppingBag
+  UserCircle, Award, Gift, Truck, Percent, Soup, Bell, BookOpen, UserCheck, Store, BedDouble, Plug, Receipt, Tag, Layers, BadgePercent, ShoppingBag, Upload
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
@@ -42,6 +42,7 @@ const navItems: NavItem[] = [
   { to: '/time-off', label: 'Time Off', icon: <CalendarOff size={20} />, permissionControllers: ['TimeOff'], moduleKey: 'time_scheduling_attendance' },
   { to: '/inventory', label: 'Inventory', icon: <Package size={20} />, permissionControllers: ['Inventory', 'InventoryCounts'], moduleKey: 'inventory_stock' },
   { to: '/inventory/categories', label: 'Inventory Categories', icon: <Layers size={20} />, permissionControllers: ['InventoryCategories'], moduleKey: 'inventory_stock' },
+  { to: '/catalog/imports', label: 'Catalog Imports', icon: <Upload size={20} />, permissionControllers: ['Inventory', 'InventoryCategories', 'MenuItems', 'MenuCategories', 'ContractMealPlans'] },
   { to: '/menu', label: 'Menu Items', icon: <UtensilsCrossed size={20} />, permissionControllers: ['MenuItems'], moduleKey: 'menu_catalog' },
   { to: '/menu/categories', label: 'Menu Categories', icon: <Tag size={20} />, permissionControllers: ['MenuCategories'], moduleKey: 'menu_catalog' },
   { to: '/kitchen', label: 'Kitchen', icon: <ChefHat size={20} />, permissionControllers: ['Kitchen'], moduleKey: 'kitchen_kds' },
@@ -54,6 +55,7 @@ const navItems: NavItem[] = [
   { to: '/reservations', label: 'Reservations', icon: <CalendarCheck size={20} />, permissionControllers: ['Reservations'], moduleKey: 'tables_reservations' },
   { to: '/waitlist', label: 'Waitlist', icon: <UsersRound size={20} />, permissionControllers: ['Waitlist'], moduleKey: 'tables_reservations' },
   { to: '/customers', label: 'Customers', icon: <UserCircle size={20} />, permissionControllers: ['Customers'], moduleKey: 'crm_loyalty_giftcards' },
+  { to: '/customer-communications', label: 'Customer Communications', icon: <Bell size={20} />, permissionControllers: ['Customers'], moduleKey: 'crm_loyalty_giftcards' },
   { to: '/loyalty', label: 'Loyalty', icon: <Award size={20} />, permissionControllers: ['Loyalty'], moduleKey: 'crm_loyalty_giftcards' },
   { to: '/gift-cards', label: 'Gift Cards', icon: <Gift size={20} />, permissionControllers: ['GiftCards'], moduleKey: 'crm_loyalty_giftcards' },
   { to: '/deliveries', label: 'Deliveries', icon: <Truck size={20} />, permissionControllers: ['Deliveries'], moduleKey: 'delivery_fulfillment' },
@@ -64,10 +66,11 @@ const navItems: NavItem[] = [
   { to: '/tax-rates', label: 'Tax Rates', icon: <Percent size={20} />, permissionControllers: ['TaxRates'], moduleKey: 'finance_accounting' },
   { to: '/meal-booking', label: 'Meal Booking', icon: <Soup size={20} />, permissionControllers: ['ContractEntities', 'MealPortal', 'ContractMealPlans'], moduleKey: 'corporate_meal_portal' },
   { to: '/storefront/registrations', label: 'Storefront Signups', icon: <UserCheck size={20} />, permissionControllers: ['StorefrontRegistrationFiles', 'StorefrontAdmin'], moduleKey: 'storefront_online_ordering' },
+  { to: '/storefront', label: 'Storefront Dashboard', icon: <Store size={20} />, permissionControllers: ['StorefrontAdmin'], moduleKey: 'storefront_online_ordering' },
   { to: '/storefront/operations', label: 'Storefront Operations', icon: <ShoppingBag size={20} />, permissionControllers: ['StorefrontAdmin', 'StorefrontOrders'], moduleKey: 'storefront_online_ordering' },
   { to: '/storefront/settings', label: 'Storefront Settings', icon: <Store size={20} />, permissionControllers: ['StorefrontSettings'], moduleKey: 'storefront_online_ordering' },
   { to: '/reports', label: 'Reports', icon: <BarChart3 size={20} />, permissionControllers: ['Reporting'], moduleKey: 'reporting_analytics' },
-  { to: '/settings/integrations', label: 'Integrations', icon: <Plug size={20} />, permissionControllers: ['WebhookSubscriptions'], moduleKey: 'integrations_api_webhooks' },
+  { to: '/settings/integrations', label: 'Integrations', icon: <Plug size={20} />, permissionControllers: ['WebhookSubscriptions', 'StorefrontChannels'] },
   { to: '/settings/billing', label: 'Subscription & Billing', icon: <Receipt size={20} />, permissionControllers: ['TenantSubscription'] },
   { to: '/settings', label: 'Settings', icon: <Settings size={20} />, permissionActions: [{ controller: 'TaxRates', action: 'List' }] },
   { to: '/settings/security', label: 'Security', icon: <ShieldCheck size={20} />, permissionControllers: ['Mfa', 'OAuth'] },

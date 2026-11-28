@@ -14,11 +14,13 @@ namespace HospitalitySaaS.Application.Storefront;
 
 public record RegisterIndividualRequest(
     string Email, string? Phone, string FirstName, string LastName,
-    Dictionary<string, object>? KycData, bool AcceptedTerms, bool AcceptedPrivacy);
+    Dictionary<string, object>? KycData, bool AcceptedTerms, bool AcceptedPrivacy,
+    bool EmailMarketingOptIn = false, bool SmsMarketingOptIn = false);
 
 public record RegisterTeamRequest(
     string Email, string? Phone, string TeamName, string AdminName, CustomerTeamKind TeamKind,
-    Dictionary<string, object>? KybData, bool AcceptedTerms, bool AcceptedPrivacy);
+    Dictionary<string, object>? KybData, bool AcceptedTerms, bool AcceptedPrivacy,
+    bool EmailMarketingOptIn = false, bool SmsMarketingOptIn = false);
 
 public record RegistrationResult(bool Success, string? Error, Guid? CustomerAccountId);
 public record ApprovalResult(bool Success, string? Error);
@@ -26,6 +28,9 @@ public record ApprovalResult(bool Success, string? Error);
 public record CustomerLoginRequest(string Email, string Password, string? DeviceInfo, string? IpAddress);
 public record CustomerLoginResult(bool Success, string? Error, string? Token, DateTimeOffset? ExpiresAt, string? RefreshToken, bool MustChangePassword);
 public record CustomerRefreshResult(bool Success, string? Error, string? Token, DateTimeOffset? ExpiresAt, string? RefreshToken);
+public record CustomerMarketingPreferences(
+    bool EmailMarketingOptIn, DateTimeOffset? EmailMarketingConsentAt,
+    bool SmsMarketingOptIn, DateTimeOffset? SmsMarketingConsentAt, bool CanUseSms);
 
 /// <summary>
 /// Registration -> tenant-admin KYC/KYB review -> approval -> credential
@@ -70,13 +75,18 @@ public class CustomerAccountService
     {
         if (!request.AcceptedTerms || !request.AcceptedPrivacy)
             return new RegistrationResult(false, "Terms and privacy policy must be accepted.", null);
+        if (request.SmsMarketingOptIn && string.IsNullOrWhiteSpace(request.Phone))
+            return new RegistrationResult(false, "A phone number is required to opt in to SMS marketing.", null);
 
         var account = await UpsertPendingAsync(
             request.Email, request.Phone,
             entityType: CustomerEntityType.Individual, teamKind: null,
             firstName: request.FirstName, lastName: request.LastName,
             teamName: null, adminName: null,
-            kycKybData: request.KycData, ct: ct);
+            kycKybData: request.KycData,
+            emailMarketingOptIn: request.EmailMarketingOptIn,
+            smsMarketingOptIn: request.SmsMarketingOptIn,
+            ct: ct);
 
         if (account is null)
             return new RegistrationResult(false, "An account with this email already exists or is pending review.", null);
@@ -88,13 +98,18 @@ public class CustomerAccountService
     {
         if (!request.AcceptedTerms || !request.AcceptedPrivacy)
             return new RegistrationResult(false, "Terms and privacy policy must be accepted.", null);
+        if (request.SmsMarketingOptIn && string.IsNullOrWhiteSpace(request.Phone))
+            return new RegistrationResult(false, "A phone number is required to opt in to SMS marketing.", null);
 
         var account = await UpsertPendingAsync(
             request.Email, request.Phone,
             entityType: CustomerEntityType.Team, teamKind: request.TeamKind,
             firstName: null, lastName: null,
             teamName: request.TeamName, adminName: request.AdminName,
-            kycKybData: request.KybData, ct: ct);
+            kycKybData: request.KybData,
+            emailMarketingOptIn: request.EmailMarketingOptIn,
+            smsMarketingOptIn: request.SmsMarketingOptIn,
+            ct: ct);
 
         if (account is null)
             return new RegistrationResult(false, "An account with this email already exists or is pending review.", null);
@@ -116,7 +131,8 @@ public class CustomerAccountService
     private async Task<CustomerAccount?> UpsertPendingAsync(
         string email, string? phone, CustomerEntityType entityType, CustomerTeamKind? teamKind,
         string? firstName, string? lastName, string? teamName, string? adminName,
-        Dictionary<string, object>? kycKybData, CancellationToken ct)
+        Dictionary<string, object>? kycKybData, bool emailMarketingOptIn,
+        bool smsMarketingOptIn, CancellationToken ct)
     {
         var normalizedEmail = email.Trim().ToLowerInvariant();
         var existing = await _db.CustomerAccounts
@@ -140,6 +156,7 @@ public class CustomerAccountService
             existing.RejectedReason = null;
             existing.TermsAcceptedAt = now;
             existing.PrivacyAcceptedAt = now;
+            SetMarketingConsent(existing, emailMarketingOptIn, smsMarketingOptIn, now);
             existing.UpdatedAt = now;
             await _db.SaveChangesAsync(ct);
             return existing;
@@ -165,9 +182,21 @@ public class CustomerAccountService
             CreatedAt = now,
             UpdatedAt = now,
         };
+        SetMarketingConsent(account, emailMarketingOptIn, smsMarketingOptIn, now);
         _db.CustomerAccounts.Add(account);
         await _db.SaveChangesAsync(ct);
         return account;
+    }
+
+    private static void SetMarketingConsent(
+        CustomerAccount account, bool emailOptIn, bool smsOptIn, DateTimeOffset now)
+    {
+        account.EmailMarketingOptIn = emailOptIn;
+        account.EmailMarketingConsentAt = emailOptIn ? now : null;
+        account.EmailMarketingConsentSource = emailOptIn ? "StorefrontRegistration" : null;
+        account.SmsMarketingOptIn = smsOptIn;
+        account.SmsMarketingConsentAt = smsOptIn ? now : null;
+        account.SmsMarketingConsentSource = smsOptIn ? "StorefrontRegistration" : null;
     }
 
     public async Task<RegistrationResult> AttachDocumentAsync(Guid customerAccountId, Guid fileUploadId, string documentType, CancellationToken ct)
@@ -554,6 +583,47 @@ public class CustomerAccountService
         account.UpdatedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);
         return new ApprovalResult(true, null);
+    }
+
+    public async Task<CustomerMarketingPreferences?> GetMarketingPreferencesAsync(
+        Guid customerAccountId, CancellationToken ct)
+    {
+        var account = await _db.CustomerAccounts.AsNoTracking()
+            .FirstOrDefaultAsync(a => a.Id == customerAccountId && a.TenantId == TenantId, ct);
+        return account is null
+            ? null
+            : new CustomerMarketingPreferences(
+                account.EmailMarketingOptIn, account.EmailMarketingConsentAt,
+                account.SmsMarketingOptIn, account.SmsMarketingConsentAt,
+                !string.IsNullOrWhiteSpace(account.Phone));
+    }
+
+    public async Task<ApprovalResult> UpdateMarketingPreferencesAsync(
+        Guid customerAccountId, bool emailOptIn, bool smsOptIn, CancellationToken ct)
+    {
+        var account = await _db.CustomerAccounts
+            .FirstOrDefaultAsync(a => a.Id == customerAccountId && a.TenantId == TenantId, ct);
+        if (account is null)
+            return new(false, "Customer account not found.");
+        if (smsOptIn && string.IsNullOrWhiteSpace(account.Phone))
+            return new(false, "Add a phone number before opting in to SMS marketing.");
+
+        var now = DateTimeOffset.UtcNow;
+        if (account.EmailMarketingOptIn != emailOptIn)
+        {
+            account.EmailMarketingOptIn = emailOptIn;
+            account.EmailMarketingConsentAt = now;
+            account.EmailMarketingConsentSource = "StorefrontPreferences";
+        }
+        if (account.SmsMarketingOptIn != smsOptIn)
+        {
+            account.SmsMarketingOptIn = smsOptIn;
+            account.SmsMarketingConsentAt = now;
+            account.SmsMarketingConsentSource = "StorefrontPreferences";
+        }
+        account.UpdatedAt = now;
+        await _db.SaveChangesAsync(ct);
+        return new(true, null);
     }
 
     private static string GenerateTemporaryPassword()

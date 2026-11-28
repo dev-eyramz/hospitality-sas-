@@ -160,6 +160,8 @@ public class PlatformSubscriptionPlan
     public string? Description { get; set; }
     public decimal MonthlyPrice { get; set; }
     public decimal? AnnualPrice { get; set; }
+    public string DiscountType { get; set; } = "none";
+    public decimal? DiscountValue { get; set; }
     public string Currency { get; set; } = "GHS";
     public int? MaxVenues { get; set; }
     public int? MaxStaff { get; set; }

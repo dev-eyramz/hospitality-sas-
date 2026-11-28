@@ -75,6 +75,8 @@ const defaultPreferences: MemberPreferences = {
 export default function MealPortalPage() {
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token') || '';
+  const tenantLookupKey = searchParams.get('tenant') || window.localStorage.getItem('tenant_subdomain');
+  const tenantHeaders: Record<string, string> = tenantLookupKey ? { 'X-Tenant-ID': tenantLookupKey } : {};
   const [step, setStep] = useState<'validate' | 'select' | 'confirm' | 'done'>('validate');
   const [entity, setEntity] = useState<PortalEntity | null>(null);
   const [selectedMember, setSelectedMember] = useState('');
@@ -101,7 +103,7 @@ export default function MealPortalPage() {
 
   async function validateToken() {
     try {
-      const res = await fetch(`${API_BASE}/meal-portal/validate?token=${encodeURIComponent(token)}`);
+      const res = await fetch(`${API_BASE}/meal-portal/validate?token=${encodeURIComponent(token)}`, { headers: tenantHeaders });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'Invalid link'); }
       const data = await res.json();
       setEntity(data);
@@ -119,7 +121,7 @@ export default function MealPortalPage() {
 
   async function loadSchedules() {
     try {
-      const res = await fetch(`${API_BASE}/meal-portal/schedules?token=${encodeURIComponent(token)}&date=${date}`);
+      const res = await fetch(`${API_BASE}/meal-portal/schedules?token=${encodeURIComponent(token)}&date=${date}`, { headers: tenantHeaders });
       if (!res.ok) throw new Error('Failed to load menus');
       const data = await res.json();
       setSchedules(data);
@@ -143,7 +145,7 @@ export default function MealPortalPage() {
     setPrefsLoading(true);
     setPrefsMsg('');
     try {
-      const res = await fetch(`${API_BASE}/meal-portal/preferences?token=${encodeURIComponent(token)}&memberId=${encodeURIComponent(memberId)}`);
+      const res = await fetch(`${API_BASE}/meal-portal/preferences?token=${encodeURIComponent(token)}&memberId=${encodeURIComponent(memberId)}`, { headers: tenantHeaders });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'Failed to load preferences');
@@ -183,7 +185,7 @@ export default function MealPortalPage() {
     try {
       const res = await fetch(`${API_BASE}/meal-portal/preferences`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...tenantHeaders, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           token,
           memberId: selectedMember,
@@ -240,7 +242,7 @@ export default function MealPortalPage() {
     setHistoryLoading(true);
     setError('');
     try {
-      const res = await fetch(`${API_BASE}/meal-portal/my-orders?token=${encodeURIComponent(token)}&memberId=${encodeURIComponent(selectedMember)}`);
+      const res = await fetch(`${API_BASE}/meal-portal/my-orders?token=${encodeURIComponent(token)}&memberId=${encodeURIComponent(selectedMember)}`, { headers: tenantHeaders });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'Failed to load order history');
@@ -264,7 +266,7 @@ export default function MealPortalPage() {
       for (const sel of selections) {
         const res = await fetch(`${API_BASE}/meal-portal/order`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { ...tenantHeaders, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             token,
             memberId: selectedMember,

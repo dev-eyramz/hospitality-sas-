@@ -147,6 +147,17 @@ public class CustomerOrderService
             .Select(o => new { o.Id, o.OrderNumber, o.VenueId, o.Status, o.FulfillmentType, o.PlacedAt, o.ReadyAt, o.CompletedAt, o.Total, o.PaymentStatus })
             .ToListAsync(ct);
 
+        var orderIds = rows.Select(order => order.Id).ToList();
+        var deliveries = await _db.Set<Delivery>().AsNoTracking()
+            .Where(delivery => delivery.TenantId == TenantId && orderIds.Contains(delivery.OrderId))
+            .Select(delivery => new { delivery.OrderId, delivery.Status, delivery.CreatedAt })
+            .ToListAsync(ct);
+        var deliveryStatuses = deliveries
+            .GroupBy(delivery => delivery.OrderId)
+            .ToDictionary(
+                group => group.Key,
+                group => group.OrderByDescending(delivery => delivery.CreatedAt).First().Status);
+
         // Names, not numbers — no global string-enum JSON setting exists.
         var orders = rows.Select(o => new
         {
@@ -155,6 +166,9 @@ public class CustomerOrderService
             FulfillmentType = o.FulfillmentType.ToString(),
             o.PlacedAt, o.ReadyAt, o.CompletedAt, o.Total,
             PaymentStatus = o.PaymentStatus.ToString(),
+            DeliveryStatus = deliveryStatuses.TryGetValue(o.Id, out var deliveryStatus)
+                ? deliveryStatus.ToString()
+                : null,
         }).ToList();
 
         return orders.Cast<object>().ToList();

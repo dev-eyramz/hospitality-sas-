@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using HospitalitySaaS.Application.Files;
 using HospitalitySaaS.Application.Storefront;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -16,7 +18,13 @@ namespace HospitalitySaaS.Api.Controllers;
 public class StorefrontSettingsController : ControllerBase
 {
     private readonly StorefrontSettingsService _service;
-    public StorefrontSettingsController(StorefrontSettingsService service) { _service = service; }
+    private readonly FileUploadService _fileUploadService;
+
+    public StorefrontSettingsController(StorefrontSettingsService service, FileUploadService fileUploadService)
+    {
+        _service = service;
+        _fileUploadService = fileUploadService;
+    }
 
     [HttpGet]
     [AllowAnonymous]
@@ -28,5 +36,31 @@ public class StorefrontSettingsController : ControllerBase
     {
         var r = await _service.UpsertAsync(dto, ct);
         return r.Success ? NoContent() : BadRequest(new { error = r.Error });
+    }
+
+    [HttpPost("logo")]
+    [Authorize(Roles = "Owner,Manager")]
+    [RequestSizeLimit(10 * 1024 * 1024)]
+    public async Task<IActionResult> UploadLogo(IFormFile file, CancellationToken ct)
+    {
+        if (file is null || file.Length == 0)
+            return BadRequest(new { error = "Choose a logo image to upload." });
+        if (file.ContentType is not ("image/jpeg" or "image/png" or "image/webp" or "image/gif"))
+            return BadRequest(new { error = "Logo must be a JPEG, PNG, WebP, or GIF image." });
+
+        var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        Guid? uploadedBy = Guid.TryParse(userIdClaim, out var userId) ? userId : null;
+        await using var stream = file.OpenReadStream();
+        var result = await _fileUploadService.UploadAsync(
+            uploadedBy, file.FileName, file.ContentType, file.Length, stream, ct);
+        if (!result.Success || result.Url is null)
+            return BadRequest(new { error = result.Error ?? "Logo upload failed." });
+
+        var current = await _service.GetAsync(ct);
+        var save = await _service.UpsertAsync(current with { LogoUrl = result.Url }, ct);
+        if (!save.Success)
+            return BadRequest(new { error = save.Error });
+
+        return Ok(new { logoUrl = result.Url });
     }
 }

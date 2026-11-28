@@ -15,7 +15,8 @@ public record InviteOperationResult<T>(bool Success, string? Error, T? Value);
 
 public record RedeemTeamInviteRequest(
     string Token, string Email, string? Phone, string FirstName, string LastName,
-    string Password, bool AcceptedTerms, bool AcceptedPrivacy);
+    string Password, bool AcceptedTerms, bool AcceptedPrivacy,
+    bool EmailMarketingOptIn = false, bool SmsMarketingOptIn = false);
 
 /// <summary>
 /// Team-member self-registration for the tenant-scoped storefront.
@@ -152,6 +153,8 @@ public class TeamInviteService
     {
         if (!request.AcceptedTerms || !request.AcceptedPrivacy)
             return new RegistrationResult(false, "Terms and privacy policy must be accepted.", null);
+        if (request.SmsMarketingOptIn && string.IsNullOrWhiteSpace(request.Phone))
+            return new RegistrationResult(false, "A phone number is required to opt in to SMS marketing.", null);
         if (string.IsNullOrWhiteSpace(request.Token) || request.Password is null || request.Password.Length < 8)
             return new RegistrationResult(false, "Password must be at least 8 characters.", null);
 
@@ -224,6 +227,12 @@ public class TeamInviteService
                 TeamRole = "Member",
                 Email = email,
                 Phone = request.Phone,
+                EmailMarketingOptIn = request.EmailMarketingOptIn,
+                EmailMarketingConsentAt = request.EmailMarketingOptIn ? now : null,
+                EmailMarketingConsentSource = request.EmailMarketingOptIn ? "TeamInviteRegistration" : null,
+                SmsMarketingOptIn = request.SmsMarketingOptIn,
+                SmsMarketingConsentAt = request.SmsMarketingOptIn ? now : null,
+                SmsMarketingConsentSource = request.SmsMarketingOptIn ? "TeamInviteRegistration" : null,
                 FirstName = member.FirstName,
                 LastName = member.LastName,
                 // They chose their own password just now, so no forced change.

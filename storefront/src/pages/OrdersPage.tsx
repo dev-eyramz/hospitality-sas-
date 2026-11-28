@@ -14,28 +14,56 @@ interface OrderSummary {
   completedAt: string | null;
   total: number;
   paymentStatus: string;
+  deliveryStatus?: string | null;
 }
 
-// Happy-path progression shown as a tracker. Cancelled is rendered separately.
-const STEPS_PICKUP = ['Placed', 'Confirmed', 'Preparing', 'Ready', 'Completed'];
-const STEPS_DELIVERY = ['Placed', 'Confirmed', 'Preparing', 'Ready', 'OutForDelivery', 'Completed'];
 const STEP_LABEL: Record<string, string> = {
-  Placed: 'Placed', Confirmed: 'Confirmed', Preparing: 'Preparing', Ready: 'Ready',
-  OutForDelivery: 'On the way', Completed: 'Done',
+  Placed: 'Order received', Confirmed: 'Order received', Preparing: 'Preparing', Ready: 'Ready',
+  OutForDelivery: 'En route', Completed: 'Delivered',
 };
-const FINISHED = ['Completed', 'Cancelled'];
+function isFinished(order: OrderSummary) {
+  if (order.status === 'Cancelled') return true;
+  if (order.fulfillmentType !== 'Delivery') return order.status === 'Completed';
+  return order.deliveryStatus === 'Delivered'
+    || (!order.deliveryStatus && order.status === 'Completed');
+}
 
-function Tracker({ status, fulfillmentType }: { status: string; fulfillmentType: string }) {
+function statusLabel(order: OrderSummary) {
+  if (order.status === 'Cancelled') return 'Cancelled';
+  if (order.fulfillmentType !== 'Delivery') {
+    return order.status === 'Completed' ? 'Collected' : STEP_LABEL[order.status] ?? order.status;
+  }
+  if (order.deliveryStatus === 'Delivered') return 'Delivered';
+  if (order.deliveryStatus === 'Failed') return 'Delivery issue';
+  if (order.deliveryStatus === 'InTransit' || (!order.deliveryStatus && order.status === 'OutForDelivery')) return 'En route';
+  if (order.deliveryStatus === 'Assigned') return 'Driver assigned';
+  if (order.status === 'Completed' && order.deliveryStatus) return 'Delivery update pending';
+  return STEP_LABEL[order.status] ?? order.status;
+}
+
+function Tracker({ order }: { order: OrderSummary }) {
+  const { status, fulfillmentType, deliveryStatus } = order;
   if (status === 'Cancelled') return <p className="text-xs text-red-600 mt-2">Cancelled</p>;
-  const steps = fulfillmentType === 'Delivery' ? STEPS_DELIVERY : STEPS_PICKUP;
-  const current = Math.max(0, steps.indexOf(status));
+  const isDelivery = fulfillmentType === 'Delivery';
+  const steps = isDelivery
+    ? ['Order received', 'Preparing', 'Ready', 'En route', 'Delivered']
+    : ['Order received', 'Preparing', 'Ready', 'Collected'];
+  let current = status === 'Preparing' ? 1 : status === 'Ready' ? 2 : 0;
+  if (isDelivery) {
+    if (deliveryStatus === 'Delivered' || (!deliveryStatus && status === 'Completed')) current = 4;
+    else if (deliveryStatus === 'InTransit' || (!deliveryStatus && status === 'OutForDelivery')) current = 3;
+    else if (deliveryStatus === 'Assigned' || deliveryStatus === 'Failed') current = 2;
+    else if (status === 'Completed') current = 2;
+  } else if (status === 'Completed') {
+    current = 3;
+  }
   return (
-    <ol className="flex items-center gap-1 mt-3" aria-label={`Order status: ${STEP_LABEL[status] ?? status}`}>
+    <ol className="flex items-center gap-1 mt-3" aria-label={`Order status: ${statusLabel(order)}`}>
       {steps.map((step, i) => (
         <li key={step} className="flex-1">
           <div className={`h-1.5 rounded-full ${i <= current ? 'bg-brand-600' : 'bg-gray-200'}`} />
           <span className={`block mt-1 text-[10px] leading-tight ${i === current ? 'text-brand-700 font-medium' : 'text-gray-400'}`}>
-            {STEP_LABEL[step]}
+            {step}
           </span>
         </li>
       ))}
@@ -92,7 +120,7 @@ export function OrdersPage() {
 
   // Live tracking: refresh every 10s, but only while something is still in
   // progress and the tab is visible — no polling for a finished history.
-  const hasActive = orders.some((o) => !FINISHED.includes(o.status));
+  const hasActive = orders.some((order) => !isFinished(order));
   useEffect(() => {
     if (!hasActive) return;
     const timer = setInterval(() => { if (!document.hidden) load(true); }, 10_000);
@@ -126,7 +154,10 @@ export function OrdersPage() {
     <div className="max-w-2xl mx-auto px-4 sm:px-6 py-6">
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-xl font-semibold">My orders</h1>
-        <Link to="/" className="text-sm text-brand-600">Back to menu</Link>
+        <nav className="flex gap-4 text-sm">
+          <Link to="/reservations" className="text-brand-600">Reservations</Link>
+          <Link to="/" className="text-brand-600">Back to menu</Link>
+        </nav>
       </div>
 
       {error && <p role="alert" className="mb-4 text-sm">{error}</p>}
@@ -183,9 +214,9 @@ export function OrdersPage() {
                       {new Date(o.placedAt).toLocaleString()} · {o.fulfillmentType} · {o.total.toFixed(2)}
                     </p>
                   </div>
-                  <span className="text-sm text-gray-600">{STEP_LABEL[o.status] ?? o.status}</span>
+                  <span className="text-sm text-gray-600">{statusLabel(o)}</span>
                 </div>
-                <Tracker status={o.status} fulfillmentType={o.fulfillmentType} />
+                <Tracker order={o} />
                 {o.paymentStatus.toLowerCase() === 'unpaid' && o.status !== 'Cancelled' && (
                   <button
                     type="button"
@@ -195,10 +226,22 @@ export function OrdersPage() {
                     Pay now
                   </button>
                 )}
-                {o.status === 'Ready' && (
+                {o.status === 'Ready' && !['Assigned', 'InTransit', 'Delivered'].includes(o.deliveryStatus ?? '') && (
                   <p className="text-sm text-green-700 mt-2">
                     {o.fulfillmentType === 'Delivery' ? 'Ready — a driver will pick it up shortly.' : 'Ready for pickup!'}
                   </p>
+                )}
+                {o.fulfillmentType === 'Delivery' && o.deliveryStatus === 'Assigned' && (
+                  <p className="text-sm text-gray-600 mt-2">A driver has been assigned to your delivery.</p>
+                )}
+                {o.fulfillmentType === 'Delivery' && (o.deliveryStatus === 'InTransit' || (!o.deliveryStatus && o.status === 'OutForDelivery')) && (
+                  <p role="status" className="text-sm text-green-700 mt-2">Your order is en route.</p>
+                )}
+                {o.fulfillmentType === 'Delivery' && o.deliveryStatus === 'Failed' && (
+                  <p role="alert" className="mt-2 text-sm">The delivery attempt failed. Please contact the restaurant for an update.</p>
+                )}
+                {o.fulfillmentType === 'Delivery' && o.deliveryStatus === 'Delivered' && (
+                  <p className="text-sm text-green-700 mt-2">Delivered.</p>
                 )}
               </div>
             ))}

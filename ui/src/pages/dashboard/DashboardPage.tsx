@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import { DollarSign, ShoppingCart, ChefHat, TrendingUp, TrendingDown, AlertTriangle } from 'lucide-react';
+import { DollarSign, ShoppingCart, ChefHat, TrendingUp, TrendingDown, AlertTriangle, Store } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
-import { Link, useNavigate } from 'react-router-dom';
-import { reportsApi, ordersApi, kitchenApi } from '../../lib/services';
+import { useNavigate } from 'react-router-dom';
+import { reportsApi, ordersApi, kitchenApi, storefrontAdminApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, VenueSelector } from '../../components/shared';
 import { useAuth } from '../../hooks/useAuth';
 import { useEntitlements } from '../../hooks/useEntitlements';
 import { useMyPermissions } from '../../hooks/useMyPermissions';
+import { RoleDashboard } from './RoleDashboard';
 
 interface WorkspaceLink {
   title: string;
@@ -97,6 +98,7 @@ const availableWorkspaces: WorkspaceLink[] = [
   { title: 'Meal booking', to: '/meal-booking', description: 'Review meal plans, schedules and order activity.', moduleKey: 'corporate_meal_portal', controllers: ['MealBooking', 'MealPortal'] },
   { title: 'Tax rates', to: '/tax-rates', description: 'Review configured tax rates.', moduleKey: 'finance_accounting', controllers: ['TaxRates'] },
   { title: 'Storefront registrations', to: '/storefront/registrations', description: 'Review storefront registrations and submitted files.', moduleKey: 'storefront_online_ordering', controllers: ['StorefrontRegistrationFiles', 'StorefrontAdmin'] },
+  { title: 'Storefront dashboard', to: '/storefront', description: 'Review customer signups, subscriber growth, and storefront account status.', moduleKey: 'storefront_online_ordering', controllers: ['StorefrontAdmin'] },
   { title: 'Storefront operations', to: '/storefront/operations', description: 'Review online orders and storefront activity.', moduleKey: 'storefront_online_ordering', controllers: ['StorefrontAdmin', 'StorefrontOrders'] },
   { title: 'Storefront settings', to: '/storefront/settings', description: 'Review storefront configuration.', moduleKey: 'storefront_online_ordering', controllers: ['StorefrontSettings'] },
   { title: 'Integrations', to: '/settings/integrations', description: 'Open connected integrations and webhook tools.', moduleKey: 'integrations_api_webhooks', controllers: ['WebhookSubscriptions'] },
@@ -120,6 +122,14 @@ export function DashboardPage() {
   const navigate = useNavigate();
   const dates = getDateRange(7);
   const showModuleLink = (moduleKey: string) => !entitlementsLoading && hasModule(moduleKey);
+  const canSeeStorefront = !entitlementsLoading && !permissionsLoading
+    && hasModule('storefront_online_ordering') && canAccessController('StorefrontAdmin');
+
+  const { data: storefrontAccounts, loading: storefrontLoading, error: storefrontError } = useApi(
+    () => storefrontAdminApi.accounts(),
+    [],
+    !isJobRoleUser && canSeeStorefront,
+  );
 
   const { data: salesSummary, loading: salesLoading, error: salesError, refresh } = useApi(
     () => reportsApi.salesSummary(venueId, dates.from, dates.to),
@@ -160,27 +170,7 @@ export function DashboardPage() {
         .filter(item => showModuleLink(item.moduleKey) && canAccessController(item.controllers))
         .map(item => [item.to + item.title, item]),
     ).values()];
-    return (
-      <div className="space-y-6">
-        <div>
-          <h2 className="text-xl font-semibold text-gray-900">Your workspace</h2>
-          <p className="mt-1 text-sm text-gray-600">Your available work areas and daily tasks.</p>
-        </div>
-        {workspaceLinks.length === 0 ? (
-          <div className="card p-6 text-sm text-gray-600">No workspaces are currently available to your account.</div>
-        ) : (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {workspaceLinks.map(item => (
-              <Link key={`${item.to}-${item.title}`} to={item.to} className="card p-5 transition-shadow hover:shadow-md">
-                <h3 className="font-semibold text-gray-900">{item.title}</h3>
-                <p className="mt-2 text-sm text-gray-600">{item.description}</p>
-                <span className="mt-4 inline-block text-sm font-medium text-brand-700">Open workspace</span>
-              </Link>
-            ))}
-          </div>
-        )}
-      </div>
-    );
+    return <RoleDashboard workspaceLinks={workspaceLinks} />;
   }
 
   const loading = salesLoading || itemsLoading || ordersLoading || stockLoading || ticketsLoading;
@@ -221,6 +211,28 @@ export function DashboardPage() {
   return (
     <div className="space-y-6">
       {venueSelector}
+
+      {canSeeStorefront && (
+        <section className="card flex flex-col justify-between gap-5 border-brand-100 bg-gradient-to-r from-brand-50 to-white p-5 sm:flex-row sm:items-center sm:p-6">
+          <div className="flex items-start gap-4">
+            <span className="rounded-xl bg-white p-3 text-brand-700 shadow-sm"><Store size={22} aria-hidden="true" /></span>
+            <div>
+              <h2 className="text-lg font-semibold text-gray-900">Storefront subscribers</h2>
+              <p className="mt-1 text-sm text-gray-600">
+                {storefrontLoading ? 'Loading your customer account activity…' : storefrontError
+                  ? 'Subscriber activity could not be loaded.'
+                  : `${storefrontAccounts?.length ?? 0} customer accounts · ${(storefrontAccounts ?? []).filter(account => account.status === 'PendingApproval').length} awaiting review`}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {storefrontError && <span className="text-sm text-red-700">{storefrontError}</span>}
+            <button type="button" onClick={() => navigate('/storefront')} className="btn-secondary inline-flex items-center gap-2">
+              Open storefront dashboard
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

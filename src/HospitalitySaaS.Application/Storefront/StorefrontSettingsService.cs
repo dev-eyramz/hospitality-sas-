@@ -9,7 +9,8 @@ namespace HospitalitySaaS.Application.Storefront;
 public record StorefrontSettingsDto(
     string? Tagline, string? Description, string? LogoUrl, string? PrimaryColor,
     string? ContactPhone, string? ContactEmail, string? Address, string? OpeningHours,
-    decimal MinOrderAmount, bool OrderingPaused, string? PausedMessage);
+    decimal MinOrderAmount, bool OrderingPaused, string? PausedMessage,
+    string? ShopName = null, string? TermsAndConditions = null, string? PrivacyPolicy = null);
 
 public record SettingsResult(bool Success, string? Error);
 
@@ -56,9 +57,12 @@ public class StorefrontSettingsService
         s ??= new StorefrontSettings { TenantId = TenantId };
 
         s.Tagline = Clean(dto.Tagline);
+        s.ShopName = Clean(dto.ShopName);
         s.Description = Clean(dto.Description);
         s.LogoUrl = Clean(dto.LogoUrl);
         s.PrimaryColor = Clean(dto.PrimaryColor);
+        s.TermsAndConditions = Clean(dto.TermsAndConditions);
+        s.PrivacyPolicy = Clean(dto.PrivacyPolicy);
         s.ContactPhone = Clean(dto.ContactPhone);
         s.ContactEmail = Clean(dto.ContactEmail);
         s.Address = Clean(dto.Address);
@@ -81,7 +85,10 @@ public class StorefrontSettingsService
             return "Logo must be an https:// link.";
         if (d.MinOrderAmount < 0 || d.MinOrderAmount > 1_000_000) return "Minimum order must be between 0 and 1,000,000.";
         if (d.Tagline?.Length > 160) return "Tagline is limited to 160 characters.";
+        if (d.ShopName?.Length > 120) return "Shop name is limited to 120 characters.";
         if (d.Description?.Length > 2000) return "Description is limited to 2000 characters.";
+        if (d.TermsAndConditions?.Length > 12000 || d.PrivacyPolicy?.Length > 12000)
+            return "Terms and privacy text are limited to 12000 characters each.";
         if (d.ContactPhone?.Length > 32 || d.ContactEmail?.Length > 254 || d.Address?.Length > 300 ||
             d.OpeningHours?.Length > 500 || d.PausedMessage?.Length > 300) return "One of the fields is too long.";
         return null;
@@ -91,5 +98,6 @@ public class StorefrontSettingsService
 
     private static StorefrontSettingsDto ToDto(StorefrontSettings s) => new(
         s.Tagline, s.Description, s.LogoUrl, s.PrimaryColor, s.ContactPhone, s.ContactEmail,
-        s.Address, s.OpeningHours, s.MinOrderAmount, s.OrderingPaused, s.PausedMessage);
+        s.Address, s.OpeningHours, s.MinOrderAmount, s.OrderingPaused, s.PausedMessage,
+        s.ShopName, s.TermsAndConditions, s.PrivacyPolicy);
 }

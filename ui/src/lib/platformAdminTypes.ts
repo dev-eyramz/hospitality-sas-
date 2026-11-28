@@ -102,9 +102,18 @@ export interface SubscriptionPlan {
   description: string | null;
   monthlyPrice: number;
   annualPrice: number | null;
+  discountType: 'none' | 'percentage' | 'fixed';
+  discountValue: number | null;
   currency: string;
   maxVenues: number | null;
   maxStaff: number | null;
+  sortOrder: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  activeSubscribers: number;
+  totalSubscribers: number;
+  manualModuleKeys?: string[];
   moduleKeys?: string[];
   bundleKeys?: string[];
 }

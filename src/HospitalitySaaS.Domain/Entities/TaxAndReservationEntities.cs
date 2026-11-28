@@ -29,6 +29,7 @@ public class Reservation : IMustHaveTenant
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }
     public Guid VenueId { get; set; }
+    public Guid? CustomerAccountId { get; set; }
     public string CustomerName { get; set; } = string.Empty;
     public string? CustomerPhone { get; set; }
     public int PartySize { get; set; }

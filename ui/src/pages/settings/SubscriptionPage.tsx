@@ -7,6 +7,7 @@ import type {
   TenantSubscriptionPaymentOptionsDto,
   TenantAddonCatalogDto,
   TenantEntitlementsResponse,
+  SubscriptionPlanDto,
   TenantUsageSummaryDto,
 } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
@@ -17,6 +18,13 @@ type BillingCycle = 'monthly' | 'annual';
 const formatDate = (value: string | null) => value ? new Date(value).toLocaleDateString() : '—';
 const formatAmount = (amount: number, currency: string) =>
   new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount);
+const applyPlanDiscount = (price: number | null, plan: SubscriptionPlanDto) => {
+  if (price == null || plan.discountType === 'none' || plan.discountValue == null) return price;
+  const discounted = plan.discountType === 'percentage'
+    ? price * (1 - plan.discountValue / 100)
+    : price - plan.discountValue;
+  return Math.round(Math.max(0, discounted) * 100) / 100;
+};
 
 export function SubscriptionPage() {
   const { user } = useAuth();
@@ -52,7 +60,7 @@ export function SubscriptionPage() {
   const selectedPlan = plans?.find(plan => plan.id === selectedPlanId) ?? null;
   const activeSubscription = subscription?.status.toLowerCase() === 'active';
   const selectedPrice = selectedPlan
-    ? billingCycle === 'annual' ? selectedPlan.annualPrice : selectedPlan.monthlyPrice
+    ? applyPlanDiscount(billingCycle === 'annual' ? selectedPlan.annualPrice : selectedPlan.monthlyPrice, selectedPlan)
     : null;
   const mobileMoneyPartners = paymentOptions?.partners.filter(partner =>
     partner.accountType.toLowerCase() === 'momo') ?? [];
@@ -245,7 +253,8 @@ export function SubscriptionPage() {
           {!plans?.length ? <div className="card p-5 text-sm text-gray-500">No subscription plans are currently available. Contact the platform administrator.</div> : (
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {plans.map(plan => {
-                const price = billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice;
+                const listedPrice = billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice;
+                const price = applyPlanDiscount(listedPrice, plan);
                 return (
                   <button
                     type="button"
@@ -259,7 +268,15 @@ export function SubscriptionPage() {
                     </span>
                     {plan.description && <span className="mt-2 block text-sm text-gray-600">{plan.description}</span>}
                     {!!plan.bundleKeys?.length && <span className="mt-3 block text-xs font-medium uppercase tracking-wide text-brand-700">Includes {plan.bundleKeys.map(key => key.toUpperCase()).join(' + ')}</span>}
-                    <span className="mt-4 block text-2xl font-bold text-gray-900">{price === null ? 'Annual unavailable' : formatAmount(price, plan.currency)}</span>
+                    <span className="mt-4 block text-2xl font-bold text-gray-900">
+                      {price === null ? 'Annual unavailable' : formatAmount(price, plan.currency)}
+                    </span>
+                    {listedPrice != null && price != null && price < listedPrice && (
+                      <span className="block text-xs text-gray-500">
+                        <span className="line-through">{formatAmount(listedPrice, plan.currency)}</span>
+                        {' · '}{plan.discountType === 'percentage' ? `${plan.discountValue}% off` : `${formatAmount(plan.discountValue ?? 0, plan.currency)} off`}
+                      </span>
+                    )}
                     <span className="block text-xs text-gray-500">{billingCycle === 'annual' ? 'per year' : 'per month'}</span>
                     <span className="mt-4 block text-xs text-gray-500">{plan.maxVenues ?? 'Unlimited'} venues · {plan.maxStaff ?? 'Unlimited'} staff</span>
                     {!!plan.moduleKeys?.length && (

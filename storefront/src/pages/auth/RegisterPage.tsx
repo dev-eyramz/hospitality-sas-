@@ -39,6 +39,8 @@ export function RegisterPage() {
 
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
+  const [emailMarketingOptIn, setEmailMarketingOptIn] = useState(false);
+  const [smsMarketingOptIn, setSmsMarketingOptIn] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,6 +67,7 @@ export function RegisterPage() {
           email, phone: phone || null, firstName, lastName,
           kycData: { idType, idNumber, address },
           acceptedTerms, acceptedPrivacy,
+          emailMarketingOptIn, smsMarketingOptIn,
         });
       } else {
         created = await api.post('/auth/register/team', {
@@ -73,6 +76,7 @@ export function RegisterPage() {
             ? { businessRegNumber, businessAddress }
             : { address: businessAddress },
           acceptedTerms, acceptedPrivacy,
+          emailMarketingOptIn, smsMarketingOptIn,
         });
       }
 
@@ -141,9 +145,9 @@ export function RegisterPage() {
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <input className="w-full border rounded-lg px-3 py-2" placeholder="Email"
-          type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          type="email" value={email} onChange={(e) => { setEmail(e.target.value); setEmailMarketingOptIn(false); }} required />
         <input className="w-full border rounded-lg px-3 py-2" placeholder="Phone (optional)"
-          value={phone} onChange={(e) => setPhone(e.target.value)} />
+          value={phone} onChange={(e) => { setPhone(e.target.value); setSmsMarketingOptIn(false); }} />
 
         {entityChoice === 'Individual' ? (
           <>
@@ -217,6 +221,20 @@ export function RegisterPage() {
             onChange={(e) => setAcceptedPrivacy(e.target.checked)} />
           I accept the Privacy Policy
         </label>
+        <fieldset className="rounded-lg border p-3 space-y-3">
+          <legend className="px-1 text-sm font-medium text-gray-600">Optional marketing messages</legend>
+          <p className="text-xs text-gray-500">These choices are separate from account, order, and meal-order updates. You can change them later.</p>
+          <label className="flex items-start gap-2 text-sm text-gray-600">
+            <input type="checkbox" className="mt-1" checked={emailMarketingOptIn}
+              onChange={(e) => setEmailMarketingOptIn(e.target.checked)} />
+            I agree to receive marketing emails.
+          </label>
+          <label className="flex items-start gap-2 text-sm text-gray-600">
+            <input type="checkbox" className="mt-1" checked={smsMarketingOptIn} disabled={!phone.trim()}
+              onChange={(e) => setSmsMarketingOptIn(e.target.checked)} />
+            I agree to receive marketing SMS messages.
+          </label>
+        </fieldset>
 
         {error && <p role="alert" className="text-sm">{error}</p>}
 

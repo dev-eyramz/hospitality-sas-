@@ -9,7 +9,11 @@ public static class TenantJobRolePermissions
         bool hasExplicitDeny = false) =>
         !hasExplicitDeny && allowedRoles.Contains(nameof(UserRole.Manager), StringComparer.Ordinal);
 
-    public static bool IsManagerAllowed(string controller, string action, string method) => false;
+    public static bool IsManagerAllowed(string controller, string action, string method) =>
+        IsController(controller, "StorefrontChannels")
+        && (string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase)
+                && IsAnyAction(action, "Approve", "Reject", "Retry"));
 
     public static bool IsAllowed(TenantJobRole role, string controller, string action, string method)
     {

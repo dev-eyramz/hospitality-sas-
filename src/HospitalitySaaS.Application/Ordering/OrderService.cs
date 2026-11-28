@@ -25,7 +25,9 @@ public record PlaceOrderRequest(
     string? CustomerPhone = null,
     DeliveryAddressRequest? DeliveryAddress = null,
     Guid? ServedByStaffMemberId = null,
-    Guid? CustomerAccountId = null);
+    Guid? CustomerAccountId = null,
+    string? ExternalChannel = null,
+    string? ExternalOrderId = null);
 
 public record OrderOperationResult(bool Success, string? Error, Guid? OrderId = null);
 
@@ -87,7 +89,26 @@ public class OrderService
         if (request.FulfillmentType == FulfillmentType.Delivery && string.IsNullOrWhiteSpace(request.DeliveryAddress?.Street))
             return new OrderOperationResult(false, "Delivery orders require at least a street address.");
 
+        if ((request.ExternalChannel is null) != (request.ExternalOrderId is null))
+            return new OrderOperationResult(false, "External channel and external order ID must be provided together.");
+        if (request.ExternalChannel is not null
+            && (request.ExternalChannel is not ("meta" or "jumia" or "bolt_food" or "uber_eats")
+                || string.IsNullOrWhiteSpace(request.ExternalOrderId)
+                || request.ExternalOrderId.Length > 200))
+            return new OrderOperationResult(false, "External order identifiers are invalid.");
+
         var tenantId = _tenantContext.TenantId.Value;
+        if (request.ExternalChannel is not null)
+        {
+            var existingOrderId = await _db.Orders
+                .Where(order => order.ExternalChannel == request.ExternalChannel
+                    && order.ExternalOrderId == request.ExternalOrderId
+                    && order.VenueId == request.VenueId)
+                .Select(order => order.Id)
+                .FirstOrDefaultAsync(ct);
+            if (existingOrderId != Guid.Empty)
+                return new OrderOperationResult(true, null, existingOrderId);
+        }
 
         // Load and validate every requested menu item up front, before
         // touching inventory or starting the transaction.
@@ -143,6 +164,25 @@ public class OrderService
         // contradiction of it.
         await using var transaction = await _db.Database.BeginTransactionAsync(ct);
 
+        if (request.ExternalChannel is not null)
+        {
+            var idempotencyKey = $"{tenantId:N}:{request.VenueId:N}:{request.ExternalChannel}:{request.ExternalOrderId}";
+            await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock(hashtextextended({idempotencyKey}, 0))", ct);
+
+            var existingOrderId = await _db.Orders
+                .Where(order => order.ExternalChannel == request.ExternalChannel
+                    && order.ExternalOrderId == request.ExternalOrderId
+                    && order.VenueId == request.VenueId)
+                .Select(order => order.Id)
+                .FirstOrDefaultAsync(ct);
+            if (existingOrderId != Guid.Empty)
+            {
+                await transaction.CommitAsync(ct);
+                return new OrderOperationResult(true, null, existingOrderId);
+            }
+        }
+
         foreach (var (inventoryItemId, quantity) in requiredByIngredient)
         {
             var result = await _inventory.TryDecrementAsync(inventoryItemId, quantity, orderId, ct);
@@ -195,6 +235,8 @@ public class OrderService
             CustomerName = request.CustomerName,
             CustomerPhone = request.CustomerPhone,
             ServedByStaffMemberId = request.ServedByStaffMemberId,
+            ExternalChannel = request.ExternalChannel,
+            ExternalOrderId = request.ExternalOrderId,
             DeliveryStreet = request.DeliveryAddress?.Street,
             DeliveryCity = request.DeliveryAddress?.City,
             DeliveryRegion = request.DeliveryAddress?.Region,
@@ -245,13 +287,22 @@ public class OrderService
         order.Total = order.Subtotal + order.Tax + order.TipAmount - order.DiscountAmount;
 
         _db.Set<Order>().Add(order);
+        var customerEmail = order.CustomerAccountId.HasValue
+            ? await _db.CustomerAccounts.AsNoTracking()
+                .Where(account => account.TenantId == tenantId && account.Id == order.CustomerAccountId.Value)
+                .Select(account => account.Email)
+                .FirstOrDefaultAsync(ct)
+            : null;
 
         _db.PublishOutboxEvent(tenantId, "Order.Placed", new
         {
             OrderId = order.Id,
+            OrderNumber = order.OrderNumber,
             order.VenueId,
             order.FulfillmentType,
             order.Channel,
+            CustomerEmail = customerEmail,
+            order.CustomerPhone,
             order.Total,
             LineCount = order.LineItems.Count
         });
@@ -370,13 +421,20 @@ public class OrderService
                 break;
         }
 
+        var customerEmail = order.CustomerAccountId.HasValue
+            ? await _db.CustomerAccounts.AsNoTracking()
+                .Where(account => account.TenantId == order.TenantId && account.Id == order.CustomerAccountId.Value)
+                .Select(account => account.Email)
+                .FirstOrDefaultAsync(ct)
+            : null;
         _db.PublishOutboxEvent(order.TenantId, "Order.StatusChanged", new
         {
             OrderId = order.Id,
             order.OrderNumber,
             order.VenueId,
             NewStatus = newStatus.ToString(),
-            order.CustomerPhone
+            order.CustomerPhone,
+            CustomerEmail = customerEmail
         });
         await _db.SaveChangesAsync(ct);
         if (transaction is not null)
@@ -711,7 +769,21 @@ public class OrderService
         order.CancelledAt = DateTimeOffset.UtcNow;
         order.CancellationReason = reason;
 
-        _db.PublishOutboxEvent(order.TenantId, "Order.Cancelled", new { OrderId = order.Id, Reason = reason });
+        var customerEmail = order.CustomerAccountId.HasValue
+            ? await _db.CustomerAccounts.AsNoTracking()
+                .Where(account => account.TenantId == order.TenantId && account.Id == order.CustomerAccountId.Value)
+                .Select(account => account.Email)
+                .FirstOrDefaultAsync(ct)
+            : null;
+        _db.PublishOutboxEvent(order.TenantId, "Order.Cancelled", new
+        {
+            OrderId = order.Id,
+            OrderNumber = order.OrderNumber,
+            NewStatus = OrderStatus.Cancelled.ToString(),
+            CustomerEmail = customerEmail,
+            order.CustomerPhone,
+            Reason = reason
+        });
 
         await _db.SaveChangesAsync(ct);
         if (transaction is not null)

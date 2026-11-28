@@ -18,8 +18,10 @@ import type {
 import { useApi } from '../../hooks/useApi';
 import { useAuth } from '../../hooks/useAuth';
 import { ErrorBanner, LoadingSpinner } from '../../components/shared';
+import { ModuleGate } from '../../components/entitlements/ModuleGate';
+import { StorefrontChannelsPanel } from './StorefrontChannelsPanel';
 
-type IntegrationTab = 'api-keys' | 'webhooks' | 'templates';
+type IntegrationTab = 'api-keys' | 'webhooks' | 'templates' | 'sales-channels';
 type ApiRole = 'Owner' | 'Manager' | 'Staff';
 type NotificationChannel = 'Email' | 'Push' | 'InApp';
 
@@ -40,6 +42,7 @@ export function IntegrationsPage() {
     ...(user.role === 'Owner' ? [{ id: 'api-keys' as const, label: 'API keys' }] : []),
     { id: 'webhooks', label: 'Webhooks' },
     { id: 'templates', label: 'Notification templates' },
+    { id: 'sales-channels', label: 'Sales channels' },
   ];
 
   return (
@@ -79,9 +82,10 @@ export function IntegrationsPage() {
       </div>
 
       <div id="integration-tabpanel" role="tabpanel" aria-labelledby={`integration-tab-${tab}`} tabIndex={0} className="min-w-0">
-        {tab === 'api-keys' && user.role === 'Owner' && <ApiKeysPanel />}
-        {tab === 'webhooks' && <WebhooksPanel />}
-        {tab === 'templates' && <NotificationTemplatesPanel />}
+        {tab === 'api-keys' && user.role === 'Owner' && <ModuleGate moduleKey="integrations_api_webhooks"><ApiKeysPanel /></ModuleGate>}
+        {tab === 'webhooks' && <ModuleGate moduleKey="integrations_api_webhooks"><WebhooksPanel /></ModuleGate>}
+        {tab === 'templates' && <ModuleGate moduleKey="notifications_templates"><NotificationTemplatesPanel /></ModuleGate>}
+        {tab === 'sales-channels' && <ModuleGate moduleKey="storefront_online_ordering"><ModuleGate moduleKey="storefront_channel_sync"><StorefrontChannelsPanel /></ModuleGate></ModuleGate>}
       </div>
     </div>
   );

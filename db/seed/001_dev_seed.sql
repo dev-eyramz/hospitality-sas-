@@ -145,6 +145,11 @@ INSERT INTO platform_admins (id, email, password_hash, is_active, created_at) VA
      TRUE, NOW())
 ON CONFLICT DO NOTHING;
 
+-- Ensure the development platform admin keeps SuperAdmin access when seeds are rerun.
+UPDATE platform_admins
+SET role = 'SuperAdmin'
+WHERE email = 'eyramd75@gmail.com';
+
 -- Uncomment to prove the double-booking guard works — this creates a
 -- second shift that overlaps the one above and assigns the SAME staff
 -- member, which should raise a 23P01 exclusion_violation:

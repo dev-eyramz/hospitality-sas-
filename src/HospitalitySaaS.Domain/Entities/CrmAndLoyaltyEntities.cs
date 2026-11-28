@@ -12,6 +12,12 @@ public class Customer : IMustHaveTenant
     public string LastName { get; set; } = string.Empty;
     public string? Email { get; set; }
     public string? Phone { get; set; }
+    public bool EmailMarketingOptIn { get; set; }
+    public DateTimeOffset? EmailMarketingConsentAt { get; set; }
+    public string? EmailMarketingConsentSource { get; set; }
+    public bool SmsMarketingOptIn { get; set; }
+    public DateTimeOffset? SmsMarketingConsentAt { get; set; }
+    public string? SmsMarketingConsentSource { get; set; }
     public string? Tags { get; set; }              // comma-separated: "VIP,Regular,Birthday-Club"
     public decimal LifetimeValue { get; set; }     // rolling sum of completed order totals
     public int VisitCount { get; set; }            // rolling count of completed orders

@@ -208,7 +208,7 @@ export function BrowsePage() {
         <div className="flex items-center gap-3">
           {settings?.logoUrl && <img src={settings.logoUrl} alt="" className="h-9 w-9 rounded-full object-cover" referrerPolicy="no-referrer" />}
           <div>
-            <span className="font-semibold text-lg block leading-tight">{tenant?.name ?? 'Storefront'}</span>
+            <span className="font-semibold text-lg block leading-tight">{settings?.shopName || tenant?.name || 'Storefront'}</span>
             {settings?.tagline && <span className="text-xs text-gray-500">{settings.tagline}</span>}
           </div>
         </div>
@@ -218,10 +218,13 @@ export function BrowsePage() {
             {session.entityType === 'Team'
               ? <Link to="/team" className="text-brand-600">My team</Link>
               : <Link to="/orders" className="text-brand-600">My orders</Link>}
+            <Link to="/reservations" className="text-brand-600">Reservations</Link>
+            <Link to="/communications" className="text-brand-600">Communication preferences</Link>
             <button onClick={logout} className="text-gray-600">Log out ({session.email})</button>
           </div>
         ) : (
           <div className="flex gap-4 text-sm">
+            <Link to="/reservations" className="text-brand-600">Reserve a table</Link>
             <Link to="/login" className="text-brand-600">Log in</Link>
             <Link to="/register" className="text-brand-600 font-medium">Register</Link>
           </div>
@@ -348,6 +351,11 @@ export function BrowsePage() {
           ))
         )}
       </main>
+
+      <footer className="flex flex-wrap gap-4 border-t px-4 sm:px-6 py-5 text-sm text-brand-600">
+        {settings?.termsAndConditions && <Link to="/terms">Terms and conditions</Link>}
+        {settings?.privacyPolicy && <Link to="/privacy">Privacy policy</Link>}
+      </footer>
 
       {cartCount > 0 && (
         <div className="fixed bottom-0 left-0 right-0 border-t bg-white px-4 sm:px-6 py-3 shadow-[0_-2px_8px_rgba(0,0,0,0.06)] max-h-[55vh] overflow-y-auto">

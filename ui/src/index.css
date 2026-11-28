@@ -90,6 +90,21 @@
 
 @layer components {
   .grid > * { min-width: 0; }
+  .lucide:not([class*="text-"]) { color: var(--icon-color); }
+  :where(
+    [class*="text-red-"],
+    [class*="text-green-"],
+    [class*="text-emerald-"],
+    [class*="text-amber-"],
+    [class*="text-yellow-"],
+    [class*="text-orange-"],
+    [class*="text-blue-"],
+    [class*="text-indigo-"],
+    [class*="text-brand-"],
+    [class*="text-purple-"],
+    [class*="text-pink-"],
+    [class*="text-white"]
+  ) .lucide:not([class*="text-"]) { color: inherit; }
 }
 
 @utility badge {
@@ -156,9 +171,10 @@
     --surface: #ffffff;
     --surface-muted: #f8f9fc;
     --surface-raised: #edf0f6;
-    --text-primary: #252a35;
-    --text-secondary: #4b5364;
-    --text-muted: #727b8d;
+    --text-primary: #202b40;
+    --text-secondary: #3e5373;
+    --text-muted: #61728b;
+    --icon-color: #5a73cf;
     --border: #dde2ec;
     --shadow-soft: none;
     --chart-grid: #e2e6ef;
@@ -177,9 +193,10 @@
     --surface: #242d3b;
     --surface-muted: #1f2734;
     --surface-raised: #2e3949;
-    --text-primary: #f0f3f8;
-    --text-secondary: #c4cbd7;
-    --text-muted: #a4afbf;
+    --text-primary: #fbfcff;
+    --text-secondary: #d0d8e6;
+    --text-muted: #b2bfd2;
+    --icon-color: #afc0ff;
     --border: #414d60;
     --shadow-soft: none;
     --chart-grid: #384457;
@@ -221,6 +238,27 @@
     --color-slate-800: var(--color-gray-800);
     --color-slate-900: var(--color-gray-900);
     --color-slate-950: var(--color-gray-950);
+  }
+
+  :root:not([data-theme='dark']) .text-gray-900,
+  :root:not([data-theme='dark']) .text-gray-800,
+  :root:not([data-theme='dark']) .text-slate-900,
+  :root:not([data-theme='dark']) .text-slate-800 {
+    color: var(--text-primary);
+  }
+
+  :root:not([data-theme='dark']) .text-gray-700,
+  :root:not([data-theme='dark']) .text-gray-600,
+  :root:not([data-theme='dark']) .text-slate-700,
+  :root:not([data-theme='dark']) .text-slate-600 {
+    color: var(--text-secondary);
+  }
+
+  :root:not([data-theme='dark']) .text-gray-500,
+  :root:not([data-theme='dark']) .text-gray-400,
+  :root:not([data-theme='dark']) .text-slate-500,
+  :root:not([data-theme='dark']) .text-slate-400 {
+    color: var(--text-muted);
   }
 }
 

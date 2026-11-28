@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using HospitalitySaaS.Api.Security;
+using HospitalitySaaS.Api.Storefront;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -25,11 +26,14 @@ public class MenuCategoriesController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
+    private readonly StorefrontChannelSyncService _channelSync;
 
-    public MenuCategoriesController(AppDbContext db, ITenantContext tenantContext)
+    public MenuCategoriesController(
+        AppDbContext db, ITenantContext tenantContext, StorefrontChannelSyncService channelSync)
     {
         _db = db;
         _tenantContext = tenantContext;
+        _channelSync = channelSync;
     }
 
     [HttpGet]
@@ -80,9 +84,15 @@ public class MenuCategoriesController : ControllerBase
         if (category is null)
             return NotFound();
 
+        var nameChanged = dto.Name is not null && !string.Equals(category.Name, dto.Name, StringComparison.Ordinal);
         if (dto.Name is not null) category.Name = dto.Name;
         if (dto.DisplayOrder is not null) category.DisplayOrder = dto.DisplayOrder.Value;
 
+        if (nameChanged)
+        {
+            var items = await _db.MenuItems.Where(item => item.MenuCategoryId == id).ToListAsync(ct);
+            await _channelSync.StageMenuItemsChangeAsync(items, "upsert", ct);
+        }
         await _db.SaveChangesAsync(ct);
         return Ok();
     }
@@ -102,6 +112,10 @@ public class MenuCategoriesController : ControllerBase
         if (category is null)
             return NotFound();
 
+        var items = await _db.MenuItems.Where(item => item.MenuCategoryId == id).ToListAsync(ct);
+        foreach (var item in items)
+            item.MenuCategoryId = null;
+        await _channelSync.StageMenuItemsChangeAsync(items, "upsert", ct);
         _db.Set<MenuCategory>().Remove(category);
         await _db.SaveChangesAsync(ct);
         return Ok();

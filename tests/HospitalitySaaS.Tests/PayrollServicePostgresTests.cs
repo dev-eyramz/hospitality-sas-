@@ -323,6 +323,9 @@ public sealed class PayrollServicePostgresTests
             CancellationToken.None);
         Assert.True(beneficiary.Success, beneficiary.Error);
         Assert.Equal("paystack", beneficiary.Beneficiary!.Provider);
+        var listedBeneficiaries = await salaryPayments.ListBeneficiariesAsync(tenantId, CancellationToken.None);
+        Assert.Single(listedBeneficiaries);
+        Assert.Equal(beneficiary.Beneficiary.Id, listedBeneficiaries[0].BeneficiaryId);
 
         var insufficientBalance = await salaryPayments.PayRunAsync(
             tenantId, recalculated.PayrollRunId.Value, new DateOnly(2026, 10, 31),

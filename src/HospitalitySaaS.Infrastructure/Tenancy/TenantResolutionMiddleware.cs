@@ -149,6 +149,7 @@ public class TenantResolutionMiddleware
         path.StartsWithSegments("/favicon.ico") ||
         path.StartsWithSegments("/api/signup") ||
         path.StartsWithSegments("/api/v1/payments/webhook") ||
+        path.StartsWithSegments("/api/v1/webhooks/storefront-channels") ||
         // Auth endpoints resolve tenant from the request body (subdomain field)
         // rather than from the URL, so they're tenant-exempt at the middleware level.
         path.StartsWithSegments("/api/v1/auth") ||

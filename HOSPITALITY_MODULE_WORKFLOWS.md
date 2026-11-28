@@ -1,4 +1,231 @@
-# Phase 3 — Tenant-Scoped Storefront: Implementation Status
+# Hospitality module workflows
+
+This file consolidates the previous finance, hotel PMS, payroll, and tenant-scoped storefront notes. Their original implementation and validation notes are retained; dates and statements inside those sections describe the state recorded when each note was written.
+
+## Contents
+
+- [Finance Phase 2](#finance-phase-2)
+- [Hotel PMS workflows](#hotel-pms-workflows)
+- [Payroll Phase 3](#payroll-phase-3)
+- [Phase 3 — Tenant-Scoped Storefront](#phase-3-storefront)
+
+## Finance Phase 2
+
+Finance Phase 2 adds AR/AP invoice posting and settlement, transaction-level
+foreign-currency detail, and bank statement reconciliation.
+
+### AR/AP invoices and settlements
+
+Create invoices and settle them through:
+
+- `POST /api/v1/finance/ar/invoices`
+- `POST /api/v1/finance/ar/invoices/{id}/receipts`
+- `POST /api/v1/finance/ap/invoices`
+- `POST /api/v1/finance/ap/invoices/{id}/payments`
+
+Invoice creation requires an approved exchange rate effective on the invoice
+date. Accrual invoices post AR/AP and revenue/expense/tax lines immediately.
+Cash-basis invoices recognize revenue/expense and tax proportionally as
+settlements are received or paid. Each invoice records its accounting basis so
+later settings changes do not change its accounting treatment.
+
+An AP invoice may be linked to one fully received purchase order. The supplier,
+venue, base currency, and subtotal must match the order, and the linked invoice
+debits the configured inventory asset account. Partial PO receipts are not
+supported.
+
+A settlement supplies both the amount applied in invoice currency and the
+amount received or paid in bank-account currency. The approved rates for the
+transaction date must convert both amounts to the same base-currency amount.
+Realized exchange gains or losses are posted against the configured FX
+accounts. Fees and discounts are not implicitly included; record them
+separately. Invoice and settlement requests require idempotency keys.
+
+### Bank reconciliation
+
+Create a bank account mapped to an active debit-balance asset account, then
+create a statement and import its signed transactions:
+
+- `POST /api/v1/finance/bank-accounts`
+- `POST /api/v1/finance/bank-reconciliations`
+- `POST /api/v1/finance/bank-reconciliations/{id}/transactions`
+- `GET /api/v1/finance/bank-transactions/{id}/match-options`
+- `POST /api/v1/finance/bank-transactions/{id}/match`
+- `POST /api/v1/finance/bank-reconciliations/{id}/complete`
+
+Statements for each bank account must be consecutive and reconciled in
+chronological order. The first opening balance must equal the configured bank
+account opening balance; later openings must equal the prior completed
+statement's closing balance. Completion requires every imported statement
+transaction and every posted GL movement for the mapped account during the
+statement period to be matched, with opening balance plus net movement equal
+to closing balance. Matched transactions and completed reconciliations are
+immutable. New settlements, journal postings, and reversals that would change a
+bank account's ledger balance inside a completed statement period are rejected.
+
+### Transaction currency and limitations
+
+Posted journal lines retain their base-currency debit/credit amounts and may
+also retain a signed transaction-currency amount and currency code. This
+preserves the source-currency detail without changing base-currency balancing.
+
+Settlement does not silently convert legacy invoices that lack the new
+carrying-value and rate data; those invoices need an explicit migration or
+re-entry path. Fees/discounts and automatic bank-feed integrations are outside
+this workflow. This phase does not complete the broader PMS or payroll work.
+
+## Hotel PMS workflows
+
+Migration 073 adds the first working hotel operations slice on top of the
+existing room, guest, reservation, folio, and housekeeping tables.
+
+Migration 076 adds the H1 property-setup slice:
+
+- Room-type amenities and room features.
+- Effective-dated rate plans and seasonal rates, including minimum-stay
+  requirements. Availability quotes require complete nightly coverage, and
+  reservations retain the selected rate plan and per-night price snapshot.
+- Charge codes mapped to venue-compatible GL accounts and effective-dated
+  tax/service-charge rule configuration.
+
+Migration 077 adds guest-profile preferences, corporate accounts, and an
+audited duplicate-merge workflow that transfers reservations to the surviving
+guest profile.
+
+Migration 078 adds tenant/property-scoped reservation groups and links
+individual reservations to a group with idempotent group creation.
+
+Migration 079 adds versioned, effective-dated rate-plan snapshots for
+reservation deposits and cancellation/no-show policies. Reservation creation
+calculates the required deposit and due date from the quoted stay; cancellation
+and no-show transitions evaluate the saved policy in the venue time zone.
+Migration 080 adds folio windows, transfer records, and Finance metadata for
+folio charges and payments. Night-audit close and PMS report APIs use the
+existing `night_audits` report snapshot fields. Migration 081 prevents updates
+to a closed night-audit record at the database layer. Migration 082 adds deposit
+application/refund ledgers, adjustment/void approvals, city-ledger settlement
+records, and corporate-account links to Finance customers.
+
+### Delivered
+
+- Owner/Manager APIs and staff UI for room types, rooms, guest profiles,
+  room availability, reservations, and housekeeping tasks.
+- Venue configuration includes hotel check-in/check-out times and bounded
+  early-arrival/late-departure allowances. Check-in is venue-timezone-aware and
+  rejects arrivals before the configured window or before the stay date;
+  check-out enforces the configured checkout deadline and allowance.
+- Reservation requests snapshot the room type's nightly rate and tenant base
+  currency. Availability uses half-open stay dates (`check-in <= date <
+  check-out`) and only Reserved/CheckedIn reservations consume a room.
+- Room locks serialize bookings and state transitions; PostgreSQL overlap and
+  unique constraints provide a final concurrency guard. Reservation and guest
+  creation use idempotency keys.
+- Reserved stays can be modified with a fresh capacity, overlap, and rate
+  coverage check. Active reservations can move between rooms of the same room
+  type; in-house moves require a clean destination and automatically open a
+  housekeeping task for the vacated room.
+- Guest search excludes merged profiles by default. Guest preferences are
+  tenant-scoped JSON objects and are omitted from guest audit snapshots;
+  corporate links must remain within the tenant. Merging preserves target data,
+  refuses conflicting corporate/preference values, and repoints reservations
+  without deleting the source profile.
+- Reservation groups have venue-scoped codes and may have an active guest
+  organizer. Reservations can be attached to a group without changing their
+  per-room overlap or rate-quote behavior.
+- Rate plans can configure fixed or stay-percentage deposits due at booking,
+  a number of days before arrival, or check-in. Reservations snapshot the
+  selected policy, required amount, and due date.
+- Check-in requires a vacant-clean room and an open folio. When a deposit is
+  due, it must be collected first. Collection is idempotent and posts cash
+  against a configured deposit-liability account; the liability is not treated
+  as earned revenue.
+- Cancellation/no-show rules support free-cancellation days and fixed,
+  first-night, full-stay, or percentage fees. Assessed fees require the
+  configured fee code, `HOTEL-AR`, and an open Finance period, then create a
+  balanced posted journal and folio charge atomically.
+- Folio workflows support multiple windows, mapped charges, direct payments,
+  transfers, partial deposit applications and refunds, payment refunds, and
+  independently approved adjustments/voids. Deposit applications release the
+  liability against `HOTEL-AR`; deposit refunds debit the liability rather than
+  revenue. All monetary movements post balanced journals and use idempotency
+  keys.
+- City-ledger settlement requires an active corporate account mapped to a
+  tenant Finance customer. It creates an AR invoice through `FinanceService`
+  and closes the folio without posting revenue a second time; revenue was
+  already recognized by the original folio charges. AR receipts continue
+  through the Finance settlement workflow.
+- Check-out requires a zero folio balance and no outstanding deposit or
+  unresolved approval; it closes the folio/windows, releases the room, and
+  creates the room-turn housekeeping task in one transaction. A city-ledger
+  invoice can settle a positive balance before check-out.
+- Night audit blocks unresolved arrivals, posts the in-house nightly room,
+  tax, and service-charge amounts from saved reservation rate snapshots,
+  updates folio balances, posts one summarized balanced Finance journal, and
+  closes the business date with an immutable report snapshot. Reclosing a
+  closed date is rejected. The snapshot includes occupancy, ADR, RevPAR,
+  revenue by department, and payment totals by method.
+- PMS report APIs expose occupancy/ADR/RevPAR, arrivals and departures,
+  in-house guests, revenue by charge code, cancellation/no-show events,
+  housekeeping productivity, and a manager's flash report. Dedicated folio,
+  night-audit, and report screens are available in the PMS UI.
+- Tenant/property foreign references are checked in the database. Guest audit
+  records omit direct personal details; the underlying guest data remains
+  tenant-scoped by RLS.
+
+### Remaining work
+
+Front-desk/housekeeping-specific roles and late-checkout fee schedules remain.
+Global payroll expansion and other non-PMS ERP gaps are tracked separately.
+
+## Payroll Phase 3
+
+### Current workflow
+
+Payroll runs require an approved, effective-dated jurisdiction and an effective-dated staff tax profile for every included employee. Draft calculations snapshot:
+
+- Gross, basic, and overtime pay.
+- Tax jurisdiction and tax-rule JSON.
+- Employee tax residency and worker category.
+- Jurisdiction-defined standard deductions, assigned employee deductions, and employer contributions.
+- Taxable gross, employee tax, deductions, contributions, and net pay.
+
+Each run uses one payroll currency; employees in other currencies are processed in separate runs for the same period. Finalizing a run verifies that its source inputs and approved period-end exchange rate have not changed, rejects open or unapproved time entries, converts the accrual to Finance base currency, posts a balanced journal, and issues immutable stored payslips with downloadable PDFs. Marking a run paid requires a payment date, uses the approved rate effective on that date, clears the accrued base-currency liability, and posts any realized FX difference to the configured gain/loss account. PAYE filing batches are reports built from finalized or paid payslips. They are not submitted to a tax authority; after filing externally, an owner can record the submission reference.
+
+Jurisdiction rules must be reviewed and approved by a tenant owner. Approved tax rules cannot be edited; create a new rules version for changes. Effective-dated profiles and deductions cannot overlap for the same employee/type. The calculation engine supports annualized progressive rates, non-resident rates, casual-worker rates, configured pre-tax deductions, and jurisdiction-defined overtime rates.
+
+Payroll endpoints use tenant job-role authorization: users assigned Payroll/HR can perform payroll workflows, while actions explicitly restricted to owners remain owner-only.
+
+### Ghana 2026 preset
+
+The GRA's [PAYE guidance](https://gra.gov.gh/domestic-tax/tax-types/paye/) lists these 2026 resident annual chargeable-income bands:
+
+| Annual chargeable income band | Rate |
+| --- | ---: |
+| First GHS 7,056 | 0% |
+| Next GHS 960 | 5% |
+| Next GHS 1,200 | 10% |
+| Next GHS 34,800 | 17.5% |
+| Next GHS 192,000 | 25% |
+| Next GHS 363,984 | 30% |
+| Exceeding GHS 600,000 | 35% |
+
+The preset also models the GRA-published 25% non-resident rate, 5% casual-worker tax, and applicable monthly special overtime rates (resident qualifying junior staff: 5% up to 50% of monthly basic salary and 10% on the excess; non-resident overtime: 20%). Special overtime calculations fail closed unless the run covers a complete calendar month. The 2026 rates took effect on 1 September 2026; the preset does not cover earlier periods.
+
+The preset automatically calculates employee SSNIT at 5.5% of basic salary as a pre-tax deduction for Employee tax profiles, following the GRA PAYE guidance. Casual profiles do not receive this deduction. Owners must still confirm worker eligibility and current SSNIT limits before approving the rules. Employer contribution rates, ceilings, and filing requirements must likewise be verified and configured before use.
+
+### Known scope limits
+
+- The Ghana preset does not model bonus treatment, allowances and benefits in kind, other income, annual PAYE reconciliation, or external filing formats/submission. These amounts must not be omitted from a real statutory calculation.
+- Payroll journals require active tenant-wide chart-of-account mappings for wage expense, employer contributions, employee tax, employee deductions, net wages payable, and payment cash/bank. Finalization and payment fail clearly until these mappings and an open accounting period are configured.
+- Foreign-currency runs require approved tenant exchange rates effective on the period end and payment date. A non-zero realized FX difference also requires the tenant's realized FX gain/loss account mapping.
+- A run cannot mix payroll currencies. Create one run per currency and period; each run snapshots its payroll currency, Finance base currency, and exchange rates so later rate changes cannot rewrite posted amounts.
+- Ghana rules before 1 September 2026 and built-in presets for other jurisdictions/years are not supplied. Owners can configure a jurisdiction with `PayrollTaxRules` JSON and a source URL, then approve it; this is configuration support, not a verified country preset. A run without an active approved ruleset covering the full period is rejected.
+- The requested rollout after Ghana is Kenya, Nigeria, Togo, Burkina Faso, Cameroon, China, France, England/UK, and the UAE. These jurisdictions are not yet shipped as verified presets. Local/regional rules, nationality/residency distinctions, cumulative tax calculations, and mandatory contribution ceilings need explicit modeling and official-source validation before a preset can be approved.
+- Employee deductions and employer contributions can currently be configured and assigned as effective-dated fixed amounts or percentages. Statutory contribution schedules, caps, country eligibility, and cumulative year-to-date limits are not automatically evaluated by the payroll calculator.
+- Payroll is not a substitute for jurisdiction-specific professional review. Owner approval records tenant configuration; it is not legal certification.
+
+<a id="phase-3-storefront"></a>
+## Phase 3 — Tenant-Scoped Storefront: Implementation Status
 
 Tenant-scoped storefront customer registration/login (Individual /
 Team), per the locked scope: reachable only at a tenant's own
@@ -8,7 +235,7 @@ approval before any credential exists. Global marketplace storefront
 door-left-open notes below for what would need to change to add it
 later.
 
-## Design recap
+### Design recap
 
 **Three-way identity split**, extending the pattern this codebase
 already uses for staff (`UserAccount` = login identity, `StaffMember` =
@@ -60,9 +287,9 @@ being on their tenant's subdomain, because that's the only way
 `ITenantContext.TenantId` gets populated for that request — there's no
 tenant parameter anywhere in `CustomerAccountService` to get wrong.
 
-## What's in this snapshot
+### What's in this snapshot
 
-### DB
+#### DB
 - `058_storefront_customer_accounts.sql` — `customer_accounts`
   (entity-type/team-kind CHECK constraints + trigger-enforced shape,
   KYC/KYB as `jsonb`, approval workflow columns, redacted audit
@@ -70,13 +297,13 @@ tenant parameter anywhere in `CustomerAccountService` to get wrong.
   existing `file_uploads`), `customer_refresh_tokens` (separate token
   space from staff `refresh_tokens`)
 
-### Domain / Infrastructure
+#### Domain / Infrastructure
 - `Entities/StorefrontEntities.cs` — `CustomerAccount`,
   `CustomerAccountDocument`, `CustomerRefreshToken`,
   `CustomerEntityType`, `CustomerTeamKind`, `CustomerAccountStatus`
 - `AppDbContext` — `DbSet`s + full mapping for all three new entities
 
-### Application
+#### Application
 - `Application/Storefront/CustomerAccountService.cs` —
   `RegisterIndividualAsync`/`RegisterTeamAsync` (re-application after
   rejection UPDATEs the same row rather than inserting a duplicate),
@@ -87,7 +314,7 @@ tenant parameter anywhere in `CustomerAccountService` to get wrong.
   `LoginAsync`/`RefreshAsync` (rotate-on-use, revoke-chain-on-reuse,
   same shape as staff refresh), `ChangePasswordAsync`
 
-### Api
+#### Api
 - `Controllers/StorefrontController.cs` — `StorefrontAuthController`
   (`/api/v1/storefront/auth/*`: register/individual, register/team,
   register/{id}/documents, login, refresh, change-password, me — all
@@ -98,7 +325,7 @@ tenant parameter anywhere in `CustomerAccountService` to get wrong.
   approve, reject)
 - `Program.cs` — `CustomerAccountService` registered
 
-### Frontend — separate `storefront/` app, deployed at `/shop/`
+#### Frontend — separate `storefront/` app, deployed at `/shop/`
 Deliberately a second Vite app, not new routes bolted onto `ui/`:
 `ui/` is the tenant staff/admin management system (different users and
 auth); `storefront/` is the customer-facing app served at
@@ -136,7 +363,7 @@ auth client and independent Vite build.
 - `src/App.tsx`/`main.tsx`/`index.css` — routing (`/`, `/register`,
   `/login`) and entrypoint
 
-## Production-readiness review — fixes applied (this round)
+### Production-readiness review — fixes applied (this round)
 
 A production-readiness pass over the storefront code turned up 5
 issues, in priority order. All 5 are now fixed:
@@ -189,14 +416,14 @@ issues, in priority order. All 5 are now fixed:
    automatic model validation now rejects malformed payloads with a
    400 before any handler code runs.
 
-## Historical review notes (before Stage 5–7 integration)
+### Historical review notes (before Stage 5–7 integration)
 
 - **No `dotnet restore`/build was run.** This container's network
   allowlist doesn't include nuget.org (only npm/pip/crates/github
   registries are reachable), so the C# additions in this and the prior
-  round are unverified by a real compile — reviewed by hand against
-  the existing codebase's exact field names/signatures, but treat them
-  as needing a first `dotnet build` pass before deploying, same as any
+  round are unverified by a real compile — reviewed by hand against the
+  existing codebase's exact field names/signatures, but treat them as
+  needing a first `dotnet build` pass before deploying, same as any
   hand-written diff.
 - **`storefront/` npm install was not run** for the same reason
   (registry.npmjs.org IS reachable, but doing a full install/build
@@ -236,7 +463,7 @@ issues, in priority order. All 5 are now fixed:
 - The open-item list below predates the Stage 5–7 integration. See the
   current validation and remaining limitations below.
 
-## Current validation
+### Current validation
 
 - The API builds locally with .NET 10; the staff UI and customer
   storefront both pass their production TypeScript/Vite builds.
@@ -246,7 +473,7 @@ issues, in priority order. All 5 are now fixed:
 - Backend tests and focused EF model-mapping tests run through the
   test project, which now explicitly enables test execution.
 
-## Open items (partially addressed this round — see checked items)
+### Open items (partially addressed this round — see checked items)
 
 
 - **Anonymous menu/venue browse endpoint.** ~~Open item~~ — **done**:
@@ -348,7 +575,7 @@ issues, in priority order. All 5 are now fixed:
   needing `customer_accounts` to change shape.
 
 
-## Round 6 additions (password reset → branding)
+### Round 6 additions (password reset → branding)
 - **Account recovery (061).** Forgot/reset password and email
   verification for customers; single-use hashed tokens, same response
   for known/unknown emails, reset revokes all refresh tokens. Invite-
@@ -379,7 +606,7 @@ issues, in priority order. All 5 are now fixed:
   would have made registration (`teamKind`) and checkout
   (`fulfillmentType`) fail with names; storefront DTOs now opt in.
 
-## Still open
+### Still open
 - Autonomous recurring orders; templates are manually retriggered.
 - Delivery fees/zones and delivery checkout (the storefront checkout
   currently offers pickup).

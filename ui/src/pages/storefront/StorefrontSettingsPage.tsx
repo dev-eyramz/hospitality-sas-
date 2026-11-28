@@ -6,12 +6,14 @@ interface Settings {
   tagline: string | null; description: string | null; logoUrl: string | null; primaryColor: string | null;
   contactPhone: string | null; contactEmail: string | null; address: string | null; openingHours: string | null;
   minOrderAmount: number; orderingPaused: boolean; pausedMessage: string | null;
+  shopName: string | null; termsAndConditions: string | null; privacyPolicy: string | null;
 }
 
 /** Tenant-admin editor for what customers see on the storefront (StorefrontSettingsController, Owner/Manager). */
 export function StorefrontSettingsPage() {
   const [form, setForm] = useState<Settings | null>(null);
   const [saving, setSaving] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -36,6 +38,25 @@ export function StorefrontSettingsPage() {
     } finally { setSaving(false); }
   }
 
+  async function uploadLogo(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingLogo(true);
+    setMsg(null);
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      const result = await api.postFormData<{ logoUrl: string }>('/storefront/settings/logo', body);
+      setForm(current => current ? { ...current, logoUrl: result.logoUrl } : current);
+      setMsg({ ok: true, text: 'Logo uploaded and saved.' });
+    } catch (err) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : 'Could not upload logo.' });
+    } finally {
+      setUploadingLogo(false);
+      e.target.value = '';
+    }
+  }
+
   const input = 'w-full border rounded-lg px-3 py-2 text-sm';
   const label = 'block text-sm font-medium text-gray-700 mb-1';
   const hostname = window.location.hostname;
@@ -56,9 +77,17 @@ export function StorefrontSettingsPage() {
       </div>
 
       <section className="space-y-4">
-        <div><label className={label}>Tagline</label><input className={input} maxLength={160} value={form.tagline ?? ''} onChange={text('tagline')} /></div>
+        <div><label className={label}>Shop name</label><input className={input} maxLength={120} value={form.shopName ?? ''} onChange={text('shopName')} placeholder="Shown instead of your tenant name" /></div>
+        <div><label className={label}>Tagline / motto / slogan</label><input className={input} maxLength={160} value={form.tagline ?? ''} onChange={text('tagline')} /></div>
         <div><label className={label}>About</label><textarea className={input} rows={3} maxLength={2000} value={form.description ?? ''} onChange={text('description')} /></div>
-        <div><label className={label}>Logo link (https://…)</label><input className={input} maxLength={500} value={form.logoUrl ?? ''} onChange={text('logoUrl')} /></div>
+        <div>
+          <label className={label}>Logo image</label>
+          <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className={input} onChange={uploadLogo} disabled={uploadingLogo} />
+          {uploadingLogo && <p className="mt-1 text-xs text-gray-500">Uploading logo…</p>}
+          {form.logoUrl && <img src={form.logoUrl} alt="Current storefront logo" className="mt-2 h-16 w-16 rounded-lg border object-cover" />}
+          <label className={`${label} mt-3`}>Or provide an HTTPS image link</label>
+          <input className={input} maxLength={500} value={form.logoUrl ?? ''} onChange={text('logoUrl')} />
+        </div>
         <div>
           <label className={label}>Brand colour</label>
           <div className="flex items-center gap-3">
@@ -66,6 +95,19 @@ export function StorefrontSettingsPage() {
             <input className={input} placeholder="#2563eb" maxLength={7} value={form.primaryColor ?? ''} onChange={text('primaryColor')} />
           </div>
         </div>
+      </section>
+
+      <section className="space-y-4">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-500">Customer policies</h2>
+        <div>
+          <label className={label}>Terms and conditions</label>
+          <textarea className={input} rows={6} maxLength={12000} value={form.termsAndConditions ?? ''} onChange={text('termsAndConditions')} />
+        </div>
+        <div>
+          <label className={label}>Privacy policy</label>
+          <textarea className={input} rows={6} maxLength={12000} value={form.privacyPolicy ?? ''} onChange={text('privacyPolicy')} />
+        </div>
+        <p className="text-xs text-gray-500">Customers can view these as text pages from the storefront footer.</p>
       </section>
 
       <section className="space-y-4">

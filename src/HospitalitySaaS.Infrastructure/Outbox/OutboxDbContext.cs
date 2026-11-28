@@ -8,13 +8,11 @@ namespace HospitalitySaaS.Infrastructure.Outbox;
 /// would mean this context is registered with the app_user connection
 /// string and the TenantSessionCommandInterceptor — neither of which
 /// is right for a background worker with no per-request tenant. This
-/// context maps outbox_events plus the two webhook tables
-/// WebhookOutboxEventSender needs cross-tenant access to (reading
-/// every tenant's active subscriptions, writing delivery attempts —
-/// see 045_webhook_subscriptions.sql's doc comment on the app_worker
-/// grant this required), has no global query filters, and is
-/// configured (in Program.cs) with the app_worker connection string
-/// (BYPASSRLS — see migration 014).
+/// context maps outbox_events plus the webhook, notification, and
+/// customer campaign tables the background senders need. It has no
+/// global query filters and is configured (in Program.cs) with the
+/// app_worker connection string (BYPASSRLS — see migration 014); its
+/// grants are deliberately limited by each feature's migration.
 /// </summary>
 public class OutboxDbContext : DbContext
 {
@@ -35,6 +33,10 @@ public class OutboxDbContext : DbContext
     public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
     public DbSet<InAppNotification> InAppNotifications => Set<InAppNotification>();
     public DbSet<PushDeliveryAttempt> PushDeliveryAttempts => Set<PushDeliveryAttempt>();
+    public DbSet<CustomerMessageCampaign> CustomerMessageCampaigns => Set<CustomerMessageCampaign>();
+    public DbSet<CustomerMessageDelivery> CustomerMessageDeliveries => Set<CustomerMessageDelivery>();
+    public DbSet<CustomerMessageContactState> CustomerMessageContactStates => Set<CustomerMessageContactState>();
+    public DbSet<StorefrontChannelConnection> StorefrontChannelConnections => Set<StorefrontChannelConnection>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -50,6 +52,17 @@ public class OutboxDbContext : DbContext
             entity.Property(e => e.DeadLetteredAt).HasColumnName("dead_lettered_at");
             entity.Property(e => e.LastError).HasColumnName("last_error");
             entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+        });
+
+        modelBuilder.Entity<StorefrontChannelConnection>(entity =>
+        {
+            entity.ToTable("storefront_channel_connections");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Id).HasColumnName("id");
+            entity.Property(item => item.TenantId).HasColumnName("tenant_id");
+            entity.Property(item => item.Provider).HasColumnName("provider");
+            entity.Property(item => item.IsActive).HasColumnName("is_active");
+            entity.Property(item => item.WebhookSecretHash).HasColumnName("webhook_secret_hash");
         });
 
         modelBuilder.Entity<WebhookSubscription>(entity =>
@@ -149,6 +162,58 @@ public class OutboxDbContext : DbContext
             entity.Property(e => e.Success).HasColumnName("success");
             entity.Property(e => e.Error).HasColumnName("error");
             entity.Property(e => e.AttemptedAt).HasColumnName("attempted_at");
+        });
+
+        modelBuilder.Entity<CustomerMessageCampaign>(entity =>
+        {
+            entity.ToTable("customer_message_campaigns");
+            entity.HasKey(c => c.Id);
+            entity.Property(c => c.Id).HasColumnName("id");
+            entity.Property(c => c.TenantId).HasColumnName("tenant_id");
+            entity.Property(c => c.Name).HasColumnName("name");
+            entity.Property(c => c.Subject).HasColumnName("subject");
+            entity.Property(c => c.Body).HasColumnName("body");
+            entity.Property(c => c.Status).HasColumnName("status");
+            entity.Property(c => c.CreatedByUserAccountId).HasColumnName("created_by_user_account_id");
+            entity.Property(c => c.CreatedAt).HasColumnName("created_at");
+            entity.Property(c => c.CompletedAt).HasColumnName("completed_at");
+            entity.HasAlternateKey(c => new { c.TenantId, c.Id });
+        });
+
+        modelBuilder.Entity<CustomerMessageDelivery>(entity =>
+        {
+            entity.ToTable("customer_message_deliveries");
+            entity.HasKey(d => d.Id);
+            entity.Property(d => d.Id).HasColumnName("id");
+            entity.Property(d => d.TenantId).HasColumnName("tenant_id");
+            entity.Property(d => d.CampaignId).HasColumnName("campaign_id");
+            entity.Property(d => d.Channel).HasColumnName("channel");
+            entity.Property(d => d.RecipientType).HasColumnName("recipient_type");
+            entity.Property(d => d.RecipientId).HasColumnName("recipient_id");
+            entity.Property(d => d.RecipientName).HasColumnName("recipient_name");
+            entity.Property(d => d.Destination).HasColumnName("destination");
+            entity.Property(d => d.Status).HasColumnName("status");
+            entity.Property(d => d.AttemptCount).HasColumnName("attempt_count");
+            entity.Property(d => d.LastError).HasColumnName("last_error");
+            entity.Property(d => d.SentAt).HasColumnName("sent_at");
+            entity.Property(d => d.CreatedAt).HasColumnName("created_at");
+            entity.HasOne(d => d.Campaign).WithMany(c => c.Deliveries)
+                .HasForeignKey(d => new { d.TenantId, d.CampaignId })
+                .HasPrincipalKey(c => new { c.TenantId, c.Id })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<CustomerMessageContactState>(entity =>
+        {
+            entity.HasNoKey();
+            entity.Property(c => c.Id).HasColumnName("id");
+            entity.Property(c => c.TenantId).HasColumnName("tenant_id");
+            entity.Property(c => c.Email).HasColumnName("email");
+            entity.Property(c => c.Phone).HasColumnName("phone");
+            entity.Property(c => c.EmailMarketingOptIn).HasColumnName("email_marketing_opt_in");
+            entity.Property(c => c.SmsMarketingOptIn).HasColumnName("sms_marketing_opt_in");
+            entity.Property(c => c.IsActive).HasColumnName("is_active");
+            entity.Property(c => c.Status).HasColumnName("status");
         });
 
         // Read-only: UnifiedNotificationDispatcher needs tenant integration config

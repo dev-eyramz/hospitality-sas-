@@ -157,10 +157,13 @@ public static class StorefrontModelConfiguration
         mb.Entity<StorefrontSettings>().ToTable("storefront_settings");
         mb.Entity<StorefrontSettings>().HasKey(e => e.TenantId);
         mb.Entity<StorefrontSettings>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        mb.Entity<StorefrontSettings>().Property(e => e.ShopName).HasColumnName("shop_name");
         mb.Entity<StorefrontSettings>().Property(e => e.Tagline).HasColumnName("tagline");
         mb.Entity<StorefrontSettings>().Property(e => e.Description).HasColumnName("description");
         mb.Entity<StorefrontSettings>().Property(e => e.LogoUrl).HasColumnName("logo_url");
         mb.Entity<StorefrontSettings>().Property(e => e.PrimaryColor).HasColumnName("primary_color");
+        mb.Entity<StorefrontSettings>().Property(e => e.TermsAndConditions).HasColumnName("terms_and_conditions");
+        mb.Entity<StorefrontSettings>().Property(e => e.PrivacyPolicy).HasColumnName("privacy_policy");
         mb.Entity<StorefrontSettings>().Property(e => e.ContactPhone).HasColumnName("contact_phone");
         mb.Entity<StorefrontSettings>().Property(e => e.ContactEmail).HasColumnName("contact_email");
         mb.Entity<StorefrontSettings>().Property(e => e.Address).HasColumnName("address");
@@ -169,6 +172,83 @@ public static class StorefrontModelConfiguration
         mb.Entity<StorefrontSettings>().Property(e => e.OrderingPaused).HasColumnName("ordering_paused");
         mb.Entity<StorefrontSettings>().Property(e => e.PausedMessage).HasColumnName("paused_message");
         mb.Entity<StorefrontSettings>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
+        mb.Entity<CatalogImportBatch>().ToTable("catalog_import_batches");
+        mb.Entity<CatalogImportBatch>().HasKey(e => e.Id);
+        mb.Entity<CatalogImportBatch>().Property(e => e.Id).HasColumnName("id");
+        mb.Entity<CatalogImportBatch>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        mb.Entity<CatalogImportBatch>().Property(e => e.VenueId).HasColumnName("venue_id");
+        mb.Entity<CatalogImportBatch>().Property(e => e.ImportType).HasColumnName("import_type");
+        mb.Entity<CatalogImportBatch>().Property(e => e.FileName).HasColumnName("file_name");
+        mb.Entity<CatalogImportBatch>().Property(e => e.Status).HasColumnName("status");
+        mb.Entity<CatalogImportBatch>().Property(e => e.RowsJson).HasColumnName("rows_json").HasColumnType("jsonb");
+        mb.Entity<CatalogImportBatch>().Property(e => e.PreviewJson).HasColumnName("preview_json").HasColumnType("jsonb");
+        mb.Entity<CatalogImportBatch>().Property(e => e.TotalRows).HasColumnName("total_rows");
+        mb.Entity<CatalogImportBatch>().Property(e => e.ValidRows).HasColumnName("valid_rows");
+        mb.Entity<CatalogImportBatch>().Property(e => e.ErrorRows).HasColumnName("error_rows");
+        mb.Entity<CatalogImportBatch>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        mb.Entity<CatalogImportBatch>().Property(e => e.AppliedAt).HasColumnName("applied_at");
+        mb.Entity<CatalogImportBatch>().HasIndex(e => new { e.TenantId, e.CreatedAt });
+
+        mb.Entity<StorefrontChannelConnection>().ToTable("storefront_channel_connections");
+        mb.Entity<StorefrontChannelConnection>().Property(e => e.Id).HasColumnName("id");
+        mb.Entity<StorefrontChannelConnection>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        mb.Entity<StorefrontChannelConnection>().Property(e => e.VenueId).HasColumnName("venue_id");
+        mb.Entity<StorefrontChannelConnection>().Property(e => e.Provider).HasColumnName("provider");
+        mb.Entity<StorefrontChannelConnection>().Property(e => e.ExternalAccountId).HasColumnName("external_account_id");
+        mb.Entity<StorefrontChannelConnection>().Property(e => e.ProtectedAccessToken).HasColumnName("protected_access_token");
+        mb.Entity<StorefrontChannelConnection>().Property(e => e.WebhookSecretHash).HasColumnName("webhook_secret_hash");
+        mb.Entity<StorefrontChannelConnection>().Property(e => e.IsActive).HasColumnName("is_active");
+        mb.Entity<StorefrontChannelConnection>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        mb.Entity<StorefrontChannelConnection>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        mb.Entity<StorefrontChannelConnection>().HasIndex(e => new { e.TenantId, e.VenueId, e.Provider }).IsUnique();
+
+        mb.Entity<StorefrontChannelChangeReview>().ToTable("storefront_channel_change_reviews");
+        mb.Entity<StorefrontChannelChangeReview>().Property(e => e.Id).HasColumnName("id");
+        mb.Entity<StorefrontChannelChangeReview>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        mb.Entity<StorefrontChannelChangeReview>().Property(e => e.ConnectionId).HasColumnName("connection_id");
+        mb.Entity<StorefrontChannelChangeReview>().Property(e => e.MenuItemId).HasColumnName("menu_item_id");
+        mb.Entity<StorefrontChannelChangeReview>().Property(e => e.Operation).HasColumnName("operation");
+        mb.Entity<StorefrontChannelChangeReview>().Property(e => e.SnapshotJson).HasColumnName("snapshot_json").HasColumnType("jsonb");
+        mb.Entity<StorefrontChannelChangeReview>().Property(e => e.Status).HasColumnName("status");
+        mb.Entity<StorefrontChannelChangeReview>().Property(e => e.LastError).HasColumnName("last_error");
+        mb.Entity<StorefrontChannelChangeReview>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        mb.Entity<StorefrontChannelChangeReview>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        mb.Entity<StorefrontChannelChangeReview>().Property(e => e.ReviewedAt).HasColumnName("reviewed_at");
+        mb.Entity<StorefrontChannelChangeReview>().Property(e => e.SyncedAt).HasColumnName("synced_at");
+        mb.Entity<StorefrontChannelChangeReview>().HasIndex(e => new { e.ConnectionId, e.MenuItemId })
+            .IsUnique().HasFilter("status = 'pending_review'");
+
+        mb.Entity<StorefrontChannelItemMapping>().ToTable("storefront_channel_item_mappings");
+        mb.Entity<StorefrontChannelItemMapping>().Property(e => e.Id).HasColumnName("id");
+        mb.Entity<StorefrontChannelItemMapping>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        mb.Entity<StorefrontChannelItemMapping>().Property(e => e.ConnectionId).HasColumnName("connection_id");
+        mb.Entity<StorefrontChannelItemMapping>().Property(e => e.MenuItemId).HasColumnName("menu_item_id");
+        mb.Entity<StorefrontChannelItemMapping>().Property(e => e.RemoteProductId).HasColumnName("remote_product_id");
+        mb.Entity<StorefrontChannelItemMapping>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        mb.Entity<StorefrontChannelItemMapping>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        mb.Entity<StorefrontChannelItemMapping>().HasIndex(e => new { e.TenantId, e.ConnectionId, e.MenuItemId }).IsUnique();
+        mb.Entity<StorefrontChannelItemMapping>().HasIndex(e => new { e.TenantId, e.ConnectionId, e.RemoteProductId }).IsUnique();
+
+        mb.Entity<StorefrontChannelInboundOrder>().ToTable("storefront_channel_inbound_orders");
+        mb.Entity<StorefrontChannelInboundOrder>().Property(e => e.Id).HasColumnName("id");
+        mb.Entity<StorefrontChannelInboundOrder>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        mb.Entity<StorefrontChannelInboundOrder>().Property(e => e.ConnectionId).HasColumnName("connection_id");
+        mb.Entity<StorefrontChannelInboundOrder>().Property(e => e.ExternalOrderId).HasColumnName("external_order_id");
+        mb.Entity<StorefrontChannelInboundOrder>().Property(e => e.PayloadJson).HasColumnName("payload_json").HasColumnType("jsonb");
+        mb.Entity<StorefrontChannelInboundOrder>().Property(e => e.Status).HasColumnName("status");
+        mb.Entity<StorefrontChannelInboundOrder>().Property(e => e.LocalOrderId).HasColumnName("local_order_id");
+        mb.Entity<StorefrontChannelInboundOrder>().Property(e => e.LastError).HasColumnName("last_error");
+        mb.Entity<StorefrontChannelInboundOrder>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        mb.Entity<StorefrontChannelInboundOrder>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        mb.Entity<StorefrontChannelInboundOrder>().Property(e => e.ProcessedAt).HasColumnName("processed_at");
+        mb.Entity<StorefrontChannelInboundOrder>().HasIndex(e => new { e.TenantId, e.ConnectionId, e.ExternalOrderId }).IsUnique();
+
+        mb.Entity<Order>().Property(e => e.ExternalChannel).HasColumnName("external_channel");
+        mb.Entity<Order>().Property(e => e.ExternalOrderId).HasColumnName("external_order_id");
+        mb.Entity<Order>().HasIndex(e => new { e.TenantId, e.VenueId, e.ExternalChannel, e.ExternalOrderId })
+            .IsUnique()
+            .HasFilter("external_channel IS NOT NULL AND external_order_id IS NOT NULL");
 
         return mb;
     }

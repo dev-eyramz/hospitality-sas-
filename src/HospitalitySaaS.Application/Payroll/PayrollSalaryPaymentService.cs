@@ -85,7 +85,7 @@ public class PayrollSalaryPaymentService
             .ThenBy(item => item.FirstName)
             .Select(item => new { item.Id, item.FirstName, item.LastName })
             .ToListAsync(ct);
-        var staffIds = staff.Select(item => item.Id).ToArray();
+        var staffIds = staff.Select(item => item.Id).ToList();
         var beneficiaries = await _db.TenantPaymentBeneficiaries.AsNoTracking()
             .Where(item => item.TenantId == tenantId
                 && item.StaffMemberId.HasValue
@@ -262,7 +262,7 @@ public class PayrollSalaryPaymentService
         }
         await _db.SaveChangesAsync(ct);
 
-        var staffIds = slips.Where(item => item.NetPay > 0m).Select(item => item.StaffMemberId).Distinct().ToArray();
+        var staffIds = slips.Where(item => item.NetPay > 0m).Select(item => item.StaffMemberId).Distinct().ToList();
         var staff = await _db.StaffMembers.AsNoTracking()
             .Where(item => item.TenantId == tenantId && staffIds.Contains(item.Id))
             .ToDictionaryAsync(item => item.Id, ct);
@@ -379,7 +379,7 @@ public class PayrollSalaryPaymentService
         CancellationToken ct)
     {
         var payouts = await LoadCurrentPayoutsAsync(tenantId, run.Id, slips, ct);
-        var staffIds = slips.Select(item => item.StaffMemberId).Distinct().ToArray();
+        var staffIds = slips.Select(item => item.StaffMemberId).Distinct().ToList();
         var staff = await _db.StaffMembers.AsNoTracking()
             .Where(item => item.TenantId == tenantId && staffIds.Contains(item.Id))
             .ToDictionaryAsync(item => item.Id, ct);

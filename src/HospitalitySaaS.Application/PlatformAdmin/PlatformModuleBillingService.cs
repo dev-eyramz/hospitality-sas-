@@ -742,22 +742,31 @@ public class PlatformModuleBillingService
             : subscription.CurrentPeriodEnd;
         var plan = await _db.PlatformSubscriptionPlans.AsNoTracking()
             .FirstOrDefaultAsync(item => item.Id == subscription.PlanId, ct);
-        var baseAmount = plan is null
+        var listedBaseAmount = plan is null
             ? subscription.Amount
             : subscription.BillingCycle == "annual" ? plan.AnnualPrice ?? subscription.Amount : plan.MonthlyPrice;
+        var baseAmount = plan is null
+            ? listedBaseAmount
+            : PlatformSubscriptionService.ApplyPlanDiscount(plan, listedBaseAmount);
         var lines = new List<PlatformSubscriptionInvoiceLine>
         {
             new()
             {
                 InvoiceId = invoice.Id,
                 LineType = "base_plan",
-                Description = $"{plan?.DisplayName ?? "Base package"} ({subscription.BillingCycle})",
+                Description = $"{plan?.DisplayName ?? "Base package"} ({subscription.BillingCycle})"
+                    + (plan?.DiscountType is "percentage" or "fixed" ? $" · {plan.DiscountValue} {plan.DiscountType} discount" : string.Empty),
                 Quantity = 1,
                 UnitAmount = baseAmount,
                 Amount = baseAmount,
                 Currency = invoice.Currency,
                 IsBillable = true,
-                Metadata = "{}",
+                Metadata = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    listedPrice = listedBaseAmount,
+                    discountType = plan?.DiscountType ?? "none",
+                    discountValue = plan?.DiscountValue
+                }),
                 CreatedAt = now
             }
         };

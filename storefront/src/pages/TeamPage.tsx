@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useHref, useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 
 interface Invite {
@@ -26,10 +26,12 @@ interface Invoice {
  */
 export function TeamPage() {
   const navigate = useNavigate();
+  const joinPath = useHref('/join');
   const [invites, setInvites] = useState<Invite[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [newLink, setNewLink] = useState<string | null>(null);
+  const [inviteCopied, setInviteCopied] = useState(false);
   const [label, setLabel] = useState('');
   const [invitedEmail, setInvitedEmail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -61,12 +63,26 @@ export function TeamPage() {
       const r = await api.post<{ token: string }>('/team/invites', {
         label: label || null, invitedEmail: invitedEmail || null, expiresInDays: 7, maxUses: invitedEmail ? 1 : 25,
       });
-      setNewLink(`${window.location.origin}/join?token=${encodeURIComponent(r.token)}`);
+      const inviteUrl = new URL(joinPath, window.location.origin);
+      inviteUrl.searchParams.set('token', r.token);
+      setNewLink(inviteUrl.href);
+      setInviteCopied(false);
       setLabel(''); setInvitedEmail('');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create the invite.');
     } finally { setBusy(false); }
+  }
+
+  async function copyInviteLink() {
+    if (!newLink) return;
+    try {
+      await navigator.clipboard.writeText(newLink);
+      setInviteCopied(true);
+      setError(null);
+    } catch {
+      setError('Could not copy the invite link. Check clipboard permissions and try again.');
+    }
   }
 
   async function setActive(accountId: string, active: boolean) {
@@ -86,6 +102,7 @@ export function TeamPage() {
         <h1 className="text-xl font-semibold">My team</h1>
         <div className="flex flex-wrap justify-end gap-3 text-sm">
           <Link to="/team/order" className="text-brand-600 font-medium">Order meals</Link>
+          <Link to="/communications" className="text-brand-600">Communication preferences</Link>
           <Link to="/" className="text-brand-600">Back to menu</Link>
         </div>
       </div>
@@ -114,7 +131,7 @@ export function TeamPage() {
           <div className="mt-4 rounded-lg bg-green-50 p-3 text-sm break-all">
             <p className="text-green-700 mb-1">Share this link — it is shown only once:</p>
             <code>{newLink}</code>
-            <button className="block mt-2 text-brand-600" onClick={() => navigator.clipboard?.writeText(newLink)}>Copy</button>
+            <button type="button" className="block mt-2 text-brand-600" onClick={() => void copyInviteLink()}>{inviteCopied ? 'Copied' : 'Copy'}</button>
           </div>
         )}
       </section>

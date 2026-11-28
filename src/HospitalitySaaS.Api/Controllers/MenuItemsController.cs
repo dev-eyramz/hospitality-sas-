@@ -4,6 +4,7 @@ using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Outbox;
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
+using HospitalitySaaS.Api.Storefront;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -11,11 +12,11 @@ using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record MenuItemDto(Guid Id, string Name, string? Category, decimal Price, bool IsAvailable, Guid? KitchenStationId, string? PhotoUrl, Guid? MenuCategoryId);
-public record CreateMenuItemDto(Guid VenueId, string Name, string? Description, string? Category, decimal Price, Guid? KitchenStationId, Guid? MenuCategoryId = null);
+public record MenuItemDto(Guid Id, string Name, string? Category, decimal Price, bool IsAvailable, Guid? KitchenStationId, string? PhotoUrl, Guid? MenuCategoryId, string? Sku = null);
+public record CreateMenuItemDto(Guid VenueId, string Name, string? Description, string? Category, decimal Price, Guid? KitchenStationId, Guid? MenuCategoryId = null, string? Sku = null);
 public record AddIngredientDto(Guid InventoryItemId, decimal QuantityRequired);
 public record SetAvailabilityDto(bool IsAvailable, string? Reason);
-public record UpdateMenuItemDto(string? Name, string? Description, string? Category, decimal? Price, Guid? KitchenStationId, Guid? MenuCategoryId = null, bool ClearMenuCategory = false);
+public record UpdateMenuItemDto(string? Name, string? Description, string? Category, decimal? Price, Guid? KitchenStationId, Guid? MenuCategoryId = null, bool ClearMenuCategory = false, string? Sku = null, bool ClearSku = false);
 public record BulkPriceUpdateLineDto(Guid MenuItemId, decimal NewPrice);
 public record BulkPriceUpdateDto(List<BulkPriceUpdateLineDto> Updates);
 
@@ -27,12 +28,18 @@ public class MenuItemsController : ControllerBase
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
     private readonly FileUploadService _fileUploadService;
+    private readonly StorefrontChannelSyncService _channelSync;
 
-    public MenuItemsController(AppDbContext db, ITenantContext tenantContext, FileUploadService fileUploadService)
+    public MenuItemsController(
+        AppDbContext db,
+        ITenantContext tenantContext,
+        FileUploadService fileUploadService,
+        StorefrontChannelSyncService channelSync)
     {
         _db = db;
         _tenantContext = tenantContext;
         _fileUploadService = fileUploadService;
+        _channelSync = channelSync;
     }
 
     [HttpGet]
@@ -44,7 +51,7 @@ public class MenuItemsController : ControllerBase
 
         var result = await query
             .OrderBy(m => m.Category).ThenBy(m => m.Name)
-            .Select(m => new MenuItemDto(m.Id, m.Name, m.Category, m.Price, m.IsAvailable, m.KitchenStationId, m.PhotoUrl, m.MenuCategoryId))
+            .Select(m => new MenuItemDto(m.Id, m.Name, m.Category, m.Price, m.IsAvailable, m.KitchenStationId, m.PhotoUrl, m.MenuCategoryId, m.Sku))
             .ToPagedResultAsync(page, ct);
 
         return Ok(result);
@@ -56,6 +63,12 @@ public class MenuItemsController : ControllerBase
     {
         if (_tenantContext.TenantId is null)
             return BadRequest("No tenant resolved for this request.");
+        var sku = string.IsNullOrWhiteSpace(dto.Sku) ? null : dto.Sku.Trim();
+        if (sku?.Length > 100)
+            return BadRequest(new { error = "SKU cannot exceed 100 characters." });
+        if (sku is not null && await _db.MenuItems.AnyAsync(
+                item => item.VenueId == dto.VenueId && item.Sku != null && item.Sku.ToLower() == sku.ToLower(), ct))
+            return Conflict(new { error = "A menu item with this SKU already exists for the venue." });
         if (dto.MenuCategoryId is not null
             && !await _db.Set<MenuCategory>().AnyAsync(c => c.Id == dto.MenuCategoryId && c.VenueId == dto.VenueId, ct))
             return BadRequest(new { error = "Menu category must belong to the selected venue." });
@@ -66,6 +79,7 @@ public class MenuItemsController : ControllerBase
             TenantId = _tenantContext.TenantId.Value,
             VenueId = dto.VenueId,
             Name = dto.Name,
+            Sku = sku,
             Description = dto.Description,
             Category = dto.Category,
             MenuCategoryId = dto.MenuCategoryId,
@@ -75,6 +89,7 @@ public class MenuItemsController : ControllerBase
         };
 
         _db.Set<MenuItem>().Add(item);
+        await _channelSync.StageMenuItemChangeAsync(item, "upsert", ct);
         await _db.SaveChangesAsync(ct);
 
         return CreatedAtAction(nameof(List), new { id = item.Id });
@@ -90,7 +105,7 @@ public class MenuItemsController : ControllerBase
         return Ok(new
         {
             item.Id, item.VenueId, item.Name, item.Description, item.Category, item.MenuCategoryId,
-            item.Price, item.IsAvailable, item.KitchenStationId, item.PhotoUrl, item.CreatedAt
+            item.Price, item.IsAvailable, item.KitchenStationId, item.PhotoUrl, item.Sku, item.CreatedAt
         });
     }
 
@@ -117,6 +132,7 @@ public class MenuItemsController : ControllerBase
             return BadRequest(new { error = result.Error });
 
         item.PhotoUrl = result.Url;
+        await _channelSync.StageMenuItemChangeAsync(item, "upsert", ct);
         await _db.SaveChangesAsync(ct);
 
         return Ok(new { photoUrl = result.Url });
@@ -138,6 +154,7 @@ public class MenuItemsController : ControllerBase
             return NotFound();
 
         item.PhotoUrl = null;
+        await _channelSync.StageMenuItemChangeAsync(item, "upsert", ct);
         await _db.SaveChangesAsync(ct);
         return Ok();
     }
@@ -154,7 +171,16 @@ public class MenuItemsController : ControllerBase
             && !await _db.Set<MenuCategory>().AnyAsync(c => c.Id == dto.MenuCategoryId && c.VenueId == item.VenueId, ct))
             return BadRequest(new { error = "Menu category must belong to the item's venue." });
 
+        var sku = dto.ClearSku || string.IsNullOrWhiteSpace(dto.Sku) ? null : dto.Sku.Trim();
+        if (sku?.Length > 100)
+            return BadRequest(new { error = "SKU cannot exceed 100 characters." });
+        if (sku is not null && await _db.MenuItems.AnyAsync(candidate =>
+                candidate.Id != id && candidate.VenueId == item.VenueId
+                && candidate.Sku != null && candidate.Sku.ToLower() == sku.ToLower(), ct))
+            return Conflict(new { error = "A menu item with this SKU already exists for the venue." });
+
         if (dto.Name is not null) item.Name = dto.Name;
+        if (dto.ClearSku || dto.Sku is not null) item.Sku = sku;
         if (dto.Description is not null) item.Description = dto.Description;
         if (dto.Category is not null) item.Category = dto.Category;
         if (dto.Price is not null) item.Price = dto.Price.Value;
@@ -162,6 +188,7 @@ public class MenuItemsController : ControllerBase
         if (dto.ClearMenuCategory) item.MenuCategoryId = null;
         else if (dto.MenuCategoryId is not null) item.MenuCategoryId = dto.MenuCategoryId;
 
+        await _channelSync.StageMenuItemChangeAsync(item, "upsert", ct);
         await _db.SaveChangesAsync(ct);
         return Ok();
     }
@@ -179,10 +206,12 @@ public class MenuItemsController : ControllerBase
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
     {
-        var rowsAffected = await _db.Set<MenuItem>().Where(m => m.Id == id).ExecuteUpdateAsync(
-            s => s.SetProperty(m => m.IsActive, false), ct);
-
-        return rowsAffected == 0 ? NotFound() : Ok();
+        var item = await _db.Set<MenuItem>().FirstOrDefaultAsync(m => m.Id == id && m.IsActive, ct);
+        if (item is null) return NotFound();
+        item.IsActive = false;
+        await _channelSync.StageMenuItemChangeAsync(item, "delete", ct);
+        await _db.SaveChangesAsync(ct);
+        return Ok();
     }
 
     [HttpPost("{id:guid}/ingredients")]
@@ -319,6 +348,7 @@ public class MenuItemsController : ControllerBase
         foreach (var item in items)
             item.Price = priceById[item.Id];
 
+        await _channelSync.StageMenuItemsChangeAsync(items, "upsert", ct);
         await _db.SaveChangesAsync(ct);
         return Ok(new { updatedCount = items.Count });
     }
@@ -380,12 +410,11 @@ public class MenuItemsController : ControllerBase
         if (_tenantContext.TenantId is null)
             return BadRequest("No tenant resolved for this request.");
 
-        var rowsAffected = await _db.Set<MenuItem>()
-            .Where(m => m.Id == id)
-            .ExecuteUpdateAsync(s => s.SetProperty(m => m.IsAvailable, dto.IsAvailable), ct);
-
-        if (rowsAffected == 0)
+        var item = await _db.Set<MenuItem>().FirstOrDefaultAsync(m => m.Id == id, ct);
+        if (item is null)
             return NotFound();
+        item.IsAvailable = dto.IsAvailable;
+        await _channelSync.StageMenuItemChangeAsync(item, "upsert", ct);
 
         _db.PublishOutboxEvent(_tenantContext.TenantId.Value, dto.IsAvailable ? "MenuItem.Restored" : "MenuItem.EightySixed", new
         {

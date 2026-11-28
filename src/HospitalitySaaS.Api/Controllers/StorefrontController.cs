@@ -28,7 +28,9 @@ public record RegisterIndividualDto(
     [property: Required, StringLength(100, MinimumLength = 1)] string LastName,
     Dictionary<string, object>? KycData,
     bool AcceptedTerms,
-    bool AcceptedPrivacy);
+    bool AcceptedPrivacy,
+    bool EmailMarketingOptIn = false,
+    bool SmsMarketingOptIn = false);
 
 public record RegisterTeamDto(
     [property: Required, EmailAddress, StringLength(254)] string Email,
@@ -38,7 +40,9 @@ public record RegisterTeamDto(
     CustomerTeamKind TeamKind,
     Dictionary<string, object>? KybData,
     bool AcceptedTerms,
-    bool AcceptedPrivacy);
+    bool AcceptedPrivacy,
+    bool EmailMarketingOptIn = false,
+    bool SmsMarketingOptIn = false);
 
 public record AttachDocumentDto(
     [property: Required] Guid CustomerAccountId,
@@ -57,6 +61,8 @@ public record CustomerChangePasswordDto(
     // in AuthService — a 12-char temp password should not be replaced
     // with something weaker.
     [property: Required, StringLength(200, MinimumLength = 8)] string NewPassword);
+
+public record UpdateCustomerMarketingPreferencesDto(bool EmailMarketingOptIn, bool SmsMarketingOptIn);
 
 public record RejectRegistrationDto([property: Required, StringLength(1000, MinimumLength = 1)] string Reason);
 
@@ -186,7 +192,8 @@ public class StorefrontAuthController : ControllerBase
     public async Task<IActionResult> RegisterIndividual(RegisterIndividualDto dto, CancellationToken ct)
     {
         var result = await _service.RegisterIndividualAsync(
-            new RegisterIndividualRequest(dto.Email, dto.Phone, dto.FirstName, dto.LastName, dto.KycData, dto.AcceptedTerms, dto.AcceptedPrivacy), ct);
+            new RegisterIndividualRequest(dto.Email, dto.Phone, dto.FirstName, dto.LastName, dto.KycData, dto.AcceptedTerms, dto.AcceptedPrivacy,
+                dto.EmailMarketingOptIn, dto.SmsMarketingOptIn), ct);
         if (!result.Success) return BadRequest(new { error = result.Error });
         return Ok(new { customerAccountId = result.CustomerAccountId, status = "PendingApproval" });
     }
@@ -197,7 +204,8 @@ public class StorefrontAuthController : ControllerBase
     public async Task<IActionResult> RegisterTeam(RegisterTeamDto dto, CancellationToken ct)
     {
         var result = await _service.RegisterTeamAsync(
-            new RegisterTeamRequest(dto.Email, dto.Phone, dto.TeamName, dto.AdminName, dto.TeamKind, dto.KybData, dto.AcceptedTerms, dto.AcceptedPrivacy), ct);
+            new RegisterTeamRequest(dto.Email, dto.Phone, dto.TeamName, dto.AdminName, dto.TeamKind, dto.KybData, dto.AcceptedTerms, dto.AcceptedPrivacy,
+                dto.EmailMarketingOptIn, dto.SmsMarketingOptIn), ct);
         if (!result.Success) return BadRequest(new { error = result.Error });
         return Ok(new { customerAccountId = result.CustomerAccountId, status = "PendingApproval" });
     }
@@ -252,6 +260,26 @@ public class StorefrontAuthController : ControllerBase
         entityType = User.FindFirstValue("entity_type"),
         contractEntityId = User.FindFirstValue("contract_entity_id"),
     });
+
+    [HttpGet("me/communication-preferences")]
+    [Authorize(Roles = "Customer")]
+    public async Task<IActionResult> CommunicationPreferences(CancellationToken ct)
+    {
+        var accountId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var preferences = await _service.GetMarketingPreferencesAsync(accountId, ct);
+        return preferences is null ? NotFound() : Ok(preferences);
+    }
+
+    [HttpPut("me/communication-preferences")]
+    [Authorize(Roles = "Customer")]
+    public async Task<IActionResult> UpdateCommunicationPreferences(
+        UpdateCustomerMarketingPreferencesDto dto, CancellationToken ct)
+    {
+        var accountId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var result = await _service.UpdateMarketingPreferencesAsync(
+            accountId, dto.EmailMarketingOptIn, dto.SmsMarketingOptIn, ct);
+        return result.Success ? NoContent() : BadRequest(new { error = result.Error });
+    }
 }
 
 /// <summary>

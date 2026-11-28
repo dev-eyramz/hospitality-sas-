@@ -11,13 +11,14 @@ using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record InventoryItemDto(Guid Id, string Name, string Unit, decimal CurrentQuantity, decimal ReorderThreshold, Guid? InventoryCategoryId);
+public record InventoryItemDto(Guid Id, string Name, string Unit, decimal CurrentQuantity, decimal ReorderThreshold, Guid? InventoryCategoryId, string? Sku = null);
 public record CreateInventoryItemDto(
     Guid VenueId,
     string Name,
     [property: JsonConverter(typeof(JsonStringEnumConverter))] StockUnit Unit,
     decimal ReorderThreshold,
-    Guid? InventoryCategoryId = null);
+    Guid? InventoryCategoryId = null,
+    string? Sku = null);
 public record AdjustStockDto(
     [property: JsonConverter(typeof(JsonStringEnumConverter))] StockMovementType MovementType,
     decimal QuantityDelta,
@@ -29,7 +30,9 @@ public record UpdateInventoryItemDto(
     decimal? ReorderThreshold,
     decimal? UnitCost,
     Guid? InventoryCategoryId,
-    bool ClearInventoryCategory = false);
+    bool ClearInventoryCategory = false,
+    string? Sku = null,
+    bool ClearSku = false);
 
 [ApiController]
 [Route("api/v1/inventory-items")]
@@ -58,7 +61,7 @@ public class InventoryController : ControllerBase
 
         var result = await query
             .OrderBy(i => i.Name)
-            .Select(i => new InventoryItemDto(i.Id, i.Name, i.Unit.ToString(), i.CurrentQuantity, i.ReorderThreshold, i.InventoryCategoryId))
+            .Select(i => new InventoryItemDto(i.Id, i.Name, i.Unit.ToString(), i.CurrentQuantity, i.ReorderThreshold, i.InventoryCategoryId, i.Sku))
             .ToPagedResultAsync(page, ct);
 
         return Ok(result);
@@ -70,6 +73,12 @@ public class InventoryController : ControllerBase
     {
         if (_tenantContext.TenantId is null)
             return BadRequest("No tenant resolved for this request.");
+        var sku = string.IsNullOrWhiteSpace(dto.Sku) ? null : dto.Sku.Trim();
+        if (sku?.Length > 100)
+            return BadRequest(new { error = "SKU cannot exceed 100 characters." });
+        if (sku is not null && await _db.InventoryItems.AnyAsync(
+                item => item.VenueId == dto.VenueId && item.Sku != null && item.Sku.ToLower() == sku.ToLower(), ct))
+            return Conflict(new { error = "An inventory item with this SKU already exists for the venue." });
         if (dto.InventoryCategoryId is not null
             && !await _db.Set<InventoryCategory>().AnyAsync(c => c.Id == dto.InventoryCategoryId && c.VenueId == dto.VenueId, ct))
             return BadRequest(new { error = "Inventory category must belong to the selected venue." });
@@ -80,6 +89,7 @@ public class InventoryController : ControllerBase
             TenantId = _tenantContext.TenantId.Value,
             VenueId = dto.VenueId,
             Name = dto.Name,
+            Sku = sku,
             Unit = dto.Unit,
             ReorderThreshold = dto.ReorderThreshold,
             InventoryCategoryId = dto.InventoryCategoryId,
@@ -133,7 +143,7 @@ public class InventoryController : ControllerBase
         return Ok(new
         {
             item.Id, item.VenueId, item.Name, Unit = item.Unit.ToString(),
-            item.CurrentQuantity, item.ReorderThreshold, item.InventoryCategoryId, item.CreatedAt
+            item.CurrentQuantity, item.ReorderThreshold, item.InventoryCategoryId, item.Sku, item.CreatedAt
         });
     }
 
@@ -154,7 +164,16 @@ public class InventoryController : ControllerBase
             && !await _db.Set<InventoryCategory>().AnyAsync(c => c.Id == dto.InventoryCategoryId && c.VenueId == item.VenueId, ct))
             return BadRequest(new { error = "Inventory category must belong to the item's venue." });
 
+        var sku = dto.ClearSku || string.IsNullOrWhiteSpace(dto.Sku) ? null : dto.Sku.Trim();
+        if (sku?.Length > 100)
+            return BadRequest(new { error = "SKU cannot exceed 100 characters." });
+        if (sku is not null && await _db.InventoryItems.AnyAsync(candidate =>
+                candidate.Id != id && candidate.VenueId == item.VenueId
+                && candidate.Sku != null && candidate.Sku.ToLower() == sku.ToLower(), ct))
+            return Conflict(new { error = "An inventory item with this SKU already exists for the venue." });
+
         if (dto.Name is not null) item.Name = dto.Name;
+        if (dto.ClearSku || dto.Sku is not null) item.Sku = sku;
         if (dto.Unit is not null) item.Unit = dto.Unit.Value;
         if (dto.ReorderThreshold is not null) item.ReorderThreshold = dto.ReorderThreshold.Value;
         if (dto.UnitCost is not null) item.UnitCost = dto.UnitCost.Value;

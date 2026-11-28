@@ -1,13 +1,13 @@
 import { confirmAction } from '../../components/shared';
 import { useState, useEffect } from 'react';
-import { Receipt, Settings, CreditCard, FileText, RefreshCw, XCircle, CheckCircle, AlertCircle, Boxes, ArrowLeftRight } from 'lucide-react';
+import { Receipt, Settings, CreditCard, FileText, RefreshCw, XCircle, AlertCircle, Boxes, ArrowLeftRight } from 'lucide-react';
 import { usePlatformAdminAuth } from '../../hooks/usePlatformAdminAuth';
 import type { SubscriptionPlan, TenantSubscription, SubscriptionInvoice, PlatformBillingConfig, PlatformSettlementConfig, PlatformModuleCatalogItem, PlatformBundleCatalogItem, TenantModuleSubscriptionItem, TenantEntitlementsResult, TenantUsageSummaryItem, TenantAddonRequestItem } from '../../lib/platformAdminTypes';
 
 const API_BASE = '/api/v1';
 
 export function PlatformAdminBillingPage() {
-  const { token, logout } = usePlatformAdminAuth();
+  const { admin, token, logout } = usePlatformAdminAuth();
   const [activeTab, setActiveTab] = useState<'subscriptions' | 'plans' | 'modules' | 'invoices' | 'transactions' | 'config'>('subscriptions');
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [subscriptions, setSubscriptions] = useState<TenantSubscription[]>([]);
@@ -242,7 +242,7 @@ export function PlatformAdminBillingPage() {
               onRenew={renewSubscription}
             />
           )}
-          {activeTab === 'plans' && <PlansTab plans={plans} modules={modules} bundles={bundles} onCreated={loadAll} />}
+          {activeTab === 'plans' && <PlansTab plans={plans} modules={modules} bundles={bundles} onChanged={loadAll} />}
           {activeTab === 'modules' && <ModulesTab modules={modules} bundles={bundles} plans={plans} subscriptions={subscriptions} onChanged={loadAll} />}
           {activeTab === 'invoices' && <InvoicesTab invoices={invoices} onReconcile={reconcileInvoice} />}
           {activeTab === 'transactions' && <PlatformSettlementPanel token={token} />}
@@ -250,6 +250,7 @@ export function PlatformAdminBillingPage() {
             <BillingConfigTab
               config={billingConfig}
               settlementConfig={settlementConfig}
+              readOnly={admin?.role === 'SupportViewer'}
               onSaved={loadAll}
               onBeneficiarySaved={setSettlementConfig}
             />
@@ -376,28 +377,35 @@ function SubscriptionsTab({
   );
 }
 
-function PlansTab({ plans, modules, bundles, onCreated }: {
+function PlansTab({ plans, modules, bundles, onChanged }: {
   plans: SubscriptionPlan[]; modules: PlatformModuleCatalogItem[];
-  bundles: PlatformBundleCatalogItem[]; onCreated: () => void;
+  bundles: PlatformBundleCatalogItem[]; onChanged: () => void;
 }) {
   const { token } = usePlatformAdminAuth();
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
   const [form, setForm] = useState({
     planKey: '',
     displayName: '',
     description: '',
     monthlyPrice: '',
     annualPrice: '',
+    discountType: 'none' as 'none' | 'percentage' | 'fixed',
+    discountValue: '',
     currency: 'GHS',
     maxVenues: '',
     maxStaff: '',
     sortOrder: '',
     moduleKeys: [] as string[],
     bundleKeys: [] as string[],
+    isActive: true,
   });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const offeredAddons = [...new Set(form.bundleKeys.flatMap(key =>
+    bundles.find(bundle => bundle.bundleKey === key)?.modules
+      .filter(module => !module.includedByDefault).map(module => module.displayName) ?? []))];
 
-  async function handleCreate(e: React.FormEvent) {
+  async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     setMessage(null);
@@ -408,49 +416,100 @@ function PlansTab({ plans, modules, bundles, onCreated }: {
         description: form.description.trim() || null,
         monthlyPrice: Number(form.monthlyPrice),
         annualPrice: form.annualPrice.trim() === '' ? null : Number(form.annualPrice),
+        discountType: form.discountType,
+        discountValue: form.discountType === 'none' ? null : Number(form.discountValue),
         currency: form.currency.trim() || 'GHS',
         maxVenues: form.maxVenues.trim() === '' ? null : Number(form.maxVenues),
         maxStaff: form.maxStaff.trim() === '' ? null : Number(form.maxStaff),
         sortOrder: form.sortOrder.trim() === '' ? null : Number(form.sortOrder),
         moduleKeys: form.moduleKeys,
         bundleKeys: form.bundleKeys,
+        isActive: form.isActive,
       };
-      const res = await fetch(`${API_BASE}/platform-admin/subscriptions/plans`, {
-        method: 'POST',
+      const res = await fetch(`${API_BASE}/platform-admin/subscriptions/plans${editingPlanId ? `/${editingPlanId}` : ''}`, {
+        method: editingPlanId ? 'PUT' : 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
       if (res.ok) {
-        setMessage('Plan created successfully.');
+        setMessage(editingPlanId ? 'Plan updated successfully.' : 'Plan created successfully.');
+        setEditingPlanId(null);
         setForm({
           planKey: '',
           displayName: '',
           description: '',
           monthlyPrice: '',
           annualPrice: '',
+          discountType: 'none',
+          discountValue: '',
           currency: 'GHS',
           maxVenues: '',
           maxStaff: '',
           sortOrder: '',
           moduleKeys: [],
           bundleKeys: [],
+          isActive: true,
         });
-        onCreated();
+        onChanged();
       } else {
         const data = await res.json().catch(() => ({}));
-        setMessage(`Error: ${data.error || 'Failed to create plan'}`);
+        setMessage(`Error: ${data.error || (editingPlanId ? 'Failed to update plan' : 'Failed to create plan')}`);
       }
     } catch (err: any) {
-      setMessage(`Error: ${err?.message || 'Failed to create plan'}`);
+      setMessage(`Error: ${err?.message || (editingPlanId ? 'Failed to update plan' : 'Failed to create plan')}`);
     }
     setSaving(false);
   }
 
+  function editPlan(plan: SubscriptionPlan) {
+    setEditingPlanId(plan.id);
+    setMessage(null);
+    setForm({
+      planKey: plan.planKey,
+      displayName: plan.displayName,
+      description: plan.description || '',
+      monthlyPrice: String(plan.monthlyPrice),
+      annualPrice: plan.annualPrice == null ? '' : String(plan.annualPrice),
+      discountType: plan.discountType,
+      discountValue: plan.discountValue == null ? '' : String(plan.discountValue),
+      currency: plan.currency,
+      maxVenues: plan.maxVenues == null ? '' : String(plan.maxVenues),
+      maxStaff: plan.maxStaff == null ? '' : String(plan.maxStaff),
+      sortOrder: String(plan.sortOrder),
+      moduleKeys: plan.manualModuleKeys ?? [],
+      bundleKeys: plan.bundleKeys ?? [],
+      isActive: plan.isActive,
+    });
+    document.getElementById('billing-plan-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function archivePlan(plan: SubscriptionPlan) {
+    if (!await confirmAction(`Archive ${plan.displayName}? Existing subscribers keep access, and the plan will no longer be offered for new subscriptions.`)) return;
+    setSaving(true);
+    setMessage(null);
+    try {
+      const response = await fetch(`${API_BASE}/platform-admin/subscriptions/plans/${plan.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || `Could not archive plan (${response.status}).`);
+      }
+      setMessage(`${plan.displayName} archived.`);
+      onChanged();
+    } catch (error) {
+      setMessage(`Error: ${error instanceof Error ? error.message : 'Could not archive plan.'}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
-      <div className="bg-white rounded-xl border border-slate-200 p-6 max-w-3xl">
-        <h3 className="text-lg font-semibold text-slate-800">Create subscription plan</h3>
-        <p className="mt-1 text-sm text-slate-500">Add a plan that tenants can subscribe to from the platform billing flow.</p>
+      <div id="billing-plan-form" className="bg-white rounded-xl border border-slate-200 p-6 max-w-3xl">
+        <h3 className="text-lg font-semibold text-slate-800">{editingPlanId ? 'Edit subscription plan' : 'Create subscription plan'}</h3>
+        <p className="mt-1 text-sm text-slate-500">Price changes apply to new subscriptions immediately and existing subscribers at their next renewal. Entitlement and add-on availability follows the selected bundles.</p>
 
         {message && (
           <div className={`mt-4 p-3 rounded-lg text-sm ${message.startsWith('Error') ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>
@@ -458,7 +517,7 @@ function PlansTab({ plans, modules, bundles, onCreated }: {
           </div>
         )}
 
-        <form onSubmit={handleCreate} className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+        <form onSubmit={handleSave} className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Plan key</label>
             <input
@@ -518,6 +577,40 @@ function PlansTab({ plans, modules, bundles, onCreated }: {
             />
           </div>
           <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Discount type</label>
+            <select
+              value={form.discountType}
+              onChange={event => setForm(current => ({
+                ...current,
+                discountType: event.target.value as typeof current.discountType,
+                discountValue: event.target.value === 'none' ? '' : current.discountValue,
+              }))}
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+            >
+              <option value="none">No discount</option>
+              <option value="percentage">Percentage</option>
+              <option value="fixed">Fixed amount</option>
+            </select>
+          </div>
+          {form.discountType !== 'none' && (
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">
+                {form.discountType === 'percentage' ? 'Discount percentage' : 'Discount amount'}
+              </label>
+              <input
+                type="number"
+                min="0"
+                max={form.discountType === 'percentage' ? '100' : undefined}
+                step="0.01"
+                required
+                value={form.discountValue}
+                onChange={event => setForm(current => ({ ...current, discountValue: event.target.value }))}
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              />
+              <p className="mt-1 text-xs text-slate-500">Applies to the base plan price for each billing cycle, not separately billed add-ons.</p>
+            </div>
+          )}
+          <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Currency</label>
             <input
               type="text"
@@ -562,6 +655,19 @@ function PlansTab({ plans, modules, bundles, onCreated }: {
               placeholder="Leave blank for unlimited"
             />
           </div>
+          {editingPlanId && (
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Plan status</label>
+              <select
+                value={form.isActive ? 'active' : 'archived'}
+                onChange={event => setForm(current => ({ ...current, isActive: event.target.value === 'active' }))}
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              >
+                <option value="active">Active — offered to new subscribers</option>
+                <option value="archived">Archived — hidden from new subscribers</option>
+              </select>
+            </div>
+          )}
           <div className="md:col-span-2">
             <label className="block text-sm font-medium text-slate-700 mb-1">Base bundles in this tier</label>
             <div className="border border-slate-200 rounded-lg p-3 grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -583,6 +689,9 @@ function PlansTab({ plans, modules, bundles, onCreated }: {
               {!bundles.length && <span className="text-xs text-slate-400">Run the configurable package migration to load base bundles.</span>}
             </div>
             <p className="mt-1 text-xs text-slate-500">The tier automatically includes modules marked default in each selected base. You can also include additional modules below.</p>
+            <p className="mt-1 text-xs text-slate-500">
+              Self-service add-ons from selected bundles: {offeredAddons.length ? offeredAddons.join(', ') : 'None'}
+            </p>
           </div>
           <div className="md:col-span-2">
             <label className="block text-sm font-medium text-slate-700 mb-1">Additional modules included in this tier</label>
@@ -602,8 +711,26 @@ function PlansTab({ plans, modules, bundles, onCreated }: {
               disabled={saving || form.bundleKeys.length === 0}
               className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 disabled:opacity-50"
             >
-              {saving ? 'Creating...' : 'Create package tier'}
+              {saving ? 'Saving...' : editingPlanId ? 'Save plan changes' : 'Create package tier'}
             </button>
+            {editingPlanId && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setEditingPlanId(null);
+                  setMessage(null);
+                  setForm({
+                    planKey: '', displayName: '', description: '', monthlyPrice: '', annualPrice: '',
+                    discountType: 'none', discountValue: '', currency: 'GHS', maxVenues: '', maxStaff: '',
+                    sortOrder: '', moduleKeys: [], bundleKeys: [], isActive: true,
+                  });
+                }}
+                className="ml-2 px-4 py-2 border border-slate-200 text-slate-700 text-sm rounded-lg disabled:opacity-50"
+              >
+                Cancel edit
+              </button>
+            )}
           </div>
         </form>
       </div>
@@ -613,41 +740,79 @@ function PlansTab({ plans, modules, bundles, onCreated }: {
           No plans yet. Create your first subscription plan above.
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {plans.map(plan => (
-            <div key={plan.id} className="bg-white rounded-xl border border-slate-200 p-6">
-              <h3 className="text-lg font-bold text-slate-800">{plan.displayName}</h3>
-              {plan.description && (
-                <p className="text-sm text-slate-500 mt-1">{plan.description}</p>
-              )}
-              <div className="mt-4 space-y-2">
-                <div className="flex items-baseline gap-1">
-                  <span className="text-3xl font-bold text-indigo-600">{plan.currency} {plan.monthlyPrice}</span>
-                  <span className="text-sm text-slate-400">/month</span>
-                </div>
-                {plan.annualPrice != null && (
-                  <div className="text-sm text-slate-500">
-                    or {plan.currency} {plan.annualPrice}/year
-                    {plan.monthlyPrice > 0 ? ` (save ${Math.round((1 - plan.annualPrice / (plan.monthlyPrice * 12)) * 100)}%)` : ''}
-                  </div>
-                )}
-              </div>
-              <div className="mt-4 pt-4 border-t border-slate-100 space-y-2">
-                <div className="flex items-center gap-2 text-sm text-slate-600">
-                  <CheckCircle size={14} className="text-emerald-500" />
-                  {plan.maxVenues ? `${plan.maxVenues} venue${plan.maxVenues > 1 ? 's' : ''}` : 'Unlimited venues'}
-                </div>
-                <div className="flex items-center gap-2 text-sm text-slate-600">
-                  <CheckCircle size={14} className="text-emerald-500" />
-                  {plan.maxStaff ? `${plan.maxStaff} staff member${plan.maxStaff > 1 ? 's' : ''}` : 'Unlimited staff'}
-                </div>
-              </div>
-              <div className="mt-4 text-xs text-slate-400">
-                Plan key: <code className="bg-slate-100 px-1.5 py-0.5 rounded-sm">{plan.planKey}</code>
-              </div>
-              {!!plan.bundleKeys?.length && <div className="mt-2 text-xs text-slate-500">Bases: {plan.bundleKeys.map(key => bundles.find(bundle => bundle.bundleKey === key)?.displayName || key).join(' + ')}</div>}
-            </div>
-          ))}
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <div className="p-5 border-b border-slate-200">
+            <h3 className="text-lg font-semibold text-slate-800">Plan history</h3>
+            <p className="text-sm text-slate-500 mt-1">All plans created by Platform Admin, including archived plans, with subscriber totals.</p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[980px]">
+              <thead className="bg-slate-50 border-b border-slate-200">
+                <tr>
+                  <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Plan</th>
+                  <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Monthly / annual</th>
+                  <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Discount</th>
+                  <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Subscribers</th>
+                  <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Created / updated</th>
+                  <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Status</th>
+                  <th className="text-right px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {plans.map(plan => (
+                  <tr key={plan.id} className="hover:bg-slate-50/50">
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-sm text-slate-800">{plan.displayName}</div>
+                      <code className="text-xs text-slate-500">{plan.planKey}</code>
+                      <div className="mt-1 text-xs text-slate-500">
+                        Bases: {(plan.bundleKeys ?? []).map(key => bundles.find(bundle => bundle.bundleKey === key)?.displayName || key).join(', ') || 'None'}
+                        {' · '}{(plan.moduleKeys ?? []).length} included modules
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        Add-ons: {[...new Set((plan.bundleKeys ?? []).flatMap(key =>
+                          bundles.find(bundle => bundle.bundleKey === key)?.modules
+                            .filter(module => !module.includedByDefault).map(module => module.displayName) ?? []))].join(', ') || 'None'}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-sm text-slate-700">
+                      <div>{plan.currency} {plan.monthlyPrice.toFixed(2)} / month</div>
+                      <div className="text-xs text-slate-500">{plan.annualPrice == null ? 'Annual unavailable' : `${plan.currency} ${plan.annualPrice.toFixed(2)} / year`}</div>
+                    </td>
+                    <td className="px-4 py-3 text-sm text-slate-700">
+                      {plan.discountType === 'none' || plan.discountValue == null
+                        ? '—'
+                        : plan.discountType === 'percentage'
+                          ? `${plan.discountValue}%`
+                          : `${plan.currency} ${plan.discountValue.toFixed(2)} off`}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-slate-700">
+                      <div>{plan.activeSubscribers} active</div>
+                      <div className="text-xs text-slate-500">{plan.totalSubscribers} total</div>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-600">
+                      <div>Created {new Date(plan.createdAt).toLocaleDateString()}</div>
+                      <div className="text-slate-400">Updated {new Date(plan.updatedAt).toLocaleDateString()}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className={`inline-flex px-2 py-0.5 text-xs rounded-full ${plan.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                        {plan.isActive ? 'Active' : 'Archived'}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <button type="button" disabled={saving} onClick={() => editPlan(plan)} className="px-2 py-1 text-sm text-indigo-700 hover:bg-indigo-50 rounded disabled:opacity-50">
+                        {plan.isActive ? 'Edit' : 'Edit / restore'}
+                      </button>
+                      {plan.isActive && (
+                        <button type="button" disabled={saving} onClick={() => void archivePlan(plan)} className="ml-1 px-2 py-1 text-sm text-red-700 hover:bg-red-50 rounded disabled:opacity-50">
+                          Archive
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>
@@ -780,6 +945,10 @@ function ModulesTab({ modules, bundles, plans, subscriptions, onChanged }: {
   const [addonRequests, setAddonRequests] = useState<TenantAddonRequestItem[]>([]);
   const selectedTenantSubscription = subscriptions.find(subscription =>
     subscription.tenantId === tenantId && subscription.status === 'active');
+  const selectedTenantPlan = subscriptions.find(subscription =>
+    subscription.tenantId === tenantId
+    && subscription.planKey === entitlements?.planKey
+    && subscription.status === entitlements?.subscriptionStatus);
 
   useEffect(() => { if (plans[0] && !planId) setPlanId(plans[0].id); }, [plans, planId]);
   useEffect(() => {
@@ -1036,7 +1205,12 @@ function ModulesTab({ modules, bundles, plans, subscriptions, onChanged }: {
           <button disabled={busy || !tenantId || !addonModuleId} onClick={assignAddon} className="px-3 py-2 bg-indigo-600 text-white text-sm rounded-lg disabled:opacity-50">Assign add-on</button>
         </div>
         {entitlements && (
-          <div className="text-sm text-slate-600">Plan: <b>{entitlements.planKey || '—'}</b> · Status: <b>{entitlements.subscriptionStatus || '—'}</b> {entitlements.legacyAllowAll && <span className="ml-2 text-amber-700">(legacy allow-all)</span>}</div>
+          <div className="text-sm text-slate-600">
+            Plan: <b>{selectedTenantPlan?.planName || entitlements.planKey || '—'}</b>
+            {selectedTenantPlan && <span> · Key: <b>{selectedTenantPlan.planKey}</b></span>}
+            {' · Status: '}<b>{entitlements.subscriptionStatus || '—'}</b>
+            {entitlements.legacyAllowAll && <span className="ml-2 text-amber-700">(legacy allow-all)</span>}
+          </div>
         )}
         <div className="flex flex-wrap gap-2">
           {(entitlements?.entitlements ?? []).map(e => <span key={`${e.moduleKey}-${e.source}`} className="px-2 py-1 text-xs rounded-full bg-slate-100 text-slate-700">{e.displayName} · {e.source}</span>)}
@@ -1065,11 +1239,13 @@ function ModulesTab({ modules, bundles, plans, subscriptions, onChanged }: {
 function BillingConfigTab({
   config,
   settlementConfig,
+  readOnly,
   onSaved,
   onBeneficiarySaved,
 }: {
   config: PlatformBillingConfig | null;
   settlementConfig: PlatformSettlementConfig | null;
+  readOnly: boolean;
   onSaved: () => void;
   onBeneficiarySaved: (config: PlatformSettlementConfig) => void;
 }) {
@@ -1159,21 +1335,29 @@ function BillingConfigTab({
     setSaving(true);
     setMessage(null);
 
-    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-    const res = await fetch(`${API_BASE}/platform-admin/subscriptions/billing-config`, {
-      method: 'PUT',
-      headers,
-      body: JSON.stringify(form),
-    });
-
-    if (res.ok) {
+    try {
+      const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+      const res = await fetch(`${API_BASE}/platform-admin/subscriptions/billing-config`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify(form),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const error = data?.error || data?.message
+          || (res.status === 403
+            ? 'Your platform-admin role cannot change billing configuration. Ask a Super Admin or Admin for access.'
+            : `Request failed (${res.status}).`);
+        setMessage(`Error: ${error}`);
+        return;
+      }
       setMessage('Billing configuration saved successfully');
       onSaved();
-    } else {
-      const data = await res.json();
-      setMessage(`Error: ${data.error}`);
+    } catch (error) {
+      setMessage(`Error: ${error instanceof Error ? error.message : 'Could not save billing configuration.'}`);
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
   }
 
   async function handleSaveBeneficiary(e: React.FormEvent) {
@@ -1188,7 +1372,9 @@ function BillingConfigTab({
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok)
-        throw new Error(data.error || data.message || 'Could not save platform beneficiary.');
+        throw new Error(data.error || data.message || (response.status === 403
+          ? 'Your platform-admin role cannot change billing configuration. Ask a Super Admin or Admin for access.'
+          : `Could not save platform beneficiary (request failed with status ${response.status}).`));
       onBeneficiarySaved(data as PlatformSettlementConfig);
       setBeneficiaryForm(current => ({ ...current, payoutAccountNumber: '' }));
       setBeneficiaryMessage('Platform beneficiary and settlement settings saved.');
@@ -1201,7 +1387,13 @@ function BillingConfigTab({
 
   return (
     <div className="max-w-3xl space-y-6">
+      {readOnly && (
+        <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+          This platform-admin account is read-only. Ask a Super Admin or Admin to change billing configuration.
+        </div>
+      )}
       <form onSubmit={handleSaveBeneficiary} className="bg-white rounded-xl border border-slate-200 p-6 space-y-5">
+        <fieldset disabled={readOnly} className="min-w-0 space-y-5 border-0 p-0">
         <div>
           <h3 className="text-lg font-semibold text-slate-800">Platform Beneficiary &amp; Settlement</h3>
           <p className="mt-1 text-sm text-slate-500">
@@ -1335,9 +1527,10 @@ function BillingConfigTab({
         <p className="text-xs text-slate-500">
           Account numbers are encrypted at rest and shown only as a mask. Immediate mode uses the platform provider’s payout service; accumulate mode leaves subscription revenue in Collection for manual payout.
         </p>
-        <button type="submit" disabled={savingBeneficiary} className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 disabled:opacity-50">
+        <button type="submit" disabled={savingBeneficiary || readOnly} className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 disabled:opacity-50">
           {savingBeneficiary ? 'Saving beneficiary...' : 'Save beneficiary & settlement'}
         </button>
+        </fieldset>
       </form>
 
       <div className="flex items-center gap-3">
@@ -1357,6 +1550,7 @@ function BillingConfigTab({
       )}
 
       <form onSubmit={handleSave} className="bg-white rounded-xl border border-slate-200 p-6 space-y-6">
+        <fieldset disabled={readOnly} className="min-w-0 space-y-6 border-0 p-0">
         <div className="space-y-4">
           <label className="block text-sm font-medium text-slate-700">
             Active platform payment provider
@@ -1447,9 +1641,10 @@ function BillingConfigTab({
           </div>
         </div>
 
-        <button type="submit" disabled={saving} className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 disabled:opacity-50">
+        <button type="submit" disabled={saving || readOnly} className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 disabled:opacity-50">
           {saving ? 'Saving...' : `Save ${form.provider} payment configuration`}
         </button>
+        </fieldset>
       </form>
 
       <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg">

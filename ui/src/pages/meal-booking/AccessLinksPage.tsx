@@ -14,6 +14,7 @@ export function AccessLinksPage() {
   const [showLinkForm, setShowLinkForm] = useState(false);
   const [showDepositForm, setShowDepositForm] = useState(false);
   const [tab, setTab] = useState<'links' | 'ledger'>('links');
+  const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
 
   useEffect(() => { if (entityId) loadData(); }, [entityId]);
 
@@ -38,8 +39,16 @@ export function AccessLinksPage() {
     } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
   }
 
-  function copyLink(url: string) {
-    navigator.clipboard.writeText(url);
+  async function copyLink(link: AccessLink) {
+    try {
+      const shareUrl = new URL(link.fullUrl, window.location.origin);
+      const tenantSubdomain = localStorage.getItem('tenant_subdomain');
+      if (tenantSubdomain) shareUrl.searchParams.set('tenant', tenantSubdomain);
+      await navigator.clipboard.writeText(shareUrl.href);
+      setCopiedLinkId(link.id);
+    } catch {
+      showError('Could not copy the access link. Check clipboard permissions and try again.');
+    }
   }
 
   if (loading) return <div className="p-6">Loading...</div>;
@@ -120,7 +129,7 @@ export function AccessLinksPage() {
                     </td>
                     <td className="p-3 text-right">
                       <div className="flex justify-end gap-1">
-                        <button onClick={() => copyLink(link.fullUrl)} className="p-1.5 text-gray-400 hover:text-blue-600" title="Copy URL"><Copy className="w-4 h-4" /></button>
+                        <button onClick={() => void copyLink(link)} className="p-1.5 text-gray-400 hover:text-blue-600" title={copiedLinkId === link.id ? 'Copied URL' : 'Copy URL'}><Copy className="w-4 h-4" /></button>
                         {link.isActive && (
                           <button onClick={() => handleDeactivate(link.id)} className="p-1.5 text-gray-400 hover:text-red-600" title="Deactivate"><XCircle className="w-4 h-4" /></button>
                         )}

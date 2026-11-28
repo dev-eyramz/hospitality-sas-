@@ -3,6 +3,7 @@ using System.Threading.RateLimiting;
 using EFCore.NamingConventions;
 using HospitalitySaaS.Api.Authorization;
 using HospitalitySaaS.Api.BackgroundServices;
+using HospitalitySaaS.Api.Storefront;
 using Microsoft.AspNetCore.RateLimiting;
 using HospitalitySaaS.Application.Auth;
 using HospitalitySaaS.Application.Customers;
@@ -164,7 +165,6 @@ try
     builder.Services.AddSingleton<DefaultEmailSenderHolder>(sp =>
         new DefaultEmailSenderHolder(sp.GetRequiredService<IEmailSender>()));
     builder.Services.AddScoped<IEmailSenderFactory, EmailSenderFactory>();
-    builder.Services.AddSingleton<IOutboxEventSender, NotificationOutboxEventSender>();
     // WebhookOutboxEventSender needs OutboxDbContext (scoped, per
     // migration 045's app_worker grant) — see
     // OutboxDispatcherService.ProcessBatchAsync's doc comment on why
@@ -232,8 +232,12 @@ try
     });
     builder.Services.AddScoped<IPushSenderFactory, PushSenderFactory>();
     builder.Services.AddScoped<IBackgroundEmailSenderResolver, BackgroundEmailSenderResolver>();
+    builder.Services.AddScoped<IBackgroundSmsSenderResolver, BackgroundSmsSenderResolver>();
+    builder.Services.AddScoped<IOutboxEventSender, CustomerCampaignOutboxEventSender>();
+    builder.Services.AddScoped<IOutboxEventSender, CustomerTransactionalOutboxEventSender>();
     builder.Services.AddScoped<IOutboxEventSender, HospitalitySaaS.Infrastructure.Notifications.UnifiedNotificationDispatcher>();
     builder.Services.AddScoped<IOutboxEventSender, HospitalitySaaS.Api.Outbox.PaymentSettlementOutboxEventSender>();
+    builder.Services.AddScoped<IOutboxEventSender, StorefrontChannelOutboxEventSender>();
     builder.Services.AddSingleton<IOutboxEventSender, HospitalitySaaS.Api.Realtime.UserNotificationRealtimeSender>();
 
     builder.Services.AddScoped<HospitalitySaaS.Application.Notifications.InAppNotificationService>();
@@ -408,6 +412,8 @@ try
     builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.RegistrationFileService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.StorefrontSettingsService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.TeamOrderService>();
+    builder.Services.AddScoped<StorefrontChannelSyncService>();
+    builder.Services.AddScoped<StorefrontChannelWebhookService>();
     builder.Services.AddScoped<ShiftSchedulingRules>();
     builder.Services.AddScoped<ShiftAssignmentService>();
     builder.Services.AddScoped<ShiftSwapPolicy>();
@@ -427,6 +433,7 @@ try
     builder.Services.AddScoped<OrderSplitService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.Marketing.PromotionService>();
     builder.Services.AddScoped<CustomerService>();
+    builder.Services.AddScoped<CustomerCommunicationService>();
     builder.Services.AddScoped<LoyaltyService>();
     builder.Services.AddScoped<GiftCardService>();
     builder.Services.AddScoped<SupplierService>();
@@ -475,6 +482,13 @@ try
     builder.Services.AddHttpClient("EganowGateway");
     builder.Services.AddHttpClient("HubtelGateway");
     builder.Services.AddHttpClient("PaystackGateway");
+    builder.Services.AddHttpClient("storefront-channel-sync")
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+        });
     builder.Services.AddScoped<IPaymentGatewayFactory, PaymentGatewayFactory>();
     builder.Services.AddScoped<TenantPaymentAccountsService>();
     builder.Services.AddScoped<PaymentAccountingService>();

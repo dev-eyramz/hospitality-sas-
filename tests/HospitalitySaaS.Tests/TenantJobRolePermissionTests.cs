@@ -36,6 +36,9 @@ public sealed class TenantJobRolePermissionTests
     [InlineData("Payroll", "FinalizeRun", "POST", false)]
     [InlineData("Orders", "UpdateStatus", "POST", false)]
     [InlineData("HotelPms", "CheckIn", "POST", false)]
+    [InlineData("StorefrontChannels", "GetChannels", "GET", true)]
+    [InlineData("StorefrontChannels", "Approve", "POST", true)]
+    [InlineData("StorefrontChannels", "ConfigureConnection", "POST", false)]
     [InlineData("", "Unknown", "GET", false)]
     public void Manager_access_is_denied_by_default(
         string controller, string action, string method, bool expected)

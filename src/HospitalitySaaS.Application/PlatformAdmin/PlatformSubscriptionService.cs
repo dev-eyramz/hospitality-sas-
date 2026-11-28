@@ -20,7 +20,11 @@ public record SubscriptionPlanDto(
     Guid Id, string PlanKey, string DisplayName, string? Description,
     decimal MonthlyPrice, decimal? AnnualPrice, string Currency,
     int? MaxVenues, int? MaxStaff, IReadOnlyList<string>? ModuleKeys = null,
-    IReadOnlyList<string>? BundleKeys = null);
+    IReadOnlyList<string>? BundleKeys = null, int SortOrder = 0, bool IsActive = true,
+    DateTimeOffset CreatedAt = default, DateTimeOffset UpdatedAt = default,
+    string DiscountType = "none", decimal? DiscountValue = null,
+    int ActiveSubscribers = 0, int TotalSubscribers = 0,
+    IReadOnlyList<string>? ManualModuleKeys = null);
 
 public record TenantSubscriptionDto(
     Guid Id, Guid TenantId, string TenantName, string Subdomain,
@@ -99,7 +103,7 @@ public record UpdatePlatformBillingConfigRequest(
     string? PayoutPartnerCode = null, string? PayoutAccountType = null, string? PayoutAccountName = null,
     string? PayoutAccountNumber = null, string? SettlementMode = null, string Provider = "eganow");
 
-public record CreateSubscriptionPlanRequest(
+public record SaveSubscriptionPlanRequest(
     string PlanKey,
     string DisplayName,
     string? Description,
@@ -110,7 +114,10 @@ public record CreateSubscriptionPlanRequest(
     int? MaxStaff,
     int? SortOrder,
     IReadOnlyList<string>? BundleKeys = null,
-    IReadOnlyList<string>? ModuleKeys = null);
+    IReadOnlyList<string>? ModuleKeys = null,
+    string? DiscountType = null,
+    decimal? DiscountValue = null,
+    bool? IsActive = null);
 
 /// <summary>
 /// Service for managing platform subscription billing. Handles plan
@@ -158,19 +165,39 @@ public class PlatformSubscriptionService
 
     // ── Plans ──────────────────────────────────────────────────────
 
-    public async Task<List<SubscriptionPlanDto>> ListPlansAsync(CancellationToken ct)
+    public async Task<List<SubscriptionPlanDto>> ListPlansAsync(CancellationToken ct, bool includeInactive = false)
     {
-        var plans = await _db.PlatformSubscriptionPlans
-            .Where(p => p.IsActive)
-            .OrderBy(p => p.SortOrder)
-            .ToListAsync(ct);
+        var planQuery = _db.PlatformSubscriptionPlans
+            .Where(p => includeInactive || p.IsActive);
+        var plans = includeInactive
+            ? await planQuery.OrderByDescending(plan => plan.CreatedAt).ToListAsync(ct)
+            : await planQuery.OrderBy(plan => plan.SortOrder).ThenBy(plan => plan.CreatedAt).ToListAsync(ct);
         var planIds = plans.Select(p => p.Id).ToList();
+        var subscriberCounts = new Dictionary<Guid, (int Active, int Total)>();
+        if (includeInactive)
+        {
+            subscriberCounts = await _db.TenantSubscriptions.AsNoTracking()
+                .Where(subscription => planIds.Contains(subscription.PlanId))
+                .GroupBy(subscription => subscription.PlanId)
+                .Select(group => new
+                {
+                    PlanId = group.Key,
+                    Total = group.Count(),
+                    Active = group.Count(subscription => subscription.Status == "active")
+                })
+                .ToDictionaryAsync(item => item.PlanId, item => (item.Active, item.Total), ct);
+        }
         var entitlements = await _db.PlatformPlanModuleEntitlements
             .Where(e => planIds.Contains(e.PlanId))
-            .Join(_db.PlatformModules, e => e.ModuleId, m => m.Id, (e, m) => new { e.PlanId, m.ModuleKey })
+            .Join(_db.PlatformModules, e => e.ModuleId, m => m.Id,
+                (e, m) => new { e.PlanId, m.ModuleKey, e.EntitlementSource })
             .ToListAsync(ct);
         var keysByPlan = entitlements.GroupBy(e => e.PlanId)
             .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(x => x.ModuleKey).Distinct().OrderBy(x => x).ToList());
+        var manualKeysByPlan = entitlements.Where(item => item.EntitlementSource != "bundle_default")
+            .GroupBy(item => item.PlanId)
+            .ToDictionary(group => group.Key, group => (IReadOnlyList<string>)group
+                .Select(item => item.ModuleKey).Distinct().OrderBy(key => key).ToList());
         var planBundles = await _db.PlatformPlanBundles
             .Where(link => planIds.Contains(link.PlanId))
             .Join(_db.PlatformBundles, link => link.BundleId, bundle => bundle.Id,
@@ -184,11 +211,18 @@ public class PlatformSubscriptionService
             p.MonthlyPrice, p.AnnualPrice, p.Currency,
             p.MaxVenues, p.MaxStaff,
             keysByPlan.TryGetValue(p.Id, out var keys) ? keys : Array.Empty<string>(),
-            bundlesByPlan.TryGetValue(p.Id, out var bundleKeys) ? bundleKeys : Array.Empty<string>())).ToList();
+            bundlesByPlan.TryGetValue(p.Id, out var bundleKeys) ? bundleKeys : Array.Empty<string>(),
+            p.SortOrder, p.IsActive, p.CreatedAt, p.UpdatedAt,
+            p.DiscountType, p.DiscountValue,
+            subscriberCounts.TryGetValue(p.Id, out var counts) ? counts.Active : 0,
+            subscriberCounts.TryGetValue(p.Id, out counts) ? counts.Total : 0,
+            includeInactive && manualKeysByPlan.TryGetValue(p.Id, out var manualKeys)
+                ? manualKeys
+                : Array.Empty<string>())).ToList();
     }
 
     public async Task<(bool Success, string? Error, SubscriptionPlanDto? Plan)> CreatePlanAsync(
-        CreateSubscriptionPlanRequest request, CancellationToken ct)
+        SaveSubscriptionPlanRequest request, CancellationToken ct)
     {
         var planKey = request.PlanKey?.Trim().ToLowerInvariant();
         var displayName = request.DisplayName?.Trim();
@@ -204,9 +238,13 @@ public class PlatformSubscriptionService
             return (false, "Max venues must be at least 1.", null);
         if (request.MaxStaff is < 1)
             return (false, "Max staff must be at least 1.", null);
+        var (discountError, discountType, discountValue) = ValidatePlanDiscount(
+            request.DiscountType, request.DiscountValue, request.MonthlyPrice, request.AnnualPrice);
+        if (discountError is not null)
+            return (false, discountError, null);
 
         var exists = await _db.PlatformSubscriptionPlans
-            .AnyAsync(p => p.PlanKey == planKey, ct);
+            .AnyAsync(p => p.PlanKey.ToLower() == planKey, ct);
         if (exists)
             return (false, "A plan with this key already exists.", null);
 
@@ -253,6 +291,8 @@ public class PlatformSubscriptionService
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
             MonthlyPrice = request.MonthlyPrice,
             AnnualPrice = request.AnnualPrice,
+            DiscountType = discountType,
+            DiscountValue = discountValue,
             Currency = string.IsNullOrWhiteSpace(request.Currency) ? "GHS" : request.Currency.Trim().ToUpperInvariant(),
             MaxVenues = request.MaxVenues,
             MaxStaff = request.MaxStaff,
@@ -294,7 +334,166 @@ public class PlatformSubscriptionService
             plan.MonthlyPrice, plan.AnnualPrice, plan.Currency,
             plan.MaxVenues, plan.MaxStaff,
             includedKeys,
-            bundleKeys.OrderBy(key => key).ToList()));
+            bundleKeys.OrderBy(key => key).ToList(),
+            plan.SortOrder, plan.IsActive, plan.CreatedAt, plan.UpdatedAt,
+            plan.DiscountType, plan.DiscountValue,
+            ManualModuleKeys: moduleKeys.OrderBy(key => key).ToList()));
+    }
+
+    public async Task<(bool Success, string? Error, SubscriptionPlanDto? Plan)> UpdatePlanAsync(
+        Guid planId, SaveSubscriptionPlanRequest request, CancellationToken ct)
+    {
+        var plan = await _db.PlatformSubscriptionPlans.FirstOrDefaultAsync(item => item.Id == planId, ct);
+        if (plan is null)
+            return (false, "Plan not found.", null);
+
+        var planKey = request.PlanKey?.Trim().ToLowerInvariant();
+        var displayName = request.DisplayName?.Trim();
+        if (string.IsNullOrWhiteSpace(planKey))
+            return (false, "Plan key is required.", null);
+        if (string.IsNullOrWhiteSpace(displayName))
+            return (false, "Display name is required.", null);
+        if (request.MonthlyPrice < 0)
+            return (false, "Monthly price must be zero or greater.", null);
+        if (request.AnnualPrice is < 0)
+            return (false, "Annual price must be zero or greater.", null);
+        if (request.MaxVenues is < 1)
+            return (false, "Max venues must be at least 1.", null);
+        if (request.MaxStaff is < 1)
+            return (false, "Max staff must be at least 1.", null);
+        if (await _db.PlatformSubscriptionPlans.AnyAsync(
+                item => item.Id != planId && item.PlanKey.ToLower() == planKey, ct))
+            return (false, "A plan with this key already exists.", null);
+        var (discountError, discountType, discountValue) = ValidatePlanDiscount(
+            request.DiscountType, request.DiscountValue, request.MonthlyPrice, request.AnnualPrice);
+        if (discountError is not null)
+            return (false, discountError, null);
+
+        var bundleKeys = (request.BundleKeys ?? [])
+            .Where(key => !string.IsNullOrWhiteSpace(key))
+            .Select(key => key.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (bundleKeys.Count == 0)
+            return (false, "Select at least one base bundle for this package.", null);
+        var bundles = await _db.PlatformBundles
+            .Where(bundle => bundle.IsActive && bundleKeys.Contains(bundle.BundleKey))
+            .ToListAsync(ct);
+        var missingBundles = bundleKeys.Except(bundles.Select(bundle => bundle.BundleKey), StringComparer.OrdinalIgnoreCase).ToList();
+        if (missingBundles.Count > 0)
+            return (false, $"Unknown or inactive base bundles: {string.Join(", ", missingBundles)}", null);
+
+        var moduleKeys = (request.ModuleKeys ?? [])
+            .Where(key => !string.IsNullOrWhiteSpace(key))
+            .Select(key => key.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var modules = await _db.PlatformModules
+            .Where(module => module.IsActive && moduleKeys.Contains(module.ModuleKey))
+            .ToListAsync(ct);
+        var missingModules = moduleKeys.Except(modules.Select(module => module.ModuleKey), StringComparer.OrdinalIgnoreCase).ToList();
+        if (missingModules.Count > 0)
+            return (false, $"Unknown or inactive modules: {string.Join(", ", missingModules)}", null);
+
+        var bundleIds = bundles.Select(bundle => bundle.Id).ToList();
+        var defaultModuleIds = await _db.PlatformBundleModules
+            .Where(link => bundleIds.Contains(link.BundleId) && link.IncludedByDefault)
+            .Select(link => link.ModuleId)
+            .Distinct()
+            .ToListAsync(ct);
+        var manualModuleIds = modules.Select(module => module.Id).ToHashSet();
+        var includedModuleIds = manualModuleIds.Union(defaultModuleIds).Distinct().ToList();
+        var now = DateTimeOffset.UtcNow;
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        plan.PlanKey = planKey;
+        plan.DisplayName = displayName;
+        plan.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        plan.MonthlyPrice = request.MonthlyPrice;
+        plan.AnnualPrice = request.AnnualPrice;
+        plan.DiscountType = discountType;
+        plan.DiscountValue = discountValue;
+        plan.Currency = string.IsNullOrWhiteSpace(request.Currency) ? "GHS" : request.Currency.Trim().ToUpperInvariant();
+        plan.MaxVenues = request.MaxVenues;
+        plan.MaxStaff = request.MaxStaff;
+        plan.SortOrder = request.SortOrder ?? plan.SortOrder;
+        plan.IsActive = request.IsActive ?? plan.IsActive;
+        plan.UpdatedAt = now;
+
+        var existingBundles = await _db.PlatformPlanBundles.Where(link => link.PlanId == planId).ToListAsync(ct);
+        _db.PlatformPlanBundles.RemoveRange(existingBundles);
+        foreach (var bundle in bundles)
+            _db.PlatformPlanBundles.Add(new PlatformPlanBundle
+            {
+                PlanId = planId,
+                BundleId = bundle.Id,
+                CreatedAt = now
+            });
+
+        var existingEntitlements = await _db.PlatformPlanModuleEntitlements
+            .Where(entitlement => entitlement.PlanId == planId)
+            .ToListAsync(ct);
+        _db.PlatformPlanModuleEntitlements.RemoveRange(existingEntitlements);
+        foreach (var moduleId in includedModuleIds)
+            _db.PlatformPlanModuleEntitlements.Add(new PlatformPlanModuleEntitlement
+            {
+                PlanId = planId,
+                ModuleId = moduleId,
+                EntitlementSource = defaultModuleIds.Contains(moduleId) && !manualModuleIds.Contains(moduleId)
+                    ? "bundle_default"
+                    : "included",
+                CreatedAt = now
+            });
+
+        await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        PlatformModuleBillingService.InvalidateEntitlementCache();
+        var updatedPlan = (await ListPlansAsync(ct, includeInactive: true)).First(item => item.Id == planId);
+        return (true, null, updatedPlan);
+    }
+
+    public async Task<(bool Success, string? Error)> ArchivePlanAsync(Guid planId, CancellationToken ct)
+    {
+        var plan = await _db.PlatformSubscriptionPlans.FirstOrDefaultAsync(item => item.Id == planId, ct);
+        if (plan is null)
+            return (false, "Plan not found.");
+        if (!plan.IsActive)
+            return (true, null);
+        plan.IsActive = false;
+        plan.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(ct);
+        return (true, null);
+    }
+
+    private static (string? Error, string DiscountType, decimal? DiscountValue) ValidatePlanDiscount(
+        string? discountType, decimal? discountValue, decimal monthlyPrice, decimal? annualPrice)
+    {
+        var normalizedType = string.IsNullOrWhiteSpace(discountType)
+            ? "none"
+            : discountType.Trim().ToLowerInvariant();
+        if (normalizedType is not ("none" or "percentage" or "fixed"))
+            return ("Discount type must be none, percentage, or fixed.", "none", null);
+        if (normalizedType == "none")
+            return (discountValue is not null ? "A discount value requires a discount type." : null, "none", null);
+        if (discountValue is null || discountValue < 0)
+            return ("Enter a discount value of zero or greater.", normalizedType, null);
+        if (normalizedType == "percentage" && discountValue > 100)
+            return ("Percentage discount cannot exceed 100%.", normalizedType, null);
+        if (normalizedType == "fixed"
+            && (discountValue > monthlyPrice || annualPrice is decimal annual && discountValue > annual))
+            return ("Fixed discount cannot exceed the monthly or annual plan price.", normalizedType, null);
+        return (null, normalizedType, discountValue);
+    }
+
+    public static decimal ApplyPlanDiscount(PlatformSubscriptionPlan plan, decimal basePrice)
+    {
+        var discountedPrice = plan.DiscountType switch
+        {
+            "percentage" => basePrice * (1 - (plan.DiscountValue ?? 0) / 100),
+            "fixed" => basePrice - (plan.DiscountValue ?? 0),
+            _ => basePrice
+        };
+        return decimal.Round(Math.Max(0, discountedPrice), 2, MidpointRounding.AwayFromZero);
     }
 
     // ── Tenant Subscriptions ───────────────────────────────────────
@@ -408,9 +607,10 @@ public class PlatformSubscriptionService
             return new(false, "Plan not found or inactive.", null, null, false);
 
         // Determine the package price based on billing cycle
-        var baseAmount = request.BillingCycle == "annual" ? plan.AnnualPrice : plan.MonthlyPrice;
-        if (baseAmount is null)
+        var listedBaseAmount = request.BillingCycle == "annual" ? plan.AnnualPrice : plan.MonthlyPrice;
+        if (listedBaseAmount is null)
             return new(false, $"Annual billing not available for {plan.DisplayName}.", null, null, false);
+        var baseAmount = ApplyPlanDiscount(plan, listedBaseAmount.Value);
 
         var thirdPartyConfig = await GetActiveThirdPartyGatewayConfigAsync(request.TenantId, ct);
         if (thirdPartyConfig is null)
@@ -463,7 +663,7 @@ public class PlatformSubscriptionService
             ? 0
             : await _moduleBillingService.GetBillableAddonTotalAsync(
                 request.TenantId, now, periodEnd, plan.Currency, ct);
-        var amount = baseAmount.Value + addonAmount;
+        var amount = baseAmount + addonAmount;
 
         // Create subscription record
         var subscription = new TenantSubscription
@@ -615,11 +815,14 @@ public class PlatformSubscriptionService
                 return (false, "Platform Admin must configure the platform subscription receiving beneficiary first.", false, null);
         }
 
-        var baseAmount = subscription.BillingCycle == "annual"
+        var listedBaseAmount = subscription.BillingCycle == "annual"
             ? subscription.Plan?.AnnualPrice
             : subscription.Plan?.MonthlyPrice;
-        if (baseAmount is null)
+        if (listedBaseAmount is null)
             return (false, "The subscription package does not have a price for its billing cycle.", false, null);
+        var baseAmount = subscription.Plan is null
+            ? listedBaseAmount.Value
+            : ApplyPlanDiscount(subscription.Plan, listedBaseAmount.Value);
         var nextPeriodEnd = subscription.BillingCycle == "annual"
             ? subscription.CurrentPeriodEnd.AddYears(1)
             : subscription.CurrentPeriodEnd.AddMonths(1);
@@ -627,7 +830,7 @@ public class PlatformSubscriptionService
             ? 0
             : await _moduleBillingService.GetBillableAddonTotalAsync(
                 subscription.TenantId, subscription.CurrentPeriodEnd, nextPeriodEnd, subscription.Currency, ct);
-        var renewalAmount = baseAmount.Value + addonAmount;
+        var renewalAmount = baseAmount + addonAmount;
         subscription.Amount = renewalAmount;
         subscription.NextPaymentAttempt = null;
         var renewalPurpose = isInitialPayment ? "initial" : "renewal";

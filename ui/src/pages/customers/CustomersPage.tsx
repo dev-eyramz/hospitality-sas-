@@ -19,9 +19,14 @@ export function CustomersPage() {
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerDto | null>(null);
   const customerDialogRef = useRef<HTMLDivElement>(null);
   useDialogAccessibility(customerDialogRef, () => setSelectedCustomer(null), !!selectedCustomer);
-  const [form, setForm] = useState({ firstName: '', lastName: '', email: '', phone: '', tags: '', notes: '' });
+  const [form, setForm] = useState({
+    firstName: '', lastName: '', email: '', phone: '', tags: '', notes: '',
+    emailMarketingOptIn: false, smsMarketingOptIn: false,
+  });
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [consentSaving, setConsentSaving] = useState(false);
+  const [consentError, setConsentError] = useState<string | null>(null);
 
   const handleCreate = async () => {
     if (!form.firstName.trim() || !form.lastName.trim()) return;
@@ -35,9 +40,14 @@ export function CustomersPage() {
         phone: form.phone || undefined,
         tags: form.tags || undefined,
         notes: form.notes || undefined,
+        emailMarketingOptIn: form.emailMarketingOptIn,
+        smsMarketingOptIn: form.smsMarketingOptIn,
       });
       setShowModal(false);
-      setForm({ firstName: '', lastName: '', email: '', phone: '', tags: '', notes: '' });
+      setForm({
+        firstName: '', lastName: '', email: '', phone: '', tags: '', notes: '',
+        emailMarketingOptIn: false, smsMarketingOptIn: false,
+      });
       refresh();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to create customer');
@@ -49,6 +59,39 @@ export function CustomersPage() {
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     setActiveSearch(search);
+  };
+
+  const updateMarketingConsent = async (
+    channel: 'email' | 'sms',
+    optedIn: boolean,
+  ) => {
+    if (!selectedCustomer) return;
+    setConsentSaving(true);
+    setConsentError(null);
+    try {
+      await customersApi.update(selectedCustomer.id, channel === 'email'
+        ? { emailMarketingOptIn: optedIn }
+        : { smsMarketingOptIn: optedIn });
+      setSelectedCustomer({
+        ...selectedCustomer,
+        ...(channel === 'email'
+          ? {
+            emailMarketingOptIn: optedIn,
+            emailMarketingConsentAt: new Date().toISOString(),
+            emailMarketingConsentSource: 'CRM',
+          }
+          : {
+            smsMarketingOptIn: optedIn,
+            smsMarketingConsentAt: new Date().toISOString(),
+            smsMarketingConsentSource: 'CRM',
+          }),
+      });
+      refresh();
+    } catch (err) {
+      setConsentError(err instanceof Error ? err.message : 'Failed to update consent');
+    } finally {
+      setConsentSaving(false);
+    }
   };
 
   if (loading) return <LoadingSpinner message="Loading customers..." />;
@@ -146,6 +189,31 @@ export function CustomersPage() {
               <p className="flex items-center gap-2"><Star size={14} className="text-gray-400" /> Visits: <span className="font-semibold">{selectedCustomer.visitCount}</span></p>
               {selectedCustomer.tags && <p className="flex items-center gap-2"><Tag size={14} className="text-gray-400" /> {selectedCustomer.tags}</p>}
               {selectedCustomer.notes && <p className="text-gray-600 bg-gray-50 p-2 rounded-sm">{selectedCustomer.notes}</p>}
+              <div className="border-t pt-3 space-y-2">
+                <p className="font-medium text-gray-800">Optional marketing consent</p>
+                <p className="text-xs text-gray-500">Separate from transactional order and meal updates.</p>
+                {consentError && <p role="alert" className="text-sm text-red-600">{consentError}</p>}
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={selectedCustomer.emailMarketingOptIn}
+                    disabled={consentSaving || !selectedCustomer.email}
+                    onChange={(e) => void updateMarketingConsent('email', e.target.checked)}
+                  />
+                  Email marketing opt-in
+                  {selectedCustomer.emailMarketingConsentAt && <span className="text-xs text-gray-500"> · {selectedCustomer.emailMarketingConsentSource ?? 'recorded'} {new Date(selectedCustomer.emailMarketingConsentAt).toLocaleDateString()}</span>}
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={selectedCustomer.smsMarketingOptIn}
+                    disabled={consentSaving || !selectedCustomer.phone}
+                    onChange={(e) => void updateMarketingConsent('sms', e.target.checked)}
+                  />
+                  SMS marketing opt-in
+                  {selectedCustomer.smsMarketingConsentAt && <span className="text-xs text-gray-500"> · {selectedCustomer.smsMarketingConsentSource ?? 'recorded'} {new Date(selectedCustomer.smsMarketingConsentAt).toLocaleDateString()}</span>}
+                </label>
+              </div>
             </div>
           </div>
         </div>
@@ -160,8 +228,20 @@ export function CustomersPage() {
               <input placeholder="First name *" value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} className="input" />
               <input placeholder="Last name *" value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} className="input" />
             </div>
-            <input placeholder="Email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="input" />
-            <input placeholder="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="input" />
+            <input placeholder="Email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value, emailMarketingOptIn: false })} className="input" />
+            <input placeholder="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value, smsMarketingOptIn: false })} className="input" />
+            <div className="rounded border border-gray-200 p-3 space-y-2 text-sm">
+              <p className="font-medium text-gray-800">Optional marketing consent</p>
+              <p className="text-xs text-gray-500">Do not select unless the customer explicitly agrees. This is separate from transactional updates.</p>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={form.emailMarketingOptIn} disabled={!form.email} onChange={(e) => setForm({ ...form, emailMarketingOptIn: e.target.checked })} />
+                Email marketing opt-in
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={form.smsMarketingOptIn} disabled={!form.phone} onChange={(e) => setForm({ ...form, smsMarketingOptIn: e.target.checked })} />
+                SMS marketing opt-in
+              </label>
+            </div>
             <input placeholder="Tags (comma-separated, e.g. VIP,Regular)" value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} className="input" />
             <textarea placeholder="Notes" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="input" rows={2} />
             <div className="flex justify-end gap-2 pt-2">

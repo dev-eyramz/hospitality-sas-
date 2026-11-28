@@ -22,7 +22,9 @@ public record RedeemTeamInviteDto(
     [property: Required, StringLength(100, MinimumLength = 1)] string LastName,
     [property: Required, StringLength(200, MinimumLength = 8)] string Password,
     bool AcceptedTerms,
-    bool AcceptedPrivacy);
+    bool AcceptedPrivacy,
+    bool EmailMarketingOptIn = false,
+    bool SmsMarketingOptIn = false);
 
 /// <summary>
 /// Team administration + member self-registration on the tenant-scoped
@@ -82,7 +84,7 @@ public class StorefrontTeamController : ControllerBase
     {
         var r = await _service.RedeemAsync(new RedeemTeamInviteRequest(
             dto.Token, dto.Email, dto.Phone, dto.FirstName, dto.LastName, dto.Password,
-            dto.AcceptedTerms, dto.AcceptedPrivacy), ct);
+            dto.AcceptedTerms, dto.AcceptedPrivacy, dto.EmailMarketingOptIn, dto.SmsMarketingOptIn), ct);
         return r.Success ? Ok(new { accountId = r.CustomerAccountId }) : BadRequest(new { error = r.Error });
     }
 }
