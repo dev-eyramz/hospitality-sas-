@@ -141,6 +141,9 @@ public class AppDbContext : DbContext
     public DbSet<KitchenStation> KitchenStations => Set<KitchenStation>();
     public DbSet<KitchenTicket> KitchenTickets => Set<KitchenTicket>();
     public DbSet<KitchenTicketLineItem> KitchenTicketLineItems => Set<KitchenTicketLineItem>();
+    public DbSet<KitchenProductionEntry> KitchenProductionEntries => Set<KitchenProductionEntry>();
+    public DbSet<KitchenManualTicket> KitchenManualTickets => Set<KitchenManualTicket>();
+    public DbSet<KitchenTeamMessage> KitchenTeamMessages => Set<KitchenTeamMessage>();
     public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<CustomerFeedback> CustomerFeedbacks => Set<CustomerFeedback>();
@@ -191,6 +194,7 @@ public class AppDbContext : DbContext
     public DbSet<MemberPreferences> MemberPreferences => Set<MemberPreferences>();
     public DbSet<MealPlanSchedule> MealPlanSchedules => Set<MealPlanSchedule>();
     public DbSet<MealOrder> MealOrders => Set<MealOrder>();
+    public DbSet<TeamMealOrderRequest> TeamMealOrderRequests => Set<TeamMealOrderRequest>();
     public DbSet<CreditLedgerEntry> CreditLedger => Set<CreditLedgerEntry>();
     public DbSet<EntityAccessLink> EntityAccessLinks => Set<EntityAccessLink>();
     public DbSet<EntityInvoice> EntityInvoices => Set<EntityInvoice>();
@@ -377,6 +381,39 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<KitchenStation>().ToTable("kitchen_stations");
         modelBuilder.Entity<KitchenTicket>().ToTable("kitchen_tickets");
         modelBuilder.Entity<KitchenTicketLineItem>().ToTable("kitchen_ticket_line_items");
+        modelBuilder.Entity<KitchenProductionEntry>().ToTable("kitchen_production_entries")
+            .HasIndex(entry => new { entry.TenantId, entry.VenueId, entry.ProductionDate, entry.MenuItemId })
+            .IsUnique();
+        modelBuilder.Entity<KitchenProductionEntry>()
+            .HasOne(entry => entry.MenuItem).WithMany().HasForeignKey(entry => entry.MenuItemId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<KitchenProductionEntry>()
+            .HasOne<UserAccount>().WithMany().HasForeignKey(entry => entry.UpdatedByUserId)
+            .OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<KitchenManualTicket>().ToTable("kitchen_manual_tickets");
+        modelBuilder.Entity<KitchenManualTicket>().Property(ticket => ticket.Status).HasConversion<string>();
+        modelBuilder.Entity<KitchenManualTicket>()
+            .HasOne(ticket => ticket.Station).WithMany().HasForeignKey(ticket => ticket.StationId)
+            .OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<KitchenManualTicket>()
+            .HasOne(ticket => ticket.MenuItem).WithMany().HasForeignKey(ticket => ticket.MenuItemId)
+            .OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<KitchenManualTicket>()
+            .HasOne<UserAccount>().WithMany().HasForeignKey(ticket => ticket.CreatedByUserId)
+            .OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<KitchenTeamMessage>().ToTable("kitchen_team_messages");
+        modelBuilder.Entity<KitchenTeamMessage>()
+            .HasOne(message => message.Ticket).WithMany().HasForeignKey(message => message.TicketId)
+            .OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<KitchenTeamMessage>()
+            .HasOne(message => message.Order).WithMany().HasForeignKey(message => message.OrderId)
+            .OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<KitchenTeamMessage>()
+            .HasOne(message => message.ManualTicket).WithMany().HasForeignKey(message => message.ManualTicketId)
+            .OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<KitchenTeamMessage>()
+            .HasOne<UserAccount>().WithMany().HasForeignKey(message => message.AuthorUserId)
+            .OnDelete(DeleteBehavior.SetNull);
         modelBuilder.Entity<OutboxEvent>().ToTable("outbox_events");
         modelBuilder.Entity<OutboxEvent>().Property(e => e.Payload).HasColumnType("jsonb");
         modelBuilder.Entity<Customer>().ToTable("customers");
@@ -1199,6 +1236,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<EntityMember>().Property(e => e.IsActive).HasColumnName("is_active");
         modelBuilder.Entity<EntityMember>().Property(e => e.PersonalAllowanceAmount).HasColumnName("personal_allowance_amount");
         modelBuilder.Entity<EntityMember>().Property(e => e.PersonalAllowancePeriod).HasConversion<string>().HasColumnName("personal_allowance_period");
+        modelBuilder.Entity<EntityMember>().Property(e => e.PersonalMealCountLimit).HasColumnName("personal_meal_count_limit");
         modelBuilder.Entity<EntityMember>().Property(e => e.OrderingToken).HasColumnName("ordering_token");
         modelBuilder.Entity<EntityMember>().Property(e => e.TokenExpiresAt).HasColumnName("token_expires_at");
         modelBuilder.Entity<EntityMember>().Property(e => e.Metadata).HasColumnType("jsonb");
@@ -1253,6 +1291,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<MealOrder>().Property(e => e.TenantId).HasColumnName("tenant_id");
         modelBuilder.Entity<MealOrder>().Property(e => e.ContractEntityId).HasColumnName("contract_entity_id");
         modelBuilder.Entity<MealOrder>().Property(e => e.MemberId).HasColumnName("member_id");
+        modelBuilder.Entity<MealOrder>().Property(e => e.TeamOrderRequestId).HasColumnName("team_order_request_id");
         modelBuilder.Entity<MealOrder>().Property(e => e.MealDate).HasColumnName("meal_date");
         modelBuilder.Entity<MealOrder>().Property(e => e.MealType).HasColumnName("meal_type");
         modelBuilder.Entity<MealOrder>().Property(e => e.MenuItemId).HasColumnName("menu_item_id");
@@ -1278,6 +1317,31 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<MealOrder>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
         modelBuilder.Entity<MealOrder>().HasOne(e => e.ContractEntity).WithMany().HasForeignKey(e => e.ContractEntityId);
         modelBuilder.Entity<MealOrder>().HasOne(e => e.Member).WithMany(m => m.Orders).HasForeignKey(e => e.MemberId);
+        modelBuilder.Entity<MealOrder>().HasIndex(e => e.TeamOrderRequestId)
+            .IsUnique().HasFilter("team_order_request_id IS NOT NULL");
+
+        modelBuilder.Entity<TeamMealOrderRequest>().ToTable("team_meal_order_requests");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.ContractEntityId).HasColumnName("contract_entity_id");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.MemberId).HasColumnName("member_id");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.RequestedByAccountId).HasColumnName("requested_by_account_id");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.MealDate).HasColumnName("meal_date");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.MealType).HasColumnName("meal_type");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.MenuItemId).HasColumnName("menu_item_id");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.MenuItemName).HasColumnName("menu_item_name");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.Quantity).HasColumnName("quantity");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.UnitPrice).HasColumnName("unit_price");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.TotalPrice).HasColumnName("total_price");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.Status).HasColumnName("status");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.ReviewedByAccountId).HasColumnName("reviewed_by_account_id");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.ReviewedAt).HasColumnName("reviewed_at");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.RejectionReason).HasColumnName("rejection_reason");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<TeamMealOrderRequest>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        modelBuilder.Entity<TeamMealOrderRequest>().HasIndex(e => new { e.TenantId, e.MemberId, e.MealDate, e.Status });
+        modelBuilder.Entity<TeamMealOrderRequest>().HasIndex(e => e.RequestedByAccountId);
+        modelBuilder.Entity<TeamMealOrderRequest>().HasIndex(e => e.ReviewedByAccountId);
 
         // CreditLedgerEntry
         modelBuilder.Entity<CreditLedgerEntry>().ToTable("credit_ledger");

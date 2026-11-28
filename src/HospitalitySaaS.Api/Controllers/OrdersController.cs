@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using System.Text.Json.Serialization;
 using HospitalitySaaS.Api.Common;
@@ -13,7 +14,15 @@ using HospitalitySaaS.Api.Security;
 namespace HospitalitySaaS.Api.Controllers;
 
 public record OrderLineDto(Guid MenuItemId, int Quantity, string? Notes);
-public record DeliveryAddressDto(string Street, string? City, string? Region, string? PostalCode, string? Country, string? Notes);
+public record DeliveryAddressDto(
+    string Street,
+    string? City,
+    string? Region,
+    string? PostalCode,
+    string? Country,
+    string? Notes,
+    [property: Range(-90, 90)] decimal? Latitude = null,
+    [property: Range(-180, 180)] decimal? Longitude = null);
 public record PlaceOrderDto(
     Guid VenueId,
     [property: JsonConverter(typeof(JsonStringEnumConverter))] FulfillmentType FulfillmentType,
@@ -65,7 +74,8 @@ public class OrdersController : ControllerBase
             dto.CustomerPhone,
             dto.DeliveryAddress is null ? null : new DeliveryAddressRequest(
                 dto.DeliveryAddress.Street, dto.DeliveryAddress.City, dto.DeliveryAddress.Region,
-                dto.DeliveryAddress.PostalCode, dto.DeliveryAddress.Country, dto.DeliveryAddress.Notes),
+                dto.DeliveryAddress.PostalCode, dto.DeliveryAddress.Country, dto.DeliveryAddress.Notes,
+                dto.DeliveryAddress.Latitude, dto.DeliveryAddress.Longitude),
             dto.ServedByStaffMemberId);
 
         var result = await _orderService.PlaceOrderAsync(request, ct);

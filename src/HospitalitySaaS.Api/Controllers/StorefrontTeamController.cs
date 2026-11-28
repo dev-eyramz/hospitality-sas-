@@ -10,9 +10,8 @@ namespace HospitalitySaaS.Api.Controllers;
 
 public record CreateTeamInviteDto(
     [property: StringLength(100)] string? Label,
-    [property: EmailAddress, StringLength(254)] string? InvitedEmail,
-    [property: Range(1, 30)] int ExpiresInDays = 7,
-    [property: Range(1, 500)] int? MaxUses = 25);
+    [property: Required, EmailAddress, StringLength(254)] string InvitedEmail,
+    [property: Range(1, 30)] int ExpiresInDays = 7);
 
 public record RedeemTeamInviteDto(
     [property: Required, StringLength(200, MinimumLength = 16)] string Token,
@@ -20,7 +19,6 @@ public record RedeemTeamInviteDto(
     [property: Phone, StringLength(32)] string? Phone,
     [property: Required, StringLength(100, MinimumLength = 1)] string FirstName,
     [property: Required, StringLength(100, MinimumLength = 1)] string LastName,
-    [property: Required, StringLength(200, MinimumLength = 8)] string Password,
     bool AcceptedTerms,
     bool AcceptedPrivacy,
     bool EmailMarketingOptIn = false,
@@ -48,7 +46,7 @@ public class StorefrontTeamController : ControllerBase
     public async Task<IActionResult> CreateInvite(CreateTeamInviteDto dto, CancellationToken ct)
     {
         var r = await _service.CreateInviteAsync(AccountId,
-            new CreateTeamInviteRequest(dto.Label, dto.InvitedEmail, dto.ExpiresInDays, dto.MaxUses), ct);
+            new CreateTeamInviteRequest(dto.Label, dto.InvitedEmail, dto.ExpiresInDays), ct);
         return r.Success ? Ok(r.Value) : BadRequest(new { error = r.Error });
     }
 
@@ -83,7 +81,7 @@ public class StorefrontTeamController : ControllerBase
     public async Task<IActionResult> Join(RedeemTeamInviteDto dto, CancellationToken ct)
     {
         var r = await _service.RedeemAsync(new RedeemTeamInviteRequest(
-            dto.Token, dto.Email, dto.Phone, dto.FirstName, dto.LastName, dto.Password,
+            dto.Token, dto.Email, dto.Phone, dto.FirstName, dto.LastName,
             dto.AcceptedTerms, dto.AcceptedPrivacy, dto.EmailMarketingOptIn, dto.SmsMarketingOptIn), ct);
         return r.Success ? Ok(new { accountId = r.CustomerAccountId }) : BadRequest(new { error = r.Error });
     }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bell, CheckCircle, Clock, LogOut, MapPin, Truck } from 'lucide-react';
 import {
   deliveryRidersApi,
@@ -7,6 +7,7 @@ import {
 } from '../../lib/services';
 import { api } from '../../lib/api';
 import { EmptyState, ErrorBanner, LoadingSpinner } from '../../components/shared';
+import { DeliveryTrackingMap } from '../../components/DeliveryTrackingMap';
 
 type RegistrationForm = {
   firstName: string;
@@ -40,6 +41,11 @@ export function DeliveryRiderPortalPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const hasApprovedTenant = dashboard?.tenantLinks.some(link => link.status === 'Approved') ?? false;
+  const activeTrackingKey = dashboard?.deliveries
+    .filter(delivery => delivery.status === 'InTransit')
+    .map(delivery => `${delivery.tenantId}:${delivery.id}`)
+    .join('|') ?? '';
+  const locationErrorShown = useRef(false);
 
   const loadDashboard = useCallback(async () => {
     if (!localStorage.getItem('rider_token')) return;
@@ -69,6 +75,65 @@ export function DeliveryRiderPortalPage() {
     const timer = window.setInterval(() => void loadDashboard(), 15000);
     return () => window.clearInterval(timer);
   }, [token, loadDashboard]);
+
+  useEffect(() => {
+    if (!token || !activeTrackingKey) return;
+    if (!navigator.geolocation) {
+      setError('This browser does not support GPS location sharing.');
+      return;
+    }
+
+    const activeDeliveries = dashboard?.deliveries.filter(delivery => delivery.status === 'InTransit') ?? [];
+    const watches: number[] = [];
+    const timers: number[] = [];
+    let active = true;
+
+    activeDeliveries.forEach(delivery => {
+      let latestPosition: { latitude: number; longitude: number } | null = null;
+      let lastSentAt = 0;
+      const reportLocation = async () => {
+        if (!active || !latestPosition || document.hidden || Date.now() - lastSentAt < 15_000) return;
+        lastSentAt = Date.now();
+        try {
+          await deliveryRidersApi.updateLocation(
+            delivery.id,
+            delivery.tenantId,
+            latestPosition.latitude,
+            latestPosition.longitude,
+          );
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Could not share the rider location.');
+        }
+      };
+
+      const watchId = navigator.geolocation.watchPosition(
+        position => {
+          latestPosition = {
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+          };
+          locationErrorShown.current = false;
+          setError(current => current?.startsWith('Live location is unavailable:') ? null : current);
+          void reportLocation();
+        },
+        positionError => {
+          latestPosition = null;
+          if (locationErrorShown.current) return;
+          locationErrorShown.current = true;
+          setError(`Live location is unavailable: ${positionError.message}. Allow location access to share your position.`);
+        },
+        { enableHighAccuracy: true, maximumAge: 5_000, timeout: 10_000 },
+      );
+      watches.push(watchId);
+      timers.push(window.setInterval(() => void reportLocation(), 15_000));
+    });
+
+    return () => {
+      active = false;
+      watches.forEach(watchId => navigator.geolocation.clearWatch(watchId));
+      timers.forEach(timer => window.clearInterval(timer));
+    };
+  }, [token, activeTrackingKey]);
 
   const saveToken = (accessToken: string) => {
     api.setRiderToken(accessToken);
@@ -226,6 +291,7 @@ export function DeliveryRiderPortalPage() {
 
             {hasApprovedTenant ? <section className="card p-5">
               <div className="mb-4 flex items-center justify-between"><h2 className="text-lg font-semibold">Deliveries</h2><button onClick={() => void loadDashboard()} className="btn-secondary text-sm">Refresh</button></div>
+              <p className="mb-4 text-sm text-gray-600">While a delivery is in transit, this page shares your latest GPS position every 15 seconds. Sharing stops when the delivery ends.</p>
               {dashboard.deliveries.length === 0 ? <EmptyState title="No deliveries yet" description="Available orders appear here after a tenant approves your application." />
                 : <div className="space-y-3">
                   {dashboard.deliveries.map(delivery => (
@@ -247,6 +313,27 @@ export function DeliveryRiderPortalPage() {
                           <button disabled={actionId === delivery.id} onClick={() => void handleStatus(delivery.id, delivery.tenantId, 'Failed')} className="btn-secondary text-sm">Report failed</button>
                         </>}
                       </div>
+                      {delivery.status === 'InTransit' && (
+                        <div className="mt-3">
+                          {(delivery.riderLatitude != null && delivery.riderLongitude != null)
+                            || (delivery.deliveryLatitude != null && delivery.deliveryLongitude != null) ? (
+                            <DeliveryTrackingMap
+                              riderPosition={delivery.riderLatitude != null && delivery.riderLongitude != null
+                                ? { latitude: delivery.riderLatitude, longitude: delivery.riderLongitude }
+                                : null}
+                              destination={delivery.deliveryLatitude != null && delivery.deliveryLongitude != null
+                                ? { latitude: delivery.deliveryLatitude, longitude: delivery.deliveryLongitude }
+                                : null}
+                              updatedAt={delivery.riderLocationUpdatedAt}
+                              showDirections
+                            />
+                          ) : (
+                            <p role="status" className="text-xs text-gray-500">
+                              GPS sharing starts after you allow location access. A destination pin is not set for this delivery.
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </article>
                   ))}
                 </div>}

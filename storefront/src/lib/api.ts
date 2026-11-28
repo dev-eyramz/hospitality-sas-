@@ -42,6 +42,7 @@ class StorefrontApiClient {
   private isPublicAuthRequest(path: string): boolean {
     return [
       '/auth/login',
+      '/auth/team-login-code',
       '/auth/register/',
       '/auth/refresh',
       '/register/',

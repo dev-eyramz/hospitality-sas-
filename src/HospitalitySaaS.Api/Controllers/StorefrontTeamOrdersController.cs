@@ -13,6 +13,7 @@ public record TeamMealOrderDto(
     [property: Required, StringLength(200)] string MenuItemName,
     Guid? MenuItemId,
     [property: Range(1, 20)] int Quantity = 1);
+public record DeclineTeamOrderRequestDto([property: StringLength(500)] string? Reason);
 
 /// <summary>
 /// Team (Institution/Group) ordering and administration on the storefront.
@@ -47,8 +48,37 @@ public class StorefrontTeamOrdersController : ControllerBase
     public async Task<IActionResult> Place(TeamMealOrderDto dto, CancellationToken ct)
     {
         var r = await _service.PlaceOrderAsync(AccountId,
-            new TeamMealOrderRequest(dto.MealDate, dto.MealType.Trim().ToUpperInvariant(), dto.MenuItemName, dto.MenuItemId, dto.Quantity), ct);
+            new TeamMealOrderInput(dto.MealDate, dto.MealType.Trim().ToUpperInvariant(), dto.MenuItemName, dto.MenuItemId, dto.Quantity), ct);
         return r.Success ? Ok(r.Value) : Fail(r);
+    }
+
+    [HttpGet("order-requests")]
+    public async Task<IActionResult> OrderRequests([FromQuery] bool wholeTeam, CancellationToken ct)
+    {
+        var r = await _service.ListOrderRequestsAsync(AccountId, wholeTeam, ct);
+        return r.Success ? Ok(r.Value) : Fail(r);
+    }
+
+    [HttpPost("order-requests/{requestId:guid}/approve")]
+    public async Task<IActionResult> ApproveOrderRequest(Guid requestId, CancellationToken ct)
+    {
+        var r = await _service.ApproveOrderRequestAsync(AccountId, requestId, ct);
+        return r.Success ? Ok(r.Value) : Fail(r);
+    }
+
+    [HttpPost("order-requests/{requestId:guid}/decline")]
+    public async Task<IActionResult> DeclineOrderRequest(
+        Guid requestId, [FromBody] DeclineTeamOrderRequestDto dto, CancellationToken ct)
+    {
+        var r = await _service.DeclineOrderRequestAsync(AccountId, requestId, dto.Reason, ct);
+        return r.Success ? NoContent() : Fail(r);
+    }
+
+    [HttpDelete("order-requests/{requestId:guid}")]
+    public async Task<IActionResult> CancelOrderRequest(Guid requestId, CancellationToken ct)
+    {
+        var r = await _service.CancelOrderRequestAsync(AccountId, requestId, ct);
+        return r.Success ? NoContent() : Fail(r);
     }
 
     [HttpGet("meal-orders")]
@@ -76,6 +106,21 @@ public class StorefrontTeamOrdersController : ControllerBase
     public async Task<IActionResult> Invoices(CancellationToken ct)
     {
         var r = await _service.ListInvoicesAsync(AccountId, ct);
+        return r.Success ? Ok(r.Value) : Fail(r);
+    }
+
+    [HttpGet("member-allocations")]
+    public async Task<IActionResult> GetMemberAllocations(CancellationToken ct)
+    {
+        var r = await _service.GetBudgetAllocationsAsync(AccountId, ct);
+        return r.Success ? Ok(r.Value) : Fail(r);
+    }
+
+    [HttpPut("member-allocations")]
+    public async Task<IActionResult> SaveMemberAllocations(
+        [FromBody] SaveTeamBudgetAllocationsRequest request, CancellationToken ct)
+    {
+        var r = await _service.SaveBudgetAllocationsAsync(AccountId, request, ct);
         return r.Success ? Ok(r.Value) : Fail(r);
     }
 

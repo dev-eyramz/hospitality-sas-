@@ -4,6 +4,7 @@ import { deliveriesApi, type ApprovedDeliveryRiderDto, type DeliveryDto, type De
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector, useDialogAccessibility } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
+import { DeliveryTrackingMap } from '../../components/DeliveryTrackingMap';
 
 const statusBadge: Record<string, { bg: string; icon: React.ReactNode }> = {
   Pending: { bg: 'bg-gray-100 text-gray-700', icon: <Clock size={12} /> },
@@ -275,6 +276,31 @@ export function DeliveriesPage() {
                     </button>
                   ))}
                 </div>
+                {d.status === 'InTransit' && d.assignedRiderId && (
+                  <div className="mt-3">
+                    {d.riderLatitude != null && d.riderLongitude != null ? (
+                      <DeliveryTrackingMap
+                        riderPosition={{ latitude: d.riderLatitude, longitude: d.riderLongitude }}
+                        destination={d.deliveryLatitude != null && d.deliveryLongitude != null
+                          ? { latitude: d.deliveryLatitude, longitude: d.deliveryLongitude }
+                          : null}
+                        updatedAt={d.riderLocationUpdatedAt}
+                        showDirections
+                      />
+                    ) : (
+                      <p role="status" className="text-xs text-gray-500">
+                        Waiting for the assigned rider’s GPS location. The rider must allow location access.
+                      </p>
+                    )}
+                  </div>
+                )}
+                {d.status === 'InTransit' && !d.assignedRiderId && (
+                  <p className="mt-3 text-xs text-gray-500">
+                    {d.assignedDriverId
+                      ? 'Live GPS tracking is available for assigned delivery riders; this delivery is assigned to a staff driver.'
+                      : 'Live GPS tracking is available after assigning an approved delivery rider.'}
+                  </p>
+                )}
                 <div className="mt-2 flex gap-4 text-xs text-gray-400 flex-wrap">
                   {d.assignedAt && <span>Assigned: {new Date(d.assignedAt).toLocaleString()}</span>}
                   {d.departedAt && <span>Departed: {new Date(d.departedAt).toLocaleString()}</span>}
@@ -322,6 +348,16 @@ export function DeliveriesPage() {
               <p><span className="font-medium text-gray-700">Departed:</span> {detail.departedAt ? new Date(detail.departedAt).toLocaleString() : '—'}</p>
               <p><span className="font-medium text-gray-700">Delivered:</span> {detail.deliveredAt ? new Date(detail.deliveredAt).toLocaleString() : '—'}</p>
               <p><span className="font-medium text-gray-700">Notes:</span> {detail.driverNotes || '—'}</p>
+              {detail.status === 'InTransit' && detail.riderLatitude != null && detail.riderLongitude != null && (
+                <DeliveryTrackingMap
+                  riderPosition={{ latitude: detail.riderLatitude, longitude: detail.riderLongitude }}
+                  destination={detail.deliveryLatitude != null && detail.deliveryLongitude != null
+                    ? { latitude: detail.deliveryLatitude, longitude: detail.deliveryLongitude }
+                    : null}
+                  updatedAt={detail.riderLocationUpdatedAt}
+                  showDirections
+                />
+              )}
               <div className="flex justify-end pt-3"><button onClick={() => setDetail(null)} className="btn-secondary">Close</button></div>
             </div>
           )}

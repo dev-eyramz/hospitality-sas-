@@ -559,12 +559,16 @@ issues, in priority order. All 5 are now fixed:
     pure add-on (see `STOREFRONT_MERGE_GUIDE.md`).
   - Only the SHA-256 of the token is stored; the raw link is shown once.
   - Redeem is atomic: a single guarded `UPDATE ... WHERE` claims a use
-    (active, unexpired, under max_uses, email match), then the
-    `EntityMember` + already-Approved `CustomerAccount` are inserted in
-    the same transaction, so any failure rolls the use back too.
+    (active, unexpired, under max_uses, email match); a successful
+    one-use redemption also deactivates the link immediately. Failed
+    registration rolls back the claim so the invited member can retry.
+    The `EntityMember` and already-Approved `CustomerAccount` are created
+    in the same transaction.
   - Redeem fails closed if the issuing admin or the ContractEntity is
     no longer active; all invalid cases return one generic message.
-  - Optional email-locked invites; max 30 days expiry, max 500 uses.
+  - Invites are bound to one email, expire within 30 days, and allow one
+    successful redemption. The admin invite list distinguishes used
+    links from revoked ones.
   - Frontend: `/team` (admin: create/revoke invites, list members) and
     `/join?token=` (anonymous registration).
   - Not built: removing/suspending a member from the storefront,
@@ -621,6 +625,32 @@ issues, in priority order. All 5 are now fixed:
   currently offers pickup).
 - Payment capture at storefront checkout and customer order-status
   email notifications.
-- Team ordering supports schedule prices for Prepaid entities only;
-  Postpaid and PayAsYouEat settlement flows still need integration.
+- PayAsYouEat settlement still needs a payment integration. Postpaid and
+  Prepaid group orders are supported after admin approval.
 - Registration-file retention/deletion policy.
+
+### Group-managed ordering update — migration 124
+
+- Group admins allocate each active member a spending cap, meal-count
+  cap, and daily/weekly/monthly reset period. The sum of active member
+  spending allocations must exactly equal the tenant-configured group
+  `CreditLimit`; tenant admins remain responsible for contract terms and
+  the group-wide budget.
+- Member meal requests reserve their allowance and are not written to
+  `meal_orders` until the group admin approves them. Approval rechecks
+  published menu availability, cutoff, the member's current allocation,
+  group billing limits, and prepaid credit. A menu item name or price
+  changed after the request requires the member to submit it again.
+- Declined/cancelled requests release their reserved allowance. Suspending
+  a member cancels their pending requests and revokes refresh tokens.
+- Member enrollment links are bound to one email and can be redeemed
+  once. Members verify their email, then sign in with a short-lived,
+  single-use email code. Group admins continue to use their existing
+  approved Team customer account and password login.
+- The group admin portal exposes allowance allocation and the approval
+  queue at `/team`; members submit requests and track their status at
+  `/team/order`.
+
+PayAsYouEat settlement, contract start/end and renewal controls, direct
+operator-issued group-admin onboarding links, and automatic invite-email
+delivery are not included in migration 124.

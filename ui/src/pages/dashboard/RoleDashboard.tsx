@@ -365,7 +365,7 @@ function MetricCard({ icon, label, value, detail, loading }: {
 function QueueContent({ role, orders, tickets, reservations, waitlistEntries, housekeepingTasks, stockItems, financeSnapshot, loading }: {
   role: string;
   orders: OrderSummary[];
-  tickets: { id: string; orderNumber: string; status: string; ageSeverity: string; firedAt: string; lines: { menuItemName: string; quantity: number }[] }[];
+  tickets: { id: string; orderNumber: number; status: string; ageSeverity: string; firedAt: string; lines: { menuItemName: string; quantity: number }[] }[];
   reservations: { id: string; guestFirstName?: string | null; guestLastName?: string | null; checkIn?: string; roomNumber?: string | null; status: string; customerName?: string; reservationTime?: string; partySize?: number }[];
   waitlistEntries: { id: string; customerName: string; partySize: number; quotedWaitMinutes: number | null; status: string; joinedAt: string }[];
   housekeepingTasks: { id: string; roomNumber: string; status: string; priority: string; dueAt: string | null }[];

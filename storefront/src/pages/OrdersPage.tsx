@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
 import { CustomerPaymentPanel } from '../components/CustomerPaymentPanel';
+
+const DeliveryTrackingMap = lazy(() => import('../components/DeliveryTrackingMap')
+  .then(module => ({ default: module.DeliveryTrackingMap })));
 
 interface OrderSummary {
   id: string;
@@ -15,6 +18,9 @@ interface OrderSummary {
   total: number;
   paymentStatus: string;
   deliveryStatus?: string | null;
+  riderLatitude?: number | null;
+  riderLongitude?: number | null;
+  riderLocationUpdatedAt?: string | null;
 }
 
 const STEP_LABEL: Record<string, string> = {
@@ -235,7 +241,18 @@ export function OrdersPage() {
                   <p className="text-sm text-gray-600 mt-2">A driver has been assigned to your delivery.</p>
                 )}
                 {o.fulfillmentType === 'Delivery' && (o.deliveryStatus === 'InTransit' || (!o.deliveryStatus && o.status === 'OutForDelivery')) && (
-                  <p role="status" className="text-sm text-green-700 mt-2">Your order is en route.</p>
+                  <>
+                    <p role="status" className="text-sm text-green-700 mt-2">Your order is en route.</p>
+                    {o.riderLatitude != null && o.riderLongitude != null && (
+                      <Suspense fallback={<p className="mt-2 text-xs text-gray-500">Loading live map…</p>}>
+                        <DeliveryTrackingMap
+                          latitude={o.riderLatitude}
+                          longitude={o.riderLongitude}
+                          updatedAt={o.riderLocationUpdatedAt ?? null}
+                        />
+                      </Suspense>
+                    )}
+                  </>
                 )}
                 {o.fulfillmentType === 'Delivery' && o.deliveryStatus === 'Failed' && (
                   <p role="alert" className="mt-2 text-sm">The delivery attempt failed. Please contact the restaurant for an update.</p>

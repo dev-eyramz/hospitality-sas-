@@ -22,7 +22,9 @@ public record StorefrontDeliveryAddressDto(
     [property: StringLength(100)] string? Region,
     [property: StringLength(20)] string? PostalCode,
     [property: StringLength(100)] string? Country,
-    [property: StringLength(500)] string? Notes);
+    [property: StringLength(500)] string? Notes,
+    [property: Range(-90, 90)] decimal? Latitude = null,
+    [property: Range(-180, 180)] decimal? Longitude = null);
 
 public record StorefrontPlaceOrderDto(
     [property: Required] Guid VenueId,
@@ -139,5 +141,6 @@ public sealed class StorefrontOrdersController : ControllerBase
 
     private static StorefrontDeliveryAddressRequest? ToAddress(StorefrontDeliveryAddressDto? address) =>
         address is null ? null : new StorefrontDeliveryAddressRequest(
-            address.Street, address.City, address.Region, address.PostalCode, address.Country, address.Notes);
+            address.Street, address.City, address.Region, address.PostalCode, address.Country, address.Notes,
+            address.Latitude, address.Longitude);
 }

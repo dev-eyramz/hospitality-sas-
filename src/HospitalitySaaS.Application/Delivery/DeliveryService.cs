@@ -56,6 +56,13 @@ public class DeliveryService
         if (order.FulfillmentType != FulfillmentType.Delivery)
             return new DeliveryOperationResult(false, "Order is not a delivery order.");
 
+        var latitude = request.Latitude ?? order.DeliveryLatitude;
+        var longitude = request.Longitude ?? order.DeliveryLongitude;
+        if ((latitude is null) != (longitude is null)
+            || latitude is < -90 or > 90
+            || longitude is < -180 or > 180)
+            return new DeliveryOperationResult(false, "Delivery map coordinates must be supplied together and within valid ranges.");
+
         // Check if delivery already exists for this order
         var existing = await _db.Deliveries.AsNoTracking()
             .FirstOrDefaultAsync(d => d.OrderId == request.OrderId, ct);
@@ -79,8 +86,8 @@ public class DeliveryService
             OrderId = request.OrderId,
             VenueId = request.VenueId,
             DeliveryAddress = request.DeliveryAddress ?? FormatDeliveryAddress(order),
-            DeliveryLatitude = request.Latitude ?? order.DeliveryLatitude,
-            DeliveryLongitude = request.Longitude ?? order.DeliveryLongitude,
+            DeliveryLatitude = latitude,
+            DeliveryLongitude = longitude,
             AssignedRiderId = request.RiderId,
             Status = request.RiderId is null ? DeliveryStatus.Pending : DeliveryStatus.Assigned,
             AssignedAt = request.RiderId is null ? null : now,
@@ -153,6 +160,12 @@ public class DeliveryService
         }
         if (newStatus == DeliveryStatus.InTransit) delivery.DepartedAt = DateTimeOffset.UtcNow;
         if (newStatus == DeliveryStatus.Delivered) delivery.DeliveredAt = DateTimeOffset.UtcNow;
+        if (newStatus is DeliveryStatus.Delivered or DeliveryStatus.Failed or DeliveryStatus.Pending)
+        {
+            delivery.RiderLatitude = null;
+            delivery.RiderLongitude = null;
+            delivery.RiderLocationUpdatedAt = null;
+        }
 
         await _db.SaveChangesAsync(ct);
         return new DeliveryOperationResult(true, null, deliveryId);

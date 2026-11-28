@@ -13,7 +13,14 @@ namespace HospitalitySaaS.Application.Ordering;
 public record OrderLineRequest(Guid MenuItemId, int Quantity, string? Notes);
 
 public record DeliveryAddressRequest(
-    string Street, string? City, string? Region, string? PostalCode, string? Country, string? Notes);
+    string Street,
+    string? City,
+    string? Region,
+    string? PostalCode,
+    string? Country,
+    string? Notes,
+    decimal? Latitude = null,
+    decimal? Longitude = null);
 
 public record PlaceOrderRequest(
     Guid VenueId,
@@ -88,6 +95,11 @@ public class OrderService
 
         if (request.FulfillmentType == FulfillmentType.Delivery && string.IsNullOrWhiteSpace(request.DeliveryAddress?.Street))
             return new OrderOperationResult(false, "Delivery orders require at least a street address.");
+        if (request.DeliveryAddress is { } deliveryAddress
+            && ((deliveryAddress.Latitude is null) != (deliveryAddress.Longitude is null)
+                || deliveryAddress.Latitude is < -90 or > 90
+                || deliveryAddress.Longitude is < -180 or > 180))
+            return new OrderOperationResult(false, "Delivery map coordinates must be supplied together and within valid ranges.");
 
         if ((request.ExternalChannel is null) != (request.ExternalOrderId is null))
             return new OrderOperationResult(false, "External channel and external order ID must be provided together.");
@@ -243,6 +255,8 @@ public class OrderService
             DeliveryPostalCode = request.DeliveryAddress?.PostalCode,
             DeliveryCountry = request.DeliveryAddress?.Country,
             DeliveryNotes = request.DeliveryAddress?.Notes,
+            DeliveryLatitude = request.DeliveryAddress?.Latitude,
+            DeliveryLongitude = request.DeliveryAddress?.Longitude,
             PlacedAt = DateTimeOffset.UtcNow,
             PaymentStatus = PaymentStatus.Unpaid
         };

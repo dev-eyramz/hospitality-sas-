@@ -143,7 +143,12 @@ public class CustomerRecoveryService
 
     public async Task ResendVerificationAsync(string email, CancellationToken ct)
     {
-        var account = await FindActiveAccountAsync(email, ct);
+        var normalizedEmail = email.Trim().ToLowerInvariant();
+        var account = await _db.CustomerAccounts.FirstOrDefaultAsync(candidate =>
+            candidate.TenantId == TenantId
+            && candidate.Email == normalizedEmail
+            && candidate.Status == CustomerAccountStatus.Approved
+            && candidate.IsActive, ct);
         if (account is null) return;
         await SendVerificationEmailAsync(account, ct);
     }

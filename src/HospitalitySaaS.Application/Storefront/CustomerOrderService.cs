@@ -8,7 +8,15 @@ using Microsoft.EntityFrameworkCore;
 namespace HospitalitySaaS.Application.Storefront;
 
 public record StorefrontOrderLineRequest(Guid MenuItemId, int Quantity, string? Notes);
-public record StorefrontDeliveryAddressRequest(string Street, string? City, string? Region, string? PostalCode, string? Country, string? Notes);
+public record StorefrontDeliveryAddressRequest(
+    string Street,
+    string? City,
+    string? Region,
+    string? PostalCode,
+    string? Country,
+    string? Notes,
+    decimal? Latitude = null,
+    decimal? Longitude = null);
 
 public record PlaceStorefrontOrderRequest(
     Guid VenueId,
@@ -132,7 +140,8 @@ public class CustomerOrderService
             CustomerPhone: account.Phone,
             DeliveryAddress: request.DeliveryAddress is null ? null : new DeliveryAddressRequest(
                 request.DeliveryAddress.Street, request.DeliveryAddress.City, request.DeliveryAddress.Region,
-                request.DeliveryAddress.PostalCode, request.DeliveryAddress.Country, request.DeliveryAddress.Notes),
+                request.DeliveryAddress.PostalCode, request.DeliveryAddress.Country, request.DeliveryAddress.Notes,
+                request.DeliveryAddress.Latitude, request.DeliveryAddress.Longitude),
             CustomerAccountId: account.Id);
 
         return await _orderService.PlaceOrderAsync(orderRequest, ct);
@@ -150,13 +159,21 @@ public class CustomerOrderService
         var orderIds = rows.Select(order => order.Id).ToList();
         var deliveries = await _db.Set<Delivery>().AsNoTracking()
             .Where(delivery => delivery.TenantId == TenantId && orderIds.Contains(delivery.OrderId))
-            .Select(delivery => new { delivery.OrderId, delivery.Status, delivery.CreatedAt })
+            .Select(delivery => new
+            {
+                delivery.OrderId,
+                delivery.Status,
+                delivery.CreatedAt,
+                delivery.RiderLatitude,
+                delivery.RiderLongitude,
+                delivery.RiderLocationUpdatedAt
+            })
             .ToListAsync(ct);
-        var deliveryStatuses = deliveries
+        var latestDeliveries = deliveries
             .GroupBy(delivery => delivery.OrderId)
             .ToDictionary(
                 group => group.Key,
-                group => group.OrderByDescending(delivery => delivery.CreatedAt).First().Status);
+                group => group.OrderByDescending(delivery => delivery.CreatedAt).First());
 
         // Names, not numbers — no global string-enum JSON setting exists.
         var orders = rows.Select(o => new
@@ -166,9 +183,12 @@ public class CustomerOrderService
             FulfillmentType = o.FulfillmentType.ToString(),
             o.PlacedAt, o.ReadyAt, o.CompletedAt, o.Total,
             PaymentStatus = o.PaymentStatus.ToString(),
-            DeliveryStatus = deliveryStatuses.TryGetValue(o.Id, out var deliveryStatus)
-                ? deliveryStatus.ToString()
+            DeliveryStatus = latestDeliveries.TryGetValue(o.Id, out var delivery)
+                ? delivery.Status.ToString()
                 : null,
+            RiderLatitude = delivery is { Status: DeliveryStatus.InTransit } ? delivery.RiderLatitude : null,
+            RiderLongitude = delivery is { Status: DeliveryStatus.InTransit } ? delivery.RiderLongitude : null,
+            RiderLocationUpdatedAt = delivery is { Status: DeliveryStatus.InTransit } ? delivery.RiderLocationUpdatedAt : null,
         }).ToList();
 
         return orders.Cast<object>().ToList();

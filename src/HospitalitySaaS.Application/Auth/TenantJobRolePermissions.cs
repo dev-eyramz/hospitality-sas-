@@ -61,7 +61,9 @@ public static class TenantJobRolePermissions
             TenantJobRole.KitchenManager => IsController(controller, "Kitchen"),
             TenantJobRole.KitchenStaff =>
                 IsController(controller, "Kitchen") && IsAnyAction(action, "ListStations", "GetStation",
-                    "ListTickets", "GetTicket", "UpdateTicketStatus"),
+                    "ListTickets", "GetTicket", "UpdateTicketStatus", "ListProduction", "SaveProduction",
+                    "ListManualTickets", "CreateManualTicket", "UpdateManualTicketStatus",
+                    "ListTeamMessages", "CreateTeamMessage", "AdjustKitchenInventory"),
             TenantJobRole.InventoryPurchasing =>
                 IsController(controller, "Inventory") || IsController(controller, "InventoryCounts")
                 || IsController(controller, "InventoryCategories") || IsController(controller, "Suppliers")

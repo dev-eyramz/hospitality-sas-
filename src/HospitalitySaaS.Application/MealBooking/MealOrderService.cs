@@ -34,7 +34,8 @@ public class MealOrderService
     public record PlaceOrderRequest(
         Guid MemberId, DateOnly MealDate, string MealType,
         string MenuItemName, Guid? MenuItemId,
-        int Quantity = 1, Dictionary<string, object>? Preferences = null
+        int Quantity = 1, Dictionary<string, object>? Preferences = null,
+        Guid? TeamOrderRequestId = null
     );
 
     public record BulkPlaceOrderRequest(
@@ -85,6 +86,28 @@ public class MealOrderService
         if (request.Quantity is < 1 or > 1000)
             throw new InvalidOperationException("Order quantity must be between 1 and 1000.");
 
+        if (request.TeamOrderRequestId is { } teamRequestId)
+        {
+            var existing = await _db.MealOrders.Include(order => order.Member)
+                .FirstOrDefaultAsync(order => order.TenantId == entity.TenantId
+                    && order.TeamOrderRequestId == teamRequestId, ct);
+            if (existing is not null)
+            {
+                if (existing.ContractEntityId != entityId || existing.MemberId != member.Id)
+                    throw new InvalidOperationException("The team order request is already linked to a different meal order.");
+                return ToDto(existing, member);
+            }
+
+            var teamRequestIsValid = await _db.TeamMealOrderRequests.AnyAsync(teamRequest =>
+                teamRequest.Id == teamRequestId
+                && teamRequest.TenantId == entity.TenantId
+                && teamRequest.ContractEntityId == entityId
+                && teamRequest.MemberId == request.MemberId
+                && teamRequest.Status == "AWAITING_APPROVAL", ct);
+            if (!teamRequestIsValid)
+                throw new InvalidOperationException("The team order request is no longer awaiting approval.");
+        }
+
         // Check cut-off time
         var cutoffTime = request.MealDate.ToDateTime(TimeOnly.MinValue).AddDays(-1)
             .AddHours(24 - entity.CutoffHoursBefore);
@@ -97,6 +120,54 @@ public class MealOrderService
                 && o.MealType == request.MealType && o.Status != "CANCELLED", ct);
         if (existingOrder)
             throw new InvalidOperationException("Member already has an order for this date and meal type.");
+
+        var memberPeriodSpend = 0m;
+        var memberPeriodMeals = 0;
+        if (request.TeamOrderRequestId is not null)
+        {
+            if (member.PersonalAllowanceAmount is null || member.PersonalMealCountLimit is null
+                || member.PersonalAllowancePeriod is null)
+                throw new InvalidOperationException("The member does not have a meal budget and meal-count allocation.");
+
+            var activeMemberAllocations = await (
+                from candidate in _db.EntityMembers
+                join account in _db.CustomerAccounts on candidate.Id equals account.EntityMemberId
+                where candidate.ContractEntityId == entityId && candidate.IsActive
+                    && account.ContractEntityId == entityId
+                    && account.TenantId == entity.TenantId
+                    && account.TeamRole == "Member" && account.IsActive
+                select new { candidate.PersonalAllowanceAmount, candidate.PersonalMealCountLimit, candidate.PersonalAllowancePeriod })
+                .ToListAsync(ct);
+            var allocationTotal = activeMemberAllocations.Sum(candidate => candidate.PersonalAllowanceAmount ?? 0m);
+            var activeMemberCount = activeMemberAllocations.Count;
+            var completeAllocations = activeMemberAllocations.Count(candidate =>
+                candidate.PersonalAllowanceAmount is not null
+                && candidate.PersonalMealCountLimit is not null
+                && candidate.PersonalAllowancePeriod is not null);
+            if (allocationTotal != entity.CreditLimit || completeAllocations != activeMemberCount)
+                throw new InvalidOperationException("Member budget allocations must add up to the group's total budget before approval.");
+
+            var (periodStart, periodEnd) = GetAllowanceRange(request.MealDate, member.PersonalAllowancePeriod.Value);
+            var ordered = await _db.MealOrders
+                .Where(order => order.ContractEntityId == entityId && order.MemberId == member.Id
+                    && order.MealDate >= periodStart && order.MealDate < periodEnd && order.Status != "CANCELLED")
+                .GroupBy(_ => 1)
+                .Select(group => new { Meals = group.Sum(order => order.Quantity), Amount = group.Sum(order => order.TotalPrice) })
+                .FirstOrDefaultAsync(ct);
+            var pending = await _db.TeamMealOrderRequests
+                .Where(teamRequest => teamRequest.ContractEntityId == entityId
+                    && teamRequest.MemberId == member.Id
+                    && teamRequest.Id != request.TeamOrderRequestId
+                    && teamRequest.MealDate >= periodStart && teamRequest.MealDate < periodEnd
+                    && teamRequest.Status == "AWAITING_APPROVAL")
+                .GroupBy(_ => 1)
+                .Select(group => new { Meals = group.Sum(teamRequest => teamRequest.Quantity), Amount = group.Sum(teamRequest => teamRequest.TotalPrice) })
+                .FirstOrDefaultAsync(ct);
+            memberPeriodMeals = (ordered?.Meals ?? 0) + (pending?.Meals ?? 0);
+            memberPeriodSpend = (ordered?.Amount ?? 0m) + (pending?.Amount ?? 0m);
+            if (memberPeriodMeals + request.Quantity > member.PersonalMealCountLimit.Value)
+                throw new InvalidOperationException("Approving this request would exceed the member's meal-count allocation.");
+        }
 
         var dayOffset = ((int)request.MealDate.DayOfWeek + 6) % 7;
         var weekStart = request.MealDate.AddDays(-dayOffset);
@@ -145,9 +216,22 @@ public class MealOrderService
             throw new InvalidOperationException("Meal item is not available in a published schedule for the selected date and meal.");
         if (menuItem.Price < 0)
             throw new InvalidOperationException("Meal item price cannot be negative.");
+        if (request.TeamOrderRequestId is { } reviewedRequestId)
+        {
+            var requestedItem = await _db.TeamMealOrderRequests
+                .Where(teamRequest => teamRequest.Id == reviewedRequestId)
+                .Select(teamRequest => new { teamRequest.MenuItemName, teamRequest.UnitPrice })
+                .FirstAsync(ct);
+            if (requestedItem.UnitPrice != menuItem.Price
+                || !string.Equals(requestedItem.MenuItemName, menuItem.Name, StringComparison.Ordinal))
+                throw new InvalidOperationException("The menu item or price changed after the member submitted this request. Ask them to submit it again.");
+        }
 
         var unitPrice = menuItem.Price;
         var totalPrice = unitPrice * request.Quantity;
+        if (request.TeamOrderRequestId is not null
+            && memberPeriodSpend + totalPrice > member.PersonalAllowanceAmount!.Value)
+            throw new InvalidOperationException("Approving this request would exceed the member's meal-budget allocation.");
         if (entity.BillingMode == BillingMode.Prepaid && entity.CreditBalance < totalPrice)
             throw new InvalidOperationException("The contract entity does not have enough prepaid credit.");
         if (entity.BillingMode == BillingMode.Postpaid)
@@ -176,6 +260,7 @@ public class MealOrderService
             TenantId = entity.TenantId,
             ContractEntityId = entityId,
             MemberId = member.Id,
+            TeamOrderRequestId = request.TeamOrderRequestId,
             MealDate = request.MealDate,
             MealType = request.MealType,
             MenuItemName = request.MenuItemName,
@@ -417,6 +502,19 @@ public class MealOrderService
             mealTypeBreakdown, dietaryCounts, orderLines
         );
     }
+
+    private static (DateOnly Start, DateOnly End) GetAllowanceRange(DateOnly date, AllowancePeriod period) =>
+        period switch
+        {
+            AllowancePeriod.Daily => (date, date.AddDays(1)),
+            AllowancePeriod.Weekly => (
+                date.AddDays(-(((int)date.DayOfWeek + 6) % 7)),
+                date.AddDays(-(((int)date.DayOfWeek + 6) % 7)).AddDays(7)),
+            AllowancePeriod.Monthly => (
+                new DateOnly(date.Year, date.Month, 1),
+                new DateOnly(date.Year, date.Month, 1).AddMonths(1)),
+            _ => throw new ArgumentOutOfRangeException(nameof(period), period, "Unsupported allowance period.")
+        };
 
     private static MealOrderDto ToDto(MealOrder o, EntityMember member) => new(
         o.Id, o.ContractEntityId, o.MemberId,

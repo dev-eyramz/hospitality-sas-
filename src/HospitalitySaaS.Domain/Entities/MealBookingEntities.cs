@@ -117,6 +117,7 @@ public class EntityMember : IMustHaveTenant
     public bool IsActive { get; set; } = true;
     public decimal? PersonalAllowanceAmount { get; set; }
     public AllowancePeriod? PersonalAllowancePeriod { get; set; }
+    public int? PersonalMealCountLimit { get; set; }
     // Ordering token for link-based ordering
     public string? OrderingToken { get; set; }
     public DateTimeOffset? TokenExpiresAt { get; set; }
@@ -213,6 +214,7 @@ public class MealOrder : IMustHaveTenant
     public Guid TenantId { get; set; }
     public Guid ContractEntityId { get; set; }
     public Guid MemberId { get; set; }
+    public Guid? TeamOrderRequestId { get; set; }
     // Order details
     public DateOnly MealDate { get; set; }
     public string MealType { get; set; } = "LUNCH";
@@ -244,6 +246,28 @@ public class MealOrder : IMustHaveTenant
     // Navigation
     public ContractEntity? ContractEntity { get; set; }
     public EntityMember? Member { get; set; }
+}
+
+public class TeamMealOrderRequest : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid ContractEntityId { get; set; }
+    public Guid MemberId { get; set; }
+    public Guid RequestedByAccountId { get; set; }
+    public DateOnly MealDate { get; set; }
+    public string MealType { get; set; } = "LUNCH";
+    public Guid? MenuItemId { get; set; }
+    public string MenuItemName { get; set; } = string.Empty;
+    public int Quantity { get; set; } = 1;
+    public decimal UnitPrice { get; set; }
+    public decimal TotalPrice { get; set; }
+    public string Status { get; set; } = "AWAITING_APPROVAL";
+    public Guid? ReviewedByAccountId { get; set; }
+    public DateTimeOffset? ReviewedAt { get; set; }
+    public string? RejectionReason { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
 }
 
 /// <summary>

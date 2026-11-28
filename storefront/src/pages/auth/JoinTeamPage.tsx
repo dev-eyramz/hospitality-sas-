@@ -11,7 +11,7 @@ import { api } from '../../lib/api';
 export function JoinTeamPage() {
   const [params] = useSearchParams();
   const token = params.get('token') ?? '';
-  const [form, setForm] = useState({ firstName: '', lastName: '', email: '', phone: '', password: '' });
+  const [form, setForm] = useState({ firstName: '', lastName: '', email: '', phone: '' });
   const [accepted, setAccepted] = useState(false);
   const [emailMarketingOptIn, setEmailMarketingOptIn] = useState(false);
   const [smsMarketingOptIn, setSmsMarketingOptIn] = useState(false);
@@ -43,7 +43,8 @@ export function JoinTeamPage() {
   if (!token) return <div className="max-w-sm mx-auto mt-16 p-6 text-gray-600">This invite link is missing its token.</div>;
   if (done) return (
     <div className="max-w-sm mx-auto mt-16 p-6 text-center">
-      <p className="mb-4">You're in. You can log in now.</p>
+      <p className="mb-2 font-medium">Your account is ready.</p>
+      <p className="mb-4 text-sm text-gray-600">Check your email to verify your address. After verification, sign in with a one-time email code.</p>
       <Link to="/login" className="text-brand-600 font-medium">Go to login</Link>
     </div>
   );
@@ -58,7 +59,6 @@ export function JoinTeamPage() {
         </div>
         <input type="email" className="w-full border rounded-lg px-3 py-2" placeholder="Email" required value={form.email} onChange={set('email')} />
         <input type="tel" className="w-full border rounded-lg px-3 py-2" placeholder="Phone (optional)" value={form.phone} onChange={set('phone')} />
-        <input type="password" minLength={8} className="w-full border rounded-lg px-3 py-2" placeholder="Choose a password (8+ characters)" required value={form.password} onChange={set('password')} />
         <label className="flex items-start gap-2 text-sm text-gray-600">
           <input type="checkbox" className="mt-1" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
           I accept the terms of service and privacy policy.

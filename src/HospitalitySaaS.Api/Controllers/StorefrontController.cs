@@ -52,6 +52,10 @@ public record AttachDocumentDto(
 public record CustomerLoginDto(
     [property: Required, EmailAddress, StringLength(254)] string Email,
     [property: Required, StringLength(200, MinimumLength = 1)] string Password);
+public record CustomerTeamLoginCodeRequestDto([property: Required, EmailAddress, StringLength(254)] string Email);
+public record CustomerTeamLoginCodeVerifyDto(
+    [property: Required, EmailAddress, StringLength(254)] string Email,
+    [property: Required, RegularExpression(@"^\d{6}$")] string Code);
 
 public record CustomerRefreshDto([property: Required] string RefreshToken);
 
@@ -237,6 +241,34 @@ public class StorefrontAuthController : ControllerBase
             new CustomerLoginRequest(dto.Email, dto.Password, Request.Headers.UserAgent.ToString(), HttpContext.Connection.RemoteIpAddress?.ToString()), ct);
         if (!result.Success) return Unauthorized(new { error = result.Error });
         return Ok(new { token = result.Token, expiresAt = result.ExpiresAt, refreshToken = result.RefreshToken, mustChangePassword = result.MustChangePassword });
+    }
+
+    [HttpPost("team-login-code")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> RequestTeamLoginCode(CustomerTeamLoginCodeRequestDto dto, CancellationToken ct)
+    {
+        var result = await _service.RequestTeamMemberLoginCodeAsync(dto.Email, ct);
+        if (!result.Success) return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = result.Error });
+        return Accepted(new { message = "If the address belongs to a verified team member, a sign-in code has been sent." });
+    }
+
+    [HttpPost("team-login-code/verify")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> VerifyTeamLoginCode(CustomerTeamLoginCodeVerifyDto dto, CancellationToken ct)
+    {
+        var result = await _service.VerifyTeamMemberLoginCodeAsync(
+            dto.Email, dto.Code, Request.Headers.UserAgent.ToString(),
+            HttpContext.Connection.RemoteIpAddress?.ToString(), ct);
+        if (!result.Success) return Unauthorized(new { error = result.Error });
+        return Ok(new
+        {
+            token = result.Token,
+            expiresAt = result.ExpiresAt,
+            refreshToken = result.RefreshToken,
+            mustChangePassword = result.MustChangePassword
+        });
     }
 
     [HttpPost("refresh")]

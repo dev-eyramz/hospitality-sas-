@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HospitalitySaaS.Application.Storefront;
 
-public record CreateTeamInviteRequest(string? Label, string? InvitedEmail, int ExpiresInDays = 7, int? MaxUses = 25);
+public record CreateTeamInviteRequest(string? Label, string? InvitedEmail, int ExpiresInDays = 7);
 public record TeamInviteCreated(Guid InviteId, string Token, DateTimeOffset ExpiresAt);
 public record TeamInviteDto(Guid Id, string? Label, string? InvitedEmail, DateTimeOffset ExpiresAt, int? MaxUses, int CurrentUses, bool IsActive, DateTimeOffset CreatedAt);
 public record TeamMemberDto(Guid AccountId, string Email, string? FirstName, string? LastName, string TeamRole, string Status, bool IsActive);
@@ -15,7 +15,7 @@ public record InviteOperationResult<T>(bool Success, string? Error, T? Value);
 
 public record RedeemTeamInviteRequest(
     string Token, string Email, string? Phone, string FirstName, string LastName,
-    string Password, bool AcceptedTerms, bool AcceptedPrivacy,
+    bool AcceptedTerms, bool AcceptedPrivacy,
     bool EmailMarketingOptIn = false, bool SmsMarketingOptIn = false);
 
 /// <summary>
@@ -76,8 +76,13 @@ public class TeamInviteService
 
         if (request.ExpiresInDays < 1 || request.ExpiresInDays > 30)
             return new(false, "Invites can be valid for 1 to 30 days.", null);
-        if (request.MaxUses is < 1 or > 500)
-            return new(false, "Max uses must be between 1 and 500.", null);
+        if (string.IsNullOrWhiteSpace(request.InvitedEmail)
+            || !System.Net.Mail.MailAddress.TryCreate(request.InvitedEmail.Trim(), out var parsedEmail)
+            || !string.Equals(parsedEmail.Address, request.InvitedEmail.Trim(), StringComparison.OrdinalIgnoreCase))
+            return new(false, "A valid member email is required for a one-time enrollment link.", null);
+        var invitedEmail = request.InvitedEmail.Trim().ToLowerInvariant();
+        if (await _db.CustomerAccounts.AnyAsync(account => account.TenantId == TenantId && account.Email == invitedEmail, ct))
+            return new(false, "An account with this email already exists.", null);
 
         var now = DateTimeOffset.UtcNow;
         var rawToken = GenerateToken();
@@ -88,10 +93,10 @@ public class TeamInviteService
             ContractEntityId = admin.ContractEntityId!.Value,
             CreatedByAccountId = admin.Id,
             TokenHash = HashToken(rawToken),
-            InvitedEmail = string.IsNullOrWhiteSpace(request.InvitedEmail) ? null : request.InvitedEmail.Trim().ToLowerInvariant(),
+            InvitedEmail = invitedEmail,
             Label = request.Label?.Trim(),
             ExpiresAt = now.AddDays(request.ExpiresInDays),
-            MaxUses = request.MaxUses,
+            MaxUses = 1,
             CreatedAt = now,
             UpdatedAt = now,
         };
@@ -155,8 +160,8 @@ public class TeamInviteService
             return new RegistrationResult(false, "Terms and privacy policy must be accepted.", null);
         if (request.SmsMarketingOptIn && string.IsNullOrWhiteSpace(request.Phone))
             return new RegistrationResult(false, "A phone number is required to opt in to SMS marketing.", null);
-        if (string.IsNullOrWhiteSpace(request.Token) || request.Password is null || request.Password.Length < 8)
-            return new RegistrationResult(false, "Password must be at least 8 characters.", null);
+        if (string.IsNullOrWhiteSpace(request.Token) || string.IsNullOrWhiteSpace(request.Email))
+            return new RegistrationResult(false, GenericInviteError, null);
 
         var email = request.Email.Trim().ToLowerInvariant();
         var tokenHash = HashToken(request.Token.Trim());
@@ -168,7 +173,12 @@ public class TeamInviteService
             // concurrent redeems of a max_uses=1 invite cannot both succeed.
             var claimed = await _db.Database.ExecuteSqlInterpolatedAsync($@"
                 UPDATE team_member_invites
-                   SET current_uses = current_uses + 1, updated_at = NOW()
+                   SET current_uses = current_uses + 1,
+                       is_active = CASE
+                           WHEN max_uses IS NOT NULL AND current_uses + 1 >= max_uses THEN false
+                           ELSE is_active
+                       END,
+                       updated_at = NOW()
                  WHERE token_hash = {tokenHash}
                    AND tenant_id = {TenantId}
                    AND is_active
@@ -235,8 +245,9 @@ public class TeamInviteService
                 SmsMarketingConsentSource = request.SmsMarketingOptIn ? "TeamInviteRegistration" : null,
                 FirstName = member.FirstName,
                 LastName = member.LastName,
-                // They chose their own password just now, so no forced change.
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password),
+                // Team members authenticate with email codes after proving
+                // mailbox ownership through the verification link.
+                PasswordHash = null,
                 MustChangePassword = false,
                 Status = CustomerAccountStatus.Approved,
                 ApprovedAt = now,

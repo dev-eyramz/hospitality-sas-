@@ -73,6 +73,25 @@ flowchart TD
 
 The order total is `subtotal + tax + tip - discount`. Tax is computed and rounded to two decimal places per line using the menu category's configured rate, falling back to the venue default; an unconfigured tax lookup follows `TaxService`'s documented 0%-with-logging path. Historical line price, name, tax and recipe snapshots preserve the sold item after catalog edits.
 
+### Kitchen production and delivery handoff
+
+```mermaid
+stateDiagram-v2
+  [*] --> New: order confirmed / ticket fired
+  New --> InProgress: kitchen starts work
+  InProgress --> Ready: dish finished
+  Ready --> Bumped: handed to service or delivery
+  New --> Voided: ticket or order cancelled
+  InProgress --> Voided: ticket or order cancelled
+  Ready --> Voided: manager correction
+```
+
+`OrdersController.UpdateStatus` creates station tickets in the same transaction that confirms an order. `KitchenController.UpdateTicketStatus` then locks the parent order and changes the ticket inside a transaction. The first started ticket advances the order to `Preparing`; the last ticket reaching `Ready` or `Bumped` advances it to `Ready`. For delivery fulfillment, that order transition creates the pending delivery record used by the delivery workflow.
+
+Kitchen tickets display the `OrderLineItem.RecipeSnapshot` captured when the order was placed, so later menu recipe edits do not rewrite the prep plan. Inventory requirements and estimated cost are read-only planning values: the order transaction already decremented ingredient stock and wrote its `Sold` stock movements. Ticket transitions must not consume those ingredients again. Cancellation before any ticket is prepared follows the order cancellation path, which restores the recipe-snapshot quantities; cancellation after a ticket is ready/handed off is rejected to avoid restocking prepared food.
+
+Separately, `kitchen_production_entries` stores operator-entered daily targets and actual cooked/ready/served/leftover counts, uniquely keyed by tenant, venue, date, and menu item. A database check prevents ready + served + leftover from exceeding cooked. `kitchen_manual_tickets` tracks additional prep tasks without an order link; these tasks deliberately do not advance order or delivery state and do not trigger recipe stock consumption. `kitchen_team_messages` retains attributed venue/ticket/order/manual-ticket handoff messages. These kitchen records use tenant RLS plus same-tenant/venue link checks. Kitchen inventory waste and corrections remain in `stock_movements` and update `InventoryItem.CurrentQuantity` through `InventoryService`; the kitchen endpoint wraps the adjustment and its ledger/outbox writes in one database transaction.
+
 ## Sequence diagrams
 
 ### Order placed and notification event dispatched

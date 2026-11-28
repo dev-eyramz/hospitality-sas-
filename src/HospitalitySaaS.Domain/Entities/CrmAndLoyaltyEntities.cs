@@ -211,6 +211,9 @@ public class Delivery : IMustHaveTenant
     public string? DeliveryAddress { get; set; }
     public decimal? DeliveryLatitude { get; set; }
     public decimal? DeliveryLongitude { get; set; }
+    public decimal? RiderLatitude { get; set; }
+    public decimal? RiderLongitude { get; set; }
+    public DateTimeOffset? RiderLocationUpdatedAt { get; set; }
     public string? DriverNotes { get; set; }
     public DateTimeOffset? AssignedAt { get; set; }
     public DateTimeOffset? DepartedAt { get; set; }

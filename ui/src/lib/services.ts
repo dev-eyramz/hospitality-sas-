@@ -480,10 +480,33 @@ export const catalogImportsApi = {
 
 // ─── Kitchen ───────────────────────────────────────────────────────
 export interface KitchenStationDto { id: string; name: string; displayOrder: number; }
+export interface KitchenRecipeIngredientDto {
+  inventoryItemId: string; name: string; unit: string | null;
+  requiredQuantity: number; currentStock: number | null; unitCost: number | null;
+}
 export interface KitchenTicketDto {
-  id: string; orderId: string; orderNumber: string; status: string;
+  id: string; orderId: string; orderNumber: number; status: string;
+  fulfillmentType: string; orderStatus: string; stationName: string | null; deliveryStatus: string | null;
   firedAt: string; elapsedSeconds: number; ageSeverity: 'OnTime' | 'Warning' | 'Late';
-  lines: { menuItemName: string; quantity: number; notes: string | null }[];
+  lines: {
+    menuItemId: string; menuItemName: string; quantity: number; notes: string | null;
+    recipeIngredients: KitchenRecipeIngredientDto[];
+  }[];
+}
+export interface KitchenProductionEntryDto {
+  id: string; venueId: string; productionDate: string; menuItemId: string; menuItemName: string;
+  plannedQuantity: number; cookedQuantity: number; readyQuantity: number; servedQuantity: number;
+  leftoverQuantity: number; dueAt: string | null; notes: string | null; updatedAt: string;
+}
+export interface KitchenManualTicketDto {
+  id: string; venueId: string; stationId: string | null; stationName: string | null;
+  menuItemId: string | null; title: string; quantity: number; instructions: string | null;
+  status: string; dueAt: string | null; createdAt: string; orderId: string | null; orderNumber: number | null;
+}
+export interface KitchenTeamMessageDto {
+  id: string; venueId: string; ticketId: string | null; orderId: string | null;
+  orderNumber: number | null; manualTicketId: string | null;
+  authorName: string; message: string; createdAt: string;
 }
 
 export const kitchenApi = {
@@ -505,8 +528,43 @@ export const kitchenApi = {
   reorderStations: (orderedStationIds: string[]) =>
     api.put<void>('/kitchen/stations/reorder', { orderedStationIds }),
 
-  listTickets: (params?: { stationId?: string; venueId?: string; activeOnly?: boolean }) =>
+  listTickets: (params?: {
+    stationId?: string; venueId?: string; activeOnly?: boolean; unroutedOnly?: boolean; date?: string;
+  }) =>
     api.get<KitchenTicketDto[]>('/kitchen/tickets', stripUndefined(params)),
+
+  listProduction: (venueId: string, date: string) =>
+    api.get<KitchenProductionEntryDto[]>('/kitchen/production', { venueId, date }),
+
+  saveProduction: (data: {
+    venueId: string; productionDate: string; menuItemId: string;
+    plannedQuantity: number; cookedQuantity: number; readyQuantity: number;
+    servedQuantity: number; leftoverQuantity: number; dueAt?: string; notes?: string;
+  }) =>
+    api.put<KitchenProductionEntryDto>('/kitchen/production', data),
+
+  listManualTickets: (venueId: string, activeOnly = true) =>
+    api.get<KitchenManualTicketDto[]>('/kitchen/manual-tickets', { venueId, activeOnly: String(activeOnly) }),
+
+  createManualTicket: (data: {
+    venueId: string; stationId?: string; menuItemId?: string; title: string; quantity: number;
+    instructions?: string; dueAt?: string;
+  }) =>
+    api.post<{ id: string }>('/kitchen/manual-tickets', data),
+
+  updateManualTicketStatus: (id: string, newStatus: string, reason?: string) =>
+    api.post<void>(`/kitchen/manual-tickets/${id}/status`, { newStatus, reason }),
+
+  listTeamMessages: (venueId: string) =>
+    api.get<KitchenTeamMessageDto[]>('/kitchen/team-messages', { venueId }),
+
+  createTeamMessage: (data: {
+    venueId: string; ticketId?: string; orderId?: string; manualTicketId?: string; message: string;
+  }) =>
+    api.post<KitchenTeamMessageDto>('/kitchen/team-messages', data),
+
+  adjustInventory: (id: string, movementType: 'Wasted' | 'Adjusted', quantityDelta: number, notes: string) =>
+    api.post<void>(`/kitchen/inventory/${id}/adjust`, { movementType, quantityDelta, notes }),
 
   getTicket: (id: string) =>
     api.get<KitchenTicketDto>(`/kitchen/tickets/${id}`),
@@ -1287,6 +1345,8 @@ export const suppliersApi = {
 export interface DeliveryDto {
   id: string; orderId: string; orderNumber: string; status: string;
   deliveryAddress: string | null; driverName: string | null;
+  deliveryLatitude: number | null; deliveryLongitude: number | null;
+  riderLatitude: number | null; riderLongitude: number | null; riderLocationUpdatedAt: string | null;
   assignedDriverId: string | null; assignedRiderId: string | null; assignedAt: string | null;
   departedAt: string | null; deliveredAt: string | null;
   driverNotes: string | null; createdAt: string;
@@ -1307,7 +1367,10 @@ export interface ApprovedDeliveryRiderDto {
 }
 export interface RiderDeliveryDto {
   id: string; tenantId: string; tenantName: string; orderNumber: number;
-  status: string; deliveryAddress: string | null; createdAt: string;
+  status: string; deliveryAddress: string | null;
+  deliveryLatitude: number | null; deliveryLongitude: number | null;
+  riderLatitude: number | null; riderLongitude: number | null; riderLocationUpdatedAt: string | null;
+  createdAt: string;
 }
 export interface DeliveryRiderNotificationDto {
   id: string; title: string; body: string; isRead: boolean; createdAt: string;
@@ -1339,6 +1402,9 @@ export const deliveryRidersApi = {
 
   updateStatus: (deliveryId: string, tenantId: string, status: string, driverNotes?: string) =>
     api.post<void>(`/riders/deliveries/${deliveryId}/status`, { tenantId, status, driverNotes }),
+
+  updateLocation: (deliveryId: string, tenantId: string, latitude: number, longitude: number) =>
+    api.post<void>(`/riders/deliveries/${deliveryId}/location`, { tenantId, latitude, longitude }),
 
   markNotificationRead: (notificationId: string) =>
     api.post<void>(`/riders/notifications/${notificationId}/read`),

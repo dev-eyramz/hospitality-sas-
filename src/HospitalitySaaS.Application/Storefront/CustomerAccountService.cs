@@ -8,6 +8,7 @@ using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 
 namespace HospitalitySaaS.Application.Storefront;
@@ -54,11 +55,12 @@ public class CustomerAccountService
     private readonly IEmailSender _emailSender;
     private readonly ISmsSenderFactory _smsSenderFactory;
     private readonly TenantSessionCommandInterceptor _interceptor;
+    private readonly ILogger<CustomerAccountService> _logger;
 
     public CustomerAccountService(
         AppDbContext db, ITenantContext tenantContext, IConfiguration config,
         IEmailSender emailSender, ISmsSenderFactory smsSenderFactory,
-        TenantSessionCommandInterceptor interceptor)
+        TenantSessionCommandInterceptor interceptor, ILogger<CustomerAccountService> logger)
     {
         _db = db;
         _tenantContext = tenantContext;
@@ -66,6 +68,7 @@ public class CustomerAccountService
         _emailSender = emailSender;
         _smsSenderFactory = smsSenderFactory;
         _interceptor = interceptor;
+        _logger = logger;
     }
 
     private Guid TenantId => _tenantContext.TenantId
@@ -475,8 +478,12 @@ public class CustomerAccountService
         if (account.Status != CustomerAccountStatus.Approved || !account.IsActive)
             return new CustomerLoginResult(false, "This account is not active.", null, null, null, false);
 
-        if (account.TeamRole == "Member" && account.EmailVerifiedAt is null)
-            return new CustomerLoginResult(false, "Verify your email address before signing in.", null, null, null, false);
+        if (account.TeamRole == "Member")
+            return new CustomerLoginResult(false,
+                account.EmailVerifiedAt is null
+                    ? "Verify your email address before signing in."
+                    : "Team members sign in with an emailed verification code.",
+                null, null, null, false);
 
         if (!BCrypt.Net.BCrypt.Verify(request.Password, account.PasswordHash))
             return new CustomerLoginResult(false, "Invalid email or password.", null, null, null, false);
@@ -523,6 +530,161 @@ public class CustomerAccountService
         }
 
         return new CustomerLoginResult(true, null, token, expiresAt, rawRefreshToken, account.MustChangePassword);
+    }
+
+    public async Task<ApprovalResult> RequestTeamMemberLoginCodeAsync(string email, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+            return new(false, "Enter a valid email address.");
+        var normalizedEmail = email.Trim().ToLowerInvariant();
+        var account = await _db.CustomerAccounts.FirstOrDefaultAsync(candidate =>
+            candidate.TenantId == TenantId
+            && candidate.Email == normalizedEmail
+            && candidate.EntityType == CustomerEntityType.Team
+            && candidate.TeamRole == "Member"
+            && candidate.Status == CustomerAccountStatus.Approved
+            && candidate.IsActive
+            && candidate.EmailVerifiedAt != null, ct);
+        if (account is null) return new(true, null);
+
+        var now = DateTimeOffset.UtcNow;
+        const string purpose = "TeamMemberLoginOtp";
+        var recentCode = await _db.CustomerAuthTokens.AnyAsync(token =>
+            token.TenantId == TenantId && token.CustomerAccountId == account.Id
+            && token.Purpose == purpose && token.CreatedAt > now.AddSeconds(-60), ct);
+        if (recentCode) return new(true, null);
+
+        await _db.CustomerAuthTokens
+            .Where(token => token.TenantId == TenantId && token.CustomerAccountId == account.Id
+                && token.Purpose == purpose && token.UsedAt == null)
+            .ExecuteUpdateAsync(update => update.SetProperty(token => token.UsedAt, now), ct);
+
+        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+        var authTokenId = Guid.NewGuid();
+        var authToken = new CustomerAuthToken
+        {
+            Id = authTokenId,
+            TenantId = TenantId,
+            CustomerAccountId = account.Id,
+            Purpose = purpose,
+            TokenHash = HashToken($"{authTokenId:D}:{account.Id:D}:{code}"),
+            ExpiresAt = now.AddMinutes(10),
+            CreatedAt = now,
+        };
+        _db.CustomerAuthTokens.Add(authToken);
+        await _db.SaveChangesAsync(ct);
+
+        var result = await _emailSender.SendAsync(account.Email, "Your sign-in code",
+            $"Your sign-in code is {code}. It expires in 10 minutes. If you did not request it, you can ignore this email.", ct);
+        if (!result.Success)
+        {
+            _logger.LogWarning("Team member sign-in code delivery failed for account {CustomerAccountId}: {Error}",
+                account.Id, result.Error);
+            authToken.UsedAt = DateTimeOffset.UtcNow;
+            await _db.SaveChangesAsync(ct);
+            return new(false, "We couldn't send a sign-in code. Please try again.");
+        }
+
+        return new(true, null);
+    }
+
+    public async Task<CustomerLoginResult> VerifyTeamMemberLoginCodeAsync(
+        string email, string code, string? deviceInfo, string? ipAddress, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(code))
+            return new(false, "The sign-in code is invalid or expired.", null, null, null, false);
+        var normalizedEmail = email.Trim().ToLowerInvariant();
+        var account = await _db.CustomerAccounts.FirstOrDefaultAsync(candidate =>
+            candidate.TenantId == TenantId
+            && candidate.Email == normalizedEmail
+            && candidate.EntityType == CustomerEntityType.Team
+            && candidate.TeamRole == "Member"
+            && candidate.Status == CustomerAccountStatus.Approved
+            && candidate.IsActive
+            && candidate.EmailVerifiedAt != null, ct);
+        if (account is null || code.Length != 6 || code.Any(character => !char.IsAsciiDigit(character)))
+            return new(false, "The sign-in code is invalid or expired.", null, null, null, false);
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var entityActive = account.ContractEntityId.HasValue && await _db.ContractEntities
+            .FromSqlInterpolated($"SELECT * FROM contract_entities WHERE tenant_id = {TenantId} AND id = {account.ContractEntityId.Value} FOR UPDATE")
+            .AnyAsync(entity => entity.Status == "ACTIVE", ct);
+        var accountStillActive = await _db.CustomerAccounts.AnyAsync(candidate =>
+            candidate.Id == account.Id && candidate.TenantId == TenantId
+            && candidate.Status == CustomerAccountStatus.Approved && candidate.IsActive
+            && candidate.EmailVerifiedAt != null && candidate.TeamRole == "Member", ct);
+        if (!entityActive || !accountStillActive)
+        {
+            await transaction.RollbackAsync(ct);
+            return new(false, "The sign-in code is invalid or expired.", null, null, null, false);
+        }
+        var activeCodeToken = await _db.CustomerAuthTokens.AsNoTracking()
+            .Where(candidate => candidate.TenantId == TenantId
+                && candidate.CustomerAccountId == account.Id
+                && candidate.Purpose == "TeamMemberLoginOtp"
+                && candidate.UsedAt == null
+                && candidate.ExpiresAt > DateTimeOffset.UtcNow)
+            .OrderByDescending(candidate => candidate.CreatedAt)
+            .Select(candidate => new { candidate.Id })
+            .FirstOrDefaultAsync(ct);
+        if (activeCodeToken is null)
+        {
+            await transaction.RollbackAsync(ct);
+            return new(false, "The sign-in code is invalid or expired.", null, null, null, false);
+        }
+
+        var hash = HashToken($"{activeCodeToken.Id:D}:{account.Id:D}:{code}");
+        var accountId = await _db.Database.SqlQuery<Guid>($@"
+            UPDATE customer_auth_tokens SET used_at = NOW()
+             WHERE id = {activeCodeToken.Id} AND token_hash = {hash} AND tenant_id = {TenantId}
+               AND customer_account_id = {account.Id}
+               AND purpose = 'TeamMemberLoginOtp'
+               AND used_at IS NULL AND expires_at > NOW()
+            RETURNING customer_account_id AS ""Value""").ToListAsync(ct);
+        if (accountId.Count != 1)
+        {
+            await transaction.RollbackAsync(ct);
+            return new(false, "The sign-in code is invalid or expired.", null, null, null, false);
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        account.LastLoginAt = now;
+        var (token, expiresAt) = IssueAccessToken(account);
+        var refreshToken = GenerateUrlSafeToken();
+        _db.CustomerRefreshTokens.Add(new CustomerRefreshToken
+        {
+            Id = Guid.NewGuid(),
+            TenantId = TenantId,
+            CustomerAccountId = account.Id,
+            TokenHash = HashToken(refreshToken),
+            DeviceInfo = deviceInfo,
+            CreatedIp = ipAddress,
+            ExpiresAt = now.AddDays(30),
+            CreatedAt = now,
+        });
+
+        try
+        {
+            var connection = _db.Database.GetDbConnection();
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    $"SET LOCAL app.current_tenant_id = '{TenantId:D}';\n" +
+                    $"SET LOCAL app.correlation_id = '{Guid.NewGuid():D}';\n" +
+                    $"SET LOCAL app.request_id = '{Guid.NewGuid():D}';\n";
+                await command.ExecuteNonQueryAsync(ct);
+            }
+            _interceptor.SkipPrependForNextCommand();
+            await _db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch
+        {
+            await transaction.RollbackAsync(ct);
+            throw;
+        }
+
+        return new(true, null, token, expiresAt, refreshToken, false);
     }
 
     public async Task<CustomerRefreshResult> RefreshAsync(string rawRefreshToken, string? deviceInfo, string? ipAddress, CancellationToken ct)

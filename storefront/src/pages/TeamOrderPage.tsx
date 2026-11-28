@@ -8,6 +8,10 @@ interface MealOrder {
   id: string; memberName: string; mealDate: string; mealType: string; menuItemName: string;
   quantity: number; status: string; cutoffTime: string | null;
 }
+interface OrderRequest {
+  id: string; mealDate: string; mealType: string; menuItemName: string;
+  quantity: number; totalPrice: number; status: string;
+}
 
 const MEAL_TYPES = ['BREAKFAST', 'LUNCH', 'DINNER', 'SNACK'];
 
@@ -26,6 +30,7 @@ export function TeamOrderPage() {
   const [mealType, setMealType] = useState('LUNCH');
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [orders, setOrders] = useState<MealOrder[]>([]);
+  const [requests, setRequests] = useState<OrderRequest[]>([]);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -47,16 +52,25 @@ export function TeamOrderPage() {
     }
   }, []);
 
+  const loadRequests = useCallback(async () => {
+    try {
+      setRequests(await api.get<OrderRequest[]>('/team/order-requests'));
+    } catch (err) {
+      setMessage({ ok: false, text: err instanceof Error ? err.message : 'Could not load your meal requests.' });
+    }
+  }, []);
+
   useEffect(() => { loadMenu(); }, [loadMenu]);
   useEffect(() => { loadOrders(); }, [loadOrders]);
+  useEffect(() => { loadRequests(); }, [loadRequests]);
 
   async function order(item: MenuItem) {
     const key = item.menuItemId ?? item.name;
     setBusyKey(key); setMessage(null);
     try {
       await api.post('/team/meal-orders', { mealDate: date, mealType, menuItemName: item.name, menuItemId: item.menuItemId, quantity: 1 });
-      setMessage({ ok: true, text: `Ordered ${item.name} for ${date}.` });
-      await loadOrders();
+      setMessage({ ok: true, text: `Request for ${item.name} on ${date} sent to your group administrator for approval.` });
+      await loadRequests();
     } catch (err) {
       setMessage({ ok: false, text: err instanceof Error ? err.message : 'Could not place the order.' });
     } finally { setBusyKey(null); }
@@ -66,6 +80,17 @@ export function TeamOrderPage() {
     setMessage(null);
     try { await api.request(`/team/meal-orders/${id}`, { method: 'DELETE' }); await loadOrders(); }
     catch (err) { setMessage({ ok: false, text: err instanceof Error ? err.message : 'Could not cancel.' }); }
+  }
+
+  async function cancelRequest(id: string) {
+    setMessage(null);
+    try {
+      await api.request(`/team/order-requests/${id}`, { method: 'DELETE' });
+      await loadRequests();
+      setMessage({ ok: true, text: 'Meal request cancelled.' });
+    } catch (err) {
+      setMessage({ ok: false, text: err instanceof Error ? err.message : 'Could not cancel this request.' });
+    }
   }
 
   const items = schedules.flatMap((s) => s.menuItems ?? []);
@@ -119,6 +144,26 @@ export function TeamOrderPage() {
                 </div>
                 {(o.status === 'PENDING' || o.status === 'CONFIRMED') &&
                   <button onClick={() => cancel(o.id)} className="text-gray-500 border rounded-lg px-3 py-1">Cancel</button>}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="mt-8">
+        <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">My requests</h2>
+        {requests.length === 0 ? <p className="text-sm text-gray-500">No meal requests yet.</p> : (
+          <div className="space-y-2">
+            {requests.map((request) => (
+              <div key={request.id} className="flex items-center justify-between gap-3 rounded-xl border p-3 text-sm">
+                <div>
+                  <p className="font-medium">{request.menuItemName} × {request.quantity}</p>
+                  <p className="text-xs text-gray-500">{request.mealDate} · {request.mealType.toLowerCase()} · {request.status.toLowerCase().replace(/_/g, ' ')}</p>
+                </div>
+                {request.status === 'AWAITING_APPROVAL' && (
+                  <button type="button" onClick={() => void cancelRequest(request.id)}
+                    className="rounded-lg border px-3 py-1 text-gray-600">Cancel</button>
+                )}
               </div>
             ))}
           </div>

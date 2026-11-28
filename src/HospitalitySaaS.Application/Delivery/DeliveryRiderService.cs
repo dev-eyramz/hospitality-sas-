@@ -14,7 +14,19 @@ namespace HospitalitySaaS.Application.Deliveries;
 
 public record RiderTenantDirectoryItem(Guid Id, string Name, string Subdomain, IReadOnlyList<string> Venues);
 public record RiderLinkDto(Guid Id, Guid TenantId, string TenantName, string Status, DateTimeOffset RequestedAt, DateTimeOffset? ReviewedAt);
-public record RiderDeliveryDto(Guid Id, Guid TenantId, string TenantName, int OrderNumber, string Status, string? DeliveryAddress, DateTimeOffset CreatedAt);
+public record RiderDeliveryDto(
+    Guid Id,
+    Guid TenantId,
+    string TenantName,
+    int OrderNumber,
+    string Status,
+    string? DeliveryAddress,
+    decimal? DeliveryLatitude,
+    decimal? DeliveryLongitude,
+    decimal? RiderLatitude,
+    decimal? RiderLongitude,
+    DateTimeOffset? RiderLocationUpdatedAt,
+    DateTimeOffset CreatedAt);
 public record RiderNotificationDto(Guid Id, string Title, string Body, bool IsRead, DateTimeOffset CreatedAt);
 public record RiderDashboardDto(
     int Trips,
@@ -229,6 +241,11 @@ public class DeliveryRiderService
                     delivery.Order!.OrderNumber,
                     delivery.Status.ToString(),
                     delivery.AssignedRiderId == riderId ? delivery.DeliveryAddress : null,
+                    delivery.AssignedRiderId == riderId ? delivery.DeliveryLatitude : null,
+                    delivery.AssignedRiderId == riderId ? delivery.DeliveryLongitude : null,
+                    delivery.AssignedRiderId == riderId && delivery.Status == DeliveryStatus.InTransit ? delivery.RiderLatitude : null,
+                    delivery.AssignedRiderId == riderId && delivery.Status == DeliveryStatus.InTransit ? delivery.RiderLongitude : null,
+                    delivery.AssignedRiderId == riderId && delivery.Status == DeliveryStatus.InTransit ? delivery.RiderLocationUpdatedAt : null,
                     delivery.CreatedAt))
                 .ToListAsync(ct);
             deliveries.AddRange(recent);
@@ -473,6 +490,12 @@ public class DeliveryRiderService
         if (notes is not null) delivery.DriverNotes = notes;
         if (newStatus == DeliveryStatus.InTransit) delivery.DepartedAt = DateTimeOffset.UtcNow;
         if (newStatus == DeliveryStatus.Delivered) delivery.DeliveredAt = DateTimeOffset.UtcNow;
+        if (newStatus is DeliveryStatus.Delivered or DeliveryStatus.Failed)
+        {
+            delivery.RiderLatitude = null;
+            delivery.RiderLongitude = null;
+            delivery.RiderLocationUpdatedAt = null;
+        }
         if (newStatus is DeliveryStatus.InTransit or DeliveryStatus.Delivered)
         {
             var order = await _db.Orders.FirstOrDefaultAsync(candidate => candidate.Id == delivery.OrderId, ct);
@@ -489,6 +512,44 @@ public class DeliveryRiderService
         }
         await _db.SaveChangesAsync(ct);
         return new RiderOperationResult(true, null);
+    }
+
+    public async Task<RiderOperationResult> RecordLocationAsync(
+        Guid riderId,
+        Guid tenantId,
+        Guid deliveryId,
+        decimal latitude,
+        decimal longitude,
+        CancellationToken ct)
+    {
+        if (latitude is < -90 or > 90 || longitude is < -180 or > 180)
+            return new RiderOperationResult(false, "Location coordinates are outside valid ranges.");
+
+        if (!await IsApprovedLinkAsync(tenantId, riderId, ct))
+            return new RiderOperationResult(false, "Rider is not approved for this tenant.");
+
+        var tenant = await _db.Tenants.AsNoTracking()
+            .FirstOrDefaultAsync(candidate => candidate.Id == tenantId && candidate.Status == "active", ct);
+        if (tenant is null)
+            return new RiderOperationResult(false, "Tenant is no longer active.");
+
+        _tenantContext.Set(tenant.Id, tenant.Subdomain);
+        var now = DateTimeOffset.UtcNow;
+        var updated = await _db.Deliveries
+            .Where(delivery => delivery.Id == deliveryId
+                && delivery.TenantId == tenantId
+                && delivery.AssignedRiderId == riderId
+                && delivery.Status == DeliveryStatus.InTransit
+                && (delivery.RiderLocationUpdatedAt == null
+                    || delivery.RiderLocationUpdatedAt <= now.AddSeconds(-10)))
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(delivery => delivery.RiderLatitude, latitude)
+                .SetProperty(delivery => delivery.RiderLongitude, longitude)
+                .SetProperty(delivery => delivery.RiderLocationUpdatedAt, now), ct);
+
+        return updated == 1
+            ? new RiderOperationResult(true, null)
+            : new RiderOperationResult(false, "The delivery is not assigned to you, is no longer in transit, or was updated too recently.");
     }
 
     public async Task<bool> MarkNotificationReadAsync(Guid riderId, Guid notificationId, CancellationToken ct)

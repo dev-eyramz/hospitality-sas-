@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useCustomerAuth } from '../hooks/useCustomerAuth';
 import { useStorefrontSettings } from '../hooks/useStorefrontSettings';
@@ -7,12 +7,16 @@ import { useTheme } from '../hooks/useTheme';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { CustomerPaymentPanel } from '../components/CustomerPaymentPanel';
 
+const DeliveryTrackingMap = lazy(() => import('../components/DeliveryTrackingMap')
+  .then(module => ({ default: module.DeliveryTrackingMap })));
+
 interface TenantInfo {
   id: string;
   name: string;
   subdomain: string;
   venueTypeDefault: string | null;
 }
+
 interface Venue {
   id: string;
   name: string;
@@ -33,7 +37,10 @@ interface CheckoutDraft {
   cart: Record<string, number>;
   selectedVenueId: string | null;
   fulfillmentType: 'Pickup' | 'Delivery';
-  deliveryAddress: { street: string; city: string; region: string; postalCode: string; country: string; notes: string };
+  deliveryAddress: {
+    street: string; city: string; region: string; postalCode: string; country: string; notes: string;
+    latitude: number | null; longitude: number | null;
+  };
   saveAsRecurring: boolean;
 }
 
@@ -54,6 +61,9 @@ function readCheckoutDraft(state: unknown): CheckoutDraft | null {
 
   const rawAddress = isRecord(raw.deliveryAddress) ? raw.deliveryAddress : {};
   const addressValue = (key: string) => typeof rawAddress[key] === 'string' ? rawAddress[key] as string : '';
+  const coordinateValue = (key: string) => typeof rawAddress[key] === 'number' && Number.isFinite(rawAddress[key])
+    ? rawAddress[key] as number
+    : null;
   return {
     cart,
     selectedVenueId: typeof raw.selectedVenueId === 'string' ? raw.selectedVenueId : null,
@@ -65,6 +75,8 @@ function readCheckoutDraft(state: unknown): CheckoutDraft | null {
       postalCode: addressValue('postalCode'),
       country: addressValue('country'),
       notes: addressValue('notes'),
+      latitude: coordinateValue('latitude'),
+      longitude: coordinateValue('longitude'),
     },
     saveAsRecurring: raw.saveAsRecurring === true,
   };
@@ -108,7 +120,10 @@ export function BrowsePage() {
   // state while the customer requests an account or signs in.
   const [cart, setCart] = useState<Record<string, number>>(initialCheckoutDraft?.cart ?? {});
   const [fulfillmentType, setFulfillmentType] = useState<'Pickup' | 'Delivery'>(initialCheckoutDraft?.fulfillmentType ?? 'Pickup');
-  const [deliveryAddress, setDeliveryAddress] = useState(initialCheckoutDraft?.deliveryAddress ?? { street: '', city: '', region: '', postalCode: '', country: '', notes: '' });
+  const [deliveryAddress, setDeliveryAddress] = useState(initialCheckoutDraft?.deliveryAddress ?? {
+    street: '', city: '', region: '', postalCode: '', country: '', notes: '', latitude: null, longitude: null,
+  });
+  const [locationMessage, setLocationMessage] = useState<string | null>(null);
   const [placingOrder, setPlacingOrder] = useState(false);
   const [saveAsRecurring, setSaveAsRecurring] = useState(initialCheckoutDraft?.saveAsRecurring ?? false);
   const [showAccountPrompt, setShowAccountPrompt] = useState(false);
@@ -225,6 +240,8 @@ export function BrowsePage() {
             postalCode: deliveryAddress.postalCode.trim() || null,
             country: deliveryAddress.country.trim() || null,
             notes: deliveryAddress.notes.trim() || null,
+            latitude: deliveryAddress.latitude,
+            longitude: deliveryAddress.longitude,
           }
         : null;
 
@@ -263,6 +280,39 @@ export function BrowsePage() {
     } finally {
       setPlacingOrder(false);
     }
+  }
+
+  function setCurrentDropoffPin() {
+    if (!navigator.geolocation) {
+      setLocationMessage('This browser does not support location access.');
+      return;
+    }
+    setLocationMessage('Requesting your location…');
+    navigator.geolocation.getCurrentPosition(
+      position => {
+        setDeliveryAddress(address => ({
+          ...address,
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        }));
+        setLocationMessage('Drop-off pin saved. It will be shared with the assigned delivery rider.');
+      },
+      error => setLocationMessage(`Could not set a drop-off pin: ${error.message}`),
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 10_000 },
+    );
+  }
+
+  function updateDeliveryAddressField(
+    field: 'street' | 'city' | 'region' | 'postalCode' | 'country',
+    value: string,
+  ) {
+    setDeliveryAddress(address => ({
+      ...address,
+      [field]: value,
+      latitude: null,
+      longitude: null,
+    }));
+    setLocationMessage(null);
   }
 
   if (error) {
@@ -441,12 +491,40 @@ export function BrowsePage() {
             </div>
             {fulfillmentType === 'Delivery' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input className="border rounded-lg px-3 py-2 text-sm sm:col-span-2" placeholder="Street address *" value={deliveryAddress.street} onChange={(e) => setDeliveryAddress({ ...deliveryAddress, street: e.target.value })} />
-                <input className="border rounded-lg px-3 py-2 text-sm" placeholder="City" value={deliveryAddress.city} onChange={(e) => setDeliveryAddress({ ...deliveryAddress, city: e.target.value })} />
-                <input className="border rounded-lg px-3 py-2 text-sm" placeholder="Region/State" value={deliveryAddress.region} onChange={(e) => setDeliveryAddress({ ...deliveryAddress, region: e.target.value })} />
-                <input className="border rounded-lg px-3 py-2 text-sm" placeholder="Postal code" value={deliveryAddress.postalCode} onChange={(e) => setDeliveryAddress({ ...deliveryAddress, postalCode: e.target.value })} />
-                <input className="border rounded-lg px-3 py-2 text-sm" placeholder="Country" value={deliveryAddress.country} onChange={(e) => setDeliveryAddress({ ...deliveryAddress, country: e.target.value })} />
+                <input className="border rounded-lg px-3 py-2 text-sm sm:col-span-2" placeholder="Street address *" value={deliveryAddress.street} onChange={(e) => updateDeliveryAddressField('street', e.target.value)} />
+                <input className="border rounded-lg px-3 py-2 text-sm" placeholder="City" value={deliveryAddress.city} onChange={(e) => updateDeliveryAddressField('city', e.target.value)} />
+                <input className="border rounded-lg px-3 py-2 text-sm" placeholder="Region/State" value={deliveryAddress.region} onChange={(e) => updateDeliveryAddressField('region', e.target.value)} />
+                <input className="border rounded-lg px-3 py-2 text-sm" placeholder="Postal code" value={deliveryAddress.postalCode} onChange={(e) => updateDeliveryAddressField('postalCode', e.target.value)} />
+                <input className="border rounded-lg px-3 py-2 text-sm" placeholder="Country" value={deliveryAddress.country} onChange={(e) => updateDeliveryAddressField('country', e.target.value)} />
                 <input className="border rounded-lg px-3 py-2 text-sm sm:col-span-2" placeholder="Delivery notes (optional)" value={deliveryAddress.notes} onChange={(e) => setDeliveryAddress({ ...deliveryAddress, notes: e.target.value })} />
+                <div className="sm:col-span-2">
+                  <button type="button" onClick={setCurrentDropoffPin} className="text-sm font-medium text-brand-700 underline underline-offset-2">
+                    {deliveryAddress.latitude != null ? 'Update drop-off pin from my location' : 'Use my current location as the drop-off pin'}
+                  </button>
+                  {deliveryAddress.latitude != null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeliveryAddress(address => ({ ...address, latitude: null, longitude: null }));
+                        setLocationMessage('Drop-off pin removed. The rider will use the written address.');
+                      }}
+                      className="ml-3 text-sm text-gray-600 underline underline-offset-2"
+                    >
+                      Remove pin
+                    </button>
+                  )}
+                  <p className="mt-1 text-xs text-gray-500">Choose this only if you are at the delivery address. Your location is used as the drop-off point and shared with the assigned rider.</p>
+                  {locationMessage && <p role="status" className="mt-1 text-xs text-gray-600">{locationMessage}</p>}
+                  {deliveryAddress.latitude != null && deliveryAddress.longitude != null && (
+                    <Suspense fallback={<p className="mt-2 text-xs text-gray-500">Loading map…</p>}>
+                      <DeliveryTrackingMap
+                        latitude={deliveryAddress.latitude}
+                        longitude={deliveryAddress.longitude}
+                        updatedAt={null}
+                      />
+                    </Suspense>
+                  )}
+                </div>
               </div>
             )}
             {session && (

@@ -20,6 +20,10 @@ public record RegisterDeliveryRiderDto(
 public record LoginDeliveryRiderDto([property: Required, EmailAddress] string Email, [property: Required] string Password);
 public record RiderClaimDeliveryDto(Guid TenantId);
 public record RiderUpdateDeliveryStatusDto(Guid TenantId, string Status, string? DriverNotes);
+public record RiderLocationUpdateDto(
+    Guid TenantId,
+    [property: Range(-90, 90)] decimal? Latitude,
+    [property: Range(-180, 180)] decimal? Longitude);
 public record TenantAssignRiderDto(Guid RiderId);
 public record ReviewRiderLinkDto(bool Approve);
 
@@ -88,6 +92,21 @@ public class DeliveryRidersController : ControllerBase
             return BadRequest(new { error = $"Unknown delivery status '{dto.Status}'." });
         var result = await _service.UpdateDeliveryStatusAsync(
             riderId, dto.TenantId, deliveryId, status, dto.DriverNotes, ct);
+        return result.Success ? Ok() : Conflict(new { error = result.Error });
+    }
+
+    [HttpPost("deliveries/{deliveryId:guid}/location")]
+    [Authorize(Roles = "DeliveryRider")]
+    public async Task<IActionResult> UpdateLocation(
+        Guid deliveryId,
+        [FromBody] RiderLocationUpdateDto dto,
+        CancellationToken ct)
+    {
+        if (!TryGetRiderId(out var riderId)) return Unauthorized();
+        if (dto.Latitude is not decimal latitude || dto.Longitude is not decimal longitude)
+            return BadRequest(new { error = "Latitude and longitude are required." });
+        var result = await _service.RecordLocationAsync(
+            riderId, dto.TenantId, deliveryId, latitude, longitude, ct);
         return result.Success ? Ok() : Conflict(new { error = result.Error });
     }
 

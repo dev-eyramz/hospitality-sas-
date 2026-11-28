@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using HospitalitySaaS.Api.Common;
 using HospitalitySaaS.Application.Deliveries;
 using HospitalitySaaS.Domain.Entities;
@@ -14,8 +15,8 @@ public record CreateDeliveryDto(
     Guid OrderId,
     Guid VenueId,
     string? DeliveryAddress,
-    decimal? Latitude,
-    decimal? Longitude,
+    [property: Range(-90, 90)] decimal? Latitude,
+    [property: Range(-180, 180)] decimal? Longitude,
     Guid? RiderId = null);
 public record AssignDriverDto(Guid DriverId);
 public record UpdateDeliveryStatusDto(string Status, string? DriverNotes);
@@ -64,6 +65,11 @@ public class DeliveriesController : ControllerBase
                 OrderNumber = d.Order!.OrderNumber,
                 Status = d.Status.ToString(),
                 d.DeliveryAddress,
+                d.DeliveryLatitude,
+                d.DeliveryLongitude,
+                RiderLatitude = d.Status == DeliveryStatus.InTransit ? d.RiderLatitude : null,
+                RiderLongitude = d.Status == DeliveryStatus.InTransit ? d.RiderLongitude : null,
+                RiderLocationUpdatedAt = d.Status == DeliveryStatus.InTransit ? d.RiderLocationUpdatedAt : null,
                 DriverName = d.AssignedDriver != null
                     ? d.AssignedDriver.FirstName + " " + d.AssignedDriver.LastName
                     : d.AssignedRider != null
@@ -95,6 +101,9 @@ public class DeliveriesController : ControllerBase
             Status = delivery.Status.ToString(),
             delivery.DeliveryAddress,
             delivery.DeliveryLatitude, delivery.DeliveryLongitude,
+            RiderLatitude = delivery.Status == DeliveryStatus.InTransit ? delivery.RiderLatitude : null,
+            RiderLongitude = delivery.Status == DeliveryStatus.InTransit ? delivery.RiderLongitude : null,
+            RiderLocationUpdatedAt = delivery.Status == DeliveryStatus.InTransit ? delivery.RiderLocationUpdatedAt : null,
             DriverName = delivery.AssignedDriver != null
                 ? delivery.AssignedDriver.FirstName + " " + delivery.AssignedDriver.LastName
                 : delivery.AssignedRider != null
