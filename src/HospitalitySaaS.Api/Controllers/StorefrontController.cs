@@ -68,7 +68,9 @@ public record RejectRegistrationDto([property: Required, StringLength(1000, Mini
 
 public record StorefrontTenantDto(Guid Id, string Name, string Subdomain, string? VenueTypeDefault);
 public record StorefrontVenueDto(Guid Id, string Name, string VenueType, string? OperatingHours);
-public record StorefrontMenuItemDto(Guid Id, string Name, string? Description, string? Category, decimal Price, string? PhotoUrl, Guid VenueId);
+public record StorefrontMenuItemDto(
+    Guid Id, string Name, string? Description, string? Category, decimal Price,
+    string? PhotoUrl, Guid VenueId, string CurrencyCode);
 
 /// <summary>
 /// Public, anonymous, tenant-scoped read surface for the storefront's
@@ -142,16 +144,22 @@ public class StorefrontBrowseController : ControllerBase
     {
         var query = _db.MenuItems.AsNoTracking().Where(m => m.IsActive && m.IsAvailable);
         if (venueId is not null) query = query.Where(m => m.VenueId == venueId);
+        var tenantCurrency = await _db.Tenants.AsNoTracking()
+            .Where(tenant => tenant.Id == _tenantContext.TenantId)
+            .Select(tenant => tenant.CurrencyCode)
+            .FirstOrDefaultAsync(ct) ?? "USD";
 
         var items = await (
             from item in query
+            join venue in _db.Venues.AsNoTracking()
+                on item.VenueId equals venue.Id
             join category in _db.MenuCategories.AsNoTracking()
                 on item.MenuCategoryId equals (Guid?)category.Id into itemCategories
             from category in itemCategories.DefaultIfEmpty()
             orderby category.Name ?? item.Category, item.Name
             select new StorefrontMenuItemDto(
                 item.Id, item.Name, item.Description, category != null ? category.Name : item.Category,
-                item.Price, item.PhotoUrl, item.VenueId))
+                item.Price, item.PhotoUrl, item.VenueId, venue.CurrencyCode ?? tenantCurrency))
             .ToListAsync(ct);
 
         return Ok(items);

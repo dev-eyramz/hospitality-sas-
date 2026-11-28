@@ -574,11 +574,14 @@ issues, in priority order. All 5 are now fixed:
 - **Global marketplace storefront (implemented).** The apex/`www`
   storefront app displays a public directory of tenants with an active
   `storefront_online_ordering` plan entitlement or active add-on.
-  Directory entries use public tenant name, subdomain, venue type,
-  country, and currency only. Selecting a store opens its tenant
-  subdomain, where the existing anonymous menu browse remains available.
-  Checkout offers account request or sign-in and carries the cart through
-  those routes; customer accounts and order placement remain tenant-bound.
+  It requests each tenant's public menu from that tenant's own subdomain
+  and combines the safe product/meal projections into a searchable feed;
+  no cross-tenant catalog query or tenant RLS bypass is used. Directory
+  entries use public tenant name, subdomain, venue type, country, and
+  currency. Product and storefront links open the tenant subdomain, where
+  anonymous browse and checkout continue. Checkout offers account request
+  or sign-in and carries the cart through those routes; customer accounts
+  and order placement remain tenant-bound.
 
 
 ### Round 6 additions (password reset → branding)
