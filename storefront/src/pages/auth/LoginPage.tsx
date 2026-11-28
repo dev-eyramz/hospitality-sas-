@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useCustomerAuth } from '../../hooks/useCustomerAuth';
 import { api } from '../../lib/api';
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { login } = useCustomerAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -23,7 +24,7 @@ export function LoginPage() {
       if (needsChange) {
         setMustChangePassword(true);
       } else {
-        navigate('/');
+        navigate('/', { state: location.state });
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed.');
@@ -51,7 +52,7 @@ export function LoginPage() {
   }
 
   if (mustChangePassword) {
-    return <ForcedPasswordChange onDone={() => navigate('/')} />;
+    return <ForcedPasswordChange onDone={() => navigate('/', { state: location.state })} />;
   }
 
   return (
@@ -79,7 +80,10 @@ export function LoginPage() {
         {verificationMessage && <p className="mt-1 text-sm text-gray-600">{verificationMessage}</p>}
       </div>
       <p className="text-sm text-gray-500 mt-2">
-        New here? <Link to="/register" className="text-brand-600 underline">Create an account</Link>
+        New here? <Link to="/register" state={location.state} className="text-brand-600 underline">Request an account</Link>
+      </p>
+      <p className="mt-2 text-sm text-gray-500">
+        <Link to="/" state={location.state} className="text-brand-600 underline">Return to the shop</Link>
       </p>
     </div>
   );

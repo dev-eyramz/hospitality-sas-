@@ -1,7 +1,7 @@
 import { confirmAction, promptAction } from '../../components/shared';
 import { useState } from 'react';
 import { Plus, Search, X, Minus } from 'lucide-react';
-import { ordersApi, menuItemsApi, promotionsApi, staffApi } from '../../lib/services';
+import { ordersApi, menuItemsApi, promotionsApi, staffApi, diningTablesApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
@@ -34,6 +34,11 @@ export function OrdersPage() {
     () => venueId ? menuItemsApi.list({ venueId }) : Promise.resolve([]),
     [venueId]
   );
+  const { data: diningTables, loading: tablesLoading, error: tablesError } = useApi(
+    () => venueId ? diningTablesApi.list(venueId) : Promise.resolve([]),
+    [venueId],
+    !!venueId
+  );
 
   const [search, setSearch] = useState('');
   const [showCreate, setShowCreate] = useState(false);
@@ -59,7 +64,12 @@ export function OrdersPage() {
   const [receipt, setReceipt] = useState<Awaited<ReturnType<typeof ordersApi.getReceipt>> | null>(null);
 
   // Order form state
-  const [orderForm, setOrderForm] = useState({ fulfillmentType: 'DineIn', channel: 'InPerson', customerName: '' });
+  const [orderForm, setOrderForm] = useState({
+    fulfillmentType: 'DineIn', channel: 'InPerson', customerName: '', diningTableId: '',
+  });
+  const [deliveryAddress, setDeliveryAddress] = useState({
+    street: '', city: '', region: '', postalCode: '', country: '', notes: '',
+  });
   const [orderLines, setOrderLines] = useState<{ menuItemId: string; quantity: number; notes: string }[]>([{ menuItemId: '', quantity: 1, notes: '' }]);
 
   const filtered = (orders ?? []).filter(o =>
@@ -73,6 +83,14 @@ export function OrdersPage() {
     if (!venueId) return;
     const validLines = orderLines.filter(l => l.menuItemId && l.quantity > 0);
     if (validLines.length === 0) { setFormError('Add at least one item'); return; }
+    if (orderForm.fulfillmentType === 'DineIn' && !orderForm.diningTableId) {
+      setFormError('Choose an available table for a dine-in order.');
+      return;
+    }
+    if (orderForm.fulfillmentType === 'Delivery' && !deliveryAddress.street.trim()) {
+      setFormError('Enter a delivery street address.');
+      return;
+    }
     setActionLoading(true);
     setFormError(null);
     try {
@@ -80,11 +98,23 @@ export function OrdersPage() {
         venueId,
         fulfillmentType: orderForm.fulfillmentType,
         channel: orderForm.channel,
+        diningTableId: orderForm.fulfillmentType === 'DineIn' ? orderForm.diningTableId : undefined,
         lines: validLines.map(l => ({ menuItemId: l.menuItemId, quantity: l.quantity, notes: l.notes || undefined })),
         customerName: orderForm.customerName || undefined,
+        deliveryAddress: orderForm.fulfillmentType === 'Delivery'
+          ? {
+              street: deliveryAddress.street.trim(),
+              city: deliveryAddress.city.trim() || undefined,
+              region: deliveryAddress.region.trim() || undefined,
+              postalCode: deliveryAddress.postalCode.trim() || undefined,
+              country: deliveryAddress.country.trim() || undefined,
+              notes: deliveryAddress.notes.trim() || undefined,
+            }
+          : undefined,
       });
       setShowCreate(false);
-      setOrderForm({ fulfillmentType: 'DineIn', channel: 'InPerson', customerName: '' });
+      setOrderForm({ fulfillmentType: 'DineIn', channel: 'InPerson', customerName: '', diningTableId: '' });
+      setDeliveryAddress({ street: '', city: '', region: '', postalCode: '', country: '', notes: '' });
       setOrderLines([{ menuItemId: '', quantity: 1, notes: '' }]);
       setSuccessMsg('Order placed successfully');
       setTimeout(() => setSuccessMsg(null), 3000);
@@ -265,7 +295,11 @@ export function OrdersPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-3 sm:gap-4">
         <label className="text-sm font-medium text-gray-700">Venue:</label>
-        <VenueSelector value={venueId} onChange={setVenueId} />
+        <VenueSelector value={venueId} onChange={id => {
+          setVenueId(id);
+          setOrderForm(current => ({ ...current, diningTableId: '' }));
+          setOrderLines([{ menuItemId: '', quantity: 1, notes: '' }]);
+        }} />
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
@@ -471,24 +505,65 @@ export function OrdersPage() {
         <Modal onClose={() => setShowCreate(false)} title="New Order">
           <div className="space-y-4">
             {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Type</label>
                 <select value={orderForm.fulfillmentType} onChange={e => setOrderForm({ ...orderForm, fulfillmentType: e.target.value })} className="input-field">
-                  <option>DineIn</option><option>Pickup</option><option>Delivery</option>
+                  <option value="DineIn">Dine-in</option><option value="Pickup">Pickup</option><option value="Delivery">Delivery</option>
                 </select>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Channel</label>
                 <select value={orderForm.channel} onChange={e => setOrderForm({ ...orderForm, channel: e.target.value })} className="input-field">
-                  <option>InPerson</option><option>Phone</option><option>Online</option><option>ThirdParty</option>
+                  <option value="InPerson">In person</option><option value="Online">Online</option>
                 </select>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Customer</label>
                 <input value={orderForm.customerName} onChange={e => setOrderForm({ ...orderForm, customerName: e.target.value })} className="input-field" placeholder="Walk-in" />
               </div>
+              {orderForm.fulfillmentType === 'DineIn' && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1.5">Available table</label>
+                  <select
+                    value={orderForm.diningTableId}
+                    onChange={e => setOrderForm({ ...orderForm, diningTableId: e.target.value })}
+                    className="input-field"
+                    disabled={tablesLoading || !!tablesError || !(diningTables ?? []).some(table => table.status === 'Available')}
+                  >
+                    <option value="">Select a table...</option>
+                    {(diningTables ?? []).filter(table => table.status === 'Available').map(table => (
+                      <option key={table.id} value={table.id}>{table.label} · {table.seatCapacity} seats</option>
+                    ))}
+                  </select>
+                  {tablesError && <p role="alert" className="mt-1 text-xs">Could not load tables: {tablesError}</p>}
+                  {!tablesLoading && !tablesError && !(diningTables ?? []).some(table => table.status === 'Available') && (
+                    <p className="mt-1 text-xs text-gray-500">No tables are available. Choose pickup/delivery or update table status.</p>
+                  )}
+                </div>
+              )}
             </div>
+
+            {orderForm.fulfillmentType === 'Delivery' && (
+              <fieldset className="space-y-3">
+                <legend className="text-sm font-medium text-gray-700">Delivery address</legend>
+                <input
+                  required
+                  aria-label="Street address"
+                  className="input-field w-full"
+                  placeholder="Street address"
+                  value={deliveryAddress.street}
+                  onChange={e => setDeliveryAddress({ ...deliveryAddress, street: e.target.value })}
+                />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <input aria-label="City" className="input-field" placeholder="City" value={deliveryAddress.city} onChange={e => setDeliveryAddress({ ...deliveryAddress, city: e.target.value })} />
+                  <input aria-label="Region" className="input-field" placeholder="Region / state" value={deliveryAddress.region} onChange={e => setDeliveryAddress({ ...deliveryAddress, region: e.target.value })} />
+                  <input aria-label="Postal code" className="input-field" placeholder="Postal code" value={deliveryAddress.postalCode} onChange={e => setDeliveryAddress({ ...deliveryAddress, postalCode: e.target.value })} />
+                  <input aria-label="Country" className="input-field" placeholder="Country" value={deliveryAddress.country} onChange={e => setDeliveryAddress({ ...deliveryAddress, country: e.target.value })} />
+                </div>
+                <input aria-label="Delivery notes" className="input-field w-full" placeholder="Delivery notes (optional)" value={deliveryAddress.notes} onChange={e => setDeliveryAddress({ ...deliveryAddress, notes: e.target.value })} />
+              </fieldset>
+            )}
 
             <div>
               <div className="flex justify-between items-center mb-2">
@@ -517,7 +592,18 @@ export function OrdersPage() {
 
             <div className="flex justify-end gap-3 pt-2">
               <button onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
-              <button onClick={handlePlaceOrder} disabled={actionLoading} className="btn-primary">{actionLoading ? 'Placing...' : 'Place Order'}</button>
+              <button
+                onClick={handlePlaceOrder}
+                disabled={
+                  actionLoading
+                  || (orderForm.fulfillmentType === 'DineIn'
+                    && (tablesLoading || !!tablesError || !(diningTables ?? []).some(table => table.status === 'Available')))
+                  || (orderForm.fulfillmentType === 'Delivery' && !deliveryAddress.street.trim())
+                }
+                className="btn-primary"
+              >
+                {actionLoading ? 'Placing...' : 'Place Order'}
+              </button>
             </div>
           </div>
         </Modal>

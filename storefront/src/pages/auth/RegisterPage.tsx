@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../../lib/api';
 
 type EntityChoice = 'Individual' | 'Team';
@@ -19,6 +19,12 @@ type TeamKind = 'Institution' | 'Group';
  */
 export function RegisterPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const isCheckoutRequest = Boolean(
+    location.state &&
+    typeof location.state === 'object' &&
+    'checkoutDraft' in location.state,
+  );
   const [entityChoice, setEntityChoice] = useState<EntityChoice>('Individual');
   const [teamKind, setTeamKind] = useState<TeamKind>('Institution');
 
@@ -111,37 +117,49 @@ export function RegisterPage() {
           {phone ? ' and text' : ''} with your login details once it's approved.
         </p>
         {uploadWarning && <p className="text-sm text-amber-700 mb-6">{uploadWarning}</p>}
-        <button
-          className="text-brand-600 underline"
-          onClick={() => navigate('/login')}
-        >
-          Back to login
-        </button>
+        <div className="flex flex-col items-center gap-3">
+          <button
+            className="text-brand-600 underline"
+            onClick={() => navigate('/', { state: location.state })}
+          >
+            Return to the shop
+          </button>
+          <Link to="/login" state={location.state} className="text-sm text-brand-600 underline">
+            Already approved? Log in
+          </Link>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="max-w-lg mx-auto mt-8 p-6">
-      <h1 className="text-xl font-semibold mb-6">Create an account</h1>
+      <h1 className="text-xl font-semibold mb-2">Request a customer account</h1>
+      <p className="mb-6 text-sm text-gray-600">
+        The store reviews account requests before issuing sign-in details.
+      </p>
 
       {/* Entity-type fork */}
-      <div className="flex gap-3 mb-6">
-        {(['Individual', 'Team'] as const).map((choice) => (
-          <button
-            key={choice}
-            type="button"
-            onClick={() => setEntityChoice(choice)}
-            className={`flex-1 py-2 rounded-lg border text-sm font-medium ${
-              entityChoice === choice
-                ? 'border-brand-600 bg-brand-50 text-brand-700'
-                : 'border-gray-200 text-gray-600'
-            }`}
-          >
-            {choice === 'Individual' ? 'Just me' : 'Team / Institution / Family'}
-          </button>
-        ))}
-      </div>
+      {isCheckoutRequest ? (
+        <p className="mb-6 text-sm text-gray-600">Storefront orders require an Individual customer account.</p>
+      ) : (
+        <div className="flex gap-3 mb-6">
+          {(['Individual', 'Team'] as const).map((choice) => (
+            <button
+              key={choice}
+              type="button"
+              onClick={() => setEntityChoice(choice)}
+              className={`flex-1 py-2 rounded-lg border text-sm font-medium ${
+                entityChoice === choice
+                  ? 'border-brand-600 bg-brand-50 text-brand-700'
+                  : 'border-gray-200 text-gray-600'
+              }`}
+            >
+              {choice === 'Individual' ? 'Just me' : 'Team / Institution / Family'}
+            </button>
+          ))}
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <input className="w-full border rounded-lg px-3 py-2" placeholder="Email"
@@ -241,6 +259,10 @@ export function RegisterPage() {
         <button type="submit" disabled={submitting}
           className="w-full bg-brand-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
           {submitting ? 'Submitting…' : 'Submit application'}
+        </button>
+        <button type="button" onClick={() => navigate('/', { state: location.state })}
+          className="w-full text-sm text-brand-600 underline">
+          Return to the shop
         </button>
       </form>
     </div>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useCustomerAuth } from '../hooks/useCustomerAuth';
 import { useStorefrontSettings } from '../hooks/useStorefrontSettings';
 import { api } from '../lib/api';
@@ -29,41 +29,89 @@ interface MenuItem {
   venueId: string;
 }
 
+interface CheckoutDraft {
+  cart: Record<string, number>;
+  selectedVenueId: string | null;
+  fulfillmentType: 'Pickup' | 'Delivery';
+  deliveryAddress: { street: string; city: string; region: string; postalCode: string; country: string; notes: string };
+  saveAsRecurring: boolean;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readCheckoutDraft(state: unknown): CheckoutDraft | null {
+  if (!isRecord(state) || !isRecord(state.checkoutDraft)) return null;
+  const raw = state.checkoutDraft;
+  if (!isRecord(raw.cart)) return null;
+
+  const cart: Record<string, number> = {};
+  for (const [id, quantity] of Object.entries(raw.cart)) {
+    if (id && typeof quantity === 'number' && Number.isInteger(quantity) && quantity > 0 && quantity <= 99)
+      cart[id] = quantity;
+  }
+
+  const rawAddress = isRecord(raw.deliveryAddress) ? raw.deliveryAddress : {};
+  const addressValue = (key: string) => typeof rawAddress[key] === 'string' ? rawAddress[key] as string : '';
+  return {
+    cart,
+    selectedVenueId: typeof raw.selectedVenueId === 'string' ? raw.selectedVenueId : null,
+    fulfillmentType: raw.fulfillmentType === 'Delivery' ? 'Delivery' : 'Pickup',
+    deliveryAddress: {
+      street: addressValue('street'),
+      city: addressValue('city'),
+      region: addressValue('region'),
+      postalCode: addressValue('postalCode'),
+      country: addressValue('country'),
+      notes: addressValue('notes'),
+    },
+    saveAsRecurring: raw.saveAsRecurring === true,
+  };
+}
+
+function marketplaceUrl(): string {
+  const hostname = window.location.hostname.toLowerCase();
+  const apex = hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost')
+    ? 'localhost'
+    : hostname.split('.').slice(-2).join('.');
+  const marketHost = apex === 'localhost' ? apex : `www.${apex}`;
+  const port = window.location.port ? `:${window.location.port}` : '';
+  return `${window.location.protocol}//${marketHost}${port}/shop/`;
+}
+
 /**
  * Public landing/menu-browse page — no login required, per spec.
  * Pulls from GET /storefront/tenant, /storefront/venues,
  * /storefront/menu — all [AllowAnonymous] and tenant-scoped by the
  * subdomain server-side (see StorefrontBrowseController).
  *
- * Also the storefront's cart/checkout — closes the "placing an order
- * as a CustomerAccount" open item. The cart itself is anonymous
- * (browsing never required login); only tapping Checkout requires
- * being logged in as an Individual CustomerAccount, since that's what
- * POST /storefront/orders (StorefrontOrdersController) requires. A
- * logged-out shopper is sent to /login with their cart intact rather
- * than losing it.
+ * The cart is anonymous; checkout offers tenant-scoped account
+ * registration or sign-in while preserving the cart in router state.
+ * Order placement still uses the approved CustomerAccount required by
+ * POST /storefront/orders (StorefrontOrdersController).
  */
 export function BrowsePage() {
   const { session, logout } = useCustomerAuth();
   const { preference, setPreference } = useTheme();
-  const navigate = useNavigate();
+  const location = useLocation();
   const { settings, error: settingsError } = useStorefrontSettings();
+  const [initialCheckoutDraft] = useState(() => readCheckoutDraft(location.state));
   const [tenant, setTenant] = useState<TenantInfo | null>(null);
   const [venues, setVenues] = useState<Venue[]>([]);
-  const [selectedVenueId, setSelectedVenueId] = useState<string | null>(null);
+  const [selectedVenueId, setSelectedVenueId] = useState<string | null>(initialCheckoutDraft?.selectedVenueId ?? null);
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // menuItemId -> quantity. Kept in component state, not browser
-  // storage — the cart is meant to survive a page's own session only;
-  // losing it on a hard refresh is an acceptable trade-off for not
-  // building a persistence layer for what's still a v1 checkout flow.
-  const [cart, setCart] = useState<Record<string, number>>({});
-  const [fulfillmentType, setFulfillmentType] = useState<'Pickup' | 'Delivery'>('Pickup');
-  const [deliveryAddress, setDeliveryAddress] = useState({ street: '', city: '', region: '', postalCode: '', country: '', notes: '' });
+  // menuItemId -> quantity. The checkout draft is carried in router
+  // state while the customer requests an account or signs in.
+  const [cart, setCart] = useState<Record<string, number>>(initialCheckoutDraft?.cart ?? {});
+  const [fulfillmentType, setFulfillmentType] = useState<'Pickup' | 'Delivery'>(initialCheckoutDraft?.fulfillmentType ?? 'Pickup');
+  const [deliveryAddress, setDeliveryAddress] = useState(initialCheckoutDraft?.deliveryAddress ?? { street: '', city: '', region: '', postalCode: '', country: '', notes: '' });
   const [placingOrder, setPlacingOrder] = useState(false);
-  const [saveAsRecurring, setSaveAsRecurring] = useState(false);
+  const [saveAsRecurring, setSaveAsRecurring] = useState(initialCheckoutDraft?.saveAsRecurring ?? false);
+  const [showAccountPrompt, setShowAccountPrompt] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
   const [orderConfirmation, setOrderConfirmation] = useState<string | null>(null);
   const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
@@ -79,14 +127,19 @@ export function BrowsePage() {
         if (cancelled) return;
         setTenant(tenantResult);
         setVenues(venueResult);
-        setSelectedVenueId(venueResult[0]?.id ?? null);
+        const savedVenueId = initialCheckoutDraft?.selectedVenueId;
+        const venueId = savedVenueId && venueResult.some((venue) => venue.id === savedVenueId)
+          ? savedVenueId
+          : venueResult[0]?.id ?? null;
+        setSelectedVenueId(venueId);
+        if (savedVenueId && venueId !== savedVenueId) setCart({});
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load this storefront.');
       }
     }
     loadShell();
     return () => { cancelled = true; };
-  }, []);
+  }, [initialCheckoutDraft]);
 
   useEffect(() => {
     let cancelled = false;
@@ -103,10 +156,6 @@ export function BrowsePage() {
       }
     }
     loadMenu();
-    // Switching venues invalidates the cart — items in it belong to
-    // the previous venue, and PlaceOrderAsync requires every line
-    // item to match a single VenueId.
-    setCart({});
     setOrderConfirmation(null);
     return () => { cancelled = true; };
   }, [selectedVenueId]);
@@ -131,9 +180,31 @@ export function BrowsePage() {
     setOrderConfirmation(null);
   }
 
+  function selectVenue(venueId: string) {
+    setSelectedVenueId(venueId);
+    setCart({});
+    setOrderConfirmation(null);
+  }
+
+  function checkoutRouteState() {
+    return {
+      checkoutDraft: {
+        cart,
+        selectedVenueId,
+        fulfillmentType,
+        deliveryAddress,
+        saveAsRecurring,
+      } satisfies CheckoutDraft,
+    };
+  }
+
   async function handleCheckout() {
     if (!session) {
-      navigate('/login');
+      setShowAccountPrompt(true);
+      return;
+    }
+    if (session.entityType !== 'Individual') {
+      setOrderError('Storefront checkout requires an Individual customer account. Sign out and use an Individual account to continue.');
       return;
     }
     if (!selectedVenueId || cartLines.length === 0) return;
@@ -213,6 +284,7 @@ export function BrowsePage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-3 sm:gap-4">
+        <a href={marketplaceUrl()} className="text-sm text-brand-600">Browse marketplace</a>
         {session ? (
           <div className="flex flex-wrap items-center gap-3 text-sm sm:gap-4">
             {session.entityType === 'Team'
@@ -244,7 +316,7 @@ export function BrowsePage() {
           {venues.map((v) => (
             <button
               key={v.id}
-              onClick={() => setSelectedVenueId(v.id)}
+              onClick={() => selectVenue(v.id)}
               className={`shrink-0 px-3 py-1.5 rounded-full text-sm border ${
                 selectedVenueId === v.id
                   ? 'border-brand-600 bg-brand-50 text-brand-700'
@@ -396,10 +468,44 @@ export function BrowsePage() {
                 disabled={placingOrder || !!settings?.orderingPaused || (fulfillmentType === 'Delivery' && !deliveryAddress.street.trim())}
                 className="bg-brand-600 text-white rounded-lg px-5 py-2 font-medium disabled:opacity-50"
               >
-                {placingOrder ? 'Placing order…' : session ? 'Checkout' : 'Log in to checkout'}
+                {placingOrder ? 'Placing order…' : session ? 'Checkout' : 'Continue to checkout'}
               </button>
             </div>
           </div>
+        </div>
+      )}
+      {showAccountPrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="checkout-account-title"
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <h2 id="checkout-account-title" className="text-lg font-semibold">An account is needed to check out</h2>
+            <p className="mt-2 text-sm text-gray-600">
+              You can browse without an account. Request an Individual account from this store to place an order. The store will review your request before you can sign in.
+            </p>
+            <div className="mt-5 flex flex-col gap-3">
+              <Link
+                to="/register"
+                state={checkoutRouteState()}
+                className="rounded-lg bg-brand-600 px-4 py-2.5 text-center text-sm font-medium text-white"
+              >
+                Request an Individual account
+              </Link>
+              <Link
+                to="/login"
+                state={checkoutRouteState()}
+                className="rounded-lg border px-4 py-2.5 text-center text-sm font-medium text-gray-700"
+              >
+                I already have an account
+              </Link>
+              <button type="button" onClick={() => setShowAccountPrompt(false)} className="text-sm text-gray-500">
+                Keep browsing
+              </button>
+            </div>
+          </section>
         </div>
       )}
     </div>

@@ -228,12 +228,11 @@ The preset automatically calculates employee SSNIT at 5.5% of basic salary as a 
 ## Phase 3 — Tenant-Scoped Storefront: Implementation Status
 
 Tenant-scoped storefront customer registration/login (Individual /
-Team), per the locked scope: reachable only at a tenant's own
-subdomain, no directory/discovery, KYC/KYB gated by tenant-admin
-approval before any credential exists. Global marketplace storefront
-(the opt-in aggregated surface) is explicitly NOT built here — see the
-door-left-open notes below for what would need to change to add it
-later.
+Team) remains reachable on each tenant's own subdomain, with
+KYC/KYB gated by tenant-admin approval before credentials are issued.
+The public marketplace is a separate directory of active storefront
+subscriptions; it sends shoppers to each tenant's own storefront so
+catalogs, customer accounts, and orders remain tenant-scoped.
 
 ### Design recap
 
@@ -277,7 +276,7 @@ already gives for HMAC over RSA) — a second scheme would be
 duplicated plumbing for no isolation benefit beyond what disjoint role
 vocabularies already give for free.
 
-**Subdomain-scoping is structural, not a checked field**:
+**Customer account scoping is structural, not a checked field**:
 `/api/v1/storefront/*` is deliberately left OFF
 `TenantResolutionMiddleware`'s exempt-path list (unlike
 `/api/v1/auth`, which staff hit from admin URLs with no tenant
@@ -286,6 +285,11 @@ storefront customer physically cannot register or log in without
 being on their tenant's subdomain, because that's the only way
 `ITenantContext.TenantId` gets populated for that request — there's no
 tenant parameter anywhere in `CustomerAccountService` to get wrong.
+The cross-tenant marketplace directory is separately exposed at
+`GET /api/v1/marketplace/storefronts`; that route ignores tenant headers
+and returns only active tenants with an active storefront module
+entitlement. It exposes public tenant directory fields only, then links
+to the tenant subdomain for catalog browsing, registration, and orders.
 
 ### What's in this snapshot
 
@@ -567,12 +571,14 @@ issues, in priority order. All 5 are now fixed:
     per-member allowances (staff set those via `EntityMembersController`),
     and Team ordering UI (Team orders still go through the meal-booking
     path, not `POST /storefront/orders`).
-- **Global marketplace storefront** (explicitly out of scope, per
-  product decision) — nothing here hard-codes an assumption that would
-  block it later: `CustomerAccount` is tenant-scoped by FK the same
-  way everything else in this schema is, so a future
-  `Tenant.IsListedInMarketplace` aggregation layer sits on top without
-  needing `customer_accounts` to change shape.
+- **Global marketplace storefront (implemented).** The apex/`www`
+  storefront app displays a public directory of tenants with an active
+  `storefront_online_ordering` plan entitlement or active add-on.
+  Directory entries use public tenant name, subdomain, venue type,
+  country, and currency only. Selecting a store opens its tenant
+  subdomain, where the existing anonymous menu browse remains available.
+  Checkout offers account request or sign-in and carries the cart through
+  those routes; customer accounts and order placement remain tenant-bound.
 
 
 ### Round 6 additions (password reset → branding)

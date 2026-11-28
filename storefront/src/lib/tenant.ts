@@ -17,10 +17,14 @@ export function resolveSubdomainForDisplay(): string | null {
   const host = window.location.hostname;
   const parts = host.split('.');
 
+  if (host.endsWith('.localhost')) {
+    return parts[0] ?? null;
+  }
+
   // "mama-cordelia.hospitality-sas.com" -> "mama-cordelia".
   // Bare "hospitality-sas.com" or "localhost" has no tenant segment.
   if (parts.length >= 3 && host.endsWith('hospitality-sas.com')) {
-    return parts[0] ?? null;
+    return parts[0] === 'www' ? null : parts[0] ?? null;
   }
 
   const params = new URLSearchParams(window.location.search);

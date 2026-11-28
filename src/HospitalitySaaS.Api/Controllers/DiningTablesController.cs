@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using HospitalitySaaS.Api.Common;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
@@ -12,7 +13,8 @@ namespace HospitalitySaaS.Api.Controllers;
 public record TableDto(Guid Id, string Label, int SeatCapacity, string Status, Guid? SectionId, decimal? PosX, decimal? PosY);
 public record CreateTableDto(Guid VenueId, string Label, int SeatCapacity, Guid? SectionId, decimal? PosX, decimal? PosY);
 public record UpdateTableDto(string? Label, int? SeatCapacity, Guid? SectionId, decimal? PosX, decimal? PosY);
-public record UpdateTableStatusDto(TableStatus Status);
+public record UpdateTableStatusDto(
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] TableStatus Status);
 public record CombineTablesDto(Guid VenueId, List<Guid> DiningTableIds);
 
 [ApiController]

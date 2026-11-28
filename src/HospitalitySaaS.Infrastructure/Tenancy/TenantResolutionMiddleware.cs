@@ -101,6 +101,11 @@ public class TenantResolutionMiddleware
 
     private static string? ResolveLookupKey(HttpContext context)
     {
+        // The global marketplace is not scoped to the request host or
+        // X-Tenant-ID. Its endpoint only returns public storefront listings.
+        if (context.Request.Path.StartsWithSegments("/api/v1/marketplace"))
+            return null;
+
         // Priority: explicit header (service-to-service) > custom domain > subdomain —
         // EXCEPT for /api/v1/storefront/*, where the header is never
         // honored at all. That path's entire security model is "you
@@ -161,6 +166,7 @@ public class TenantResolutionMiddleware
         // (see AuthContextMiddleware's platform_admin carve-out and
         // Program.cs's authorization policy registration).
         path.StartsWithSegments("/api/v1/platform-admin") ||
+        path.StartsWithSegments("/api/v1/marketplace") ||
         path.StartsWithSegments("/swagger") ||
         path.StartsWithSegments("/metrics");
 
