@@ -1,5 +1,5 @@
 # ---- Stage 1: Build frontend ----
-FROM node:20-alpine AS frontend-build
+FROM node:22-alpine AS frontend-build
 WORKDIR /ui
 
 COPY ui/package.json ui/package-lock.json ./
@@ -9,7 +9,7 @@ COPY ui/ .
 RUN npm run build
 
 # ---- Stage 1b: Build customer storefront ----
-FROM node:20-alpine AS storefront-build
+FROM node:22-alpine AS storefront-build
 WORKDIR /storefront
 
 COPY storefront/package.json storefront/package-lock.json ./
@@ -40,7 +40,6 @@ RUN dotnet publish -c Release -o /app/publish --no-restore
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 EXPOSE 8080
-ENV ASPNETCORE_URLS=http://+:8080
 
 COPY --from=build /app/publish .
-ENTRYPOINT ["dotnet", "HospitalitySaaS.Api.dll"]
+ENTRYPOINT ["sh", "-c", "exec dotnet HospitalitySaaS.Api.dll --urls http://+:${PORT:-8080}"]

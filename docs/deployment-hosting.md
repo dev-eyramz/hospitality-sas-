@@ -33,6 +33,8 @@ Set these variables on the web service:
 | `DataProtection__ApplicationName` | Stable value, e.g. `hospitality-saas`. Keep it the same across deployments. |
 | `DataProtection__KeyRingPath` | Persistent-volume path, e.g. `/var/data/data-protection`. |
 | `FileStorage__Provider` | `Local` for a single-instance live test with persistent storage; `S3` for object storage. |
+| `FileStorage__LocalRootPath` | Required when using `Local`; persistent-volume path, e.g. `/var/data/uploads`. |
+| `PORT` | Supplied by Railway/Render; the container uses it automatically and defaults to `8080`. |
 
 Example connection-string shapes (replace every placeholder; do not copy the
 angle brackets literally):
@@ -143,8 +145,9 @@ migrations.
 2. Set the web-service variables listed above in **Environment**.
 3. Add a persistent disk mounted at `/var/data` for a single-instance local
    upload setup, or configure S3-compatible storage.
-4. Configure the web service's internal HTTP port to **8080**. The current
-   Docker image listens on port 8080.
+4. Configure the web service's internal HTTP port to **8080** (or leave the
+   platform-provided `PORT` value in place). The container binds to `PORT`,
+   defaulting to `8080`.
 5. Add your custom domain(s), including wildcard tenant subdomains if needed,
    and configure DNS.
 6. Apply migrations separately using the trusted migration job described above.
@@ -163,8 +166,9 @@ Render references: [Docker deploys](https://render.com/docs/docker),
    private host, port, and database name in both connection strings.
 3. Attach a persistent volume mounted at `/var/data` for a single-instance
    local upload setup, or configure S3-compatible storage.
-4. Configure the service's target port to **8080**. The current Docker image
-   listens on port 8080.
+4. Configure the service's target port to **8080** (or leave the
+   platform-provided `PORT` value in place). The container binds to `PORT`,
+   defaulting to `8080`.
 5. Generate a Railway domain for an initial check, then configure a custom
    domain and wildcard tenant subdomains if needed.
 6. Apply migrations separately using the trusted migration job described above.
@@ -177,8 +181,6 @@ Railway references: [PostgreSQL](https://docs.railway.com/databases/postgresql),
 
 ## Current deployment caveats
 
-- The container currently binds to port 8080 rather than dynamically honoring
-  the platform-provided `PORT`; configure the platform to route to 8080.
 - Automated managed-database role provisioning and pre-deploy migrations still
   need a dedicated deployment job/container.
 - Use one app instance when storing uploads on a local persistent volume. Use

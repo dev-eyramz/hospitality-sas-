@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("HospitalitySaaS.Infrastructure")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+0b447416f8aba8db19649976e95b39221ed9976f")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+ffcc477f07d2d56fff015fa2250edfa933dc3186")]
 [assembly: System.Reflection.AssemblyProductAttribute("HospitalitySaaS.Infrastructure")]
 [assembly: System.Reflection.AssemblyTitleAttribute("HospitalitySaaS.Infrastructure")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
