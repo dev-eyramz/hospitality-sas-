@@ -9,10 +9,12 @@ namespace HospitalitySaaS.Application.Reservations;
 public record CreateReservationRequest(
     Guid VenueId, string CustomerName, string? CustomerPhone, int PartySize, DateTimeOffset ReservationTime,
     string? Notes, Guid? CustomerAccountId = null);
-public record StorefrontReservationRequest(Guid VenueId, int PartySize, DateTimeOffset ReservationTime, string? Notes);
+public record StorefrontReservationRequest(
+    Guid VenueId, int PartySize, DateTimeOffset ReservationTime, string? Notes, Guid? DiningTableId = null);
 public record StorefrontReservationSummary(
     Guid Id, Guid VenueId, string VenueName, int PartySize, DateTimeOffset ReservationTime, string Status,
-    string? Notes, DateTimeOffset CreatedAt);
+    string? Notes, DateTimeOffset CreatedAt, string? DiningTableLabel = null);
+public record AvailableDiningTable(Guid Id, string Label, int SeatCapacity);
 public record ReservationOperationResult(bool Success, string? Error, Guid? ReservationId = null);
 
 /// <summary>
@@ -106,9 +108,95 @@ public class ReservationService
         if (string.IsNullOrWhiteSpace(customerName))
             customerName = account.Email;
 
-        return await CreateAsync(new CreateReservationRequest(
-            request.VenueId, customerName, account.Phone, request.PartySize, request.ReservationTime,
-            request.Notes?.Trim(), account.Id), ct);
+        if (request.DiningTableId is not Guid diningTableId)
+            return await CreateAsync(new CreateReservationRequest(
+                request.VenueId, customerName, account.Phone, request.PartySize, request.ReservationTime,
+                request.Notes?.Trim(), account.Id), ct);
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var table = await _db.Set<DiningTable>()
+            .FromSqlInterpolated($"SELECT * FROM dining_tables WHERE id = {diningTableId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
+        if (table is null || table.TenantId != tenantId || table.VenueId != request.VenueId ||
+            !table.IsActive || table.Status != TableStatus.Available)
+            return new ReservationOperationResult(false, "Selected table is not available.");
+        if (table.SeatCapacity < request.PartySize)
+            return new ReservationOperationResult(false, "Selected table does not fit your party.");
+
+        var slotEnd = request.ReservationTime.AddMinutes(120);
+        var tableAlreadyBooked = await _db.Set<Reservation>().AnyAsync(reservation =>
+            reservation.TenantId == tenantId &&
+            reservation.DiningTableId == diningTableId &&
+            reservation.Status != ReservationStatus.Cancelled &&
+            reservation.Status != ReservationStatus.NoShow &&
+            reservation.Status != ReservationStatus.Completed &&
+            reservation.ReservationTime < slotEnd &&
+            reservation.ReservationTime.AddMinutes(120) > request.ReservationTime, ct);
+        if (tableAlreadyBooked)
+            return new ReservationOperationResult(false, "Selected table is no longer available for that time.");
+
+        var reservation = new Reservation
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            VenueId = request.VenueId,
+            CustomerAccountId = account.Id,
+            CustomerName = customerName,
+            CustomerPhone = account.Phone,
+            PartySize = request.PartySize,
+            ReservationTime = request.ReservationTime,
+            DiningTableId = table.Id,
+            Status = ReservationStatus.Requested,
+            Notes = request.Notes?.Trim(),
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        _db.Set<Reservation>().Add(reservation);
+        _db.PublishOutboxEvent(tenantId, "Reservation.Requested", new
+        {
+            ReservationId = reservation.Id,
+            request.VenueId,
+            request.ReservationTime,
+            request.PartySize,
+            request.DiningTableId
+        });
+        await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return new ReservationOperationResult(true, null, reservation.Id);
+    }
+
+    public async Task<List<AvailableDiningTable>> GetAvailableDiningTablesAsync(
+        Guid venueId, int partySize, DateTimeOffset reservationTime, CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            throw new InvalidOperationException("No tenant resolved for this request.");
+        if (partySize is < 1 or > 20 || reservationTime <= DateTimeOffset.UtcNow)
+            throw new ArgumentException("Choose a future time and a party size between 1 and 20.");
+
+        var slotEnd = reservationTime.AddMinutes(120);
+        var bookedTableIds = await _db.Set<Reservation>().AsNoTracking()
+            .Where(reservation => reservation.TenantId == tenantId &&
+                reservation.VenueId == venueId &&
+                reservation.DiningTableId != null &&
+                reservation.Status != ReservationStatus.Cancelled &&
+                reservation.Status != ReservationStatus.NoShow &&
+                reservation.Status != ReservationStatus.Completed &&
+                reservation.ReservationTime < slotEnd &&
+                reservation.ReservationTime.AddMinutes(120) > reservationTime)
+            .Select(reservation => reservation.DiningTableId!.Value)
+            .Distinct()
+            .ToListAsync(ct);
+
+        return await _db.Set<DiningTable>().AsNoTracking()
+            .Where(table => table.TenantId == tenantId &&
+                table.VenueId == venueId &&
+                table.IsActive &&
+                table.Status == TableStatus.Available &&
+                table.SeatCapacity >= partySize &&
+                !bookedTableIds.Contains(table.Id))
+            .OrderBy(table => table.SeatCapacity)
+            .ThenBy(table => table.Label)
+            .Select(table => new AvailableDiningTable(table.Id, table.Label, table.SeatCapacity))
+            .ToListAsync(ct);
     }
 
     public async Task<List<StorefrontReservationSummary>> ListForCustomerAsync(
@@ -130,14 +218,15 @@ public class ReservationService
                 reservation.ReservationTime,
                 reservation.Status,
                 reservation.Notes,
-                reservation.CreatedAt
+                reservation.CreatedAt,
+                DiningTableLabel = reservation.DiningTable == null ? null : reservation.DiningTable.Label
             })
             .ToListAsync(ct);
 
         return reservations.Select(reservation => new StorefrontReservationSummary(
             reservation.Id, reservation.VenueId, reservation.VenueName, reservation.PartySize,
             reservation.ReservationTime, reservation.Status.ToString(), reservation.Notes,
-            reservation.CreatedAt)).ToList();
+            reservation.CreatedAt, reservation.DiningTableLabel)).ToList();
     }
 
     public async Task<ReservationOperationResult> CancelForCustomerAsync(
@@ -184,18 +273,33 @@ public class ReservationService
         if (!ValidTransitions.TryGetValue(reservation.Status, out var allowed) || !allowed.Contains(ReservationStatus.Seated))
             return new ReservationOperationResult(false, $"Cannot seat a reservation in status {reservation.Status}.");
 
-        var tableRows = await _db.Set<DiningTable>()
-            .Where(t => t.Id == diningTableId && t.VenueId == reservation.VenueId && t.Status == TableStatus.Available)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TableStatus.Occupied), ct);
-
-        if (tableRows == 0)
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var table = await _db.Set<DiningTable>()
+            .FromSqlInterpolated($"SELECT * FROM dining_tables WHERE id = {diningTableId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct);
+        if (table is null || table.VenueId != reservation.VenueId || table.Status != TableStatus.Available)
             return new ReservationOperationResult(false, "Table is not available.");
 
+        var reservationEnd = reservation.ReservationTime.AddMinutes(120);
+        var conflictsWithTableHold = await _db.Set<Reservation>().AnyAsync(item =>
+            item.Id != reservation.Id &&
+            item.TenantId == reservation.TenantId &&
+            item.DiningTableId == diningTableId &&
+            item.Status != ReservationStatus.Cancelled &&
+            item.Status != ReservationStatus.NoShow &&
+            item.Status != ReservationStatus.Completed &&
+            item.ReservationTime < reservationEnd &&
+            item.ReservationTime.AddMinutes(120) > reservation.ReservationTime, ct);
+        if (conflictsWithTableHold)
+            return new ReservationOperationResult(false, "Table is held for another reservation during this time.");
+
+        table.Status = TableStatus.Occupied;
         reservation.Status = ReservationStatus.Seated;
         reservation.DiningTableId = diningTableId;
         reservation.SeatedAt = DateTimeOffset.UtcNow;
 
         await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return new ReservationOperationResult(true, null, reservation.Id);
     }
 

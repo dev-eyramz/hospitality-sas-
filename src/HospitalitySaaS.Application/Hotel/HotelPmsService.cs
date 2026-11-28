@@ -18,7 +18,8 @@ public sealed record CreateHotelGuestRequest(
     string? Phone,
     string? IdentityDocumentType,
     string? IdentityDocumentLast4,
-    string? Nationality);
+    string? Nationality,
+    Guid? CustomerAccountId = null);
 
 public sealed record CreateRoomTypeRequest(
     Guid IdempotencyKey,
@@ -154,7 +155,8 @@ public sealed class HotelPmsService
             phone,
             documentType,
             request.IdentityDocumentLast4,
-            nationality
+            nationality,
+            request.CustomerAccountId
         }));
 
         var existing = await _db.HotelGuests.AsNoTracking()
@@ -168,6 +170,7 @@ public sealed class HotelPmsService
         {
             Id = Guid.NewGuid(),
             TenantId = tenantId,
+            CustomerAccountId = request.CustomerAccountId,
             FirstName = firstName,
             LastName = lastName,
             Email = email,

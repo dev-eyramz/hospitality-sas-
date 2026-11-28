@@ -129,6 +129,25 @@ public sealed class StorefrontModelTests
     }
 
     [Fact]
+    public void HotelGuestCustomerAccountsAreTenantScopedAndUnique()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql("Host=localhost;Database=not_used;Username=not_used;Password=not_used")
+            .Options;
+        using var db = new AppDbContext(options, new TenantContext());
+        var guest = db.Model.FindEntityType(typeof(HotelGuest))!;
+        var table = StoreObjectIdentifier.Table("hotel_guests", null);
+
+        Assert.Equal("customer_account_id",
+            guest.FindProperty(nameof(HotelGuest.CustomerAccountId))?.GetColumnName(table));
+        Assert.Contains(guest.GetIndexes(), index =>
+            index.IsUnique &&
+            index.GetFilter() == "customer_account_id IS NOT NULL" &&
+            index.Properties.Select(property => property.Name)
+                .SequenceEqual([nameof(HotelGuest.TenantId), nameof(HotelGuest.CustomerAccountId)]));
+    }
+
+    [Fact]
     public void CustomerMessagingEntitiesMapToConsentAndCampaignMigrationColumns()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()

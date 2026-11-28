@@ -575,6 +575,14 @@ public class AppDbContext : DbContext
             .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<HotelGuest>().ToTable("hotel_guests")
             .Property(guest => guest.PreferencesJson).HasColumnType("jsonb");
+        modelBuilder.Entity<HotelGuest>().Property(guest => guest.CustomerAccountId)
+            .HasColumnName("customer_account_id");
+        modelBuilder.Entity<HotelGuest>().HasIndex(guest => new { guest.TenantId, guest.CustomerAccountId })
+            .IsUnique()
+            .HasFilter("customer_account_id IS NOT NULL");
+        modelBuilder.Entity<HotelGuest>().HasOne<CustomerAccount>().WithMany()
+            .HasForeignKey(guest => guest.CustomerAccountId)
+            .OnDelete(DeleteBehavior.SetNull);
         modelBuilder.Entity<HotelGuest>().HasOne<HotelCorporateAccount>().WithMany()
             .HasForeignKey(guest => guest.CorporateAccountId)
             .OnDelete(DeleteBehavior.Restrict);
