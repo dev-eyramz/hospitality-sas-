@@ -9,15 +9,16 @@ interface PortalEntity {
   entityId: string;
   entityName: string;
   entityType: string;
+  currency: string;
   allowedMealTypes: string;
-  members: { id: string; firstName: string; lastName: string; externalId: string | null }[];
+  members: { id: string; firstName: string; lastName: string; externalId: string | null; hasEmail: boolean; hasPhone: boolean }[];
 }
 
 interface Schedule {
   id: string;
   name: string;
   mealType: string;
-  menuItems: { name: string; price: number; description: string | null }[];
+  menuItems: { menuItemId: string | null; name: string; price: number; description: string | null }[];
 }
 
 interface OrderResult {
@@ -77,9 +78,17 @@ export default function MealPortalPage() {
   const token = searchParams.get('token') || '';
   const tenantLookupKey = searchParams.get('tenant') || window.localStorage.getItem('tenant_subdomain');
   const tenantHeaders: Record<string, string> = tenantLookupKey ? { 'X-Tenant-ID': tenantLookupKey } : {};
-  const [step, setStep] = useState<'validate' | 'select' | 'confirm' | 'done'>('validate');
+  const [step, setStep] = useState<'validate' | 'select' | 'verify' | 'confirm' | 'done'>('validate');
   const [entity, setEntity] = useState<PortalEntity | null>(null);
   const [selectedMember, setSelectedMember] = useState('');
+  const [otpChannel, setOtpChannel] = useState<'email' | 'sms'>('email');
+  const [otpChallengeId, setOtpChallengeId] = useState('');
+  const [otpDestination, setOtpDestination] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [authenticationToken, setAuthenticationToken] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
+  const [requestingCode, setRequestingCode] = useState(false);
+  const [verifyingCode, setVerifyingCode] = useState(false);
   const [date, setDate] = useState(new Date(Date.now() + 86400000).toISOString().split('T')[0]);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [selections, setSelections] = useState<{ scheduleId: string; menuItemName: string; price: number; preferences: Record<string, any> }[]>([]);
@@ -107,7 +116,10 @@ export default function MealPortalPage() {
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'Invalid link'); }
       const data = await res.json();
       setEntity(data);
-      if (data.members?.length === 1) setSelectedMember(data.members[0].id);
+      if (data.members?.length === 1) {
+        setSelectedMember(data.members[0].id);
+        setOtpChannel(data.members[0].hasEmail ? 'email' : 'sms');
+      }
       setStep('select');
     } catch (err: any) { setError(err.message || 'Invalid or expired access link.'); }
     finally { setLoading(false); }
@@ -145,7 +157,9 @@ export default function MealPortalPage() {
     setPrefsLoading(true);
     setPrefsMsg('');
     try {
-      const res = await fetch(`${API_BASE}/meal-portal/preferences?token=${encodeURIComponent(token)}&memberId=${encodeURIComponent(memberId)}`, { headers: tenantHeaders });
+      const res = await fetch(`${API_BASE}/meal-portal/preferences?token=${encodeURIComponent(token)}`, {
+        headers: { ...tenantHeaders, 'X-Meal-Portal-Token': authenticationToken },
+      });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'Failed to load preferences');
@@ -188,6 +202,7 @@ export default function MealPortalPage() {
         headers: { ...tenantHeaders, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           token,
+          authenticationToken,
           memberId: selectedMember,
           ...prefsForm,
           allergies: prefsForm.allergies || null,
@@ -225,24 +240,26 @@ export default function MealPortalPage() {
   }
 
   useEffect(() => {
-    if (token && selectedMember && step === 'select') {
+    if (token && selectedMember && authenticationToken && step === 'select') {
       void loadSavedPreferences(selectedMember);
-    } else if (!selectedMember) {
+    } else if (!selectedMember || !authenticationToken) {
       setPrefsForm(defaultPreferences);
       setPrefsMsg('');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, selectedMember, step]);
+  }, [token, selectedMember, authenticationToken, step]);
 
   async function loadMyOrders() {
-    if (!token || !selectedMember) {
-      setError('Select a member to view order history.');
+    if (!token || !selectedMember || !authenticationToken) {
+      setError('Verify your identity before viewing order history.');
       return;
     }
     setHistoryLoading(true);
     setError('');
     try {
-      const res = await fetch(`${API_BASE}/meal-portal/my-orders?token=${encodeURIComponent(token)}&memberId=${encodeURIComponent(selectedMember)}`, { headers: tenantHeaders });
+      const res = await fetch(`${API_BASE}/meal-portal/my-orders?token=${encodeURIComponent(token)}`, {
+        headers: { ...tenantHeaders, 'X-Meal-Portal-Token': authenticationToken },
+      });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'Failed to load order history');
@@ -258,36 +275,78 @@ export default function MealPortalPage() {
   }
 
   async function handleSubmitOrders() {
-    if (!selectedMember || selections.length === 0) return;
+    if (!selectedMember || !authenticationToken || selections.length === 0) return;
     setSubmitting(true);
     setError('');
     try {
-      const results: OrderResult[] = [];
-      for (const sel of selections) {
-        const res = await fetch(`${API_BASE}/meal-portal/order`, {
-          method: 'POST',
-          headers: { ...tenantHeaders, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            token,
-            memberId: selectedMember,
-            mealDate: date,
-            mealType: schedules.find(s => s.id === sel.scheduleId)?.mealType || 'LUNCH',
-            menuItemName: sel.menuItemName,
-            menuItemId: null,
-            quantity: 1,
-            preferences: sel.preferences,
-          }),
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.message || `Failed to place order for ${sel.menuItemName}`);
-        }
-        results.push(await res.json());
+      const orderSelections = selections.map(sel => {
+        const schedule = schedules.find(item => item.id === sel.scheduleId);
+        if (!schedule) throw new Error('A selected meal schedule is no longer available. Refresh the menus and try again.');
+        return {
+          mealDate: date,
+          mealType: schedule.mealType,
+          menuItemName: sel.menuItemName,
+          menuItemId: schedule.menuItems.find(item => item.name === sel.menuItemName)?.menuItemId ?? null,
+          quantity: 1,
+          preferences: sel.preferences,
+        };
+      });
+      const res = await fetch(`${API_BASE}/meal-portal/orders`, {
+        method: 'POST',
+        headers: { ...tenantHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token,
+          authenticationToken,
+          memberId: selectedMember,
+          selections: orderSelections,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to submit your meal order.');
       }
+      const results: OrderResult[] = await res.json();
       setMyOrders(results);
       setStep('done');
     } catch (err: any) { setError(err.message); }
     finally { setSubmitting(false); }
+  }
+
+  async function requestOtpCode() {
+    if (!selectedMember) return;
+    setRequestingCode(true);
+    setError('');
+    try {
+      const response = await fetch(`${API_BASE}/meal-portal/request-code`, {
+        method: 'POST',
+        headers: { ...tenantHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, memberId: selectedMember, channel: otpChannel }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || 'Could not send verification code.');
+      setOtpChallengeId(result.challengeId);
+      setOtpDestination(result.destination);
+      setCodeSent(true);
+    } catch (err: any) { setError(err.message || 'Could not send verification code.'); }
+    finally { setRequestingCode(false); }
+  }
+
+  async function verifyOtpCode() {
+    if (!otpChallengeId || !otpCode) return;
+    setVerifyingCode(true);
+    setError('');
+    try {
+      const response = await fetch(`${API_BASE}/meal-portal/verify-code`, {
+        method: 'POST',
+        headers: { ...tenantHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeId: otpChallengeId, code: otpCode }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || 'Could not verify the code.');
+      setAuthenticationToken(result.authenticationToken);
+      setStep('confirm');
+    } catch (err: any) { setError(err.message || 'Could not verify the code.'); }
+    finally { setVerifyingCode(false); }
   }
 
   if (loading) return (
@@ -324,14 +383,16 @@ export default function MealPortalPage() {
 
         {/* Step indicator */}
         <div className="flex items-center gap-2 text-sm">
-          {['Select', 'Review', 'Done'].map((s, i) => (
+          {['Select', 'Verify', 'Review', 'Done'].map((s, i) => (
             <div key={s} className={`flex items-center gap-1 ${
-              (step === 'select' && i === 0) || (step === 'confirm' && i === 1) || (step === 'done' && i === 2)
+              (step === 'select' && i === 0) || (step === 'verify' && i === 1)
+                || (step === 'confirm' && i === 2) || (step === 'done' && i === 3)
                 ? 'text-blue-600 font-semibold' : 'text-gray-400'
             }`}>
               {i > 0 && <span className="mx-1">→</span>}
               <span className={`w-5 h-5 rounded-full flex items-center justify-center text-xs ${
-                (step === 'select' && i === 0) || (step === 'confirm' && i === 1) || (step === 'done' && i === 2)
+                (step === 'select' && i === 0) || (step === 'verify' && i === 1)
+                  || (step === 'confirm' && i === 2) || (step === 'done' && i === 3)
                   ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-500'
               }`}>{i + 1}</span>
               {s}
@@ -346,7 +407,18 @@ export default function MealPortalPage() {
             {entity.members.length > 1 && (
               <div className="bg-white rounded-lg border p-4">
                 <label className="block text-sm font-medium mb-2">Select your profile</label>
-                <select value={selectedMember} onChange={e => { setSelectedMember(e.target.value); setOrderHistory([]); setHistoryLoadedFor(''); }}
+                <select value={selectedMember} onChange={e => {
+                  const memberId = e.target.value;
+                  setSelectedMember(memberId);
+                  setAuthenticationToken('');
+                  setOtpChallengeId('');
+                  setCodeSent(false);
+                  setOtpCode('');
+                  const selected = entity.members.find(member => member.id === memberId);
+                  setOtpChannel(selected?.hasEmail ? 'email' : 'sms');
+                  setOrderHistory([]);
+                  setHistoryLoadedFor('');
+                }}
                   className="w-full border rounded-lg px-3 py-2 text-sm">
                   <option value="">-- Choose --</option>
                   {entity.members.map(m => (
@@ -356,7 +428,7 @@ export default function MealPortalPage() {
               </div>
             )}
 
-            {selectedMember && (
+            {selectedMember && authenticationToken && (
               <div className="bg-white rounded-lg border p-4">
                 <div className="flex items-center justify-between gap-3 mb-3">
                   <div>
@@ -418,7 +490,7 @@ export default function MealPortalPage() {
               </div>
             )}
 
-            {selectedMember && (
+            {selectedMember && authenticationToken && (
               <div className="bg-white rounded-lg border p-4">
                 <div className="flex items-center justify-between gap-3">
                   <div>
@@ -441,7 +513,7 @@ export default function MealPortalPage() {
                             <div className="text-xs text-gray-500">{order.mealDate}{order.mealType ? ` · ${order.mealType}` : ''}</div>
                           </div>
                           <div className="text-right">
-                            <div className="font-medium">GHS {Number(order.totalPrice || 0).toFixed(2)}</div>
+                            <div className="font-medium">{entity?.currency} {Number(order.totalPrice || 0).toFixed(2)}</div>
                             <div className="text-xs text-gray-500">{order.status}</div>
                           </div>
                         </div>
@@ -485,7 +557,7 @@ export default function MealPortalPage() {
                           {item.description && <div className="text-xs text-gray-500">{item.description}</div>}
                         </div>
                         <div className="flex items-center gap-3">
-                          <span className="text-sm font-semibold">GHS {item.price.toFixed(2)}</span>
+                          <span className="text-sm font-semibold">{entity.currency} {item.price.toFixed(2)}</span>
                           <button onClick={() => addSelection(schedule.id, item.name, item.price)}
                             className="bg-blue-600 text-white px-3 py-1 rounded-lg text-xs hover:bg-blue-700">
                             Add
@@ -508,7 +580,7 @@ export default function MealPortalPage() {
                       <div className="flex items-center justify-between mb-2">
                         <span className="font-medium text-sm">{sel.menuItemName}</span>
                         <div className="flex items-center gap-2">
-                          <span className="text-sm">GHS {sel.price.toFixed(2)}</span>
+                          <span className="text-sm">{entity.currency} {sel.price.toFixed(2)}</span>
                           <button onClick={() => removeSelection(i)} className="text-red-500 text-xs hover:underline">Remove</button>
                         </div>
                       </div>
@@ -526,8 +598,14 @@ export default function MealPortalPage() {
                   ))}
                 </div>
                 <div className="mt-3 pt-3 border-t flex items-center justify-between">
-                  <span className="text-sm text-gray-500">Total: <strong>GHS {selections.reduce((s, x) => s + x.price, 0).toFixed(2)}</strong></span>
-                  <button onClick={() => setStep('confirm')} disabled={!selectedMember}
+                  <span className="text-sm text-gray-500">Total: <strong>{entity.currency} {selections.reduce((s, x) => s + x.price, 0).toFixed(2)}</strong></span>
+                  <button onClick={() => {
+                    setError('');
+                    setOtpChallengeId('');
+                    setOtpCode('');
+                    setCodeSent(false);
+                    setStep('verify');
+                  }} disabled={!selectedMember}
                     className="bg-blue-600 text-white px-6 py-2 rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50">
                     Review Order
                   </button>
@@ -537,7 +615,56 @@ export default function MealPortalPage() {
           </div>
         )}
 
-        {/* Step 2: Confirm */}
+        {step === 'verify' && (
+          <div className="bg-white rounded-lg border p-6 space-y-4">
+            <h2 className="text-lg font-bold">Verify your identity</h2>
+            <p className="text-sm text-gray-600">
+              Choose a registered contact for {entity?.members.find(member => member.id === selectedMember)?.firstName}
+              {' '}{entity?.members.find(member => member.id === selectedMember)?.lastName}. The code can be used once.
+            </p>
+            <div className="space-y-3">
+              <label className="block text-sm font-medium">
+                Send code by
+                <select value={otpChannel} onChange={event => {
+                  setOtpChannel(event.target.value as 'email' | 'sms');
+                  setCodeSent(false);
+                  setOtpChallengeId('');
+                  setOtpCode('');
+                }} className="mt-1 block w-full rounded-lg border px-3 py-2">
+                  <option value="email" disabled={!entity?.members.find(member => member.id === selectedMember)?.hasEmail}>Email</option>
+                  <option value="sms" disabled={!entity?.members.find(member => member.id === selectedMember)?.hasPhone}>SMS</option>
+                </select>
+              </label>
+              {codeSent ? (
+                <>
+                  <p className="text-sm text-gray-600">A code was sent to {otpDestination}.</p>
+                  <label className="block text-sm font-medium">
+                    Six-digit code
+                    <input value={otpCode} onChange={event => setOtpCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                      inputMode="numeric" autoComplete="one-time-code" maxLength={6}
+                      className="mt-1 block w-full rounded-lg border px-3 py-2 tracking-[0.3em]" />
+                  </label>
+                </>
+              ) : (
+                <button onClick={requestOtpCode} disabled={requestingCode || (otpChannel === 'email'
+                  ? !entity?.members.find(member => member.id === selectedMember)?.hasEmail
+                  : !entity?.members.find(member => member.id === selectedMember)?.hasPhone)}
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700 disabled:opacity-50">
+                  {requestingCode ? 'Sending code...' : 'Send verification code'}
+                </button>
+              )}
+            </div>
+            <div className="flex justify-between gap-3 pt-2">
+              <button onClick={() => setStep('select')} className="rounded-lg border px-4 py-2 text-sm hover:bg-gray-50">Back to selections</button>
+              {codeSent && <button onClick={verifyOtpCode} disabled={verifyingCode || otpCode.length !== 6}
+                className="rounded-lg bg-green-600 px-4 py-2 text-sm text-white hover:bg-green-700 disabled:opacity-50">
+                {verifyingCode ? 'Verifying...' : 'Verify and review order'}
+              </button>}
+            </div>
+          </div>
+        )}
+
+        {/* Step 3: Confirm */}
         {step === 'confirm' && (
           <div className="bg-white rounded-lg border p-6 space-y-4">
             <h2 className="text-lg font-bold">Review Your Order</h2>
@@ -558,12 +685,12 @@ export default function MealPortalPage() {
                       </div>
                     )}
                   </div>
-                  <span className="text-sm font-semibold">GHS {sel.price.toFixed(2)}</span>
+                  <span className="text-sm font-semibold">{entity?.currency} {sel.price.toFixed(2)}</span>
                 </div>
               ))}
             </div>
             <div className="pt-3 border-t flex items-center justify-between">
-              <span className="font-semibold">Total: GHS {selections.reduce((s, x) => s + x.price, 0).toFixed(2)}</span>
+              <span className="font-semibold">Total: {entity?.currency} {selections.reduce((s, x) => s + x.price, 0).toFixed(2)}</span>
               <div className="flex gap-2">
                 <button onClick={() => setStep('select')} className="px-4 py-2 border rounded-lg text-sm hover:bg-gray-50">Back</button>
                 <button onClick={handleSubmitOrders} disabled={submitting}
@@ -587,17 +714,12 @@ export default function MealPortalPage() {
                 {myOrders.map(o => (
                   <div key={o.id} className="flex items-center justify-between p-2 bg-green-50 rounded-sm text-sm">
                     <span>{o.menuItemName}</span>
-                    <span className="font-medium">GHS {o.totalPrice.toFixed(2)}</span>
+                    <span className="font-medium">{entity?.currency} {o.totalPrice.toFixed(2)}</span>
                   </div>
                 ))}
               </div>
             )}
-            <div className="flex gap-3 justify-center pt-4">
-              <button onClick={() => { setStep('select'); setSelections([]); setMyOrders([]); }}
-                className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700">
-                Place More Orders
-              </button>
-            </div>
+            <p className="pt-4 text-sm text-gray-600">This ordering link accepts one submission for this member. Contact your administrator if you need to change it.</p>
           </div>
         )}
       </div>

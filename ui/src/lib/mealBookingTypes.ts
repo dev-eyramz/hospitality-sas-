@@ -114,11 +114,20 @@ export interface MealPlanSchedule {
   createdAt: string;
 }
 
+export interface MealTypeOption {
+  id: string;
+  code: string;
+  displayName: string;
+  sortOrder: number;
+  isActive: boolean;
+}
+
 export interface ScheduleMenuItem {
   menuItemId: string | null;
   name: string;
   price: number;
   description: string | null;
+  imageUrl?: string | null;
 }
 
 export interface MealOrder {
@@ -166,6 +175,8 @@ export interface LedgerEntry {
   runningBalance: number;
   referenceType: string | null;
   referenceId: string | null;
+  journalEntryId: string | null;
+  paymentMethod: string | null;
   description: string | null;
   initiatedBy: string;
   createdAt: string;

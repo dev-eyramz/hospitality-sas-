@@ -46,4 +46,18 @@ public sealed class MealBookingContractTests
         Assert.Equal(30, lines[0].Total);
         Assert.Equal(12, lines[1].Total);
     }
+
+    [Theory]
+    [InlineData("  Brunch + Bites  ", "BRUNCH_BITES")]
+    [InlineData("24-hour meal", "24_HOUR_MEAL")]
+    public void MealTypeCodesAreGeneratedFromTenantLabels(string displayName, string expectedCode)
+    {
+        Assert.Equal(expectedCode, MealTypeCatalogService.GenerateCode(displayName));
+    }
+
+    [Fact]
+    public void MealTypeCodeGenerationRejectsNamesWithoutLettersOrNumbers()
+    {
+        Assert.Throws<InvalidOperationException>(() => MealTypeCatalogService.GenerateCode("---"));
+    }
 }

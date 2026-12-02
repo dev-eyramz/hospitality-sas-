@@ -21,11 +21,13 @@ export function MenuItemsPage() {
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [showModal, setShowModal] = useState(false);
   const [newItem, setNewItem] = useState({ name: '', sku: '', category: '', menuCategoryId: '', price: '', description: '' });
+  const [newPhoto, setNewPhoto] = useState<File | null>(null);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [editItem, setEditItem] = useState<MenuItemDto | null>(null);
   const [editForm, setEditForm] = useState({ name: '', sku: '', category: '', menuCategoryId: '', price: '', description: '' });
+  const [editPhoto, setEditPhoto] = useState<File | null>(null);
 
   const categories = ['all', ...new Set((items ?? []).map(i => i.category).filter(Boolean) as string[])];
   const filtered = (items ?? []).filter(i => {
@@ -52,13 +54,26 @@ export function MenuItemsPage() {
     setCreating(true);
     setFormError(null);
     try {
-      await menuItemsApi.create({
+      const created = await menuItemsApi.create({
         venueId, name: newItem.name, category: newItem.category || undefined,
         menuCategoryId: newItem.menuCategoryId || undefined,
         price: parseFloat(newItem.price) || 0, description: newItem.description || undefined,
         sku: newItem.sku.trim() || undefined,
       });
+      if (newPhoto) {
+        try {
+          await menuItemsApi.uploadPhoto(created.id, newPhoto);
+        } catch (photoError) {
+          setShowModal(false);
+          setNewPhoto(null);
+          setSuccessMsg('Menu item created, but its photo could not be uploaded.');
+          setFormError(photoError instanceof Error ? photoError.message : 'Photo upload failed.');
+          refresh();
+          return;
+        }
+      }
       setShowModal(false);
+      setNewPhoto(null);
       setNewItem({ name: '', sku: '', category: '', menuCategoryId: '', price: '', description: '' });
       setSuccessMsg('Menu item created');
       setTimeout(() => setSuccessMsg(null), 3000);
@@ -82,7 +97,20 @@ export function MenuItemsPage() {
         price: parseFloat(editForm.price) || 0, description: editForm.description || undefined,
         sku: editForm.sku.trim() || undefined, clearSku: !editForm.sku.trim(),
       });
+      if (editPhoto) {
+        try {
+          await menuItemsApi.uploadPhoto(editItem.id, editPhoto);
+        } catch (photoError) {
+          setEditItem(null);
+          setEditPhoto(null);
+          setSuccessMsg('Menu item updated, but its photo could not be uploaded.');
+          setFormError(photoError instanceof Error ? photoError.message : 'Photo upload failed.');
+          refresh();
+          return;
+        }
+      }
       setEditItem(null);
+      setEditPhoto(null);
       setSuccessMsg('Menu item updated');
       setTimeout(() => setSuccessMsg(null), 3000);
       refresh();
@@ -137,10 +165,12 @@ export function MenuItemsPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {filtered.map(item => (
             <div key={item.id} className={`card p-5 transition-all hover:shadow-md ${!item.isAvailable ? 'opacity-60' : ''}`}>
+              <div className="mb-3 overflow-hidden rounded-lg bg-orange-50">
+                {item.photoUrl
+                  ? <img src={item.photoUrl} alt={item.name} className="h-40 w-full object-cover" />
+                  : <div className="flex h-24 items-center justify-center"><UtensilsCrossed size={24} className="text-orange-600" /></div>}
+              </div>
               <div className="flex items-start justify-between mb-3">
-                <div className="w-10 h-10 bg-orange-50 rounded-lg flex items-center justify-center">
-                  <UtensilsCrossed size={20} className="text-orange-600" />
-                </div>
                 <button onClick={() => handleToggleAvailability(item)} className={`text-xs font-medium px-2 py-0.5 rounded-full cursor-pointer transition-colors ${item.isAvailable ? 'bg-green-100 text-green-800 hover:bg-green-200' : 'bg-red-100 text-red-700 hover:bg-red-200'}`}>
                   {item.isAvailable ? 'Available' : "86'd"}
                 </button>
@@ -151,7 +181,7 @@ export function MenuItemsPage() {
               <div className="flex items-center justify-between mt-3 pt-3 border-t border-gray-100">
                 <span className="text-lg font-bold text-brand-600">${item.price.toFixed(2)}</span>
                 <div className="flex gap-1">
-                  <button onClick={() => { setEditItem(item); setEditForm({ name: item.name, sku: item.sku ?? '', category: item.category ?? '', menuCategoryId: item.menuCategoryId ?? '', price: String(item.price), description: '' }); setFormError(null); }} className="btn-ghost text-xs py-1 flex items-center gap-0.5"><Edit2 size={10} /> Edit</button>
+                  <button onClick={() => { setEditItem(item); setEditPhoto(null); setEditForm({ name: item.name, sku: item.sku ?? '', category: item.category ?? '', menuCategoryId: item.menuCategoryId ?? '', price: String(item.price), description: '' }); setFormError(null); }} className="btn-ghost text-xs py-1 flex items-center gap-0.5"><Edit2 size={10} /> Edit</button>
                   <button onClick={() => handleDeactivate(item)} className="btn-ghost text-xs py-1 text-red-600 flex items-center gap-0.5"><Trash2 size={10} /></button>
                 </div>
               </div>
@@ -173,6 +203,7 @@ export function MenuItemsPage() {
             </div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Legacy category text (optional)</label><input value={newItem.category} onChange={e => setNewItem({ ...newItem, category: e.target.value })} className="input-field" placeholder="Existing free-text classification" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Description</label><textarea value={newItem.description} onChange={e => setNewItem({ ...newItem, description: e.target.value })} className="input-field" rows={2} /></div>
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Menu photo</label><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={e => setNewPhoto(e.target.files?.[0] ?? null)} className="input-field" />{newPhoto && <p className="mt-1 text-xs text-gray-500">{newPhoto.name}</p>}</div>
             <div className="flex justify-end gap-3 pt-2"><button onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button><button onClick={handleCreate} disabled={creating} className="btn-primary">{creating ? 'Creating...' : 'Create Item'}</button></div>
           </div>
         </Modal>
@@ -190,6 +221,12 @@ export function MenuItemsPage() {
             </div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Legacy category text (optional)</label><input value={editForm.category} onChange={e => setEditForm({ ...editForm, category: e.target.value })} className="input-field" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Description</label><textarea value={editForm.description} onChange={e => setEditForm({ ...editForm, description: e.target.value })} className="input-field" rows={2} /></div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Menu photo</label>
+              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={e => setEditPhoto(e.target.files?.[0] ?? null)} className="input-field" />
+              {editPhoto && <p className="mt-1 text-xs text-gray-500">{editPhoto.name}</p>}
+              {!editPhoto && editItem.photoUrl && <img src={editItem.photoUrl} alt={editItem.name} className="mt-2 h-24 w-32 rounded-md object-cover" />}
+            </div>
             <div className="flex justify-end gap-3 pt-2"><button onClick={() => setEditItem(null)} className="btn-secondary">Cancel</button><button onClick={handleEdit} disabled={creating} className="btn-primary">{creating ? 'Saving...' : 'Save Changes'}</button></div>
           </div>
         </Modal>

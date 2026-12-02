@@ -4,6 +4,7 @@ import { LoadingSpinner } from '../../components/shared';
 
 interface Settings {
   tagline: string | null; description: string | null; logoUrl: string | null; primaryColor: string | null;
+  wallpaperUrl: string | null; productHoverEffect: 'none' | 'lift' | 'reveal';
   contactPhone: string | null; contactEmail: string | null; address: string | null; openingHours: string | null;
   minOrderAmount: number; orderingPaused: boolean; pausedMessage: string | null;
   shopName: string | null; termsAndConditions: string | null; privacyPolicy: string | null;
@@ -14,6 +15,7 @@ export function StorefrontSettingsPage() {
   const [form, setForm] = useState<Settings | null>(null);
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [uploadingWallpaper, setUploadingWallpaper] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -32,7 +34,7 @@ export function StorefrontSettingsPage() {
     setSaving(true); setMsg(null);
     try {
       await api.put('/storefront/settings', { ...form, minOrderAmount: Number(form!.minOrderAmount) || 0 });
-      setMsg({ ok: true, text: 'Saved. Changes appear on your storefront immediately.' });
+      setMsg({ ok: true, text: 'Saved and published. Changes appear on your customer storefront immediately.' });
     } catch (err) {
       setMsg({ ok: false, text: err instanceof Error ? err.message : 'Could not save.' });
     } finally { setSaving(false); }
@@ -57,6 +59,25 @@ export function StorefrontSettingsPage() {
     }
   }
 
+  async function uploadWallpaper(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingWallpaper(true);
+    setMsg(null);
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      const result = await api.postFormData<{ wallpaperUrl: string }>('/storefront/settings/wallpaper', body);
+      setForm(current => current ? { ...current, wallpaperUrl: result.wallpaperUrl } : current);
+      setMsg({ ok: true, text: 'Wallpaper uploaded and saved.' });
+    } catch (err) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : 'Could not upload wallpaper.' });
+    } finally {
+      setUploadingWallpaper(false);
+      e.target.value = '';
+    }
+  }
+
   const input = 'w-full border rounded-lg px-3 py-2 text-sm';
   const label = 'block text-sm font-medium text-gray-700 mb-1';
   const hostname = window.location.hostname;
@@ -74,6 +95,7 @@ export function StorefrontSettingsPage() {
         <a href={storefrontUrl} target="_blank" rel="noreferrer" className="mt-2 inline-flex text-sm font-medium text-indigo-600 hover:text-indigo-700">
           Preview customer storefront
         </a>
+        <p className="mt-1 text-xs text-gray-500">The storefront is public on this tenant URL; saving settings publishes changes immediately.</p>
       </div>
 
       <section className="space-y-4">
@@ -85,7 +107,7 @@ export function StorefrontSettingsPage() {
           <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className={input} onChange={uploadLogo} disabled={uploadingLogo} />
           {uploadingLogo && <p className="mt-1 text-xs text-gray-500">Uploading logo…</p>}
           {form.logoUrl && <img src={form.logoUrl} alt="Current storefront logo" className="mt-2 h-16 w-16 rounded-lg border object-cover" />}
-          <label className={`${label} mt-3`}>Or provide an HTTPS image link</label>
+          <label className={`${label} mt-3`}>Or provide an HTTPS image link or same-site upload path</label>
           <input className={input} maxLength={500} value={form.logoUrl ?? ''} onChange={text('logoUrl')} />
         </div>
         <div>
@@ -94,6 +116,22 @@ export function StorefrontSettingsPage() {
             <input type="color" value={form.primaryColor ?? '#2563eb'} onChange={text('primaryColor')} className="h-10 w-14 border rounded-sm" />
             <input className={input} placeholder="#2563eb" maxLength={7} value={form.primaryColor ?? ''} onChange={text('primaryColor')} />
           </div>
+        </div>
+        <div>
+          <label className={label}>Storefront wallpaper</label>
+          <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className={input} onChange={uploadWallpaper} disabled={uploadingWallpaper} />
+          {uploadingWallpaper && <p className="mt-1 text-xs text-gray-500">Uploading wallpaper…</p>}
+          {form.wallpaperUrl && <img src={form.wallpaperUrl} alt="Current storefront wallpaper" className="mt-2 h-28 w-full rounded-lg border object-cover" />}
+          <label className={`${label} mt-3`}>Or provide an HTTPS image link or same-site upload path</label>
+          <input type="text" className={input} maxLength={500} value={form.wallpaperUrl ?? ''} onChange={text('wallpaperUrl')} placeholder="https://…" />
+        </div>
+        <div>
+          <label className={label}>Product hover effect</label>
+          <select className={input} value={form.productHoverEffect ?? 'lift'} onChange={event => setForm({ ...form, productHoverEffect: event.target.value as Settings['productHoverEffect'] })}>
+            <option value="none">No hover effect</option>
+            <option value="lift">Lift and highlight</option>
+            <option value="reveal">Reveal product description</option>
+          </select>
         </div>
       </section>
 

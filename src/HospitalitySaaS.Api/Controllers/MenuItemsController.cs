@@ -92,7 +92,7 @@ public class MenuItemsController : ControllerBase
         await _channelSync.StageMenuItemChangeAsync(item, "upsert", ct);
         await _db.SaveChangesAsync(ct);
 
-        return CreatedAtAction(nameof(List), new { id = item.Id });
+        return CreatedAtAction(nameof(Get), new { id = item.Id }, new { id = item.Id });
     }
 
     [HttpGet("{id:guid}")]

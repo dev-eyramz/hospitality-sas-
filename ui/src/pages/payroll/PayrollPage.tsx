@@ -24,7 +24,9 @@ const payoutStatusBadge: Record<string, string> = {
 };
 const weekDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const formatMoney = (amount: number, currencyCode: string | null) =>
-  new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode || 'USD' }).format(amount);
+  currencyCode
+    ? new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode }).format(amount)
+    : `${amount.toFixed(2)} (currency not set)`;
 const localDateString = () => {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;

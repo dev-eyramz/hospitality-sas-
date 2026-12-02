@@ -1,7 +1,10 @@
 using System.Security.Claims;
 using HospitalitySaaS.Application.PlatformAdmin;
+using HospitalitySaaS.Domain.Entities;
+using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace HospitalitySaaS.Api.Controllers;
 
@@ -52,6 +55,28 @@ public class PlatformAdminTenantsController : ControllerBase
     [HttpGet]
     public async Task<ActionResult<IEnumerable<TenantSummaryDto>>> List(CancellationToken ct)
         => Ok(await _service.ListAsync(ct));
+
+    [HttpGet("onboarding-options")]
+    public async Task<IActionResult> OnboardingOptions(
+        [FromServices] PlatformSubscriptionService plans,
+        [FromServices] AppDbContext db,
+        CancellationToken ct)
+    {
+        var activePlans = await plans.ListPlansAsync(ct);
+        var currencies = await db.IsoCurrencies.AsNoTracking()
+            .OrderBy(currency => currency.Code)
+            .Select(currency => new { currency.Code, currency.Name })
+            .ToListAsync(ct);
+        return Ok(new
+        {
+            venueTypes = Enum.GetNames<VenueType>(),
+            plans = activePlans.Select(plan => new { plan.PlanKey, plan.DisplayName }),
+            currencies,
+            timeZones = TimeZoneInfo.GetSystemTimeZones()
+                .Select(timeZone => timeZone.Id)
+                .OrderBy(timeZone => timeZone)
+        });
+    }
 
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<TenantDetailDto>> Get(Guid id, CancellationToken ct)

@@ -17,7 +17,7 @@ function distributeLines(lines: OrderDetail['lines'], count: number) {
   return allocations;
 }
 
-export function OrderSplitsPanel({ order }: { order: OrderDetail }) {
+export function OrderSplitsPanel({ order, currencyCode }: { order: OrderDetail; currencyCode: string }) {
   const { data: splits, loading, error, refresh } = useApi(() => ordersApi.listSplits(order.id), [order.id]);
   const [mode, setMode] = useState<SplitMode>('list');
   const [splitCount, setSplitCount] = useState(2);
@@ -26,6 +26,8 @@ export function OrderSplitsPanel({ order }: { order: OrderDetail }) {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const [message, setMessage] = useState('');
+  const formatMoney = (amount: number) =>
+    new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode }).format(amount);
 
   const activeLines = order.lines.filter(line => !line.isVoided);
   const validItemizedSplit = activeLines.length > 0
@@ -113,10 +115,10 @@ export function OrderSplitsPanel({ order }: { order: OrderDetail }) {
               {splits.map((split: OrderSplitDto) => (
                 <tr key={split.id}>
                   <td className="px-3 py-2 font-medium">{split.label}</td>
-                  <td className="px-3 py-2">${split.subtotal.toFixed(2)}</td>
-                  <td className="px-3 py-2">${split.tax.toFixed(2)}</td>
-                  <td className="px-3 py-2">${split.tipAmount.toFixed(2)}</td>
-                  <td className="px-3 py-2 font-semibold">${split.total.toFixed(2)}</td>
+                  <td className="px-3 py-2">{formatMoney(split.subtotal)}</td>
+                  <td className="px-3 py-2">{formatMoney(split.tax)}</td>
+                  <td className="px-3 py-2">{formatMoney(split.tipAmount)}</td>
+                  <td className="px-3 py-2 font-semibold">{formatMoney(split.total)}</td>
                   <td className="px-3 py-2">{split.paymentStatus}</td>
                 </tr>
               ))}

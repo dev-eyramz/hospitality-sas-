@@ -505,8 +505,41 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
     }
   }
 
+  function configureFreeTier() {
+    const freePlan = plans.find(plan => plan.planKey.toLowerCase() === 'free');
+    if (freePlan) {
+      editPlan(freePlan);
+      return;
+    }
+    setEditingPlanId(null);
+    setMessage('Choose the Free tier’s bundles and limits, then save it as an active plan for tenant onboarding.');
+    setForm({
+      planKey: 'free',
+      displayName: 'Free',
+      description: '',
+      monthlyPrice: '0',
+      annualPrice: '0',
+      discountType: 'none',
+      discountValue: '',
+      currency: 'GHS',
+      maxVenues: '',
+      maxStaff: '',
+      sortOrder: '0',
+      moduleKeys: [],
+      bundleKeys: [],
+      isActive: true,
+    });
+    document.getElementById('billing-plan-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+        <p className="max-w-2xl text-sm text-slate-600">Set up a Free tier by choosing its included bundles and limits. Active plans appear in the new-tenant onboarding selector.</p>
+        <button type="button" onClick={configureFreeTier} className="rounded-lg border border-indigo-200 px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50">
+          {plans.some(plan => plan.planKey.toLowerCase() === 'free') ? 'Edit Free tier' : 'Set up Free tier'}
+        </button>
+      </div>
       <div id="billing-plan-form" className="bg-white rounded-xl border border-slate-200 p-6 max-w-3xl">
         <h3 className="text-lg font-semibold text-slate-800">{editingPlanId ? 'Edit subscription plan' : 'Create subscription plan'}</h3>
         <p className="mt-1 text-sm text-slate-500">Price changes apply to new subscriptions immediately and existing subscribers at their next renewal. Entitlement and add-on availability follows the selected bundles.</p>
@@ -943,6 +976,7 @@ function ModulesTab({ modules, bundles, plans, subscriptions, onChanged }: {
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [addonRequests, setAddonRequests] = useState<TenantAddonRequestItem[]>([]);
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, { monthly: string; annual: string; currency: string }>>({});
   const selectedTenantSubscription = subscriptions.find(subscription =>
     subscription.tenantId === tenantId && subscription.status === 'active');
   const selectedTenantPlan = subscriptions.find(subscription =>
@@ -1066,6 +1100,53 @@ function ModulesTab({ modules, bundles, plans, subscriptions, onChanged }: {
     setMsg(res.ok ? 'Tenant module add-on scheduled for the next billing period.' : `Error: ${(await res.json().catch(() => ({}))).error || res.status}`);
     setBusy(false); onChanged(); await loadTenantDetails(tenantId);
   };
+  const updatePriceDraft = (
+    module: PlatformModuleCatalogItem,
+    field: 'monthly' | 'annual' | 'currency',
+    value: string,
+  ) => {
+    setPriceDrafts(current => ({
+      ...current,
+      [module.id]: {
+        monthly: current[module.id]?.monthly ?? (module.defaultMonthlyPrice == null ? '' : String(module.defaultMonthlyPrice)),
+        annual: current[module.id]?.annual ?? (module.defaultAnnualPrice == null ? '' : String(module.defaultAnnualPrice)),
+        currency: current[module.id]?.currency ?? module.currency,
+        [field]: value,
+      },
+    }));
+  };
+  const saveModulePricing = async (module: PlatformModuleCatalogItem) => {
+    const draft = priceDrafts[module.id] ?? {
+      monthly: module.defaultMonthlyPrice == null ? '' : String(module.defaultMonthlyPrice),
+      annual: module.defaultAnnualPrice == null ? '' : String(module.defaultAnnualPrice),
+      currency: module.currency,
+    };
+    const monthlyPrice = draft.monthly.trim() === '' ? null : Number(draft.monthly);
+    const annualPrice = draft.annual.trim() === '' ? null : Number(draft.annual);
+    if ((monthlyPrice != null && (!Number.isFinite(monthlyPrice) || monthlyPrice < 0))
+      || (annualPrice != null && (!Number.isFinite(annualPrice) || annualPrice < 0))) {
+      setMsg('Error: prices must be zero or greater.');
+      return;
+    }
+
+    setBusy(true);
+    setMsg(null);
+    try {
+      const response = await fetch(`${API_BASE}/platform-admin/subscriptions/modules/${module.id}/pricing`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ monthlyPrice, annualPrice, currency: draft.currency }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || `Could not save module pricing (${response.status}).`);
+      setMsg(`${module.displayName} pricing saved. Existing subscriptions retain their agreed amount.`);
+      onChanged();
+    } catch (error) {
+      setMsg(`Error: ${error instanceof Error ? error.message : 'Could not save module pricing.'}`);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -1075,9 +1156,26 @@ function ModulesTab({ modules, bundles, plans, subscriptions, onChanged }: {
         <p className="text-sm text-slate-500 mb-4">DB-backed modules/add-ons seeded from the billing matrix. Usage is tracked/reported; base/add-on charges only.</p>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <thead className="bg-slate-50 border-b border-slate-200"><tr><th className="text-left px-3 py-2">Module</th><th className="text-left px-3 py-2">Category</th><th className="text-left px-3 py-2">Type</th><th className="text-left px-3 py-2">Default monthly</th><th className="text-left px-3 py-2">Usage unit</th></tr></thead>
+            <thead className="bg-slate-50 border-b border-slate-200"><tr><th className="text-left px-3 py-2">Module</th><th className="text-left px-3 py-2">Category / type</th><th className="text-left px-3 py-2">Monthly</th><th className="text-left px-3 py-2">Annual</th><th className="text-left px-3 py-2">Currency</th><th className="text-left px-3 py-2">Usage unit</th><th className="text-right px-3 py-2">Action</th></tr></thead>
             <tbody className="divide-y divide-slate-100">
-              {modules.map(m => <tr key={m.id}><td className="px-3 py-2"><div className="font-medium text-slate-800">{m.displayName}</div><div className="text-xs text-slate-400">{m.moduleKey}</div></td><td className="px-3 py-2 text-slate-600">{m.category}</td><td className="px-3 py-2">{m.isAddon ? 'Add-on' : 'Core'}</td><td className="px-3 py-2">{m.defaultMonthlyPrice != null ? `${m.currency} ${m.defaultMonthlyPrice}` : '—'}</td><td className="px-3 py-2">{m.usageUnit || '—'}</td></tr>)}
+              {modules.map(module => {
+                const draft = priceDrafts[module.id] ?? {
+                  monthly: module.defaultMonthlyPrice == null ? '' : String(module.defaultMonthlyPrice),
+                  annual: module.defaultAnnualPrice == null ? '' : String(module.defaultAnnualPrice),
+                  currency: module.currency,
+                };
+                return (
+                  <tr key={module.id}>
+                    <td className="px-3 py-2"><div className="font-medium text-slate-800">{module.displayName}</div><div className="text-xs text-slate-400">{module.moduleKey}</div></td>
+                    <td className="px-3 py-2 text-slate-600">{module.category} · {module.isAddon ? 'Add-on' : 'Core'}</td>
+                    <td className="px-3 py-2"><input aria-label={`${module.displayName} monthly price`} className="w-28 rounded border border-slate-300 px-2 py-1" type="number" min="0" step="0.01" value={draft.monthly} onChange={event => updatePriceDraft(module, 'monthly', event.target.value)} /></td>
+                    <td className="px-3 py-2"><input aria-label={`${module.displayName} annual price`} className="w-28 rounded border border-slate-300 px-2 py-1" type="number" min="0" step="0.01" value={draft.annual} onChange={event => updatePriceDraft(module, 'annual', event.target.value)} /></td>
+                    <td className="px-3 py-2"><input aria-label={`${module.displayName} currency`} className="w-20 rounded border border-slate-300 px-2 py-1 uppercase" maxLength={3} value={draft.currency} onChange={event => updatePriceDraft(module, 'currency', event.target.value)} /></td>
+                    <td className="px-3 py-2">{module.usageUnit || '—'}</td>
+                    <td className="px-3 py-2 text-right"><button type="button" disabled={busy} onClick={() => void saveModulePricing(module)} className="rounded bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">{busy ? 'Saving…' : 'Save'}</button></td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

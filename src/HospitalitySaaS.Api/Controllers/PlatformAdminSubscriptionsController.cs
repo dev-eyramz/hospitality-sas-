@@ -272,6 +272,20 @@ public class PlatformAdminSubscriptionsController : ControllerBase
         [FromServices] PlatformModuleBillingService service, CancellationToken ct)
         => Ok(await service.ListModulesAsync(ct));
 
+    [HttpPut("modules/{moduleId:guid}/pricing")]
+    [Authorize(Policy = "PlatformAdminWrite")]
+    public async Task<IActionResult> UpdateModulePricing(
+        Guid moduleId,
+        [FromBody] UpdatePlatformModulePricingRequest request,
+        [FromServices] PlatformModuleBillingService service,
+        CancellationToken ct)
+    {
+        var (success, error) = await service.UpdateModulePricingAsync(moduleId, request, ct);
+        if (!success)
+            return error == "Module not found." ? NotFound(new { error }) : BadRequest(new { error });
+        return Ok(new { message = "Module pricing updated." });
+    }
+
     [HttpGet("bundles")]
     public async Task<ActionResult<List<PlatformBundleDto>>> ListBundles(
         [FromServices] PlatformModuleBillingService service, CancellationToken ct)

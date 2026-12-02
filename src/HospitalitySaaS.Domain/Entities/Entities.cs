@@ -14,7 +14,7 @@ public class Tenant
     public string Status { get; set; } = "active";
     public DateTimeOffset CreatedAt { get; set; }
     public string? CountryCode { get; set; }
-    public string CurrencyCode { get; set; } = "USD";
+    public string CurrencyCode { get; set; } = string.Empty;
     public string TimeZone { get; set; } = "UTC";
 
     // --- Platform-admin-managed plan/quota fields (031_platform_admin_backoffice.sql) ---
@@ -24,7 +24,7 @@ public class Tenant
     public int? MaxStaff { get; set; }
 }
 
-public enum VenueType { Restaurant, Bar, Spot, Lounge }
+public enum VenueType { Restaurant, Bar, Spot, Lounge, Hotel }
 
 public class Venue : IMustHaveTenant
 {

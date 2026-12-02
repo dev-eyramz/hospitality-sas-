@@ -1,5 +1,5 @@
 import { confirmAction, promptAction } from '../../components/shared';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Plus, Search, X, Minus } from 'lucide-react';
 import { ordersApi, menuItemsApi, promotionsApi, staffApi, diningTablesApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
@@ -13,19 +13,13 @@ const statusBadge: Record<string, string> = {
 };
 const typeBadge: Record<string, string> = { DineIn: 'bg-blue-50 text-blue-700', Pickup: 'bg-green-50 text-green-700', Delivery: 'bg-purple-50 text-purple-700' };
 
-const statusTransitions: Record<string, string[]> = {
-  Placed: ['Confirmed', 'Cancelled'],
-  Confirmed: ['Preparing', 'Cancelled'],
-  Preparing: ['Ready', 'Cancelled'],
-  Ready: ['Completed', 'OutForDelivery'],
-  OutForDelivery: ['Completed', 'Cancelled'],
-  Completed: [],
-  Cancelled: [],
-};
-
 export function OrdersPage() {
   const [venueId, setVenueId] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const { data: workflowOptions, loading: workflowOptionsLoading, error: workflowOptionsError, refresh: refreshWorkflowOptions } = useApi(
+    () => ordersApi.workflowOptions(venueId || undefined),
+    [venueId]
+  );
   const { data: orders, loading, error, refresh } = useApi(
     () => venueId ? ordersApi.list(venueId, statusFilter || undefined) : Promise.resolve([]),
     [venueId, statusFilter]
@@ -65,8 +59,16 @@ export function OrdersPage() {
 
   // Order form state
   const [orderForm, setOrderForm] = useState({
-    fulfillmentType: 'DineIn', channel: 'InPerson', customerName: '', diningTableId: '',
+    fulfillmentType: '', channel: '', customerName: '', diningTableId: '',
   });
+  const fulfillmentType = orderForm.fulfillmentType || workflowOptions?.fulfillmentTypes[0] || '';
+  const channel = orderForm.channel || workflowOptions?.channels[0] || '';
+  const statusTransitions = workflowOptions?.allowedTransitions ?? {};
+  const currencyFormatter = useMemo(
+    () => workflowOptions ? new Intl.NumberFormat(undefined, { style: 'currency', currency: workflowOptions.currencyCode }) : null,
+    [workflowOptions?.currencyCode]
+  );
+  const formatMoney = (amount: number) => currencyFormatter?.format(amount) ?? amount.toFixed(2);
   const [deliveryAddress, setDeliveryAddress] = useState({
     street: '', city: '', region: '', postalCode: '', country: '', notes: '',
   });
@@ -81,13 +83,17 @@ export function OrdersPage() {
 
   const handlePlaceOrder = async () => {
     if (!venueId) return;
+    if (!workflowOptions || !fulfillmentType || !channel) {
+      setFormError('Order setup options are not available. Refresh and try again.');
+      return;
+    }
     const validLines = orderLines.filter(l => l.menuItemId && l.quantity > 0);
     if (validLines.length === 0) { setFormError('Add at least one item'); return; }
-    if (orderForm.fulfillmentType === 'DineIn' && !orderForm.diningTableId) {
+    if (fulfillmentType === 'DineIn' && !orderForm.diningTableId) {
       setFormError('Choose an available table for a dine-in order.');
       return;
     }
-    if (orderForm.fulfillmentType === 'Delivery' && !deliveryAddress.street.trim()) {
+    if (fulfillmentType === 'Delivery' && !deliveryAddress.street.trim()) {
       setFormError('Enter a delivery street address.');
       return;
     }
@@ -96,12 +102,12 @@ export function OrdersPage() {
     try {
       await ordersApi.place({
         venueId,
-        fulfillmentType: orderForm.fulfillmentType,
-        channel: orderForm.channel,
-        diningTableId: orderForm.fulfillmentType === 'DineIn' ? orderForm.diningTableId : undefined,
+        fulfillmentType,
+        channel,
+        diningTableId: fulfillmentType === 'DineIn' ? orderForm.diningTableId : undefined,
         lines: validLines.map(l => ({ menuItemId: l.menuItemId, quantity: l.quantity, notes: l.notes || undefined })),
         customerName: orderForm.customerName || undefined,
-        deliveryAddress: orderForm.fulfillmentType === 'Delivery'
+        deliveryAddress: fulfillmentType === 'Delivery'
           ? {
               street: deliveryAddress.street.trim(),
               city: deliveryAddress.city.trim() || undefined,
@@ -113,7 +119,7 @@ export function OrdersPage() {
           : undefined,
       });
       setShowCreate(false);
-      setOrderForm({ fulfillmentType: 'DineIn', channel: 'InPerson', customerName: '', diningTableId: '' });
+      setOrderForm({ fulfillmentType: '', channel: '', customerName: '', diningTableId: '' });
       setDeliveryAddress({ street: '', city: '', region: '', postalCode: '', country: '', notes: '' });
       setOrderLines([{ menuItemId: '', quantity: 1, notes: '' }]);
       setSuccessMsg('Order placed successfully');
@@ -168,7 +174,7 @@ export function OrdersPage() {
       const refreshedOrder = await ordersApi.get(orderDetail.id);
       setOrderDetail(refreshedOrder);
       setPromotionCode('');
-      setPromotionMessage(`Promotion applied: $${result.discountAmount.toFixed(2)} discount.`);
+      setPromotionMessage(`Promotion applied: ${formatMoney(result.discountAmount)} discount.`);
       refresh();
     } catch (err) {
       setPromotionError(err instanceof Error ? err.message : 'Could not redeem promotion.');
@@ -286,6 +292,9 @@ export function OrdersPage() {
   const updateLine = (idx: number, field: string, value: string | number) =>
     setOrderLines(orderLines.map((l, i) => i === idx ? { ...l, [field]: value } : l));
 
+  if (workflowOptionsLoading) return <LoadingSpinner message="Loading order setup..." />;
+  if (workflowOptionsError) return <ErrorBanner error={workflowOptionsError} onRetry={refreshWorkflowOptions} />;
+  if (!workflowOptions) return <ErrorBanner error="Order setup options are unavailable." onRetry={refreshWorkflowOptions} />;
   if (loading) return <LoadingSpinner message="Loading orders..." />;
   if (error) return <ErrorBanner error={error} onRetry={refresh} />;
 
@@ -307,7 +316,7 @@ export function OrdersPage() {
 
       <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:grid-cols-3 sm:gap-4">
         <div className="stat-card"><p className="text-sm text-gray-500">Active Orders</p><p className="text-2xl font-bold mt-1">{activeCount}</p></div>
-        <div className="stat-card"><p className="text-sm text-gray-500">Total Revenue</p><p className="text-2xl font-bold mt-1">${totalRevenue.toFixed(2)}</p></div>
+        <div className="stat-card"><p className="text-sm text-gray-500">Total Revenue</p><p className="text-2xl font-bold mt-1">{formatMoney(totalRevenue)}</p></div>
         <div className="stat-card"><p className="text-sm text-gray-500">Total Orders</p><p className="text-2xl font-bold mt-1">{filtered.length}</p></div>
       </div>
 
@@ -319,7 +328,7 @@ export function OrdersPage() {
           </div>
           <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="input-field w-full sm:w-auto">
             <option value="">All Status</option>
-            <option>Placed</option><option>Confirmed</option><option>Preparing</option><option>Ready</option><option>OutForDelivery</option><option>Completed</option><option>Cancelled</option>
+            {workflowOptions.statuses.map(status => <option key={status} value={status}>{status}</option>)}
           </select>
         </div>
         <button onClick={() => setShowCreate(true)} className="btn-primary self-stretch sm:self-auto"><Plus size={18} className="mr-2" /> New Order</button>
@@ -344,7 +353,7 @@ export function OrdersPage() {
                   <td className="px-6 py-4 font-medium text-gray-900">#{o.orderNumber}</td>
                   <td className="px-6 py-4"><span className={`badge ${typeBadge[o.fulfillmentType] ?? 'bg-gray-100 text-gray-700'}`}>{o.fulfillmentType}</span></td>
                   <td className="px-6 py-4"><span className={`badge ${statusBadge[o.status] ?? 'bg-gray-100 text-gray-700'}`}>{o.status}</span></td>
-                  <td className="px-6 py-4 text-right font-medium">${o.total.toFixed(2)}</td>
+                  <td className="px-6 py-4 text-right font-medium">{formatMoney(o.total)}</td>
                   <td className="px-6 py-4 text-right text-sm text-gray-500">{new Date(o.placedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
                   <td className="px-6 py-4">
                     <div className="flex gap-1" onClick={e => e.stopPropagation()}>
@@ -385,9 +394,9 @@ export function OrdersPage() {
                     <div key={l.id} className={`text-sm border rounded-lg p-2 ${l.isVoided ? 'bg-red-50 border-red-100 opacity-80' : 'border-gray-100'}`}>
                       <div className="flex justify-between gap-2">
                         <span>{l.quantity}x {l.menuItemNameSnapshot} {l.isVoided && <span className="text-red-700 text-xs font-medium">(voided{l.voidReason ? `: ${l.voidReason}` : ''})</span>}</span>
-                        <span className="font-medium">${l.lineTotal.toFixed(2)}</span>
+                        <span className="font-medium">{formatMoney(l.lineTotal)}</span>
                       </div>
-                      {!l.isVoided && ['Placed','Confirmed','Preparing','Ready'].includes(orderDetail.status) && (
+                      {!l.isVoided && workflowOptions.lineMutableStatuses.includes(orderDetail.status) && (
                         <div className="mt-2">
                           {voidLineId === l.id ? (
                             <div className="flex flex-wrap gap-2 items-center">
@@ -405,13 +414,13 @@ export function OrdersPage() {
                 </div>
               </div>
 
-              {['Placed', 'Confirmed'].includes(orderDetail.status) && (
+              {workflowOptions.lineMutableStatuses.includes(orderDetail.status) && (
                 <section className="rounded-lg border border-gray-200 bg-gray-50 p-3 space-y-2">
                   <h4 className="text-sm font-semibold text-gray-900">Add item to open order</h4>
                   <div className="flex flex-wrap gap-2">
                     <select className="input-field flex-1 min-w-[180px]" value={addMenuItemId} onChange={e => setAddMenuItemId(e.target.value)}>
                       <option value="">Select menu item...</option>
-                      {allMenuItems.filter(m => m.isAvailable).map(m => <option key={m.id} value={m.id}>{m.name} — ${m.price.toFixed(2)}</option>)}
+                      {allMenuItems.filter(m => m.isAvailable).map(m => <option key={m.id} value={m.id}>{m.name} — {formatMoney(m.price)}</option>)}
                     </select>
                     <input type="number" min={1} className="input-field w-20" value={addQty} onChange={e => setAddQty(e.target.value)} />
                     <button className="btn-primary text-sm" disabled={actionLoading || !addMenuItemId} onClick={() => void handleAddLineToOrder()}>Add</button>
@@ -420,11 +429,11 @@ export function OrdersPage() {
               )}
 
               <div className="border-t pt-3 space-y-1 text-sm">
-                <div className="flex justify-between"><span className="text-gray-500">Subtotal</span><span>${orderDetail.subtotal.toFixed(2)}</span></div>
-                <div className="flex justify-between"><span className="text-gray-500">Tax</span><span>${orderDetail.tax.toFixed(2)}</span></div>
-                {orderDetail.discountAmount > 0 && <div className="flex justify-between text-green-700"><span>Discount{orderDetail.discountReason ? ` — ${orderDetail.discountReason}` : ''}</span><span>−${orderDetail.discountAmount.toFixed(2)}</span></div>}
-                <div className="flex justify-between"><span className="text-gray-500">Tip</span><span>${orderDetail.tipAmount.toFixed(2)}</span></div>
-                <div className="flex justify-between font-semibold text-base"><span>Total</span><span>${orderDetail.total.toFixed(2)}</span></div>
+                <div className="flex justify-between"><span className="text-gray-500">Subtotal</span><span>{formatMoney(orderDetail.subtotal)}</span></div>
+                <div className="flex justify-between"><span className="text-gray-500">Tax</span><span>{formatMoney(orderDetail.tax)}</span></div>
+                {orderDetail.discountAmount > 0 && <div className="flex justify-between text-green-700"><span>Discount{orderDetail.discountReason ? ` — ${orderDetail.discountReason}` : ''}</span><span>−{formatMoney(orderDetail.discountAmount)}</span></div>}
+                <div className="flex justify-between"><span className="text-gray-500">Tip</span><span>{formatMoney(orderDetail.tipAmount)}</span></div>
+                <div className="flex justify-between font-semibold text-base"><span>Total</span><span>{formatMoney(orderDetail.total)}</span></div>
               </div>
 
               {orderDetail.paymentStatus !== 'Paid' && (
@@ -481,20 +490,20 @@ export function OrdersPage() {
                   <div className="text-xs text-gray-500">Placed {new Date(receipt.placedAt).toLocaleString()} · Payment: {receipt.paymentStatus}{receipt.customerName ? ` · ${receipt.customerName}` : ''}</div>
                   <div className="divide-y divide-gray-100 text-sm">
                     {receipt.lines.map((l, i) => (
-                      <div key={i} className="flex justify-between py-1"><span>{l.quantity}x {l.menuItemNameSnapshot}</span><span>${l.lineTotal.toFixed(2)}</span></div>
+                      <div key={i} className="flex justify-between py-1"><span>{l.quantity}x {l.menuItemNameSnapshot}</span><span>{formatMoney(l.lineTotal)}</span></div>
                     ))}
                   </div>
                   <div className="border-t pt-2 space-y-1 text-sm">
-                    <div className="flex justify-between"><span>Subtotal</span><span>${receipt.subtotal.toFixed(2)}</span></div>
-                    <div className="flex justify-between"><span>Tax</span><span>${receipt.tax.toFixed(2)}</span></div>
-                    {receipt.discountAmount > 0 && <div className="flex justify-between text-green-700"><span>Discount</span><span>−${receipt.discountAmount.toFixed(2)}</span></div>}
-                    <div className="flex justify-between"><span>Tip</span><span>${receipt.tipAmount.toFixed(2)}</span></div>
-                    <div className="flex justify-between font-semibold"><span>Total</span><span>${receipt.total.toFixed(2)}</span></div>
+                    <div className="flex justify-between"><span>Subtotal</span><span>{formatMoney(receipt.subtotal)}</span></div>
+                    <div className="flex justify-between"><span>Tax</span><span>{formatMoney(receipt.tax)}</span></div>
+                    {receipt.discountAmount > 0 && <div className="flex justify-between text-green-700"><span>Discount</span><span>−{formatMoney(receipt.discountAmount)}</span></div>}
+                    <div className="flex justify-between"><span>Tip</span><span>{formatMoney(receipt.tipAmount)}</span></div>
+                    <div className="flex justify-between font-semibold"><span>Total</span><span>{formatMoney(receipt.total)}</span></div>
                   </div>
                 </section>
               )}
 
-              <OrderSplitsPanel order={orderDetail} />
+              <OrderSplitsPanel order={orderDetail} currencyCode={workflowOptions.currencyCode} />
             </div>
           )}
         </Modal>
@@ -508,21 +517,21 @@ export function OrdersPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Type</label>
-                <select value={orderForm.fulfillmentType} onChange={e => setOrderForm({ ...orderForm, fulfillmentType: e.target.value })} className="input-field">
-                  <option value="DineIn">Dine-in</option><option value="Pickup">Pickup</option><option value="Delivery">Delivery</option>
+                <select value={fulfillmentType} onChange={e => setOrderForm({ ...orderForm, fulfillmentType: e.target.value })} className="input-field">
+                  {workflowOptions.fulfillmentTypes.map(type => <option key={type} value={type}>{type}</option>)}
                 </select>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Channel</label>
-                <select value={orderForm.channel} onChange={e => setOrderForm({ ...orderForm, channel: e.target.value })} className="input-field">
-                  <option value="InPerson">In person</option><option value="Online">Online</option>
+                <select value={channel} onChange={e => setOrderForm({ ...orderForm, channel: e.target.value })} className="input-field">
+                  {workflowOptions.channels.map(orderChannel => <option key={orderChannel} value={orderChannel}>{orderChannel}</option>)}
                 </select>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Customer</label>
                 <input value={orderForm.customerName} onChange={e => setOrderForm({ ...orderForm, customerName: e.target.value })} className="input-field" placeholder="Walk-in" />
               </div>
-              {orderForm.fulfillmentType === 'DineIn' && (
+              {fulfillmentType === 'DineIn' && (
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1.5">Available table</label>
                   <select
@@ -544,7 +553,7 @@ export function OrdersPage() {
               )}
             </div>
 
-            {orderForm.fulfillmentType === 'Delivery' && (
+            {fulfillmentType === 'Delivery' && (
               <fieldset className="space-y-3">
                 <legend className="text-sm font-medium text-gray-700">Delivery address</legend>
                 <input
@@ -575,7 +584,7 @@ export function OrdersPage() {
                   <div key={idx} className="flex items-center gap-2">
                     <select value={line.menuItemId} onChange={e => updateLine(idx, 'menuItemId', e.target.value)} className="input-field flex-1">
                       <option value="">Select item...</option>
-                      {allMenuItems.filter(m => m.isAvailable).map(m => <option key={m.id} value={m.id}>{m.name} — ${m.price.toFixed(2)}</option>)}
+                      {allMenuItems.filter(m => m.isAvailable).map(m => <option key={m.id} value={m.id}>{m.name} — {formatMoney(m.price)}</option>)}
                     </select>
                     <div className="flex items-center gap-1">
                       <button onClick={() => updateLine(idx, 'quantity', Math.max(1, line.quantity - 1))} className="p-1 text-gray-400 hover:text-gray-600"><Minus size={14} /></button>
@@ -596,9 +605,9 @@ export function OrdersPage() {
                 onClick={handlePlaceOrder}
                 disabled={
                   actionLoading
-                  || (orderForm.fulfillmentType === 'DineIn'
+                  || (fulfillmentType === 'DineIn'
                     && (tablesLoading || !!tablesError || !(diningTables ?? []).some(table => table.status === 'Available')))
-                  || (orderForm.fulfillmentType === 'Delivery' && !deliveryAddress.street.trim())
+                  || (fulfillmentType === 'Delivery' && !deliveryAddress.street.trim())
                 }
                 className="btn-primary"
               >

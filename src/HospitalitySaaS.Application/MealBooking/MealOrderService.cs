@@ -13,11 +13,19 @@ public class MealOrderService
 {
     private readonly AppDbContext _db;
     private readonly TenantSessionCommandInterceptor _sessionInterceptor;
+    private readonly MealTypeCatalogService _mealTypes;
+    private readonly MealBookingFinanceService _financeService;
 
-    public MealOrderService(AppDbContext db, TenantSessionCommandInterceptor sessionInterceptor)
+    public MealOrderService(
+        AppDbContext db,
+        TenantSessionCommandInterceptor sessionInterceptor,
+        MealTypeCatalogService mealTypes,
+        MealBookingFinanceService financeService)
     {
         _db = db;
         _sessionInterceptor = sessionInterceptor;
+        _mealTypes = mealTypes;
+        _financeService = financeService;
     }
 
     // DTOs
@@ -64,9 +72,24 @@ public class MealOrderService
     /// Places a meal order for a member. Validates cut-off times,
     /// allowance caps, and credit balance.
     /// </summary>
-    public async Task<MealOrderDto> PlaceOrderAsync(Guid entityId, PlaceOrderRequest request, CancellationToken ct)
+    public Task<MealOrderDto> PlaceOrderAsync(Guid entityId, PlaceOrderRequest request, CancellationToken ct) =>
+        PlaceOrderInternalAsync(entityId, request, isAdditionalMealItemInBatch: false, ct);
+
+    private async Task<MealOrderDto> PlaceOrderInternalAsync(
+        Guid entityId,
+        PlaceOrderRequest request,
+        bool isAdditionalMealItemInBatch,
+        CancellationToken ct)
     {
-        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var mealType = MealTypeCatalogService.NormalizeCode(request.MealType);
+        var activeMealTypes = await _mealTypes.GetActiveCodesAsync(_db.CurrentTenantId, ct);
+        if (mealType is null || !activeMealTypes.Contains(mealType, StringComparer.Ordinal))
+            throw new InvalidOperationException("Select an active meal type from this tenant's catalog.");
+
+        var ownsTransaction = _db.Database.CurrentTransaction is null;
+        await using var transaction = ownsTransaction
+            ? await _db.Database.BeginTransactionAsync(ct)
+            : null;
         var entity = await _db.ContractEntities
             .FromSqlInterpolated($"SELECT * FROM contract_entities WHERE tenant_id = {_db.CurrentTenantId} AND id = {entityId} FOR UPDATE")
             .FirstOrDefaultAsync(ct)
@@ -117,8 +140,8 @@ public class MealOrderService
         // Check if member already has an order for this date+mealType
         var existingOrder = await _db.MealOrders
             .AnyAsync(o => o.MemberId == member.Id && o.MealDate == request.MealDate
-                && o.MealType == request.MealType && o.Status != "CANCELLED", ct);
-        if (existingOrder)
+                && o.MealType == mealType && o.Status != "CANCELLED", ct);
+        if (existingOrder && !isAdditionalMealItemInBatch)
             throw new InvalidOperationException("Member already has an order for this date and meal type.");
 
         var memberPeriodSpend = 0m;
@@ -179,7 +202,7 @@ public class MealOrderService
                 && order.MealDate >= weekStart
                 && order.MealDate < weekStart.AddDays(7)
                 && order.Status != "CANCELLED", ct);
-            if (weeklyOrders >= entity.MealTimesPerWeek.Value)
+            if (weeklyOrders >= entity.MealTimesPerWeek.Value && !isAdditionalMealItemInBatch)
                 throw new InvalidOperationException("The member has reached the contract's weekly meal limit.");
         }
         if (entity.MealTimesPerMonth.HasValue)
@@ -191,7 +214,7 @@ public class MealOrderService
                 && order.MealDate >= monthStart
                 && order.MealDate < monthStart.AddMonths(1)
                 && order.Status != "CANCELLED", ct);
-            if (monthlyOrders >= entity.MealTimesPerMonth.Value)
+            if (monthlyOrders >= entity.MealTimesPerMonth.Value && !isAdditionalMealItemInBatch)
                 throw new InvalidOperationException("The member has reached the contract's monthly meal limit.");
         }
 
@@ -205,7 +228,8 @@ public class MealOrderService
                 && s.ValidFrom <= request.MealDate
                 && s.ValidTo >= request.MealDate
                 && s.ActiveDays.Contains(dayOfWeek)
-                && s.MealType == request.MealType)
+                && s.MealType == mealType
+                && activeMealTypes.Contains(s.MealType))
             .ToListAsync(ct);
         var menuItem = schedules
             .SelectMany(s => s.MenuItems ?? [])
@@ -262,7 +286,7 @@ public class MealOrderService
             MemberId = member.Id,
             TeamOrderRequestId = request.TeamOrderRequestId,
             MealDate = request.MealDate,
-            MealType = request.MealType,
+            MealType = mealType,
             MenuItemName = request.MenuItemName,
             MenuItemId = request.MenuItemId,
             Quantity = request.Quantity,
@@ -278,6 +302,14 @@ public class MealOrderService
         };
 
         _db.MealOrders.Add(order);
+        Guid? financeJournalId = null;
+        if (totalPrice > 0)
+        {
+            var financeResult = await _financeService.PostOrderAsync(entity, order.Id, totalPrice, ct);
+            if (!financeResult.Success)
+                throw new InvalidOperationException(financeResult.Error);
+            financeJournalId = financeResult.Id;
+        }
 
         // Deduct from entity credit if prepaid
         if (entity.BillingMode == BillingMode.Prepaid && totalPrice > 0)
@@ -296,6 +328,7 @@ public class MealOrderService
                 RunningBalance = entity.CreditBalance,
                 ReferenceType = "ORDER",
                 ReferenceId = order.Id,
+                JournalEntryId = financeJournalId,
                 Description = $"Meal order: {request.MenuItemName} for {member.FirstName} {member.LastName}",
                 InitiatedBy = "SYSTEM",
                 CreatedAt = DateTimeOffset.UtcNow
@@ -315,7 +348,8 @@ public class MealOrderService
             Status = order.Status
         });
         await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
-        await transaction.CommitAsync(ct);
+        if (transaction is not null)
+            await transaction.CommitAsync(ct);
         return ToDto(order, member);
     }
 
@@ -324,16 +358,28 @@ public class MealOrderService
     /// </summary>
     public async Task<List<MealOrderDto>> BulkPlaceOrdersAsync(Guid entityId, BulkPlaceOrderRequest request, CancellationToken ct)
     {
+        if (request.Selections.Count is < 1 or > 100)
+            throw new InvalidOperationException("Select between 1 and 100 meal items for a bulk order.");
+
+        var ownsTransaction = _db.Database.CurrentTransaction is null;
+        await using var transaction = ownsTransaction
+            ? await _db.Database.BeginTransactionAsync(ct)
+            : null;
         var orders = new List<MealOrderDto>();
+        var mealSlots = new HashSet<(DateOnly MealDate, string MealType)>();
         foreach (var selection in request.Selections)
         {
-            var order = await PlaceOrderAsync(entityId, new PlaceOrderRequest(
+            var normalizedMealType = MealTypeCatalogService.NormalizeCode(selection.MealType) ?? selection.MealType;
+            var isAdditionalMealItemInBatch = !mealSlots.Add((selection.MealDate, normalizedMealType));
+            var order = await PlaceOrderInternalAsync(entityId, new PlaceOrderRequest(
                 request.MemberId, selection.MealDate, selection.MealType,
                 selection.MenuItemName, selection.MenuItemId,
                 selection.Quantity, selection.Preferences
-            ), ct);
+            ), isAdditionalMealItemInBatch, ct);
             orders.Add(order);
         }
+        if (transaction is not null)
+            await transaction.CommitAsync(ct);
         return orders;
     }
 
@@ -435,8 +481,18 @@ public class MealOrderService
             Status = order.Status
         });
 
-        // Refund credit if prepaid
-        if (order.ContractEntity?.BillingMode == BillingMode.Prepaid && order.TotalPrice > 0)
+        Guid? financeJournalId = null;
+        if (order.TotalPrice > 0)
+        {
+            var financeResult = await _financeService.ReverseOrderAsync(
+                order.ContractEntity, order.Id, order.TotalPrice, ct);
+            if (!financeResult.Success)
+                throw new InvalidOperationException(financeResult.Error);
+            financeJournalId = financeResult.Id;
+        }
+
+        // Refund prepaid credit after reversing the sale journal.
+        if (order.ContractEntity.BillingMode == BillingMode.Prepaid && order.TotalPrice > 0)
         {
             order.ContractEntity.CreditBalance += order.TotalPrice;
             order.ContractEntity.UpdatedAt = DateTimeOffset.UtcNow;
@@ -451,6 +507,7 @@ public class MealOrderService
                 RunningBalance = order.ContractEntity.CreditBalance,
                 ReferenceType = "ORDER",
                 ReferenceId = order.Id,
+                JournalEntryId = financeJournalId,
                 Description = $"Cancelled order refund: {order.MenuItemName}",
                 InitiatedBy = "SYSTEM",
                 CreatedAt = DateTimeOffset.UtcNow

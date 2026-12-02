@@ -17,7 +17,8 @@ public record TenantDetailDto(
 public record OnboardTenantRequest(
     string TenantName, string Subdomain, string? VenueTypeDefault, string PlanTier,
     string OwnerEmail, string OwnerPassword,
-    string FirstVenueName, string FirstVenueType);
+    string FirstVenueName, string FirstVenueType,
+    string? CountryCode, string CurrencyCode, string TimeZone);
 
 public record OnboardTenantResult(bool Success, string? Error, Guid? TenantId, Guid? OwnerUserId, Guid? VenueId);
 
@@ -122,13 +123,49 @@ public class PlatformAdminTenantService
         if (!Enum.TryParse<VenueType>(request.FirstVenueType, true, out var firstVenueType))
             return new OnboardTenantResult(false, $"Unknown venue type '{request.FirstVenueType}'.", null, null, null);
 
+        var planTier = request.PlanTier?.Trim() ?? string.Empty;
+        if (planTier.Length == 0 || !await _db.PlatformSubscriptionPlans.AsNoTracking()
+                .AnyAsync(plan => plan.PlanKey == planTier && plan.IsActive, ct))
+            return new OnboardTenantResult(false, "Select an active subscription plan.", null, null, null);
+
+        var currencyCode = request.CurrencyCode?.Trim().ToUpperInvariant() ?? string.Empty;
+        if (currencyCode.Length != 3 || !await _db.IsoCurrencies.AsNoTracking()
+                .AnyAsync(currency => currency.Code == currencyCode, ct))
+            return new OnboardTenantResult(false, "Select a supported currency.", null, null, null);
+
+        var countryCode = string.IsNullOrWhiteSpace(request.CountryCode)
+            ? null
+            : request.CountryCode.Trim().ToUpperInvariant();
+        if (countryCode is not null
+            && (countryCode.Length != 2 || countryCode.Any(character => character is < 'A' or > 'Z')))
+            return new OnboardTenantResult(false, "Country code must use the ISO 3166-1 alpha-2 format.", null, null, null);
+
+        var timeZone = request.TimeZone?.Trim() ?? string.Empty;
+        if (timeZone.Length == 0)
+            return new OnboardTenantResult(false, "Time zone is required.", null, null, null);
+        try
+        {
+            _ = TimeZoneInfo.FindSystemTimeZoneById(timeZone);
+        }
+        catch (TimeZoneNotFoundException)
+        {
+            return new OnboardTenantResult(false, "Select a valid IANA time zone.", null, null, null);
+        }
+        catch (InvalidTimeZoneException)
+        {
+            return new OnboardTenantResult(false, "Select a valid IANA time zone.", null, null, null);
+        }
+
         var tenant = new Tenant
         {
             Id = Guid.NewGuid(),
             Name = request.TenantName,
             Subdomain = request.Subdomain,
             VenueTypeDefault = request.VenueTypeDefault,
-            PlanTier = request.PlanTier,
+            PlanTier = planTier,
+            CountryCode = countryCode,
+            CurrencyCode = currencyCode,
+            TimeZone = timeZone,
             Status = "active",
             CreatedAt = DateTimeOffset.UtcNow
         };

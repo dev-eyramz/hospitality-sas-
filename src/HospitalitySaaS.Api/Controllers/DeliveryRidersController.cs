@@ -9,13 +9,26 @@ using Microsoft.AspNetCore.RateLimiting;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record RegisterDeliveryRiderDto(
-    [property: Required, EmailAddress] string Email,
-    [property: MinLength(10)] string Password,
-    [property: Required] string FirstName,
-    [property: Required] string LastName,
-    [property: Required] string Phone,
-    [property: Required, MinLength(1), MaxLength(20)] IReadOnlyCollection<Guid> TenantIds);
+public sealed class RegisterDeliveryRiderDto
+{
+    [Required, EmailAddress]
+    public string Email { get; init; } = string.Empty;
+
+    [Required, MinLength(10)]
+    public string Password { get; init; } = string.Empty;
+
+    [Required]
+    public string FirstName { get; init; } = string.Empty;
+
+    [Required]
+    public string LastName { get; init; } = string.Empty;
+
+    [Required]
+    public string Phone { get; init; } = string.Empty;
+
+    [Required, MinLength(1), MaxLength(20)]
+    public IReadOnlyCollection<Guid> TenantIds { get; init; } = [];
+}
 
 public record LoginDeliveryRiderDto([property: Required, EmailAddress] string Email, [property: Required] string Password);
 public record RiderClaimDeliveryDto(Guid TenantId);

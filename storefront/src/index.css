@@ -31,6 +31,12 @@ input:not([type="checkbox"]):not([type="radio"]), textarea { min-height: 42px; }
 .shop-theme-control select { max-width: 76px; border: 0; outline: 0; background: transparent; color: inherit; font-size: 12px; font-weight: 600; }
 .menu-card { background: var(--shop-surface); box-shadow: 0 1px 2px rgb(20 30 50 / 4%), 0 5px 18px rgb(20 30 50 / 3%); transition: transform .18s ease, box-shadow .18s ease; }
 .menu-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgb(20 30 50 / 9%); }
+.menu-card[data-hover-effect="none"] { transition: none; }
+.menu-card[data-hover-effect="none"]:hover { transform: none; box-shadow: 0 1px 2px rgb(20 30 50 / 4%), 0 5px 18px rgb(20 30 50 / 3%); }
+.menu-card[data-hover-effect="reveal"] .menu-item-details { display: none; }
+.menu-card[data-hover-effect="reveal"]:hover .menu-item-details,
+.menu-card[data-hover-effect="reveal"]:focus-within .menu-item-details { display: block; }
+.storefront-header { background-position: center; background-size: cover; }
 .max-w-sm.mx-auto, .max-w-md.mx-auto, .max-w-lg.mx-auto { margin-top: clamp(1.25rem, 7vh, 4rem); padding: clamp(1.25rem, 4vw, 2rem); border: 1px solid var(--shop-border); border-radius: 1.5rem; background: var(--shop-surface); box-shadow: 0 12px 38px rgb(20 30 50 / 7%); }
 button.bg-brand-600.text-white { min-height: 42px; border-radius: .75rem; box-shadow: 0 2px 6px rgb(37 99 235 / 18%); transition: transform .16s ease, box-shadow .16s ease, background-color .16s ease; }
 button.bg-brand-600.text-white:hover { transform: translateY(-1px); box-shadow: 0 5px 12px rgb(37 99 235 / 24%); }

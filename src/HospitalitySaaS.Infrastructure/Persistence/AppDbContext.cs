@@ -189,9 +189,14 @@ public class AppDbContext : DbContext
     public DbSet<TenantAccountTransfer> TenantAccountTransfers => Set<TenantAccountTransfer>();
     // Meal booking entities
     public DbSet<ContractEntity> ContractEntities => Set<ContractEntity>();
+    public DbSet<MealBookingFinanceSettings> MealBookingFinanceSettings => Set<MealBookingFinanceSettings>();
+    public DbSet<MealPortalOtpChallenge> MealPortalOtpChallenges => Set<MealPortalOtpChallenge>();
+    public DbSet<EntityAdminAccessLink> EntityAdminAccessLinks => Set<EntityAdminAccessLink>();
+    public DbSet<EntityAdminOtpChallenge> EntityAdminOtpChallenges => Set<EntityAdminOtpChallenge>();
     public DbSet<ContractMealPlan> ContractMealPlans => Set<ContractMealPlan>();
     public DbSet<EntityMember> EntityMembers => Set<EntityMember>();
     public DbSet<MemberPreferences> MemberPreferences => Set<MemberPreferences>();
+    public DbSet<MealTypeOption> MealTypeOptions => Set<MealTypeOption>();
     public DbSet<MealPlanSchedule> MealPlanSchedules => Set<MealPlanSchedule>();
     public DbSet<MealOrder> MealOrders => Set<MealOrder>();
     public DbSet<TeamMealOrderRequest> TeamMealOrderRequests => Set<TeamMealOrderRequest>();
@@ -565,6 +570,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<RoomType>().Property(type => type.AmenitiesJson).HasColumnType("jsonb");
         modelBuilder.Entity<HotelRoom>().ToTable("rooms");
         modelBuilder.Entity<HotelRoom>().Property(room => room.FeaturesJson).HasColumnType("jsonb");
+        modelBuilder.Entity<HotelRoom>().Property(room => room.PhotoUrl).HasColumnName("photo_url");
         modelBuilder.Entity<HotelCorporateAccount>().ToTable("hotel_corporate_accounts");
         modelBuilder.Entity<HotelCorporateAccount>().HasOne<Customer>().WithMany()
             .HasForeignKey(account => account.CustomerId)
@@ -1205,6 +1211,72 @@ public class AppDbContext : DbContext
             .HasPrincipalKey(plan => new { plan.TenantId, plan.Id })
             .OnDelete(DeleteBehavior.NoAction);
 
+        modelBuilder.Entity<MealBookingFinanceSettings>().ToTable("meal_booking_finance_settings");
+        modelBuilder.Entity<MealBookingFinanceSettings>().HasKey(e => e.Id);
+        modelBuilder.Entity<MealBookingFinanceSettings>().HasIndex(e => e.TenantId).IsUnique();
+        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.CollectionAccountId).HasColumnName("collection_account_id");
+        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.PrepaidLiabilityAccountId).HasColumnName("prepaid_liability_account_id");
+        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.ReceivableAccountId).HasColumnName("receivable_account_id");
+        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.MealRevenueAccountId).HasColumnName("meal_revenue_account_id");
+        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+
+        modelBuilder.Entity<MealPortalOtpChallenge>().ToTable("meal_portal_otp_challenges");
+        modelBuilder.Entity<MealPortalOtpChallenge>().HasKey(e => e.Id);
+        modelBuilder.Entity<MealPortalOtpChallenge>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<MealPortalOtpChallenge>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<MealPortalOtpChallenge>().Property(e => e.ContractEntityId).HasColumnName("contract_entity_id");
+        modelBuilder.Entity<MealPortalOtpChallenge>().Property(e => e.MemberId).HasColumnName("member_id");
+        modelBuilder.Entity<MealPortalOtpChallenge>().Property(e => e.AccessLinkId).HasColumnName("access_link_id");
+        modelBuilder.Entity<MealPortalOtpChallenge>().Property(e => e.Channel).HasColumnName("channel");
+        modelBuilder.Entity<MealPortalOtpChallenge>().Property(e => e.CodeHash).HasColumnName("code_hash");
+        modelBuilder.Entity<MealPortalOtpChallenge>().Property(e => e.CodeSalt).HasColumnName("code_salt");
+        modelBuilder.Entity<MealPortalOtpChallenge>().Property(e => e.CodeExpiresAt).HasColumnName("code_expires_at");
+        modelBuilder.Entity<MealPortalOtpChallenge>().Property(e => e.AttemptCount).HasColumnName("attempt_count");
+        modelBuilder.Entity<MealPortalOtpChallenge>().Property(e => e.VerifiedAt).HasColumnName("verified_at");
+        modelBuilder.Entity<MealPortalOtpChallenge>().Property(e => e.PortalTokenHash).HasColumnName("portal_token_hash");
+        modelBuilder.Entity<MealPortalOtpChallenge>().Property(e => e.PortalTokenExpiresAt).HasColumnName("portal_token_expires_at");
+        modelBuilder.Entity<MealPortalOtpChallenge>().Property(e => e.SubmissionUsedAt).HasColumnName("submission_used_at");
+        modelBuilder.Entity<MealPortalOtpChallenge>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<MealPortalOtpChallenge>().HasIndex(e => new { e.TenantId, e.MemberId, e.CreatedAt });
+        modelBuilder.Entity<MealPortalOtpChallenge>().HasIndex(e => e.PortalTokenHash).IsUnique();
+        modelBuilder.Entity<MealPortalOtpChallenge>()
+            .HasIndex(e => new { e.AccessLinkId, e.MemberId })
+            .IsUnique()
+            .HasFilter("submission_used_at IS NOT NULL");
+
+        modelBuilder.Entity<EntityAdminAccessLink>().ToTable("entity_admin_access_links");
+        modelBuilder.Entity<EntityAdminAccessLink>().HasKey(e => e.Id);
+        modelBuilder.Entity<EntityAdminAccessLink>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<EntityAdminAccessLink>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<EntityAdminAccessLink>().Property(e => e.ContractEntityId).HasColumnName("contract_entity_id");
+        modelBuilder.Entity<EntityAdminAccessLink>().Property(e => e.TokenHash).HasColumnName("token_hash");
+        modelBuilder.Entity<EntityAdminAccessLink>().Property(e => e.ExpiresAt).HasColumnName("expires_at");
+        modelBuilder.Entity<EntityAdminAccessLink>().Property(e => e.RevokedAt).HasColumnName("revoked_at");
+        modelBuilder.Entity<EntityAdminAccessLink>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<EntityAdminAccessLink>().HasIndex(e => e.TokenHash).IsUnique();
+        modelBuilder.Entity<EntityAdminAccessLink>().HasIndex(e => new { e.TenantId, e.ContractEntityId, e.CreatedAt });
+
+        modelBuilder.Entity<EntityAdminOtpChallenge>().ToTable("entity_admin_otp_challenges");
+        modelBuilder.Entity<EntityAdminOtpChallenge>().HasKey(e => e.Id);
+        modelBuilder.Entity<EntityAdminOtpChallenge>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<EntityAdminOtpChallenge>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<EntityAdminOtpChallenge>().Property(e => e.ContractEntityId).HasColumnName("contract_entity_id");
+        modelBuilder.Entity<EntityAdminOtpChallenge>().Property(e => e.AccessLinkId).HasColumnName("access_link_id");
+        modelBuilder.Entity<EntityAdminOtpChallenge>().Property(e => e.Channel).HasColumnName("channel");
+        modelBuilder.Entity<EntityAdminOtpChallenge>().Property(e => e.CodeHash).HasColumnName("code_hash");
+        modelBuilder.Entity<EntityAdminOtpChallenge>().Property(e => e.CodeSalt).HasColumnName("code_salt");
+        modelBuilder.Entity<EntityAdminOtpChallenge>().Property(e => e.CodeExpiresAt).HasColumnName("code_expires_at");
+        modelBuilder.Entity<EntityAdminOtpChallenge>().Property(e => e.AttemptCount).HasColumnName("attempt_count");
+        modelBuilder.Entity<EntityAdminOtpChallenge>().Property(e => e.VerifiedAt).HasColumnName("verified_at");
+        modelBuilder.Entity<EntityAdminOtpChallenge>().Property(e => e.SessionTokenHash).HasColumnName("session_token_hash");
+        modelBuilder.Entity<EntityAdminOtpChallenge>().Property(e => e.SessionTokenExpiresAt).HasColumnName("session_token_expires_at");
+        modelBuilder.Entity<EntityAdminOtpChallenge>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<EntityAdminOtpChallenge>().HasIndex(e => new { e.TenantId, e.AccessLinkId, e.CreatedAt });
+        modelBuilder.Entity<EntityAdminOtpChallenge>().HasIndex(e => e.SessionTokenHash).IsUnique();
+
         // ContractMealPlan
         modelBuilder.Entity<ContractMealPlan>().ToTable("contract_meal_plans");
         modelBuilder.Entity<ContractMealPlan>().HasAlternateKey(plan => new { plan.TenantId, plan.Id });
@@ -1293,6 +1365,18 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<MealPlanSchedule>().Property(e => e.CreatedAt).HasColumnName("created_at");
         modelBuilder.Entity<MealPlanSchedule>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
 
+        modelBuilder.Entity<MealTypeOption>().ToTable("meal_type_options");
+        modelBuilder.Entity<MealTypeOption>().HasKey(option => option.Id);
+        modelBuilder.Entity<MealTypeOption>().HasIndex(option => new { option.TenantId, option.Code }).IsUnique();
+        modelBuilder.Entity<MealTypeOption>().Property(option => option.Id).HasColumnName("id");
+        modelBuilder.Entity<MealTypeOption>().Property(option => option.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<MealTypeOption>().Property(option => option.Code).HasColumnName("code");
+        modelBuilder.Entity<MealTypeOption>().Property(option => option.DisplayName).HasColumnName("display_name");
+        modelBuilder.Entity<MealTypeOption>().Property(option => option.SortOrder).HasColumnName("sort_order");
+        modelBuilder.Entity<MealTypeOption>().Property(option => option.IsActive).HasColumnName("is_active");
+        modelBuilder.Entity<MealTypeOption>().Property(option => option.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<MealTypeOption>().Property(option => option.UpdatedAt).HasColumnName("updated_at");
+
         // MealOrder
         modelBuilder.Entity<MealOrder>().ToTable("meal_orders");
         modelBuilder.Entity<MealOrder>().Property(e => e.Id).HasColumnName("id");
@@ -1356,6 +1440,8 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.Id).HasColumnName("id");
         modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.ContractEntityId).HasColumnName("contract_entity_id");
         modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.JournalEntryId).HasColumnName("journal_entry_id");
+        modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.PaymentMethod).HasColumnName("payment_method");
         modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.TransactionType).HasColumnName("transaction_type");
         modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.Amount).HasColumnName("amount");
         modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.Currency).HasColumnName("currency");

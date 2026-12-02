@@ -64,6 +64,65 @@ public class ContractEntity : IMustHaveTenant
     public ContractMealPlan? ContractMealPlan { get; set; }
 }
 
+public class MealBookingFinanceSettings : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid? CollectionAccountId { get; set; }
+    public Guid? PrepaidLiabilityAccountId { get; set; }
+    public Guid? ReceivableAccountId { get; set; }
+    public Guid? MealRevenueAccountId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public class MealPortalOtpChallenge : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid ContractEntityId { get; set; }
+    public Guid MemberId { get; set; }
+    public Guid AccessLinkId { get; set; }
+    public string Channel { get; set; } = string.Empty;
+    public string CodeHash { get; set; } = string.Empty;
+    public string CodeSalt { get; set; } = string.Empty;
+    public DateTimeOffset CodeExpiresAt { get; set; }
+    public int AttemptCount { get; set; }
+    public DateTimeOffset? VerifiedAt { get; set; }
+    public string? PortalTokenHash { get; set; }
+    public DateTimeOffset? PortalTokenExpiresAt { get; set; }
+    public DateTimeOffset? SubmissionUsedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class EntityAdminAccessLink : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid ContractEntityId { get; set; }
+    public string TokenHash { get; set; } = string.Empty;
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? RevokedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class EntityAdminOtpChallenge : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid ContractEntityId { get; set; }
+    public Guid AccessLinkId { get; set; }
+    public string Channel { get; set; } = string.Empty;
+    public string CodeHash { get; set; } = string.Empty;
+    public string CodeSalt { get; set; } = string.Empty;
+    public DateTimeOffset CodeExpiresAt { get; set; }
+    public int AttemptCount { get; set; }
+    public DateTimeOffset? VerifiedAt { get; set; }
+    public string? SessionTokenHash { get; set; }
+    public DateTimeOffset? SessionTokenExpiresAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
 /// <summary>
 /// Tenant-owned reusable terms for a corporate, institutional, or family meal contract.
 /// Applying a plan copies its settings; later plan edits do not mutate existing contracts.
@@ -180,7 +239,7 @@ public class MealPlanSchedule : IMustHaveTenant
     // Which days of the week
     public string ActiveDays { get; set; } = "MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY";
     // Meal type
-    public string MealType { get; set; } = "LUNCH"; // BREAKFAST, LUNCH, DINNER, SNACK
+    public string MealType { get; set; } = string.Empty;
     // Shift (optional, for corporate)
     public string? ShiftPattern { get; set; }
     // Menu items JSON: [{menu_item_id, name, price, description}]
@@ -189,6 +248,18 @@ public class MealPlanSchedule : IMustHaveTenant
     public string Status { get; set; } = "DRAFT"; // DRAFT, PUBLISHED, ARCHIVED
     // Metadata
     public Dictionary<string, object>? Metadata { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public class MealTypeOption : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public string Code { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public int SortOrder { get; set; }
+    public bool IsActive { get; set; } = true;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }
@@ -217,7 +288,7 @@ public class MealOrder : IMustHaveTenant
     public Guid? TeamOrderRequestId { get; set; }
     // Order details
     public DateOnly MealDate { get; set; }
-    public string MealType { get; set; } = "LUNCH";
+    public string MealType { get; set; } = string.Empty;
     public Guid? MenuItemId { get; set; }
     public string MenuItemName { get; set; } = string.Empty;
     public int Quantity { get; set; } = 1;
@@ -256,7 +327,7 @@ public class TeamMealOrderRequest : IMustHaveTenant
     public Guid MemberId { get; set; }
     public Guid RequestedByAccountId { get; set; }
     public DateOnly MealDate { get; set; }
-    public string MealType { get; set; } = "LUNCH";
+    public string MealType { get; set; } = string.Empty;
     public Guid? MenuItemId { get; set; }
     public string MenuItemName { get; set; } = string.Empty;
     public int Quantity { get; set; } = 1;
@@ -279,6 +350,8 @@ public class CreditLedgerEntry
     public Guid Id { get; set; }
     public Guid ContractEntityId { get; set; }
     public Guid TenantId { get; set; }
+    public Guid? JournalEntryId { get; set; }
+    public string? PaymentMethod { get; set; }
     // Transaction type
     public string TransactionType { get; set; } = string.Empty;
     // DEPOSIT, TOP_UP, CONSUMPTION, INVOICE, PAYMENT, REFUND, ADJUSTMENT, EXPIRY
@@ -332,7 +405,7 @@ public class EntityAccessLink
     public int CurrentUses { get; set; }
     // Target settings
     public string? TargetShift { get; set; }
-    public string AllowedMealTypes { get; set; } = "LUNCH";
+    public string AllowedMealTypes { get; set; } = string.Empty;
     // Status
     public bool IsActive { get; set; } = true;
     public DateTimeOffset CreatedAt { get; set; }

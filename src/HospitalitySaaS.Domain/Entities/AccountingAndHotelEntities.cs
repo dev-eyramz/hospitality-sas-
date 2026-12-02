@@ -105,7 +105,7 @@ public class ArInvoice : IMustHaveTenant
     public Guid? VenueId { get; set; }
     public Guid? CustomerId { get; set; }
     public string InvoiceNumber { get; set; } = string.Empty;
-    public string CurrencyCode { get; set; } = "USD";
+    public string CurrencyCode { get; set; } = string.Empty;
     public decimal Subtotal { get; set; }
     public decimal Tax { get; set; }
     public decimal Total { get; set; }
@@ -134,7 +134,7 @@ public class ApInvoice : IMustHaveTenant
     public Guid? VenueId { get; set; }
     public Guid? SupplierId { get; set; }
     public string? InvoiceNumber { get; set; }
-    public string CurrencyCode { get; set; } = "USD";
+    public string CurrencyCode { get; set; } = string.Empty;
     public decimal Subtotal { get; set; }
     public decimal Tax { get; set; }
     public decimal Total { get; set; }
@@ -251,7 +251,7 @@ public class RoomType : IMustHaveTenant
     public Guid VenueId { get; set; }
     public string Name { get; set; } = string.Empty;
     public decimal BaseRate { get; set; }
-    public string CurrencyCode { get; set; } = "USD";
+    public string CurrencyCode { get; set; } = string.Empty;
     public int Capacity { get; set; }
     /// <summary>
     /// Percentage of physical room inventory that can be sold beyond capacity (0-100).
@@ -274,6 +274,7 @@ public class HotelRoom : IMustHaveTenant
     public string? Floor { get; set; }
     public string Status { get; set; } = "OutOfService";
     public string FeaturesJson { get; set; } = "[]";
+    public string? PhotoUrl { get; set; }
     public Guid? IdempotencyKey { get; set; }
     public string? RequestHash { get; set; }
 }
@@ -342,7 +343,7 @@ public class HotelReservation : IMustHaveTenant
     public DateOnly CheckOut { get; set; }
     public int Adults { get; set; } = 1;
     public int Children { get; set; }
-    public string CurrencyCode { get; set; } = "USD";
+    public string CurrencyCode { get; set; } = string.Empty;
     public decimal RoomRate { get; set; }
     public Guid? RatePlanId { get; set; }
     public string? RateSnapshotJson { get; set; }

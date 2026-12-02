@@ -11,6 +11,8 @@ public record PlatformModuleDto(
     string Category, bool IsAddon, decimal? DefaultMonthlyPrice,
     decimal? DefaultAnnualPrice, string Currency, string? UsageUnit,
     bool IsActive, int SortOrder);
+public record UpdatePlatformModulePricingRequest(
+    decimal? MonthlyPrice, decimal? AnnualPrice, string Currency);
 
 public record PlatformBundleDto(
     Guid Id, string BundleKey, string DisplayName, string? Description,
@@ -86,6 +88,29 @@ public class PlatformModuleBillingService
             .Select(m => new PlatformModuleDto(m.Id, m.ModuleKey, m.DisplayName, m.Description, m.Category,
                 m.IsAddon, m.DefaultMonthlyPrice, m.DefaultAnnualPrice, m.Currency, m.UsageUnit, m.IsActive, m.SortOrder))
             .ToListAsync(ct);
+    }
+
+    public async Task<(bool Success, string? Error)> UpdateModulePricingAsync(
+        Guid moduleId, UpdatePlatformModulePricingRequest request, CancellationToken ct)
+    {
+        if (request.MonthlyPrice is < 0 || request.AnnualPrice is < 0)
+            return (false, "Module prices cannot be negative.");
+
+        var currency = request.Currency?.Trim().ToUpperInvariant() ?? string.Empty;
+        if (currency.Length != 3 || currency.Any(character => character is < 'A' or > 'Z'))
+            return (false, "Currency must be a three-letter ISO currency code.");
+
+        var module = await _db.PlatformModules.FirstOrDefaultAsync(item => item.Id == moduleId, ct);
+        if (module is null)
+            return (false, "Module not found.");
+
+        module.DefaultMonthlyPrice = request.MonthlyPrice;
+        module.DefaultAnnualPrice = request.AnnualPrice;
+        module.Currency = currency;
+        module.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(ct);
+        InvalidateEntitlementCache();
+        return (true, null);
     }
 
     public async Task<List<PlatformBundleDto>> ListBundlesAsync(CancellationToken ct)
@@ -316,8 +341,9 @@ public class PlatformModuleBillingService
         if (tenantSubscription is not null
             && !string.Equals(billingCycle, tenantSubscription.BillingCycle, StringComparison.OrdinalIgnoreCase))
             return (false, "Add-ons must use the tenant package's billing cycle.");
-        if (request.Amount is null && billingCycle == "annual" && module.DefaultAnnualPrice is null)
-            return (false, $"Annual pricing is not configured for {module.DisplayName}.");
+        if (request.Amount is null
+            && (billingCycle == "annual" ? module.DefaultAnnualPrice : module.DefaultMonthlyPrice) is null)
+            return (false, $"{(billingCycle == "annual" ? "Annual" : "Monthly")} pricing is not configured for {module.DisplayName}.");
 
         var now = DateTimeOffset.UtcNow;
         var existing = await _db.TenantModuleSubscriptions.FirstOrDefaultAsync(s => s.TenantId == request.TenantId && s.ModuleId == module.Id, ct);

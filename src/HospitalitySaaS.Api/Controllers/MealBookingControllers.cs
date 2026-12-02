@@ -17,11 +17,16 @@ namespace HospitalitySaaS.Api.Controllers;
 public class ContractEntitiesController : ControllerBase
 {
     private readonly ContractEntityService _service;
+    private readonly EntityAdminPortalService _adminPortalService;
     private readonly ITenantContext _tenantContext;
 
-    public ContractEntitiesController(ContractEntityService service, ITenantContext tenantContext)
+    public ContractEntitiesController(
+        ContractEntityService service,
+        EntityAdminPortalService adminPortalService,
+        ITenantContext tenantContext)
     {
         _service = service;
+        _adminPortalService = adminPortalService;
         _tenantContext = tenantContext;
     }
 
@@ -91,6 +96,26 @@ public class ContractEntitiesController : ControllerBase
         var dashboard = await _service.GetDashboardAsync(RequireTenantId(), id, ct);
         if (dashboard is null) return NotFound();
         return Ok(dashboard);
+    }
+
+    [HttpGet("{id:guid}/admin-access-links")]
+    public async Task<IActionResult> ListAdminAccessLinks(Guid id, CancellationToken ct) =>
+        Ok(await _adminPortalService.ListLinksAsync(RequireTenantId(), id, ct));
+
+    [HttpPost("{id:guid}/admin-access-links")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> CreateAdminAccessLink(Guid id, CancellationToken ct)
+    {
+        var link = await _adminPortalService.CreateLinkAsync(RequireTenantId(), id, ct);
+        return link is null ? NotFound() : Ok(link);
+    }
+
+    [HttpDelete("{id:guid}/admin-access-links/{linkId:guid}")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> RevokeAdminAccessLink(Guid id, Guid linkId, CancellationToken ct)
+    {
+        var revoked = await _adminPortalService.RevokeLinkAsync(RequireTenantId(), id, linkId, ct);
+        return revoked ? NoContent() : NotFound();
     }
 }
 
@@ -218,27 +243,48 @@ public class MealPlanSchedulesController : ControllerBase
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> Create([FromBody] MealPlanScheduleService.CreateScheduleRequest request, CancellationToken ct)
     {
-        var tenantId = RequireTenantId();
-        var schedule = await _service.CreateAsync(tenantId, request, ct);
-        return CreatedAtAction(nameof(Get), new { id = schedule.Id }, schedule);
+        try
+        {
+            var tenantId = RequireTenantId();
+            var schedule = await _service.CreateAsync(tenantId, request, ct);
+            return CreatedAtAction(nameof(Get), new { id = schedule.Id }, schedule);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
     }
 
     [HttpPut("{id:guid}")]
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> Update(Guid id, [FromBody] MealPlanScheduleService.UpdateScheduleRequest request, CancellationToken ct)
     {
-        var schedule = await _service.UpdateAsync(id, request, ct);
-        if (schedule is null) return NotFound();
-        return Ok(schedule);
+        try
+        {
+            var schedule = await _service.UpdateAsync(id, request, ct);
+            if (schedule is null) return NotFound();
+            return Ok(schedule);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
     }
 
     [HttpPost("{id:guid}/publish")]
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> Publish(Guid id, CancellationToken ct)
     {
-        var published = await _service.PublishAsync(id, ct);
-        if (!published) return NotFound();
-        return Ok(new { message = "Schedule published." });
+        try
+        {
+            var published = await _service.PublishAsync(id, ct);
+            if (!published) return NotFound();
+            return Ok(new { message = "Schedule published." });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
     }
 
     [HttpDelete("{id:guid}")]
@@ -315,9 +361,16 @@ public class MealOrdersController : ControllerBase
     [HttpPost("{id:guid}/cancel")]
     public async Task<IActionResult> Cancel(Guid entityId, Guid id, [FromBody] string? reason, CancellationToken ct)
     {
-        var cancelled = await _service.CancelOrderAsync(id, reason, ct);
-        if (!cancelled) return BadRequest(new { message = "Cannot cancel this order." });
-        return Ok(new { message = "Order cancelled." });
+        try
+        {
+            var cancelled = await _service.CancelOrderAsync(id, reason, ct);
+            if (!cancelled) return BadRequest(new { message = "Cannot cancel this order." });
+            return Ok(new { message = "Order cancelled." });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
     }
 }
 
@@ -378,8 +431,15 @@ public class EntityAccessAndLedgerController : ControllerBase
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> CreateLink(Guid entityId, [FromBody] AccessLinkService.CreateLinkRequest request, CancellationToken ct)
     {
-        var link = await _linkService.CreateLinkAsync(entityId, request, ct);
-        return Ok(link);
+        try
+        {
+            var link = await _linkService.CreateLinkAsync(entityId, request, ct);
+            return Ok(link);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
     }
 
     [HttpPost("access-links/{linkId:guid}/deactivate")]
@@ -403,8 +463,15 @@ public class EntityAccessAndLedgerController : ControllerBase
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> Deposit(Guid entityId, [FromBody] CreditLedgerService.DepositRequest request, CancellationToken ct)
     {
-        var entry = await _ledgerService.DepositAsync(entityId, request, ct);
-        return Ok(entry);
+        try
+        {
+            var entry = await _ledgerService.DepositAsync(entityId, request, ct);
+            return Ok(entry);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
     }
 
     [HttpGet("balance")]
@@ -412,5 +479,35 @@ public class EntityAccessAndLedgerController : ControllerBase
     {
         var balance = await _ledgerService.GetBalanceAsync(entityId, ct);
         return Ok(new { balance });
+    }
+}
+
+[ApiController]
+[Route("api/v1/meal-booking/finance-settings")]
+[Authorize]
+[RequireModuleEntitlement("corporate_meal_portal")]
+public sealed class MealBookingFinanceSettingsController : ControllerBase
+{
+    private readonly MealBookingFinanceService _service;
+
+    public MealBookingFinanceSettingsController(MealBookingFinanceService service)
+    {
+        _service = service;
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> Get(CancellationToken ct) =>
+        Ok(await _service.GetSettingsAsync(ct));
+
+    [HttpPut]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> Update(
+        [FromBody] UpdateMealBookingFinanceSettingsRequest request,
+        CancellationToken ct)
+    {
+        var result = await _service.UpdateSettingsAsync(request, ct);
+        return result.Success
+            ? NoContent()
+            : BadRequest(new { message = result.Error });
     }
 }

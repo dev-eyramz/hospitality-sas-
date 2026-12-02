@@ -93,7 +93,8 @@ public sealed record HotelRoomAvailability(
     Guid? RoomTypeId = null,
     bool IsOverbookedSlot = false,
     int? OverbookedCount = null,
-    int? OverbookingLimit = null);
+    int? OverbookingLimit = null,
+    string? PhotoUrl = null);
 
 public sealed record HotelNightlyRateSnapshot(DateOnly BusinessDate, decimal Amount);
 public sealed record HotelReservationRateSnapshot(
@@ -425,12 +426,15 @@ public sealed class HotelPmsService
                 join type in _db.RoomTypes.AsNoTracking() on room.RoomTypeId equals type.Id
                 where room.VenueId == venueId &&
                       room.Status != "OutOfService" &&
+                      room.Status != "Occupied" &&
+                      room.Status != "Reserved" &&
                       roomTypeIds.Contains(room.RoomTypeId)
                 select new
                 {
                     room.Id,
                     room.RoomNumber,
                     room.Status,
+                    room.PhotoUrl,
                     RoomTypeId = type.Id,
                     type.Name,
                     type.BaseRate,
@@ -503,7 +507,7 @@ public sealed class HotelPmsService
             {
                 available.Add(new HotelRoomAvailability(
                     room.Id, room.RoomNumber, room.Name, room.BaseRate, room.CurrencyCode, room.Capacity,
-                    RoomTypeId: room.RoomTypeId));
+                    RoomTypeId: room.RoomTypeId, PhotoUrl: room.PhotoUrl));
                 continue;
             }
             var matchingRates = ratesByRoomType.GetValueOrDefault(room.RoomTypeId, []);
@@ -519,7 +523,8 @@ public sealed class HotelPmsService
                 room.Capacity,
                 ratePlan.Id,
                 Math.Round(nightlyRates.Sum(rate => rate.Amount), currencyDecimals, MidpointRounding.AwayFromZero),
-                room.RoomTypeId));
+                room.RoomTypeId,
+                PhotoUrl: room.PhotoUrl));
         }
 
         // Add virtual overbooking slots per room type when policy allows and physical rooms are exhausted.

@@ -172,7 +172,15 @@ public class PaymentService
         var amount = order.Total;
         var venue = await _db.Set<Venue>().AsNoTracking().FirstOrDefaultAsync(v => v.Id == order.VenueId, ct);
         var tenant = await _db.Set<Tenant>().AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId, ct);
-        var currency = (venue?.CurrencyCode ?? tenant?.CurrencyCode ?? "USD").ToUpperInvariant();
+        var configuredCurrency = !string.IsNullOrWhiteSpace(venue?.CurrencyCode)
+            ? venue.CurrencyCode
+            : tenant?.CurrencyCode;
+        if (string.IsNullOrWhiteSpace(configuredCurrency))
+            return new InitiatePaymentResult(false, "A currency must be configured for this tenant or venue.", null);
+
+        var currency = configuredCurrency.Trim().ToUpperInvariant();
+        if (!await _db.IsoCurrencies.AsNoTracking().AnyAsync(item => item.Code == currency, ct))
+            return new InitiatePaymentResult(false, $"Currency '{currency}' is not a supported ISO currency.", null);
 
         if (orderSplitId is not null)
         {

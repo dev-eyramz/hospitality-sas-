@@ -90,8 +90,11 @@ export interface VenueDto {
   hotelCheckOutTime?: string | null;
   hotelEarlyCheckInMinutes?: number | null;
   hotelLateCheckOutMinutes?: number | null;
+  currencyCode?: string | null;
+  timeZone?: string | null;
 }
-export interface CreateVenueRequest { name: string; venueType: string; }
+export interface VenueTimeZoneDto { id: string; displayName: string; }
+export interface CreateVenueRequest { name: string; venueType: string; timeZone?: string; }
 
 export const venuesApi = {
   list: () =>
@@ -99,6 +102,9 @@ export const venuesApi = {
 
   get: (id: string) =>
     api.get<VenueDto>(`/venues/${id}`),
+
+  timeZones: () =>
+    api.get<VenueTimeZoneDto[]>('/venues/time-zones'),
 
   create: (data: CreateVenueRequest) =>
     api.post<VenueDto>('/venues', data),
@@ -110,6 +116,7 @@ export const venuesApi = {
     hotelCheckOutTime?: string | null;
     hotelEarlyCheckInMinutes?: number | null;
     hotelLateCheckOutMinutes?: number | null;
+    timeZone?: string;
   }) =>
     api.put<VenueDto>(`/venues/${id}`, data),
 
@@ -409,7 +416,8 @@ export const inventoryApi = {
 // ─── Menu Items ────────────────────────────────────────────────────
 export interface MenuItemDto {
   id: string; name: string; category: string | null; price: number;
-  isAvailable: boolean; kitchenStationId: string | null; menuCategoryId: string | null; sku: string | null;
+  isAvailable: boolean; kitchenStationId: string | null; photoUrl: string | null;
+  menuCategoryId: string | null; sku: string | null;
 }
 export interface CreateMenuItemRequest {
   venueId: string; name: string; description?: string; category?: string;
@@ -434,7 +442,16 @@ export const menuItemsApi = {
     api.get<MenuItemDto>(`/menu-items/${id}`),
 
   create: (data: CreateMenuItemRequest) =>
-    api.post<void>('/menu-items', data),
+    api.post<{ id: string }>('/menu-items', data),
+
+  uploadPhoto: (id: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api.postFormData<{ photoUrl: string }>(`/menu-items/${id}/photos`, form);
+  },
+
+  deletePhoto: (id: string) =>
+    api.delete<void>(`/menu-items/${id}/photos`),
 
   update: (id: string, data: { name?: string; description?: string; category?: string; price?: number; kitchenStationId?: string; menuCategoryId?: string; clearMenuCategory?: boolean; sku?: string; clearSku?: boolean }) =>
     api.put<MenuItemDto>(`/menu-items/${id}`, data),
@@ -581,6 +598,14 @@ export interface OrderSummary {
   id: string; orderNumber: string; fulfillmentType: string;
   status: string; total: number; placedAt: string;
 }
+export interface OrderWorkflowOptionsDto {
+  statuses: string[];
+  fulfillmentTypes: string[];
+  channels: string[];
+  allowedTransitions: Record<string, string[]>;
+  lineMutableStatuses: string[];
+  currencyCode: string;
+}
 export interface OrderDetail {
   id: string; orderNumber: string; fulfillmentType: string; channel: string;
   status: string; subtotal: number; tax: number; tipAmount: number;
@@ -610,6 +635,9 @@ export interface PlaceOrderRequest {
 }
 
 export const ordersApi = {
+  workflowOptions: (venueId?: string) =>
+    api.get<OrderWorkflowOptionsDto>('/orders/workflow-options', stripUndefined({ venueId })),
+
   list: (venueId: string, status?: string) =>
     api.get<OrderSummary[]>('/orders', stripUndefined({ venueId, status })),
 
@@ -2200,7 +2228,7 @@ export interface HotelRoomTypeDto {
 }
 export interface HotelRoomDto {
   id: string; venueId: string; roomTypeId: string; roomTypeName: string;
-  roomNumber: string; floor: string | null; status: string; featuresJson: string;
+  roomNumber: string; floor: string | null; status: string; featuresJson: string; photoUrl: string | null;
 }
 export interface HotelGuestDto {
   id: string; firstName: string; lastName: string; email: string | null;
@@ -2219,7 +2247,7 @@ export interface HotelReservationGroupDto {
 export interface HotelRoomAvailabilityDto {
   roomId: string; roomNumber: string; roomTypeName: string; roomTypeId?: string | null;
   nightlyRate: number; currencyCode: string; capacity: number; ratePlanId?: string | null; stayTotal?: number | null;
-  isOverbookedSlot?: boolean; overbookedCount?: number; overbookingLimit?: number;
+  isOverbookedSlot?: boolean; overbookedCount?: number; overbookingLimit?: number; photoUrl?: string | null;
 }
 export interface HotelReservationDto {
   id: string; venueId: string; guestId: string; guestFirstName?: string | null;
@@ -2365,6 +2393,11 @@ export const hotelPmsApi = {
     idempotencyKey: string; venueId: string; roomTypeId: string;
     roomNumber: string; floor?: string; initialStatus: string; features?: string[];
   }) => api.post<{ id: string }>('/hotel/rooms', data),
+  uploadRoomPhoto: (id: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api.postFormData<{ photoUrl: string }>(`/hotel/rooms/${id}/photos`, form);
+  },
   changeRoomStatus: (id: string, status: string) =>
     api.put<void>(`/hotel/rooms/${id}/status`, { status }),
   availability: (params: {

@@ -8,6 +8,8 @@ export interface StorefrontSettings {
   description: string | null;
   logoUrl: string | null;
   primaryColor: string | null;
+  wallpaperUrl: string | null;
+  productHoverEffect: 'none' | 'lift' | 'reveal';
   contactPhone: string | null;
   contactEmail: string | null;
   address: string | null;

@@ -45,7 +45,7 @@ public class StorefrontSettingsController : ControllerBase
     {
         if (file is null || file.Length == 0)
             return BadRequest(new { error = "Choose a logo image to upload." });
-        if (file.ContentType is not ("image/jpeg" or "image/png" or "image/webp" or "image/gif"))
+        if (!IsSupportedImage(file))
             return BadRequest(new { error = "Logo must be a JPEG, PNG, WebP, or GIF image." });
 
         var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -63,4 +63,33 @@ public class StorefrontSettingsController : ControllerBase
 
         return Ok(new { logoUrl = result.Url });
     }
+
+    [HttpPost("wallpaper")]
+    [Authorize(Roles = "Owner,Manager")]
+    [RequestSizeLimit(10 * 1024 * 1024)]
+    public async Task<IActionResult> UploadWallpaper(IFormFile file, CancellationToken ct)
+    {
+        if (file is null || file.Length == 0)
+            return BadRequest(new { error = "Choose a wallpaper image to upload." });
+        if (!IsSupportedImage(file))
+            return BadRequest(new { error = "Wallpaper must be a JPEG, PNG, WebP, or GIF image." });
+
+        var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        Guid? uploadedBy = Guid.TryParse(userIdClaim, out var userId) ? userId : null;
+        await using var stream = file.OpenReadStream();
+        var result = await _fileUploadService.UploadAsync(
+            uploadedBy, file.FileName, file.ContentType, file.Length, stream, ct);
+        if (!result.Success || result.Url is null)
+            return BadRequest(new { error = result.Error ?? "Wallpaper upload failed." });
+
+        var current = await _service.GetAsync(ct);
+        var save = await _service.UpsertAsync(current with { WallpaperUrl = result.Url }, ct);
+        if (!save.Success)
+            return BadRequest(new { error = save.Error });
+
+        return Ok(new { wallpaperUrl = result.Url });
+    }
+
+    private static bool IsSupportedImage(IFormFile file) =>
+        file.ContentType is "image/jpeg" or "image/png" or "image/webp" or "image/gif";
 }

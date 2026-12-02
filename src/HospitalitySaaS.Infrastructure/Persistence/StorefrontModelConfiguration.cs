@@ -162,6 +162,8 @@ public static class StorefrontModelConfiguration
         mb.Entity<StorefrontSettings>().Property(e => e.Description).HasColumnName("description");
         mb.Entity<StorefrontSettings>().Property(e => e.LogoUrl).HasColumnName("logo_url");
         mb.Entity<StorefrontSettings>().Property(e => e.PrimaryColor).HasColumnName("primary_color");
+        mb.Entity<StorefrontSettings>().Property(e => e.WallpaperUrl).HasColumnName("wallpaper_url");
+        mb.Entity<StorefrontSettings>().Property(e => e.ProductHoverEffect).HasColumnName("product_hover_effect");
         mb.Entity<StorefrontSettings>().Property(e => e.TermsAndConditions).HasColumnName("terms_and_conditions");
         mb.Entity<StorefrontSettings>().Property(e => e.PrivacyPolicy).HasColumnName("privacy_policy");
         mb.Entity<StorefrontSettings>().Property(e => e.ContactPhone).HasColumnName("contact_phone");

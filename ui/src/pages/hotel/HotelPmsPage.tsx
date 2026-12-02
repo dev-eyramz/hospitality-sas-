@@ -164,7 +164,7 @@ export function HotelPmsPage() {
   const [roomTypeForm, setRoomTypeForm] = useState({ name: '', baseRate: '', capacity: '2', amenities: '', overbookingLimitPercent: '0' });
   const [editingRoomTypeId, setEditingRoomTypeId] = useState<string | null>(null);
   const [roomForm, setRoomForm] = useState({
-    roomTypeId: '', roomNumber: '', floor: '', initialStatus: 'VacantDirty', features: '',
+    roomTypeId: '', roomNumber: '', floor: '', initialStatus: 'VacantDirty', features: '', photoFile: null as File | null,
   });
   const [ratePlanForm, setRatePlanForm] = useState({
     code: '', name: '', effectiveFrom: localDate(), effectiveTo: '',
@@ -497,16 +497,41 @@ export function HotelPmsPage() {
 
   const createRoom = async () => {
     if (!venueId || !roomForm.roomTypeId) return;
-    const success = await runAction(() => hotelPmsApi.createRoom({
-      idempotencyKey: newIdempotencyKey(),
-      venueId,
-      roomTypeId: roomForm.roomTypeId,
-      roomNumber: roomForm.roomNumber,
-      floor: roomForm.floor || undefined,
-      initialStatus: roomForm.initialStatus,
-      features: roomForm.features.split(',').map(value => value.trim()).filter(Boolean),
-    }), 'Room created.');
-    if (success) setRoomForm(current => ({ ...current, roomNumber: '', floor: '', features: '' }));
+    const photoFile = roomForm.photoFile;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const created = await hotelPmsApi.createRoom({
+        idempotencyKey: newIdempotencyKey(),
+        venueId,
+        roomTypeId: roomForm.roomTypeId,
+        roomNumber: roomForm.roomNumber,
+        floor: roomForm.floor || undefined,
+        initialStatus: roomForm.initialStatus,
+        features: roomForm.features.split(',').map(value => value.trim()).filter(Boolean),
+      });
+      setRoomForm(current => ({ ...current, roomNumber: '', floor: '', features: '', photoFile: null }));
+      setNotice('Room created.');
+      await load();
+      if (photoFile) {
+        try {
+          await hotelPmsApi.uploadRoomPhoto(created.id, photoFile);
+          await load();
+          setNotice('Room created and photo uploaded.');
+        } catch (photoError) {
+          setError(`Room created, but photo upload failed: ${photoError instanceof Error ? photoError.message : 'Try uploading the photo again from the room list.'}`);
+        }
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The room could not be created.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const uploadRoomPhoto = async (roomId: string, file: File) => {
+    await runAction(() => hotelPmsApi.uploadRoomPhoto(roomId, file), 'Room photo updated.');
   };
 
   const createRatePlan = async () => {
@@ -1044,6 +1069,7 @@ export function HotelPmsPage() {
               <HotelField label="Room number"><input className={inputClass} value={roomForm.roomNumber} onChange={event => setRoomForm({ ...roomForm, roomNumber: event.target.value })} /></HotelField>
               <HotelField label="Floor, optional"><input className={inputClass} value={roomForm.floor} onChange={event => setRoomForm({ ...roomForm, floor: event.target.value })} /></HotelField>
               <HotelField label="Room features, separated by commas"><input className={inputClass} value={roomForm.features} onChange={event => setRoomForm({ ...roomForm, features: event.target.value })} /></HotelField>
+              <HotelField label="Room photo"><input className={inputClass} type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={event => setRoomForm({ ...roomForm, photoFile: event.target.files?.[0] ?? null })} />{roomForm.photoFile && <span className="block text-xs text-gray-500">{roomForm.photoFile.name}</span>}</HotelField>
               <HotelField label="Initial room status"><select className={inputClass} value={roomForm.initialStatus} onChange={event => setRoomForm({ ...roomForm, initialStatus: event.target.value })}>
                 <option value="VacantDirty">Vacant dirty</option>
                 <option value="VacantClean">Vacant clean</option>
@@ -1055,11 +1081,24 @@ export function HotelPmsPage() {
             </div>}
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead><tr className="border-b text-xs uppercase text-gray-500"><th className="py-2">Room</th><th>Type</th><th>Status</th>{canHousekeep && <th>Set status</th>}</tr></thead>
+                <thead><tr className="border-b text-xs uppercase text-gray-500"><th className="py-2">Room</th><th>Type</th><th>Status</th>{isManager && <th>Photo</th>}{canHousekeep && <th>Set status</th>}</tr></thead>
                 <tbody className="divide-y divide-gray-100">
                   {rooms.map(room => (
                     <tr key={room.id}>
                       <td className="py-3 font-medium">{room.roomNumber}</td><td>{room.roomTypeName}</td><td>{room.status}</td>
+                      {isManager && <td className="py-2">
+                        <div className="flex items-center gap-2">
+                          {room.photoUrl && <img src={room.photoUrl} alt={`${room.roomNumber} room`} className="h-10 w-14 rounded object-cover" />}
+                          <label className="cursor-pointer text-xs font-medium text-brand-700 hover:underline">
+                            {room.photoUrl ? 'Replace' : 'Upload'}
+                            <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only" disabled={saving} onChange={event => {
+                              const file = event.target.files?.[0];
+                              if (file) void uploadRoomPhoto(room.id, file);
+                              event.target.value = '';
+                            }} />
+                          </label>
+                        </div>
+                      </td>}
                       {canHousekeep && <td>
                         {room.status !== 'Occupied' && (
                           <select className="input-field py-1" value={room.status} onChange={event => setRoomStatus(room, event.target.value)}>
@@ -1069,7 +1108,7 @@ export function HotelPmsPage() {
                       </td>}
                     </tr>
                   ))}
-                  {rooms.length === 0 && <tr><td colSpan={canHousekeep ? 4 : 3}><EmptyState title="No rooms configured" description={isManager ? 'Add rooms for this venue.' : 'No rooms are configured for this venue.'} /></td></tr>}
+                  {rooms.length === 0 && <tr><td colSpan={3 + (isManager ? 1 : 0) + (canHousekeep ? 1 : 0)}><EmptyState title="No rooms configured" description={isManager ? 'Add rooms for this venue.' : 'No rooms are configured for this venue.'} /></td></tr>}
                 </tbody>
               </table>
             </div>
@@ -1282,6 +1321,13 @@ export function HotelPmsPage() {
                   {room.isOverbookedSlot ? ` · ${room.overbookedCount ?? 0}/${room.overbookingLimit ?? 0} overbooked` : ''}
                 </option>)}
               </select></HotelField>
+              {availableRooms.find(room => room.roomId === reservationForm.roomId)?.photoUrl && (
+                <img
+                  src={availableRooms.find(room => room.roomId === reservationForm.roomId)?.photoUrl ?? ''}
+                  alt="Selected room"
+                  className="h-32 w-full rounded-lg object-cover sm:col-span-2 xl:col-span-3"
+                />
+              )}
               <button className="btn-primary flex items-center justify-center gap-2" onClick={() => void createReservation()} disabled={saving || !reservationForm.guestId || !reservationForm.roomId}>
                 <CalendarCheck size={16} /> {availableRooms.find(room => room.roomId === reservationForm.roomId)?.isOverbookedSlot ? 'Create overbook reservation' : 'Create reservation'}
               </button>

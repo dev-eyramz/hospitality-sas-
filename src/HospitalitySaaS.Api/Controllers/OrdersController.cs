@@ -6,6 +6,7 @@ using HospitalitySaaS.Application.Kitchen;
 using HospitalitySaaS.Application.Ordering;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
+using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -53,12 +54,48 @@ public class OrdersController : ControllerBase
     private readonly OrderService _orderService;
     private readonly KitchenTicketService _kitchenTicketService;
     private readonly AppDbContext _db;
+    private readonly ITenantContext _tenantContext;
 
-    public OrdersController(OrderService orderService, KitchenTicketService kitchenTicketService, AppDbContext db)
+    public OrdersController(OrderService orderService, KitchenTicketService kitchenTicketService, AppDbContext db, ITenantContext tenantContext)
     {
         _orderService = orderService;
         _kitchenTicketService = kitchenTicketService;
         _db = db;
+        _tenantContext = tenantContext;
+    }
+
+    [HttpGet("workflow-options")]
+    public async Task<ActionResult<OrderWorkflowOptionsDto>> WorkflowOptions([FromQuery] Guid? venueId, CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return BadRequest("No tenant resolved for this request.");
+
+        var tenantCurrency = await _db.Set<Tenant>()
+            .AsNoTracking()
+            .Where(tenant => tenant.Id == tenantId)
+            .Select(tenant => tenant.CurrencyCode)
+            .FirstOrDefaultAsync(ct);
+        var currencyCode = tenantCurrency;
+
+        if (venueId is Guid selectedVenueId)
+        {
+            var venue = await _db.Venues
+                .AsNoTracking()
+                .Where(item => item.Id == selectedVenueId && item.TenantId == tenantId)
+                .Select(item => new { item.CurrencyCode })
+                .FirstOrDefaultAsync(ct);
+            if (venue is null)
+                return NotFound("Venue not found.");
+
+            currencyCode = venue.CurrencyCode ?? tenantCurrency;
+        }
+
+        currencyCode = currencyCode?.Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(currencyCode)
+            || !await _db.IsoCurrencies.AsNoTracking().AnyAsync(currency => currency.Code == currencyCode, ct))
+            return Conflict("A supported currency must be configured for this tenant or venue.");
+
+        return Ok(OrderService.GetWorkflowOptions(currencyCode));
     }
 
     [HttpPost]

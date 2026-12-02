@@ -13,11 +13,16 @@ public class AccessLinkService
 {
     private readonly AppDbContext _db;
     private readonly TenantSessionCommandInterceptor _sessionInterceptor;
+    private readonly MealTypeCatalogService _mealTypes;
 
-    public AccessLinkService(AppDbContext db, TenantSessionCommandInterceptor sessionInterceptor)
+    public AccessLinkService(
+        AppDbContext db,
+        TenantSessionCommandInterceptor sessionInterceptor,
+        MealTypeCatalogService mealTypes)
     {
         _db = db;
         _sessionInterceptor = sessionInterceptor;
+        _mealTypes = mealTypes;
     }
 
     // DTOs
@@ -32,7 +37,7 @@ public class AccessLinkService
     public record CreateLinkRequest(
         string? Name, DateTimeOffset ValidFrom, DateTimeOffset ValidTo,
         int? MaxUses = null, string? TargetShift = null,
-        string AllowedMealTypes = "LUNCH"
+        string? AllowedMealTypes = null
     );
 
     /// <summary>
@@ -42,6 +47,19 @@ public class AccessLinkService
     {
         var entity = await _db.ContractEntities.FirstOrDefaultAsync(e => e.Id == entityId, ct)
             ?? throw new InvalidOperationException("Contract entity not found.");
+        var activeMealTypes = await _mealTypes.GetActiveCodesAsync(entity.TenantId, ct);
+        var requestedTypes = activeMealTypes;
+        if (!string.IsNullOrWhiteSpace(request.AllowedMealTypes))
+        {
+            var parsedTypes = request.AllowedMealTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(MealTypeCatalogService.NormalizeCode)
+                .ToList();
+            if (parsedTypes.Any(code => code is null))
+                throw new InvalidOperationException("Choose meal types using the codes from this tenant's catalog.");
+            requestedTypes = parsedTypes.OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+        }
+        if (requestedTypes.Count == 0 || requestedTypes.Any(code => !activeMealTypes.Contains(code, StringComparer.Ordinal)))
+            throw new InvalidOperationException("Choose one or more active meal types from this tenant's catalog.");
 
         var token = GenerateSecureToken();
         var link = new EntityAccessLink
@@ -55,7 +73,7 @@ public class AccessLinkService
             MaxUses = request.MaxUses,
             CurrentUses = 0,
             TargetShift = request.TargetShift,
-            AllowedMealTypes = request.AllowedMealTypes,
+            AllowedMealTypes = string.Join(',', requestedTypes),
             IsActive = true,
             CreatedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow
@@ -106,12 +124,25 @@ public class AccessLinkService
         if (link.MaxUses.HasValue && link.CurrentUses >= link.MaxUses.Value)
             return (false, null, "Link has reached maximum usage.");
 
-        // Increment usage
-        link.CurrentUses++;
-        link.UpdatedAt = DateTimeOffset.UtcNow;
-        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
-
         return (true, link.ContractEntityId, null);
+    }
+
+    public async Task<List<string>> GetAllowedMealTypesAsync(string token, CancellationToken ct)
+    {
+        var link = await _db.EntityAccessLinks.AsNoTracking()
+            .Where(candidate => candidate.Token == token)
+            .Select(candidate => new { candidate.TenantId, candidate.AllowedMealTypes })
+            .FirstOrDefaultAsync(ct);
+        if (link is null || string.IsNullOrWhiteSpace(link.AllowedMealTypes))
+            return [];
+
+        var activeMealTypes = await _mealTypes.GetActiveCodesAsync(link.TenantId, ct);
+        return link.AllowedMealTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(MealTypeCatalogService.NormalizeCode)
+                .OfType<string>()
+                .Where(code => activeMealTypes.Contains(code, StringComparer.Ordinal))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
     }
 
     /// <summary>
@@ -152,11 +183,16 @@ public class CreditLedgerService
 {
     private readonly AppDbContext _db;
     private readonly TenantSessionCommandInterceptor _sessionInterceptor;
+    private readonly MealBookingFinanceService _financeService;
 
-    public CreditLedgerService(AppDbContext db, TenantSessionCommandInterceptor sessionInterceptor)
+    public CreditLedgerService(
+        AppDbContext db,
+        TenantSessionCommandInterceptor sessionInterceptor,
+        MealBookingFinanceService financeService)
     {
         _db = db;
         _sessionInterceptor = sessionInterceptor;
+        _financeService = financeService;
     }
 
     // DTOs
@@ -164,10 +200,11 @@ public class CreditLedgerService
         Guid Id, Guid ContractEntityId, string TransactionType,
         decimal Amount, string Currency, decimal RunningBalance,
         string? ReferenceType, Guid? ReferenceId,
+        Guid? JournalEntryId, string? PaymentMethod,
         string? Description, string InitiatedBy, DateTimeOffset CreatedAt
     );
 
-    public record DepositRequest(decimal Amount, string? Description);
+    public record DepositRequest(decimal Amount, string? Description, string PaymentMethod = "collection");
     public record TopUpRequest(decimal Amount, string? Description);
 
     /// <summary>
@@ -186,6 +223,7 @@ public class CreditLedgerService
             e.Id, e.ContractEntityId, e.TransactionType,
             e.Amount, e.Currency, e.RunningBalance,
             e.ReferenceType, e.ReferenceId,
+            e.JournalEntryId, e.PaymentMethod,
             e.Description, e.InitiatedBy, e.CreatedAt
         )).ToList();
     }
@@ -195,32 +233,49 @@ public class CreditLedgerService
     /// </summary>
     public async Task<LedgerEntryDto> DepositAsync(Guid entityId, DepositRequest request, CancellationToken ct)
     {
-        var entity = await _db.ContractEntities.FirstOrDefaultAsync(e => e.Id == entityId, ct)
-            ?? throw new InvalidOperationException("Contract entity not found.");
+        if (request.Amount <= 0 || decimal.Round(request.Amount, 4) != request.Amount)
+            throw new InvalidOperationException("Deposit amount must be positive and use no more than four decimal places.");
+        if (!string.Equals(request.PaymentMethod, "collection", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Meal credit deposits must be recorded through the tenant's Collection account.");
 
-        entity.CreditBalance += request.Amount;
-        entity.UpdatedAt = DateTimeOffset.UtcNow;
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var entity = await _db.ContractEntities
+            .FromSqlInterpolated($"SELECT * FROM contract_entities WHERE tenant_id = {_db.CurrentTenantId} AND id = {entityId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException("Contract entity not found.");
+        if (entity.BillingMode != BillingMode.Prepaid)
+            throw new InvalidOperationException("Only prepaid contract entities can receive meal credit deposits.");
 
         var entry = new CreditLedgerEntry
         {
+            Id = Guid.NewGuid(),
             ContractEntityId = entityId,
             TenantId = entity.TenantId,
             TransactionType = "DEPOSIT",
             Amount = request.Amount,
             Currency = entity.Currency,
-            RunningBalance = entity.CreditBalance,
-            Description = request.Description ?? "Credit deposit",
+            Description = request.Description ?? "Meal credit deposit",
             InitiatedBy = "ADMIN",
+            PaymentMethod = "collection",
             CreatedAt = DateTimeOffset.UtcNow
         };
+        var financeResult = await _financeService.PostDepositAsync(entity, entry.Id, request.Amount, ct);
+        if (!financeResult.Success)
+            throw new InvalidOperationException(financeResult.Error);
 
+        entity.CreditBalance += request.Amount;
+        entity.UpdatedAt = DateTimeOffset.UtcNow;
+        entry.RunningBalance = entity.CreditBalance;
+        entry.JournalEntryId = financeResult.Id;
         _db.CreditLedger.Add(entry);
         await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
+        await transaction.CommitAsync(ct);
 
         return new LedgerEntryDto(
             entry.Id, entry.ContractEntityId, entry.TransactionType,
             entry.Amount, entry.Currency, entry.RunningBalance,
             entry.ReferenceType, entry.ReferenceId,
+            entry.JournalEntryId, entry.PaymentMethod,
             entry.Description, entry.InitiatedBy, entry.CreatedAt
         );
     }

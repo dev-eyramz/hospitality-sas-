@@ -325,7 +325,11 @@ export function BrowsePage() {
 
   return (
     <div className="pb-24">
-      <header className="storefront-header flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b">
+      <header
+        className="storefront-header relative flex flex-wrap items-center justify-between gap-3 overflow-hidden border-b px-4 py-4 sm:px-6"
+      >
+        {settings?.wallpaperUrl && <img src={settings.wallpaperUrl} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full object-cover opacity-20" />}
+        <div className="relative z-10 flex w-full flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           {settings?.logoUrl && <img src={settings.logoUrl} alt="" className="h-9 w-9 rounded-full object-cover" referrerPolicy="no-referrer" />}
           <div>
@@ -358,6 +362,7 @@ export function BrowsePage() {
             <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
           </select>
         </label>
+        </div>
         </div>
       </header>
 
@@ -431,7 +436,11 @@ export function BrowsePage() {
                 {items.map((item) => {
                   const qty = cart[item.id] ?? 0;
                   return (
-                    <div key={item.id} className="menu-card border rounded-xl p-4 flex flex-col gap-2">
+                    <div
+                      key={item.id}
+                      className={`menu-card menu-card--${settings?.productHoverEffect ?? 'lift'} border rounded-xl p-4 flex flex-col gap-2`}
+                      data-hover-effect={settings?.productHoverEffect ?? 'lift'}
+                    >
                       {item.photoUrl && (
                         <img src={item.photoUrl} alt={item.name} className="w-full h-32 object-cover rounded-lg" />
                       )}
@@ -442,7 +451,7 @@ export function BrowsePage() {
                         </span>
                       </div>
                       {item.description && (
-                        <p className="text-sm text-gray-500">{item.description}</p>
+                        <p className="menu-item-details text-sm text-gray-500">{item.description}</p>
                       )}
                       <div className="flex items-center justify-end gap-3 mt-1">
                         {qty > 0 && (

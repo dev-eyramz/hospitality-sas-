@@ -244,27 +244,35 @@ export function SubscriptionPage() {
         </section>
       )}
 
-      {!activeSubscription && (
-        <section className="space-y-4">
+      <section className="space-y-4">
           <div>
-            <h3 className="text-lg font-semibold text-gray-900">{subscription ? 'Choose a new plan' : 'Available plans'}</h3>
-            <p className="text-sm text-gray-600">Choose a payment method supported by the tenant’s active third-party provider. Platform Admin manually reconciles receipt before activating the subscription.</p>
+            <h3 className="text-lg font-semibold text-gray-900">Available plans</h3>
+            <p className="text-sm text-gray-600">
+              {activeSubscription
+                ? 'Compare available plans and pricing. Contact the platform administrator to change your subscription.'
+                : 'Choose a payment method supported by the tenant’s active third-party provider. Platform Admin manually reconciles receipt before activating the subscription.'}
+            </p>
           </div>
           {!plans?.length ? <div className="card p-5 text-sm text-gray-500">No subscription plans are currently available. Contact the platform administrator.</div> : (
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {plans.map(plan => {
                 const listedPrice = billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice;
                 const price = applyPlanDiscount(listedPrice, plan);
+                const isCurrentPlan = activeSubscription && plan.planKey === subscription?.planKey;
                 return (
                   <button
                     type="button"
                     key={plan.id}
-                    onClick={() => setSelectedPlanId(plan.id)}
-                    className={`card p-5 text-left transition-shadow hover:shadow-md ${selectedPlanId === plan.id ? 'border-2 border-brand-500 ring-2 ring-brand-100' : ''}`}
+                    onClick={() => { if (!activeSubscription) setSelectedPlanId(plan.id); }}
+                    disabled={activeSubscription}
+                    className={`card p-5 text-left transition-shadow ${activeSubscription ? 'cursor-default' : 'hover:shadow-md'} ${isCurrentPlan || selectedPlanId === plan.id ? 'border-2 border-brand-500 ring-2 ring-brand-100' : ''}`}
                   >
                     <span className="flex items-start justify-between gap-2">
                       <span className="text-lg font-semibold text-gray-900">{plan.displayName}</span>
-                      <span className="rounded-sm bg-gray-100 px-2 py-1 text-xs text-gray-600">{plan.planKey}</span>
+                      <span className="flex items-center gap-2">
+                        {isCurrentPlan && <span className="rounded-full bg-green-100 px-2 py-1 text-xs font-medium text-green-800">Current plan</span>}
+                        <span className="rounded-sm bg-gray-100 px-2 py-1 text-xs text-gray-600">{plan.planKey}</span>
+                      </span>
                     </span>
                     {plan.description && <span className="mt-2 block text-sm text-gray-600">{plan.description}</span>}
                     {!!plan.bundleKeys?.length && <span className="mt-3 block text-xs font-medium uppercase tracking-wide text-brand-700">Includes {plan.bundleKeys.map(key => key.toUpperCase()).join(' + ')}</span>}
@@ -370,8 +378,7 @@ export function SubscriptionPage() {
               </button>
             </form>
           )}
-        </section>
-      )}
+      </section>
 
       <section className="card p-5 space-y-3">
         <div>

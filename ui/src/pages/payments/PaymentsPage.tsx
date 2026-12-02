@@ -52,7 +52,13 @@ export function PaymentsPage() {
   const allPayments = payments ?? [];
   const filtered = statusFilter === 'all' ? allPayments : allPayments.filter(p => p.status === statusFilter);
   const succeeded = allPayments.filter(p => p.status === 'Succeeded');
-  const totalRevenue = succeeded.reduce((s, p) => s + p.amount, 0);
+  const revenueByCurrency = [...new Set(succeeded.map(payment => payment.currency))].map(currency => {
+    const currencyPayments = succeeded.filter(payment => payment.currency === currency);
+    const total = currencyPayments.reduce((sum, payment) => sum + payment.amount, 0);
+    return { currency, total, average: total / currencyPayments.length };
+  });
+  const formatMoney = (amount: number, currency: string) =>
+    new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount);
 
   return (
     <div className="space-y-6">
@@ -61,8 +67,8 @@ export function PaymentsPage() {
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="stat-card"><p className="text-sm text-gray-500">Total Payments</p><p className="text-2xl font-bold mt-1">{succeeded.length}</p></div>
-        <div className="stat-card"><p className="text-sm text-gray-500">Total Revenue</p><p className="text-2xl font-bold mt-1">${totalRevenue.toFixed(2)}</p></div>
-        <div className="stat-card"><p className="text-sm text-gray-500">Avg Payment</p><p className="text-2xl font-bold mt-1">${succeeded.length > 0 ? (totalRevenue / succeeded.length).toFixed(2) : '0.00'}</p></div>
+        <div className="stat-card"><p className="text-sm text-gray-500">Total Revenue</p><p className="text-lg font-bold mt-1">{revenueByCurrency.length ? revenueByCurrency.map(item => <span className="block" key={item.currency}>{formatMoney(item.total, item.currency)}</span>) : '—'}</p></div>
+        <div className="stat-card"><p className="text-sm text-gray-500">Avg Payment</p><p className="text-lg font-bold mt-1">{revenueByCurrency.length ? revenueByCurrency.map(item => <span className="block" key={item.currency}>{formatMoney(item.average, item.currency)}</span>) : '—'}</p></div>
       </div>
 
       <div className="flex items-center justify-between">
@@ -94,7 +100,7 @@ export function PaymentsPage() {
                 <tr key={p.id} className="hover:bg-gray-50">
                   <td className="px-6 py-4 font-medium text-sm">{p.orderId.slice(0, 8)}</td>
                   <td className="px-6 py-4 text-sm text-gray-700">{p.provider}</td>
-                  <td className="px-6 py-4 text-right font-medium">${p.amount.toFixed(2)} <span className="text-xs text-gray-400">{p.currency}</span></td>
+                  <td className="px-6 py-4 text-right font-medium">{formatMoney(p.amount, p.currency)}</td>
                   <td className="px-6 py-4"><span className={`badge ${statusBadge[p.status] ?? 'bg-gray-100 text-gray-700'}`}>{p.status}</span></td>
                   <td className="px-6 py-4 text-right text-sm text-gray-500">{new Date(p.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
                   <td className="px-6 py-4 flex gap-1 justify-end">
@@ -121,7 +127,7 @@ export function PaymentsPage() {
                 <div><p className="text-xs text-gray-500 mb-1">Order ID</p><p className="text-sm font-mono">{paymentDetail.orderId.slice(0, 12)}...</p></div>
                 <div><p className="text-xs text-gray-500 mb-1">Provider</p><p className="text-sm">{paymentDetail.provider}</p></div>
                 <div><p className="text-xs text-gray-500 mb-1">Intent ID</p><p className="text-sm font-mono">{paymentDetail.providerPaymentIntentId?.slice(0, 16) ?? '—'}</p></div>
-                <div><p className="text-xs text-gray-500 mb-1">Amount</p><p className="text-sm font-bold">${paymentDetail.amount.toFixed(2)} {paymentDetail.currency}</p></div>
+                <div><p className="text-xs text-gray-500 mb-1">Amount</p><p className="text-sm font-bold">{formatMoney(paymentDetail.amount, paymentDetail.currency)}</p></div>
                 <div><p className="text-xs text-gray-500 mb-1">Status</p><span className={`badge ${statusBadge[paymentDetail.status] ?? 'bg-gray-100 text-gray-700'}`}>{paymentDetail.status}</span></div>
                 <div><p className="text-xs text-gray-500 mb-1">Created</p><p className="text-sm">{new Date(paymentDetail.createdAt).toLocaleString()}</p></div>
                 <div><p className="text-xs text-gray-500 mb-1">Succeeded</p><p className="text-sm">{paymentDetail.succeededAt ? new Date(paymentDetail.succeededAt).toLocaleString() : '—'}</p></div>

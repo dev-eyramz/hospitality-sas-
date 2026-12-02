@@ -16,9 +16,10 @@ const venueTypeColors: Record<string, string> = {
 
 export function VenuesPage() {
   const { data: venues, loading, error, refresh } = useApi(() => venuesApi.list());
+  const { data: timeZones, loading: timeZonesLoading, error: timeZonesError } = useApi(() => venuesApi.timeZones(), []);
   const [showModal, setShowModal] = useState(false);
   const [search, setSearch] = useState('');
-  const [newVenue, setNewVenue] = useState({ name: '', venueType: 'Restaurant' });
+  const [newVenue, setNewVenue] = useState({ name: '', venueType: 'Restaurant', timeZone: '' });
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [editVenue, setEditVenue] = useState<VenueDto | null>(null);
@@ -29,6 +30,7 @@ export function VenuesPage() {
     hotelCheckOutTime: '11:00',
     hotelEarlyCheckInMinutes: 0,
     hotelLateCheckOutMinutes: 0,
+    timeZone: '',
   });
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -40,9 +42,9 @@ export function VenuesPage() {
     setCreating(true);
     setFormError(null);
     try {
-      await venuesApi.create(newVenue);
+      await venuesApi.create({ ...newVenue, timeZone: newVenue.timeZone || undefined });
       setShowModal(false);
-      setNewVenue({ name: '', venueType: 'Restaurant' });
+      setNewVenue({ name: '', venueType: 'Restaurant', timeZone: '' });
       setSuccessMsg('Venue created');
       setTimeout(() => setSuccessMsg(null), 3000);
       refresh();
@@ -58,7 +60,7 @@ export function VenuesPage() {
     setSaving(true);
     setFormError(null);
     try {
-      await venuesApi.update(editVenue.id, editForm);
+      await venuesApi.update(editVenue.id, { ...editForm, timeZone: editForm.timeZone || undefined });
       setEditVenue(null);
       setSuccessMsg('Venue updated');
       setTimeout(() => setSuccessMsg(null), 3000);
@@ -115,6 +117,7 @@ export function VenuesPage() {
                 <MapPin size={14} />
                 <span>Created {new Date(venue.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
               </div>
+              {venue.timeZone && <p className="mt-1 text-xs text-gray-500">Time zone: {venue.timeZone}</p>}
               <div className="flex gap-2 mt-4 pt-3 border-t border-gray-100">
                 <button onClick={() => { setEditVenue(venue); setEditForm({
                   name: venue.name,
@@ -123,6 +126,7 @@ export function VenuesPage() {
                   hotelCheckOutTime: venue.hotelCheckOutTime?.slice(0, 5) ?? '11:00',
                   hotelEarlyCheckInMinutes: venue.hotelEarlyCheckInMinutes ?? 0,
                   hotelLateCheckOutMinutes: venue.hotelLateCheckOutMinutes ?? 0,
+                  timeZone: venue.timeZone ?? '',
                 }); setFormError(null); }} className="btn-ghost text-xs py-1.5 flex items-center gap-1"><Edit2 size={12} /> Edit</button>
                 <button onClick={() => handleDelete(venue)} className="btn-ghost text-xs py-1.5 text-red-600 flex items-center gap-1"><Trash2 size={12} /> Delete</button>
               </div>
@@ -167,10 +171,26 @@ export function VenuesPage() {
                 <option>Restaurant</option><option>Bar</option><option>Lounge</option><option>Spot</option>
               </select>
             </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Venue time zone</label>
+              <select value={newVenue.timeZone} onChange={e => setNewVenue({ ...newVenue, timeZone: e.target.value })} className="input-field" disabled={timeZonesLoading}>
+                <option value="">Use tenant time zone</option>
+                {(timeZones ?? []).map(zone => <option key={zone.id} value={zone.id}>{zone.id} · {zone.displayName}</option>)}
+              </select>
+              {timeZonesError && <p role="alert" className="mt-1 text-xs text-red-700">Time zones could not be loaded: {timeZonesError}</p>}
+            </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Hotel check-in time</label>
                 <input type="time" value={editForm.hotelCheckInTime} onChange={e => setEditForm({ ...editForm, hotelCheckInTime: e.target.value })} className="input-field" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">Venue time zone</label>
+                <select value={editForm.timeZone} onChange={e => setEditForm({ ...editForm, timeZone: e.target.value })} className="input-field" disabled={timeZonesLoading}>
+                  <option value="">Keep tenant default</option>
+                  {(timeZones ?? []).map(zone => <option key={zone.id} value={zone.id}>{zone.id} · {zone.displayName}</option>)}
+                </select>
+                {timeZonesError && <p role="alert" className="mt-1 text-xs text-red-700">Time zones could not be loaded: {timeZonesError}</p>}
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Hotel check-out time</label>

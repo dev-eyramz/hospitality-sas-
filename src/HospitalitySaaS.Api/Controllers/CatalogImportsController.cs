@@ -44,6 +44,7 @@ public sealed class CatalogImportsController : ControllerBase
     private readonly InventoryService _inventory;
     private readonly StorefrontChannelSyncService _channelSync;
     private readonly ContractMealPlanService _mealPlans;
+    private readonly MealTypeCatalogService _mealTypes;
 
     public CatalogImportsController(
         AppDbContext db,
@@ -51,7 +52,8 @@ public sealed class CatalogImportsController : ControllerBase
         PlatformModuleBillingService billing,
         InventoryService inventory,
         StorefrontChannelSyncService channelSync,
-        ContractMealPlanService mealPlans)
+        ContractMealPlanService mealPlans,
+        MealTypeCatalogService mealTypes)
     {
         _db = db;
         _tenantContext = tenantContext;
@@ -59,6 +61,7 @@ public sealed class CatalogImportsController : ControllerBase
         _inventory = inventory;
         _channelSync = channelSync;
         _mealPlans = mealPlans;
+        _mealTypes = mealTypes;
     }
 
     [HttpPost("preview")]
@@ -177,6 +180,10 @@ public sealed class CatalogImportsController : ControllerBase
         var existingCategoryNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var existingItemNames = new List<(string Name, string? Sku)>();
         var existingScheduleKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var activeMealTypes = importType == "meal_plan_schedules"
+            ? (await _mealTypes.GetActiveCodesAsync(_tenantContext.TenantId ?? Guid.Empty, ct))
+                .ToHashSet(StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
 
         if (venueId is Guid selectedVenue && importType == "inventory_items")
         {
@@ -301,7 +308,12 @@ public sealed class CatalogImportsController : ControllerBase
                         errors.Add(planError);
                     break;
                 case "meal_plan_schedules":
+                    var mealType = MealTypeCatalogService.NormalizeCode(Value(row, "meal_type"));
                     if (string.IsNullOrWhiteSpace(name)) errors.Add("Name is required.");
+                    if (mealType is null)
+                        errors.Add("MealType is required.");
+                    else if (!activeMealTypes.Contains(mealType))
+                        errors.Add("MealType must match an active meal type in the tenant catalog.");
                     if (!DateOnly.TryParseExact(Value(row, "valid_from"), "yyyy-MM-dd",
                             CultureInfo.InvariantCulture, DateTimeStyles.None, out var validFrom)
                         || !DateOnly.TryParseExact(Value(row, "valid_to"), "yyyy-MM-dd",
@@ -310,7 +322,7 @@ public sealed class CatalogImportsController : ControllerBase
                     else if (validTo < validFrom)
                         errors.Add("ValidTo must be on or after ValidFrom.");
                     else if (existingScheduleKeys.Contains(ScheduleKey(name ?? string.Empty, validFrom,
-                                 Value(row, "meal_type")?.ToUpperInvariant() ?? "LUNCH")))
+                                 mealType ?? string.Empty)))
                         action = "update";
                     if (string.IsNullOrWhiteSpace(Value(row, "menu_item_name")))
                         errors.Add("Menu item name is required.");
@@ -321,10 +333,6 @@ public sealed class CatalogImportsController : ControllerBase
                     if (!string.IsNullOrWhiteSpace(Value(row, "active_days"))
                         && !ContractMealPlanService.TryNormalizeDays(Value(row, "active_days"), out _))
                         errors.Add("ActiveDays must contain valid weekday names.");
-                    if (!string.IsNullOrWhiteSpace(Value(row, "meal_type"))
-                        && !new[] { "BREAKFAST", "LUNCH", "DINNER", "SNACK" }
-                            .Contains(Value(row, "meal_type")!.ToUpperInvariant(), StringComparer.Ordinal))
-                        errors.Add("MealType must be BREAKFAST, LUNCH, DINNER, or SNACK.");
                     break;
             }
 
@@ -340,7 +348,7 @@ public sealed class CatalogImportsController : ControllerBase
                 .GroupBy(entry => ScheduleKey(
                     Value(entry.row, "name")!,
                     DateOnly.ParseExact(Value(entry.row, "valid_from")!, "yyyy-MM-dd", CultureInfo.InvariantCulture),
-                    Value(entry.row, "meal_type")?.ToUpperInvariant() ?? "LUNCH"));
+                    MealTypeCatalogService.NormalizeCode(Value(entry.row, "meal_type")) ?? string.Empty));
             foreach (var group in groups)
             {
                 var consistencyFields = new[] { "valid_to", "active_days", "shift_pattern" };
@@ -521,14 +529,14 @@ public sealed class CatalogImportsController : ControllerBase
             var grouped = rows.GroupBy(row => ScheduleKey(
                 Value(row, "name")!.Trim(),
                 DateOnly.Parse(Value(row, "valid_from")!, CultureInfo.InvariantCulture),
-                Value(row, "meal_type")?.ToUpperInvariant() ?? "LUNCH"));
+                MealTypeCatalogService.NormalizeCode(Value(row, "meal_type"))!));
             foreach (var group in grouped)
             {
                 var first = group.First();
                 var name = Value(first, "name")!.Trim();
                 var validFrom = DateOnly.Parse(Value(first, "valid_from")!, CultureInfo.InvariantCulture);
                 var validTo = DateOnly.Parse(Value(first, "valid_to")!, CultureInfo.InvariantCulture);
-                var mealType = Value(first, "meal_type")?.ToUpperInvariant() ?? "LUNCH";
+                var mealType = MealTypeCatalogService.NormalizeCode(Value(first, "meal_type"))!;
                 var items = group.Where(row => !string.IsNullOrWhiteSpace(Value(row, "menu_item_name")))
                     .Select(row => new ScheduleMenuItem
                     {

@@ -2,7 +2,7 @@ import { showError } from '../../components/shared';
 import { useState, useEffect } from 'react';
 import { Routes, Route, Link } from 'react-router-dom';
 import {
-  Building2, Users, Calendar, ClipboardList, CreditCard, LinkIcon,
+  Building2, Users, Calendar, ClipboardList, CreditCard, LinkIcon, Settings2,
   Plus, TrendingUp, UtensilsCrossed, ChefHat, DollarSign,
   FileText, Layers3,
 } from 'lucide-react';
@@ -16,12 +16,14 @@ import { KitchenSummaryPage } from './KitchenSummaryPage';
 import { EntityFormModal } from './EntityFormModal';
 import { ContractMealPlansPage } from './ContractMealPlansPage';
 import { EntityInvoicesPage } from './EntityInvoicesPage';
+import { MealTypesPage } from './MealTypesPage';
 
 export default function MealBookingPage() {
   return (
     <Routes>
       <Route index element={<Dashboard />} />
       <Route path="plans" element={<ContractMealPlansPage />} />
+      <Route path="meal-types" element={<MealTypesPage />} />
       <Route path="entities/:entityId/invoices" element={<EntityInvoicesPage />} />
       <Route path="entities/:entityId/members" element={<EntityMembersPage />} />
       <Route path="entities/:entityId/orders" element={<EntityOrdersPage />} />
@@ -78,6 +80,9 @@ function Dashboard() {
         <div className="flex gap-2">
           <Link to="plans" className="border border-gray-300 text-gray-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-gray-50">
             <Layers3 className="w-4 h-4" /> Contract Plans
+          </Link>
+          <Link to="meal-types" className="border border-gray-300 text-gray-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-gray-50">
+            <Settings2 className="w-4 h-4" /> Meal Types
           </Link>
           <Link to="kitchen" className="border border-gray-300 text-gray-700 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-gray-50">
             <ChefHat className="w-4 h-4" /> Kitchen Report

@@ -10,7 +10,8 @@ public record StorefrontSettingsDto(
     string? Tagline, string? Description, string? LogoUrl, string? PrimaryColor,
     string? ContactPhone, string? ContactEmail, string? Address, string? OpeningHours,
     decimal MinOrderAmount, bool OrderingPaused, string? PausedMessage,
-    string? ShopName = null, string? TermsAndConditions = null, string? PrivacyPolicy = null);
+    string? ShopName = null, string? TermsAndConditions = null, string? PrivacyPolicy = null,
+    string? WallpaperUrl = null, string ProductHoverEffect = "lift");
 
 public record SettingsResult(bool Success, string? Error);
 
@@ -61,6 +62,8 @@ public class StorefrontSettingsService
         s.Description = Clean(dto.Description);
         s.LogoUrl = Clean(dto.LogoUrl);
         s.PrimaryColor = Clean(dto.PrimaryColor);
+        s.WallpaperUrl = Clean(dto.WallpaperUrl);
+        s.ProductHoverEffect = dto.ProductHoverEffect;
         s.TermsAndConditions = Clean(dto.TermsAndConditions);
         s.PrivacyPolicy = Clean(dto.PrivacyPolicy);
         s.ContactPhone = Clean(dto.ContactPhone);
@@ -80,9 +83,12 @@ public class StorefrontSettingsService
     private static string? Validate(StorefrontSettingsDto d)
     {
         if (d.PrimaryColor is { Length: > 0 } c && !Hex.IsMatch(c)) return "Colour must look like #1a2b3c.";
-        if (d.LogoUrl is { Length: > 0 } u &&
-            (!Uri.TryCreate(u, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || u.Length > 500))
-            return "Logo must be an https:// link.";
+        if (!IsSafeImageUrl(d.LogoUrl))
+            return "Logo must use an https:// link or a same-site uploaded image.";
+        if (!IsSafeImageUrl(d.WallpaperUrl))
+            return "Wallpaper must use an https:// link or a same-site uploaded image.";
+        if (d.ProductHoverEffect is not ("none" or "lift" or "reveal"))
+            return "Choose a supported product hover effect.";
         if (d.MinOrderAmount < 0 || d.MinOrderAmount > 1_000_000) return "Minimum order must be between 0 and 1,000,000.";
         if (d.Tagline?.Length > 160) return "Tagline is limited to 160 characters.";
         if (d.ShopName?.Length > 120) return "Shop name is limited to 120 characters.";
@@ -96,8 +102,20 @@ public class StorefrontSettingsService
 
     private static string? Clean(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
 
+    private static bool IsSafeImageUrl(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return true;
+        if (value.Length > 500) return false;
+        if (Uri.TryCreate(value, UriKind.Absolute, out var uri))
+            return uri.Scheme == Uri.UriSchemeHttps;
+        return value.StartsWith("/", StringComparison.Ordinal)
+            && !value.StartsWith("//", StringComparison.Ordinal)
+            && !value.Contains('\\')
+            && !value.Any(char.IsWhiteSpace);
+    }
+
     private static StorefrontSettingsDto ToDto(StorefrontSettings s) => new(
         s.Tagline, s.Description, s.LogoUrl, s.PrimaryColor, s.ContactPhone, s.ContactEmail,
         s.Address, s.OpeningHours, s.MinOrderAmount, s.OrderingPaused, s.PausedMessage,
-        s.ShopName, s.TermsAndConditions, s.PrivacyPolicy);
+        s.ShopName, s.TermsAndConditions, s.PrivacyPolicy, s.WallpaperUrl, s.ProductHoverEffect);
 }

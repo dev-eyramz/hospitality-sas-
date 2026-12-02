@@ -37,6 +37,13 @@ public record PlaceOrderRequest(
     string? ExternalOrderId = null);
 
 public record OrderOperationResult(bool Success, string? Error, Guid? OrderId = null);
+public record OrderWorkflowOptionsDto(
+    IReadOnlyList<string> Statuses,
+    IReadOnlyList<string> FulfillmentTypes,
+    IReadOnlyList<string> Channels,
+    IReadOnlyDictionary<string, IReadOnlyList<string>> AllowedTransitions,
+    IReadOnlyList<string> LineMutableStatuses,
+    string? CurrencyCode);
 
 /// <summary>
 /// Tax is computed per line item via TaxService (see 026_tax_rates.sql
@@ -512,6 +519,17 @@ public class OrderService
     // the guest already got), both of which have their own endpoints.
     private static readonly OrderStatus[] LineMutableStatuses =
         { OrderStatus.Placed, OrderStatus.Confirmed, OrderStatus.Preparing };
+
+    public static OrderWorkflowOptionsDto GetWorkflowOptions(string? currencyCode) =>
+        new(
+            Enum.GetNames<OrderStatus>(),
+            Enum.GetNames<FulfillmentType>(),
+            Enum.GetNames<OrderChannel>(),
+            ValidTransitions.ToDictionary(
+                transition => transition.Key.ToString(),
+                transition => (IReadOnlyList<string>)transition.Value.Select(status => status.ToString()).ToArray()),
+            LineMutableStatuses.Select(status => status.ToString()).ToArray(),
+            currencyCode);
 
     /// <summary>
     /// Adds one line to an existing order — same availability/

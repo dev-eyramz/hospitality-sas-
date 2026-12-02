@@ -20,17 +20,22 @@ public class MealPortalController : ControllerBase
     private readonly MealPlanScheduleService _scheduleService;
     private readonly EntityMemberService _memberService;
     private readonly ContractEntityService _entityService;
+    private readonly MealPortalOtpService _otpService;
+    private readonly EntityAdminPortalService _adminPortalService;
 
     public MealPortalController(
         AccessLinkService linkService, MealOrderService orderService,
         MealPlanScheduleService scheduleService, EntityMemberService memberService,
-        ContractEntityService entityService)
+        ContractEntityService entityService, MealPortalOtpService otpService,
+        EntityAdminPortalService adminPortalService)
     {
         _linkService = linkService;
         _orderService = orderService;
         _scheduleService = scheduleService;
         _memberService = memberService;
         _entityService = entityService;
+        _otpService = otpService;
+        _adminPortalService = adminPortalService;
     }
 
     /// <summary>
@@ -49,14 +54,21 @@ public class MealPortalController : ControllerBase
             return NotFound(new { message = "Entity not found." });
 
         var members = await _memberService.ListAsync(entityId.Value, ct);
+        var allowedMealTypes = await _linkService.GetAllowedMealTypesAsync(token, ct);
 
         return Ok(new
         {
             entityId = entityId.Value,
             entityName = entity.Name,
             entityType = entity.EntityType,
-            allowedMealTypes = entity.ActiveDays,
-            members = members.Select(m => new { m.Id, m.FirstName, m.LastName, m.ExternalId })
+            currency = entity.Currency,
+            allowedMealTypes = string.Join(',', allowedMealTypes),
+            members = members.Select(m => new
+            {
+                m.Id, m.FirstName, m.LastName, m.ExternalId,
+                hasEmail = !string.IsNullOrWhiteSpace(m.Email),
+                hasPhone = !string.IsNullOrWhiteSpace(m.Phone)
+            })
         });
     }
 
@@ -76,27 +88,39 @@ public class MealPortalController : ControllerBase
         if (entity is null) return NotFound();
 
         var schedules = await _scheduleService.GetAvailableAsync(entity.TenantId, date, mealType, ct);
-        return Ok(schedules);
+        var allowedMealTypes = await _linkService.GetAllowedMealTypesAsync(token, ct);
+        return Ok(schedules.Where(schedule => allowedMealTypes.Contains(schedule.MealType, StringComparer.Ordinal)));
     }
 
-    /// <summary>
-    /// Places a meal order via the portal (using access link token).
-    /// </summary>
-    [HttpPost("order")]
-    public async Task<IActionResult> PlaceOrder([FromBody] PortalOrderRequest request, CancellationToken ct)
+    [HttpPost("request-code")]
+    public async Task<IActionResult> RequestCode([FromBody] PortalOtpRequest request, CancellationToken ct)
     {
-        var (isValid, entityId, error) = await _linkService.ValidateLinkAsync(request.Token, ct);
-        if (!isValid || entityId is null)
-            return BadRequest(new { message = error });
+        var result = await _otpService.RequestCodeAsync(
+            request.Token, request.MemberId, request.Channel, ct);
+        return result.Success
+            ? Ok(new { result.ChallengeId, result.Channel, result.Destination })
+            : BadRequest(new { message = result.Error });
+    }
 
+    [HttpPost("verify-code")]
+    public async Task<IActionResult> VerifyCode([FromBody] PortalOtpVerifyRequest request, CancellationToken ct)
+    {
+        var result = await _otpService.VerifyCodeAsync(request.ChallengeId, request.Code, ct);
+        return result.Success
+            ? Ok(new { result.AuthenticationToken, result.MemberId })
+            : BadRequest(new { message = result.Error });
+    }
+
+    [HttpPost("orders")]
+    public async Task<IActionResult> PlaceOrders([FromBody] PortalOrderRequest request, CancellationToken ct)
+    {
         try
         {
-            var order = await _orderService.PlaceOrderAsync(entityId.Value, new MealOrderService.PlaceOrderRequest(
-                request.MemberId, request.MealDate, request.MealType,
-                request.MenuItemName, request.MenuItemId,
-                request.Quantity, request.Preferences
-            ), ct);
-            return Ok(order);
+            var result = await _otpService.SubmitOrdersAsync(
+                request.Token, request.AuthenticationToken, request.MemberId, request.Selections, ct);
+            return result.Success
+                ? Ok(result.Orders)
+                : BadRequest(new { message = result.Error });
         }
         catch (InvalidOperationException ex)
         {
@@ -109,14 +133,15 @@ public class MealPortalController : ControllerBase
     /// </summary>
     [HttpGet("preferences")]
     public async Task<IActionResult> GetPreferences(
-        [FromQuery] string token, [FromQuery] Guid memberId, CancellationToken ct)
+        [FromQuery] string token, CancellationToken ct)
     {
-        var (isValid, entityId, _) = await _linkService.ValidateLinkAsync(token, ct);
-        if (!isValid || entityId is null)
+        var authenticationToken = Request.Headers["X-Meal-Portal-Token"].ToString();
+        var auth = await _otpService.AuthenticateForLinkAsync(token, authenticationToken, ct);
+        if (auth is null)
             return BadRequest(new { message = "Invalid or expired link." });
 
-        var member = await _memberService.GetAsync(memberId, ct);
-        if (member is null || member.ContractEntityId != entityId.Value)
+        var member = await _memberService.GetAsync(auth.MemberId, ct);
+        if (member is null || member.ContractEntityId != auth.ContractEntityId)
             return NotFound(new { message = "Member not found." });
 
         return Ok(member.Preferences);
@@ -128,12 +153,13 @@ public class MealPortalController : ControllerBase
     [HttpPut("preferences")]
     public async Task<IActionResult> UpdatePreferences([FromBody] PortalPreferencesRequest request, CancellationToken ct)
     {
-        var (isValid, entityId, error) = await _linkService.ValidateLinkAsync(request.Token, ct);
-        if (!isValid || entityId is null)
-            return BadRequest(new { message = error });
+        var auth = await _otpService.AuthenticateForLinkAsync(
+            request.Token, request.AuthenticationToken, ct);
+        if (auth is null || auth.MemberId != request.MemberId)
+            return BadRequest(new { message = "Verify your identity before updating preferences." });
 
-        var member = await _memberService.GetAsync(request.MemberId, ct);
-        if (member is null || member.ContractEntityId != entityId.Value)
+        var member = await _memberService.GetAsync(auth.MemberId, ct);
+        if (member is null || member.ContractEntityId != auth.ContractEntityId)
             return NotFound(new { message = "Member not found." });
 
         var prefs = await _memberService.UpdatePreferencesAsync(request.MemberId, new EntityMemberService.UpdatePreferencesRequest(
@@ -151,26 +177,64 @@ public class MealPortalController : ControllerBase
     /// </summary>
     [HttpGet("my-orders")]
     public async Task<IActionResult> GetMyOrders(
-        [FromQuery] string token, [FromQuery] Guid memberId, CancellationToken ct)
+        [FromQuery] string token, CancellationToken ct)
     {
-        var (isValid, entityId, _) = await _linkService.ValidateLinkAsync(token, ct);
-        if (!isValid || entityId is null)
+        var authenticationToken = Request.Headers["X-Meal-Portal-Token"].ToString();
+        var auth = await _otpService.AuthenticateForLinkAsync(token, authenticationToken, ct);
+        if (auth is null)
             return BadRequest(new { message = "Invalid or expired link." });
 
-        var orders = await _orderService.ListOrdersAsync(entityId.Value, null, null, ct);
-        var memberOrders = orders.Where(o => o.MemberId == memberId).ToList();
+        var orders = await _orderService.ListOrdersAsync(auth.ContractEntityId, null, null, ct);
+        var memberOrders = orders.Where(o => o.MemberId == auth.MemberId).ToList();
         return Ok(memberOrders);
+    }
+
+    [HttpGet("admin/validate")]
+    public async Task<IActionResult> ValidateAdminLink([FromQuery] string token, CancellationToken ct)
+    {
+        var info = await _adminPortalService.ValidateLinkAsync(token, ct);
+        return info is null ? BadRequest(new { message = "This dashboard link is invalid, expired, or revoked." }) : Ok(info);
+    }
+
+    [HttpPost("admin/request-code")]
+    public async Task<IActionResult> RequestAdminCode([FromBody] EntityAdminOtpRequest request, CancellationToken ct)
+    {
+        var result = await _adminPortalService.RequestCodeAsync(request.Token, request.Channel, ct);
+        return result.Success
+            ? Ok(new { result.ChallengeId, result.Channel, result.Destination })
+            : BadRequest(new { message = result.Error });
+    }
+
+    [HttpPost("admin/verify-code")]
+    public async Task<IActionResult> VerifyAdminCode([FromBody] EntityAdminOtpVerifyRequest request, CancellationToken ct)
+    {
+        var result = await _adminPortalService.VerifyCodeAsync(request.ChallengeId, request.Code, ct);
+        return result.Success
+            ? Ok(new { result.AuthenticationToken })
+            : BadRequest(new { message = result.Error });
+    }
+
+    [HttpGet("admin/dashboard")]
+    public async Task<IActionResult> GetAdminDashboard([FromQuery] string token, CancellationToken ct)
+    {
+        var sessionToken = Request.Headers["X-Entity-Admin-Token"].ToString();
+        var dashboard = await _adminPortalService.GetDashboardAsync(token, sessionToken, ct);
+        return dashboard is null
+            ? Unauthorized(new { message = "Verify with the entity admin's registered email or phone to view this dashboard." })
+            : Ok(dashboard);
     }
 }
 
+public record PortalOtpRequest(string Token, Guid MemberId, string Channel);
+public record PortalOtpVerifyRequest(Guid ChallengeId, string Code);
+public record EntityAdminOtpRequest(string Token, string Channel);
+public record EntityAdminOtpVerifyRequest(Guid ChallengeId, string Code);
 public record PortalOrderRequest(
-    string Token, Guid MemberId, DateOnly MealDate, string MealType,
-    string MenuItemName, Guid? MenuItemId,
-    int Quantity = 1, Dictionary<string, object>? Preferences = null
-);
+    string Token, string AuthenticationToken, Guid MemberId,
+    List<MealOrderService.OrderSelection> Selections);
 
 public record PortalPreferencesRequest(
-    string Token, Guid MemberId,
+    string Token, string AuthenticationToken, Guid MemberId,
     bool? IsVegetarian = null, bool? IsVegan = null, bool? IsHalal = null,
     string? SaltLevel = null, string? PepperLevel = null,
     bool? NoOnions = null, bool? NoGarlic = null, bool? NoDairy = null, bool? NoGluten = null, bool? NoNuts = null,

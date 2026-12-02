@@ -146,11 +146,29 @@ export function PlatformAdminTenantsPage() {
 
 function OnboardTenantModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [form, setForm] = useState({
-    tenantName: '', subdomain: '', venueTypeDefault: 'Restaurant', planTier: 'standard',
-    ownerEmail: '', ownerPassword: '', firstVenueName: '', firstVenueType: 'Restaurant',
+    tenantName: '', subdomain: '', venueTypeDefault: '', planTier: '',
+    ownerEmail: '', ownerPassword: '', firstVenueName: '', firstVenueType: '',
+    countryCode: '', currencyCode: '', timeZone: '',
   });
+  const [options, setOptions] = useState<{
+    venueTypes: string[];
+    plans: { planKey: string; displayName: string }[];
+    currencies: { code: string; name: string }[];
+    timeZones: string[];
+  } | null>(null);
   const [error, setError] = useState('');
+  const [optionsError, setOptionsError] = useState('');
+  const [loadingOptions, setLoadingOptions] = useState(true);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api.get<typeof options>('/platform-admin/tenants/onboarding-options')
+      .then(result => { if (active) setOptions(result); })
+      .catch(err => { if (active) setOptionsError(err instanceof Error ? err.message : 'Could not load tenant setup options.'); })
+      .finally(() => { if (active) setLoadingOptions(false); });
+    return () => { active = false; };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -175,19 +193,39 @@ function OnboardTenantModal({ onClose, onDone }: { onClose: () => void; onDone: 
     <Modal title="Onboard New Tenant" onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && <div role="alert" className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm"><AlertCircle size={16} />{error}</div>}
+        {optionsError && <div role="alert" className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm"><AlertCircle size={16} />{optionsError}</div>}
+        {loadingOptions && <p className="text-sm text-slate-500">Loading setup options…</p>}
         <div className="grid grid-cols-2 gap-4">
           <Input label="Tenant Name" value={form.tenantName} onChange={v => update('tenantName', v)} required />
           <Input label="Subdomain" value={form.subdomain} onChange={v => update('subdomain', v)} required />
-          <Input label="Plan Tier" value={form.planTier} onChange={v => update('planTier', v)} required />
-          <Select label="Venue Type" value={form.venueTypeDefault} onChange={v => update('venueTypeDefault', v)} options={['Restaurant', 'Bar', 'Spot', 'Lounge']} />
+          <label className="block text-sm font-medium text-slate-700">Plan
+            <select value={form.planTier} onChange={e => update('planTier', e.target.value)} required disabled={loadingOptions || !options?.plans.length} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm">
+              <option value="">Select a plan</option>
+              {options?.plans.map(plan => <option key={plan.planKey} value={plan.planKey}>{plan.displayName}</option>)}
+            </select>
+          </label>
+          <Select label="Default Venue Type" value={form.venueTypeDefault} onChange={v => update('venueTypeDefault', v)} options={options?.venueTypes ?? []} />
           <Input label="Owner Email" value={form.ownerEmail} onChange={v => update('ownerEmail', v)} type="email" required />
           <Input label="Owner Password" value={form.ownerPassword} onChange={v => update('ownerPassword', v)} type="password" required />
           <Input label="First Venue Name" value={form.firstVenueName} onChange={v => update('firstVenueName', v)} placeholder="Leave blank for auto" />
-          <Select label="First Venue Type" value={form.firstVenueType} onChange={v => update('firstVenueType', v)} options={['Restaurant', 'Bar', 'Spot', 'Lounge']} />
+          <Select label="First Venue Type" value={form.firstVenueType} onChange={v => update('firstVenueType', v)} options={options?.venueTypes ?? []} required />
+          <Input label="Country Code (ISO 3166-1 alpha-2, optional)" value={form.countryCode} onChange={v => update('countryCode', v)} />
+          <label className="block text-sm font-medium text-slate-700">Currency
+            <select value={form.currencyCode} onChange={e => update('currencyCode', e.target.value)} required disabled={loadingOptions || !options?.currencies.length} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm">
+              <option value="">Select a currency</option>
+              {options?.currencies.map(currency => <option key={currency.code} value={currency.code}>{currency.code} · {currency.name}</option>)}
+            </select>
+          </label>
+          <label className="block text-sm font-medium text-slate-700">Time Zone
+            <select value={form.timeZone} onChange={e => update('timeZone', e.target.value)} required disabled={loadingOptions || !options?.timeZones.length} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm">
+              <option value="">Select a time zone</option>
+              {options?.timeZones.map(timeZone => <option key={timeZone} value={timeZone}>{timeZone}</option>)}
+            </select>
+          </label>
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} className="px-4 py-2.5 text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 text-sm font-medium">Cancel</button>
-          <button type="submit" disabled={loading} className="px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold disabled:opacity-50 shadow-xs">
+          <button type="submit" disabled={loading || loadingOptions || !!optionsError || !options?.plans.length || !options?.venueTypes.length || !options?.currencies.length} className="px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold disabled:opacity-50 shadow-xs">
             {loading ? 'Creating...' : 'Onboard Tenant'}
           </button>
         </div>
@@ -1276,11 +1314,12 @@ function Input({ label, value, onChange, type = 'text', required, placeholder }:
   );
 }
 
-function Select({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: string[] }) {
+function Select({ label, value, onChange, options, required = false }: { label: string; value: string; onChange: (v: string) => void; options: string[]; required?: boolean }) {
   return (
     <div>
       <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">{label}</label>
-      <select value={value} onChange={e => onChange(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-hidden focus:ring-2 focus:ring-indigo-500 bg-white">
+      <select value={value} onChange={e => onChange(e.target.value)} required={required} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-hidden focus:ring-2 focus:ring-indigo-500 bg-white">
+        <option value="">{required ? 'Select an option' : 'No default'}</option>
         {options.map(o => <option key={o} value={o}>{o}</option>)}
       </select>
     </div>

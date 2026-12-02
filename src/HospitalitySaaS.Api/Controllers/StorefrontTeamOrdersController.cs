@@ -9,7 +9,7 @@ namespace HospitalitySaaS.Api.Controllers;
 
 public record TeamMealOrderDto(
     DateOnly MealDate,
-    [property: Required, StringLength(20)] string MealType,
+    [property: Required, StringLength(40)] string MealType,
     [property: Required, StringLength(200)] string MenuItemName,
     Guid? MenuItemId,
     [property: Range(1, 20)] int Quantity = 1);

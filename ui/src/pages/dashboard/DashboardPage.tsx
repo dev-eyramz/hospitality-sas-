@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { DollarSign, ShoppingCart, ChefHat, TrendingUp, TrendingDown, AlertTriangle, Store } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { useNavigate } from 'react-router-dom';
-import { reportsApi, ordersApi, kitchenApi, storefrontAdminApi } from '../../lib/services';
+import { reportsApi, ordersApi, kitchenApi, storefrontAdminApi, venuesApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, VenueSelector } from '../../components/shared';
 import { useAuth } from '../../hooks/useAuth';
@@ -143,6 +143,12 @@ export function DashboardPage() {
     !!venueId && !isJobRoleUser
   );
 
+  const { data: selectedVenue, loading: venueLoading, error: venueError, refresh: refreshVenue } = useApi(
+    () => venueId ? venuesApi.get(venueId) : Promise.resolve(null),
+    [venueId],
+    !!venueId && !isJobRoleUser
+  );
+
   const { data: recentOrders, loading: ordersLoading } = useApi(
     () => ordersApi.list(venueId),
     [venueId],
@@ -173,7 +179,7 @@ export function DashboardPage() {
     return <RoleDashboard workspaceLinks={workspaceLinks} />;
   }
 
-  const loading = salesLoading || itemsLoading || ordersLoading || stockLoading || ticketsLoading;
+  const loading = salesLoading || itemsLoading || ordersLoading || stockLoading || ticketsLoading || venueLoading;
   const venueSelector = (
     <div className="flex items-center gap-4">
       <label className="text-sm font-medium text-gray-700">Venue:</label>
@@ -182,8 +188,13 @@ export function DashboardPage() {
   );
   if (!venueId) return <div className="space-y-6">{venueSelector}</div>;
   if (loading) return <div className="space-y-6">{venueSelector}<LoadingSpinner message="Loading dashboard..." /></div>;
+  if (venueError) return <div className="space-y-6">{venueSelector}<ErrorBanner error={venueError} onRetry={refreshVenue} /></div>;
+  if (!selectedVenue?.currencyCode) return <div className="space-y-6">{venueSelector}<ErrorBanner error="Configure a supported currency for the selected venue before viewing financial totals." /></div>;
   if (salesError) return <div className="space-y-6">{venueSelector}<ErrorBanner error={salesError} onRetry={refresh} /></div>;
 
+  const currencyCode = selectedVenue.currencyCode;
+  const formatMoney = (amount: number) =>
+    new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode }).format(amount);
   const activeTickets = (tickets ?? []).filter(t => t.status !== 'Bumped' && t.status !== 'Voided');
   const lateTickets = activeTickets.filter(t => t.ageSeverity === 'Late').length;
   const orders = (recentOrders ?? []).slice(0, 5);
@@ -239,15 +250,15 @@ export function DashboardPage() {
         <StatCard
           icon={<DollarSign />}
           label="Revenue (7 days)"
-          value={salesSummary ? `$${salesSummary.revenue.toLocaleString()}` : '$0'}
+          value={formatMoney(salesSummary?.revenue ?? 0)}
           change={salesSummary ? `${salesSummary.orderCount} orders` : 'No data'}
           up
         />
         <StatCard
           icon={<ShoppingCart />}
           label="Avg Order Value"
-          value={salesSummary ? `$${salesSummary.averageOrderValue.toFixed(2)}` : '$0'}
-          change={salesSummary ? `$${salesSummary.tipsCollected.toLocaleString()} tips` : ''}
+          value={formatMoney(salesSummary?.averageOrderValue ?? 0)}
+          change={salesSummary ? `${formatMoney(salesSummary.tipsCollected)} tips` : ''}
           up
         />
         <StatCard
@@ -277,12 +288,12 @@ export function DashboardPage() {
               <BarChart data={topItems}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
                 <XAxis dataKey="menuItemName" stroke="var(--chart-axis)" tick={{ fill: 'var(--chart-axis)' }} fontSize={11} angle={-15} textAnchor="end" height={50} />
-                <YAxis stroke="var(--chart-axis)" tick={{ fill: 'var(--chart-axis)' }} fontSize={12} tickFormatter={v => `$${v}`} />
+                <YAxis stroke="var(--chart-axis)" tick={{ fill: 'var(--chart-axis)' }} fontSize={12} tickFormatter={v => formatMoney(Number(v))} />
                 <Tooltip
                   contentStyle={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)', borderRadius: '0.75rem' }}
                   labelStyle={{ color: 'var(--text-primary)' }}
                   itemStyle={{ color: 'var(--text-secondary)' }}
-                  formatter={value => [typeof value === 'number' ? `$${value.toFixed(2)}` : String(value ?? ''), 'Revenue']}
+                  formatter={value => [typeof value === 'number' ? formatMoney(value) : String(value ?? ''), 'Revenue']}
                 />
                 <Bar dataKey="revenue" fill="var(--chart-blue)" radius={[6, 6, 0, 0]} />
               </BarChart>
@@ -344,7 +355,7 @@ export function DashboardPage() {
                     </div>
                   </div>
                   <div className="text-right ml-4">
-                    <p className="font-medium text-gray-900">${order.total.toFixed(2)}</p>
+                    <p className="font-medium text-gray-900">{formatMoney(order.total)}</p>
                     <p className="text-xs text-gray-400">{new Date(order.placedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
                   </div>
                 </div>

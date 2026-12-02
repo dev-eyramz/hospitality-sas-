@@ -46,6 +46,7 @@ const HotelPmsPage = lazy(() => import('./pages/hotel/HotelPmsPage').then(module
 const TaxRatesPage = lazy(() => import('./pages/tax-rates/TaxRatesPage').then(module => ({ default: module.TaxRatesPage })));
 const MealBookingPage = lazy(() => import('./pages/meal-booking/MealBookingPage'));
 const MealPortalPage = lazy(() => import('./pages/meal-booking/MealPortalPage'));
+const EntityAdminPortalPage = lazy(() => import('./pages/meal-booking/EntityAdminPortalPage'));
 const SecuritySettingsPage = lazy(() => import('./pages/settings/SecuritySettingsPage').then(module => ({ default: module.SecuritySettingsPage })));
 const NotificationPreferencesPage = lazy(() => import('./pages/settings/NotificationPreferencesPage').then(module => ({ default: module.NotificationPreferencesPage })));
 const UserAccessPage = lazy(() => import('./pages/settings/UserAccessPage').then(module => ({ default: module.UserAccessPage })));
@@ -107,6 +108,7 @@ export default function App() {
           <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
           <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/meal-portal/admin" element={<EntityAdminPortalPage />} />
           <Route path="/meal-portal" element={<MealPortalPage />} />
           <Route path="/auth/callback/google" element={<PublicRoute><OAuthCallbackPage provider="google" /></PublicRoute>} />
           <Route path="/auth/callback/apple" element={<PublicRoute><OAuthCallbackPage provider="apple" /></PublicRoute>} />
@@ -165,7 +167,7 @@ export default function App() {
           <Route path="audit-log" element={<PermissionGate controllers="AuditLogs"><ModuleGate moduleKey="audit_compliance_logs"><AuditLogsPage /></ModuleGate></PermissionGate>} />
           <Route path="hotel" element={<PermissionGate controllers="HotelPms"><ModuleGate moduleKey="hotel_pms"><HotelPmsPage /></ModuleGate></PermissionGate>} />
           <Route path="tax-rates" element={<PermissionGate controllers="TaxRates"><ModuleGate moduleKey="finance_accounting"><TaxRatesPage /></ModuleGate></PermissionGate>} />
-          <Route path="meal-booking/*" element={<PermissionGate controllers={['ContractEntities', 'MealPortal', 'ContractMealPlans']}><ModuleGate moduleKey="corporate_meal_portal"><MealBookingPage /></ModuleGate></PermissionGate>} />
+          <Route path="meal-booking/*" element={<PermissionGate controllers={['ContractEntities', 'MealPortal', 'ContractMealPlans', 'MealTypeOptions']}><ModuleGate moduleKey="corporate_meal_portal"><MealBookingPage /></ModuleGate></PermissionGate>} />
           <Route path="reports" element={<PermissionGate controllers="Reporting"><ModuleGate moduleKey="reporting_analytics"><ReportsPage /></ModuleGate></PermissionGate>} />
           <Route path="settings" element={<PermissionGate actions={[{ controller: 'TaxRates', action: 'List' }]}><SettingsPage /></PermissionGate>} />
           <Route path="settings/profile" element={<UserProfilePage />} />

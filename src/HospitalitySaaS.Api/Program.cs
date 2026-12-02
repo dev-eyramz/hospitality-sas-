@@ -502,10 +502,14 @@ try
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.ContractMealPlanService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.ContractInvoiceService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.EntityMemberService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.MealTypeCatalogService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.MealPlanScheduleService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.MealOrderService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.AccessLinkService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.CreditLedgerService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.MealBookingFinanceService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.MealPortalOtpService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.EntityAdminPortalService>();
 
     // --- MFA/2FA & OAuth/SSO ---
     builder.Services.AddScoped<HospitalitySaaS.Application.Auth.MfaService>();

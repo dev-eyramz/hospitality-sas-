@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using HospitalitySaaS.Api.Common;
+using HospitalitySaaS.Application.Files;
 using HospitalitySaaS.Application.Hotel;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
@@ -189,6 +190,7 @@ public sealed class HotelPmsController : ControllerBase
     private readonly HotelFolioService _folioService;
     private readonly HotelNightAuditService _nightAuditService;
     private readonly HotelPmsReportService _reportService;
+    private readonly FileUploadService _fileUploadService;
 
     public HotelPmsController(
         AppDbContext db,
@@ -198,7 +200,8 @@ public sealed class HotelPmsController : ControllerBase
         HotelReservationGroupService reservationGroupService,
         HotelFolioService folioService,
         HotelNightAuditService nightAuditService,
-        HotelPmsReportService reportService)
+        HotelPmsReportService reportService,
+        FileUploadService fileUploadService)
     {
         _db = db;
         _service = service;
@@ -208,6 +211,7 @@ public sealed class HotelPmsController : ControllerBase
         _folioService = folioService;
         _nightAuditService = nightAuditService;
         _reportService = reportService;
+        _fileUploadService = fileUploadService;
     }
 
     [HttpGet("room-types")]
@@ -436,7 +440,8 @@ public sealed class HotelPmsController : ControllerBase
                     room.RoomNumber,
                     room.Floor,
                     room.Status,
-                    room.FeaturesJson
+                    room.FeaturesJson,
+                    room.PhotoUrl
                 })
             .ToListAsync(ct);
         return Ok(rooms);
@@ -459,6 +464,44 @@ public sealed class HotelPmsController : ControllerBase
                 dto.Features),
             ct);
         return OperationResult(result);
+    }
+
+    [Authorize(Roles = "Owner,Manager")]
+    [HttpPost("rooms/{id:guid}/photos")]
+    [RequestSizeLimit(10 * 1024 * 1024)]
+    public async Task<IActionResult> UploadRoomPhoto(Guid id, IFormFile file, CancellationToken ct)
+    {
+        if (file is null || file.Length == 0)
+            return BadRequest(new { error = "No file was uploaded." });
+
+        var room = await _db.HotelRooms.FirstOrDefaultAsync(candidate => candidate.Id == id, ct);
+        if (room is null)
+            return NotFound();
+
+        var userIdValue = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        Guid? uploadedBy = Guid.TryParse(userIdValue, out var userId) ? userId : null;
+        await using var stream = file.OpenReadStream();
+        var result = await _fileUploadService.UploadAsync(
+            uploadedBy, file.FileName, file.ContentType, file.Length, stream, ct);
+        if (!result.Success)
+            return BadRequest(new { error = result.Error });
+
+        room.PhotoUrl = result.Url;
+        await _db.SaveChangesAsync(ct);
+        return Ok(new { photoUrl = result.Url });
+    }
+
+    [Authorize(Roles = "Owner,Manager")]
+    [HttpDelete("rooms/{id:guid}/photos")]
+    public async Task<IActionResult> DeleteRoomPhoto(Guid id, CancellationToken ct)
+    {
+        var room = await _db.HotelRooms.FirstOrDefaultAsync(candidate => candidate.Id == id, ct);
+        if (room is null)
+            return NotFound();
+
+        room.PhotoUrl = null;
+        await _db.SaveChangesAsync(ct);
+        return NoContent();
     }
 
     [HttpPut("rooms/{id:guid}/status")]

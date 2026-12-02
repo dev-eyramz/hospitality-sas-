@@ -7,22 +7,6 @@ import { ErrorBanner, LoadingSpinner } from '../../components/shared';
 import { api } from '../../lib/api';
 import { useMyPermissions } from '../../hooks/useMyPermissions';
 
-const jobRoles = [
-  { value: 'GeneralStaff', label: 'General staff' },
-  { value: 'FrontDesk', label: 'Front desk' },
-  { value: 'Housekeeping', label: 'Housekeeping' },
-  { value: 'Finance', label: 'Finance' },
-  { value: 'PayrollHr', label: 'Payroll / HR' },
-  { value: 'RestaurantOperations', label: 'Restaurant operations' },
-  { value: 'KitchenManager', label: 'Kitchen manager' },
-  { value: 'KitchenStaff', label: 'Kitchen staff' },
-  { value: 'InventoryPurchasing', label: 'Inventory / purchasing' },
-  { value: 'Server', label: 'Server' },
-  { value: 'Host', label: 'Host' },
-  { value: 'Bartender', label: 'Bartender' },
-  { value: 'Cashier', label: 'Cashier' },
-];
-
 type PermissionItem = {
   controller: string;
   action: string;
@@ -32,12 +16,6 @@ type PermissionItem = {
 };
 
 type JobRoleOption = { roleKey: string; name: string; isCustom: boolean; isAssignable: boolean };
-const defaultJobRoles: JobRoleOption[] = jobRoles.map(role => ({
-  roleKey: role.value,
-  name: role.label,
-  isCustom: false,
-  isAssignable: true,
-}));
 
 export function UserAccessPage() {
   const { user } = useAuth();
@@ -56,18 +34,20 @@ export function UserAccessPage() {
   const [selectedRoles, setSelectedRoles] = useState<Record<string, string[]>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ userId: string; text: string; success: boolean } | null>(null);
-  const [permissionRole, setPermissionRole] = useState(jobRoles[0]?.value ?? 'GeneralStaff');
+  const [permissionRole, setPermissionRole] = useState('');
   const [permissions, setPermissions] = useState<PermissionItem[]>([]);
   const [originalPermissions, setOriginalPermissions] = useState<PermissionItem[]>([]);
   const [permissionLoading, setPermissionLoading] = useState(false);
   const [permissionSaving, setPermissionSaving] = useState(false);
   const [permissionSearch, setPermissionSearch] = useState('');
   const [permissionMessage, setPermissionMessage] = useState('');
-  const [roleOptions, setRoleOptions] = useState<JobRoleOption[]>(defaultJobRoles);
+  const [roleOptions, setRoleOptions] = useState<JobRoleOption[]>([]);
+  const [rolesLoading, setRolesLoading] = useState(false);
   const [newRoleName, setNewRoleName] = useState('');
   const [roleNameEdit, setRoleNameEdit] = useState('');
   const [roleSaving, setRoleSaving] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRoles, setInviteRoles] = useState<string[]>([]);
   const [inviteMessage, setInviteMessage] = useState('');
   const [inviting, setInviting] = useState(false);
 
@@ -82,14 +62,28 @@ export function UserAccessPage() {
   }, [canManageRoles, canViewUsers, isOwner]);
 
   useEffect(() => {
-    if (!canManageRoles) return;
+    if (!canManageRoles && !(isOwner && canInviteUsers)) return;
+    let cancelled = false;
+    setRolesLoading(true);
     api.get<JobRoleOption[]>('/user-access/role-permissions/roles')
-      .then(setRoleOptions)
+      .then(roles => {
+        if (cancelled) return;
+        setRoleOptions(roles);
+        setPermissionRole(current => roles.some(role => role.roleKey === current)
+          ? current
+          : roles.find(role => role.isAssignable)?.roleKey ?? roles[0]?.roleKey ?? '');
+      })
       .catch(loadError => {
-        setRoleOptions(defaultJobRoles);
-        setPermissionMessage(loadError instanceof Error ? loadError.message : 'Failed to load tenant roles.');
+        if (!cancelled) {
+          setRoleOptions([]);
+          setPermissionMessage(loadError instanceof Error ? loadError.message : 'Failed to load tenant roles.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setRolesLoading(false);
       });
-  }, [canManageRoles]);
+    return () => { cancelled = true; };
+  }, [canManageRoles, canInviteUsers, isOwner]);
 
   useEffect(() => {
     setRoleNameEdit(roleOptions.find(role => role.roleKey === permissionRole)?.name ?? '');
@@ -135,8 +129,22 @@ export function UserAccessPage() {
     setInviting(true);
     setInviteMessage('');
     try {
-      await authApi.inviteUser(inviteEmail);
+      if (isOwner && inviteRoles.length === 0) {
+        setInviteMessage('Select at least one operational role for this user.');
+        return;
+      }
+      const invitation = await authApi.inviteUser(inviteEmail);
+      if (isOwner && inviteRoles.length > 0) {
+        try {
+          await authApi.updateJobRoles(invitation.id, inviteRoles);
+        } catch (roleError) {
+          if (canViewUsers) refresh();
+          setInviteMessage(`Invitation sent, but the role assignment failed: ${roleError instanceof Error ? roleError.message : 'Please assign roles from the user list.'}`);
+          return;
+        }
+      }
       setInviteEmail('');
+      setInviteRoles([]);
       setInviteMessage('Invitation sent. The user can set a password from the email link.');
       if (canViewUsers) refresh();
     } catch (inviteError) {
@@ -226,7 +234,9 @@ export function UserAccessPage() {
     try {
       await api.delete(`/user-access/role-permissions/roles/${encodeURIComponent(role.roleKey)}`);
       setRoleOptions(current => current.filter(option => option.roleKey !== role.roleKey));
-      setPermissionRole(defaultJobRoles[0]?.roleKey ?? 'GeneralStaff');
+      setPermissionRole(current => current === role.roleKey
+        ? roleOptions.find(option => option.roleKey !== role.roleKey)?.roleKey ?? ''
+        : current);
       setPermissions([]);
       setOriginalPermissions([]);
     } catch (deleteError) {
@@ -283,7 +293,28 @@ export function UserAccessPage() {
             className="input-field mt-1"
           />
         </label>
-        <button type="submit" disabled={inviting || !inviteEmail.trim()} className="btn-primary shrink-0">
+        {isOwner && <fieldset className="min-w-0 flex-1">
+          <legend className="mb-1 text-sm font-medium text-gray-700">Operational roles</legend>
+          {rolesLoading ? <p className="text-sm text-gray-500">Loading tenant roles…</p>
+            : roleOptions.filter(role => role.isAssignable).length === 0
+              ? <p role="alert" className="text-sm text-red-700">Tenant roles could not be loaded. Refresh before inviting staff.</p>
+              : <div className="flex flex-wrap gap-2">
+                {roleOptions.filter(role => role.isAssignable).map(role => (
+                  <label key={role.roleKey} className="flex items-center gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-700">
+                    <input
+                      type="checkbox"
+                      checked={inviteRoles.includes(role.roleKey)}
+                      onChange={() => setInviteRoles(current => current.includes(role.roleKey)
+                        ? current.filter(value => value !== role.roleKey)
+                        : [...current, role.roleKey])}
+                      className="rounded-sm border-gray-300 text-brand-600 focus:ring-brand-500"
+                    />
+                    {role.name}
+                  </label>
+                ))}
+              </div>}
+        </fieldset>}
+        <button type="submit" disabled={inviting || !inviteEmail.trim() || rolesLoading || (isOwner && !roleOptions.some(role => role.isAssignable))} className="btn-primary shrink-0">
           {inviting ? 'Sending invite...' : 'Send invitation'}
         </button>
         {inviteMessage && <p role="status" className="text-sm text-gray-600 sm:basis-full">{inviteMessage}</p>}

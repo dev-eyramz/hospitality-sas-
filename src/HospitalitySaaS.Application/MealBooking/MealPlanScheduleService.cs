@@ -12,11 +12,16 @@ public class MealPlanScheduleService
 {
     private readonly AppDbContext _db;
     private readonly TenantSessionCommandInterceptor _sessionInterceptor;
+    private readonly MealTypeCatalogService _mealTypes;
 
-    public MealPlanScheduleService(AppDbContext db, TenantSessionCommandInterceptor sessionInterceptor)
+    public MealPlanScheduleService(
+        AppDbContext db,
+        TenantSessionCommandInterceptor sessionInterceptor,
+        MealTypeCatalogService mealTypes)
     {
         _db = db;
         _sessionInterceptor = sessionInterceptor;
+        _mealTypes = mealTypes;
     }
 
     // DTOs
@@ -30,7 +35,7 @@ public class MealPlanScheduleService
 
     public record CreateScheduleRequest(
         string Name, DateOnly ValidFrom, DateOnly ValidTo,
-        string? ActiveDays, string MealType = "LUNCH",
+        string? ActiveDays, string MealType,
         string? ShiftPattern = null, List<ScheduleMenuItem>? MenuItems = null
     );
 
@@ -73,17 +78,20 @@ public class MealPlanScheduleService
     public async Task<List<ScheduleDto>> GetAvailableAsync(Guid tenantId, DateOnly date, string? mealType, CancellationToken ct)
     {
         var dayOfWeek = date.DayOfWeek.ToString().ToUpperInvariant();
+        var activeMealTypes = await _mealTypes.GetActiveCodesAsync(tenantId, ct);
+        var normalizedMealType = MealTypeCatalogService.NormalizeCode(mealType);
 
         var query = _db.MealPlanSchedules
             .AsNoTracking()
             .Where(s => s.TenantId == tenantId
+                && activeMealTypes.Contains(s.MealType)
                 && s.Status == "PUBLISHED"
                 && s.ValidFrom <= date
                 && s.ValidTo >= date
                 && s.ActiveDays.Contains(dayOfWeek));
 
-        if (mealType is not null)
-            query = query.Where(s => s.MealType == mealType);
+        if (normalizedMealType is not null)
+            query = query.Where(s => s.MealType == normalizedMealType);
 
         var schedules = await query.ToListAsync(ct);
         return schedules.Select(ToDto).ToList();
@@ -94,6 +102,10 @@ public class MealPlanScheduleService
     /// </summary>
     public async Task<ScheduleDto> CreateAsync(Guid tenantId, CreateScheduleRequest request, CancellationToken ct)
     {
+        var mealType = MealTypeCatalogService.NormalizeCode(request.MealType);
+        if (!await _mealTypes.IsActiveAsync(tenantId, mealType, ct))
+            throw new InvalidOperationException("Select an active meal type from this tenant's catalog.");
+
         var schedule = new MealPlanSchedule
         {
             TenantId = tenantId,
@@ -101,7 +113,7 @@ public class MealPlanScheduleService
             ValidFrom = request.ValidFrom,
             ValidTo = request.ValidTo,
             ActiveDays = request.ActiveDays ?? "MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY",
-            MealType = request.MealType,
+            MealType = mealType!,
             ShiftPattern = request.ShiftPattern,
             MenuItems = request.MenuItems ?? new List<ScheduleMenuItem>(),
             Status = "DRAFT",
@@ -127,7 +139,13 @@ public class MealPlanScheduleService
         if (request.ValidFrom.HasValue) schedule.ValidFrom = request.ValidFrom.Value;
         if (request.ValidTo.HasValue) schedule.ValidTo = request.ValidTo.Value;
         if (request.ActiveDays is not null) schedule.ActiveDays = request.ActiveDays;
-        if (request.MealType is not null) schedule.MealType = request.MealType;
+        if (request.MealType is not null)
+        {
+            var mealType = MealTypeCatalogService.NormalizeCode(request.MealType);
+            if (!await _mealTypes.IsActiveAsync(schedule.TenantId, mealType, ct))
+                throw new InvalidOperationException("Select an active meal type from this tenant's catalog.");
+            schedule.MealType = mealType!;
+        }
         if (request.ShiftPattern is not null) schedule.ShiftPattern = request.ShiftPattern;
         if (request.MenuItems is not null) schedule.MenuItems = request.MenuItems;
         if (request.Status is not null) schedule.Status = request.Status;
@@ -145,6 +163,8 @@ public class MealPlanScheduleService
     {
         var schedule = await _db.MealPlanSchedules.FirstOrDefaultAsync(s => s.Id == id, ct);
         if (schedule is null) return false;
+        if (!await _mealTypes.IsActiveAsync(schedule.TenantId, schedule.MealType, ct))
+            throw new InvalidOperationException("This schedule uses an inactive meal type. Choose an active type before publishing.");
 
         schedule.Status = "PUBLISHED";
         schedule.UpdatedAt = DateTimeOffset.UtcNow;

@@ -1,33 +1,72 @@
 import { showError, useDialogAccessibility } from '../../components/shared';
 import { useState, useEffect, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Plus, Copy, XCircle, DollarSign } from 'lucide-react';
+import { ArrowLeft, Plus, Copy, XCircle, DollarSign, ShieldCheck } from 'lucide-react';
 import { api } from '../../lib/api';
-import type { AccessLink, LedgerEntry } from '../../lib/mealBookingTypes';
+import type { AccessLink, LedgerEntry, MealTypeOption } from '../../lib/mealBookingTypes';
+
+interface MealFinanceAccount {
+  id: string;
+  code: string;
+  name: string;
+  accountType: string;
+  isActive: boolean;
+}
+
+interface MealFinanceSettings {
+  collectionAccountId: string | null;
+  prepaidLiabilityAccountId: string | null;
+  receivableAccountId: string | null;
+  mealRevenueAccountId: string | null;
+  baseCurrencyCode: string | null;
+  accounts: MealFinanceAccount[];
+}
+
+interface AdminAccessLink {
+  id: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+}
 
 export function AccessLinksPage() {
   const { entityId } = useParams<{ entityId: string }>();
   const [links, setLinks] = useState<AccessLink[]>([]);
+  const [adminLinks, setAdminLinks] = useState<AdminAccessLink[]>([]);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
+  const [mealTypes, setMealTypes] = useState<MealTypeOption[]>([]);
   const [balance, setBalance] = useState(0);
+  const [currency, setCurrency] = useState<string | null>(null);
+  const [financeSettings, setFinanceSettings] = useState<MealFinanceSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [showLinkForm, setShowLinkForm] = useState(false);
   const [showDepositForm, setShowDepositForm] = useState(false);
-  const [tab, setTab] = useState<'links' | 'ledger'>('links');
+  const [tab, setTab] = useState<'links' | 'ledger' | 'finance'>('links');
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
+  const [issuedAdminLink, setIssuedAdminLink] = useState<{ id: string; url: string } | null>(null);
+  const [creatingAdminLink, setCreatingAdminLink] = useState(false);
+  const [copiedAdminLink, setCopiedAdminLink] = useState(false);
 
   useEffect(() => { if (entityId) loadData(); }, [entityId]);
 
   async function loadData() {
     try {
-      const [linksData, ledgerData, balanceData] = await Promise.all([
+      const [linksData, ledgerData, balanceData, mealTypeData, entityData, financeData, adminLinksData] = await Promise.all([
         api.get<AccessLink[]>(`/meal-booking/entities/${entityId}/access-links`),
         api.get<LedgerEntry[]>(`/meal-booking/entities/${entityId}/ledger`, { limit: '50' }),
         api.get<{ balance: number }>(`/meal-booking/entities/${entityId}/balance`),
+        api.get<MealTypeOption[]>('/meal-booking/meal-types'),
+        api.get<{ currency: string }>(`/meal-booking/entities/${entityId}`),
+        api.get<MealFinanceSettings>('/meal-booking/finance-settings'),
+        api.get<AdminAccessLink[]>(`/meal-booking/entities/${entityId}/admin-access-links`),
       ]);
       setLinks(linksData);
       setLedger(ledgerData);
       setBalance(balanceData.balance);
+      setCurrency(entityData.currency);
+      setFinanceSettings(financeData);
+      setMealTypes(mealTypeData);
+      setAdminLinks(adminLinksData);
     } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
     finally { setLoading(false); }
   }
@@ -36,6 +75,13 @@ export function AccessLinksPage() {
     try {
       await api.post(`/meal-booking/entities/${entityId}/access-links/${linkId}/deactivate`);
       loadData();
+    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
+  }
+
+  async function saveFinanceSettings(values: Omit<MealFinanceSettings, 'baseCurrencyCode' | 'accounts'>) {
+    try {
+      await api.put('/meal-booking/finance-settings', values);
+      await loadData();
     } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
   }
 
@@ -48,6 +94,50 @@ export function AccessLinksPage() {
       setCopiedLinkId(link.id);
     } catch {
       showError('Could not copy the access link. Check clipboard permissions and try again.');
+    }
+  }
+
+  async function createAdminLink() {
+    if (!entityId) return;
+    setCreatingAdminLink(true);
+    setCopiedAdminLink(false);
+    try {
+      const created = await api.post<{ id: string; token: string; expiresAt: string }>(
+        `/meal-booking/entities/${entityId}/admin-access-links`,
+        {},
+      );
+      const url = new URL('/meal-portal/admin', window.location.origin);
+      url.searchParams.set('token', created.token);
+      const tenantSubdomain = localStorage.getItem('tenant_subdomain');
+      if (tenantSubdomain) url.searchParams.set('tenant', tenantSubdomain);
+      setIssuedAdminLink({ id: created.id, url: url.href });
+      await navigator.clipboard.writeText(url.href);
+      setCopiedAdminLink(true);
+      await loadData();
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Could not create or copy the dashboard link.');
+    } finally {
+      setCreatingAdminLink(false);
+    }
+  }
+
+  async function revokeAdminLink(linkId: string) {
+    try {
+      await api.delete(`/meal-booking/entities/${entityId}/admin-access-links/${linkId}`);
+      if (issuedAdminLink?.id === linkId) setIssuedAdminLink(null);
+      await loadData();
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Could not revoke the dashboard link.');
+    }
+  }
+
+  async function copyIssuedAdminLink() {
+    if (!issuedAdminLink) return;
+    try {
+      await navigator.clipboard.writeText(issuedAdminLink.url);
+      setCopiedAdminLink(true);
+    } catch {
+      showError('Could not copy the dashboard link. Select and copy the link manually.');
     }
   }
 
@@ -68,7 +158,7 @@ export function AccessLinksPage() {
         <div className="flex items-center justify-between">
           <div>
             <div className="text-sm opacity-80">Available Credit Balance</div>
-            <div className="text-3xl font-bold">GHS {balance.toFixed(2)}</div>
+            <div className="text-3xl font-bold">{currency ?? '—'} {balance.toFixed(2)}</div>
           </div>
           <button onClick={() => setShowDepositForm(true)} className="bg-white/20 hover:bg-white/30 px-4 py-2 rounded-lg flex items-center gap-2 text-sm">
             <DollarSign className="w-4 h-4" /> Deposit Funds
@@ -80,15 +170,23 @@ export function AccessLinksPage() {
       <div className="workspace-tabs" role="tablist" aria-label="Access links and credits">
         <button id="access-tab-links" role="tab" aria-selected={tab === 'links'} aria-controls="access-tabpanel" tabIndex={tab === 'links' ? 0 : -1}
           onClick={() => setTab('links')} onKeyDown={event => {
-            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); setTab('ledger'); document.getElementById('access-tab-ledger')?.focus(); }
+            if (event.key === 'ArrowRight') { event.preventDefault(); setTab('ledger'); document.getElementById('access-tab-ledger')?.focus(); }
+            if (event.key === 'ArrowLeft') { event.preventDefault(); setTab('finance'); document.getElementById('access-tab-finance')?.focus(); }
           }} className="workspace-tab">
           Access Links
         </button>
         <button id="access-tab-ledger" role="tab" aria-selected={tab === 'ledger'} aria-controls="access-tabpanel" tabIndex={tab === 'ledger' ? 0 : -1}
           onClick={() => setTab('ledger')} onKeyDown={event => {
-            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); setTab('links'); document.getElementById('access-tab-links')?.focus(); }
+            if (event.key === 'ArrowRight') { event.preventDefault(); setTab('finance'); document.getElementById('access-tab-finance')?.focus(); }
+            if (event.key === 'ArrowLeft') { event.preventDefault(); setTab('links'); document.getElementById('access-tab-links')?.focus(); }
           }} className="workspace-tab">
           Ledger Transactions
+        </button>
+        <button id="access-tab-finance" role="tab" aria-selected={tab === 'finance'} aria-controls="access-tabpanel" tabIndex={tab === 'finance' ? 0 : -1}
+          onClick={() => setTab('finance')} onKeyDown={event => {
+            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); setTab('ledger'); document.getElementById('access-tab-ledger')?.focus(); }
+          }} className="workspace-tab">
+          Finance setup
         </button>
       </div>
 
@@ -143,6 +241,97 @@ export function AccessLinksPage() {
               </tbody>
             </table>
           </div>
+          <section aria-labelledby="admin-dashboard-links-title" className="space-y-4 rounded-lg border bg-white p-4 sm:p-5">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h2 id="admin-dashboard-links-title" className="flex items-center gap-2 text-base font-semibold">
+                  <ShieldCheck className="h-4 w-4 text-blue-700" />
+                  Entity admin dashboard
+                </h2>
+                <p className="mt-1 max-w-2xl text-sm text-gray-600">
+                  Admins verify with the entity&apos;s registered email or phone. The dashboard link expires after 90 days and can be revoked here.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void createAdminLink()}
+                disabled={creatingAdminLink}
+                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                <Plus className="h-4 w-4" />
+                {creatingAdminLink ? 'Generating...' : 'Generate dashboard link'}
+              </button>
+            </div>
+
+            {issuedAdminLink && (
+              <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-3">
+                <p className="text-sm font-medium text-blue-950">
+                  {copiedAdminLink ? 'Link copied. Save it now; it is only shown once.' : 'Save this link now; it is only shown once.'}
+                </p>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    aria-label="New entity admin dashboard link"
+                    readOnly
+                    value={issuedAdminLink.url}
+                    onFocus={event => event.currentTarget.select()}
+                    className="min-w-0 flex-1 rounded-md border border-blue-200 bg-white px-3 py-2 text-xs text-gray-800"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void copyIssuedAdminLink()}
+                    className="inline-flex shrink-0 items-center justify-center gap-2 rounded-md border border-blue-300 bg-white px-3 py-2 text-sm font-medium text-blue-800 hover:bg-blue-100"
+                  >
+                    <Copy className="h-4 w-4" />
+                    Copy link
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50 text-left">
+                  <tr>
+                    <th className="p-3">Created</th>
+                    <th className="p-3">Expires</th>
+                    <th className="p-3">Status</th>
+                    <th className="p-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {adminLinks.map(link => {
+                    const active = !link.revokedAt && new Date(link.expiresAt).getTime() > Date.now();
+                    return (
+                      <tr key={link.id} className="border-t">
+                        <td className="p-3">{new Date(link.createdAt).toLocaleDateString()}</td>
+                        <td className="p-3">{new Date(link.expiresAt).toLocaleDateString()}</td>
+                        <td className="p-3">
+                          <span className={`rounded px-2 py-0.5 text-xs ${active ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'}`}>
+                            {active ? 'Active' : link.revokedAt ? 'Revoked' : 'Expired'}
+                          </span>
+                        </td>
+                        <td className="p-3 text-right">
+                          {active && (
+                            <button
+                              type="button"
+                              onClick={() => void revokeAdminLink(link.id)}
+                              className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-red-700 hover:bg-red-50"
+                            >
+                              <XCircle className="h-4 w-4" />
+                              Revoke
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {adminLinks.length === 0 && (
+                    <tr><td colSpan={4} className="p-5 text-center text-gray-500">No admin dashboard links have been generated.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
       )}
 
@@ -154,6 +343,7 @@ export function AccessLinksPage() {
                 <th className="p-3">Date</th>
                 <th className="p-3">Type</th>
                 <th className="p-3">Description</th>
+                <th className="p-3">Payment account</th>
                 <th className="p-3 text-right">Amount</th>
                 <th className="p-3 text-right">Balance</th>
                 <th className="p-3">By</th>
@@ -171,31 +361,109 @@ export function AccessLinksPage() {
                     }`}>{entry.transactionType}</span>
                   </td>
                   <td className="p-3">{entry.description || '—'}</td>
+                  <td className="p-3 text-xs">{entry.paymentMethod ?? '—'}</td>
                   <td className={`p-3 text-right font-medium ${
                     entry.transactionType === 'DEPOSIT' || entry.transactionType === 'REFUND' ? 'text-green-600' : 'text-red-600'
                   }`}>
-                    {entry.transactionType === 'DEPOSIT' || entry.transactionType === 'REFUND' ? '+' : '-'}GHS {Math.abs(entry.amount).toFixed(2)}
+                    {entry.transactionType === 'DEPOSIT' || entry.transactionType === 'REFUND' ? '+' : '-'}{entry.currency} {Math.abs(entry.amount).toFixed(2)}
                   </td>
-                  <td className="p-3 text-right">GHS {entry.runningBalance.toFixed(2)}</td>
+                  <td className="p-3 text-right">{entry.currency} {entry.runningBalance.toFixed(2)}</td>
                   <td className="p-3 text-xs text-gray-500">{entry.initiatedBy}</td>
                 </tr>
               ))}
               {ledger.length === 0 && (
-                <tr><td colSpan={6} className="p-6 text-center text-gray-500">No transactions yet</td></tr>
+                <tr><td colSpan={7} className="p-6 text-center text-gray-500">No transactions yet</td></tr>
               )}
             </tbody>
           </table>
         </div>
       )}
+      {tab === 'finance' && financeSettings && (
+        <MealFinanceSettingsForm
+          settings={financeSettings}
+          onSave={saveFinanceSettings}
+        />
+      )}
       </div>
 
-      {showLinkForm && <GenerateLinkModal entityId={entityId!} onClose={() => setShowLinkForm(false)} onCreated={() => { loadData(); setShowLinkForm(false); }} />}
-      {showDepositForm && <DepositModal entityId={entityId!} onClose={() => setShowDepositForm(false)} onDeposited={() => { loadData(); setShowDepositForm(false); }} />}
+      {showLinkForm && <GenerateLinkModal entityId={entityId!} mealTypes={mealTypes.filter(option => option.isActive)} onClose={() => setShowLinkForm(false)} onCreated={() => { loadData(); setShowLinkForm(false); }} />}
+      {showDepositForm && <DepositModal entityId={entityId!} currency={currency ?? ''} onClose={() => setShowDepositForm(false)} onDeposited={() => { loadData(); setShowDepositForm(false); }} />}
     </div>
   );
 }
 
-function GenerateLinkModal({ entityId, onClose, onCreated }: { entityId: string; onClose: () => void; onCreated: () => void }) {
+function MealFinanceSettingsForm({ settings, onSave }: {
+  settings: MealFinanceSettings;
+  onSave: (values: Omit<MealFinanceSettings, 'baseCurrencyCode' | 'accounts'>) => Promise<void>;
+}) {
+  const [values, setValues] = useState({
+    collectionAccountId: settings.collectionAccountId ?? '',
+    prepaidLiabilityAccountId: settings.prepaidLiabilityAccountId ?? '',
+    receivableAccountId: settings.receivableAccountId ?? '',
+    mealRevenueAccountId: settings.mealRevenueAccountId ?? '',
+  });
+  const [saving, setSaving] = useState(false);
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      await onSave(values);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const fields = [
+    { key: 'collectionAccountId', label: 'Tenant Collection account', accountType: 'Asset' },
+    { key: 'prepaidLiabilityAccountId', label: 'Group prepaid credit liability', accountType: 'Liability' },
+    { key: 'receivableAccountId', label: 'Group receivable account', accountType: 'Asset' },
+    { key: 'mealRevenueAccountId', label: 'Meal revenue account', accountType: 'Revenue' },
+  ] as const;
+
+  return (
+    <form onSubmit={handleSubmit} className="max-w-3xl space-y-5 rounded-lg border bg-white p-5">
+      <div>
+        <h2 className="text-lg font-semibold">Meal order accounting</h2>
+        <p className="mt-1 text-sm text-gray-600">
+          Meal sales debit the group&apos;s prepaid balance or receivable and credit tenant meal revenue.
+          Deposits debit the tenant Collection account and credit group prepaid credit.
+        </p>
+        {settings.baseCurrencyCode && (
+          <p className="mt-2 text-sm text-gray-500">Finance base currency: {settings.baseCurrencyCode}</p>
+        )}
+      </div>
+      {fields.map(field => {
+        const options = settings.accounts.filter(account => account.accountType.toLowerCase() === field.accountType.toLowerCase());
+        return (
+          <label key={field.key} className="block text-sm font-medium">
+            {field.label}
+            <select
+              required
+              value={values[field.key]}
+              onChange={event => setValues(current => ({ ...current, [field.key]: event.target.value }))}
+              className="mt-1 block w-full rounded-lg border px-3 py-2 text-sm"
+            >
+              <option value="">Select an active {field.accountType.toLowerCase()} account</option>
+              {options.map(account => (
+                <option key={account.id} value={account.id}>{account.code} — {account.name}</option>
+              ))}
+            </select>
+          </label>
+        );
+      })}
+      <div className="flex items-center justify-between gap-4">
+        <p className="text-xs text-gray-500">Choose four distinct, tenant-wide active accounts. The contract currency must match Finance base currency.</p>
+        <button type="submit" disabled={saving || Object.values(values).some(value => !value)}
+          className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700 disabled:opacity-50">
+          {saving ? 'Saving...' : 'Save accounts'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function GenerateLinkModal({ entityId, mealTypes, onClose, onCreated }: { entityId: string; mealTypes: MealTypeOption[]; onClose: () => void; onCreated: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogAccessibility(dialogRef, onClose);
   const [form, setForm] = useState({
@@ -204,7 +472,7 @@ function GenerateLinkModal({ entityId, onClose, onCreated }: { entityId: string;
     validTo: new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
     maxUses: null as number | null,
     targetShift: '',
-    allowedMealTypes: 'BREAKFAST,LUNCH,DINNER',
+    allowedMealTypes: mealTypes.map(option => option.code),
   });
   const [saving, setSaving] = useState(false);
 
@@ -214,6 +482,7 @@ function GenerateLinkModal({ entityId, onClose, onCreated }: { entityId: string;
     try {
       await api.post(`/meal-booking/entities/${entityId}/access-links`, {
         ...form,
+        allowedMealTypes: form.allowedMealTypes.join(','),
         name: form.name || null,
         maxUses: form.maxUses,
         targetShift: form.targetShift || null,
@@ -249,9 +518,29 @@ function GenerateLinkModal({ entityId, onClose, onCreated }: { entityId: string;
               <input value={form.targetShift} onChange={e => setForm(p => ({ ...p, targetShift: e.target.value }))}
                 className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="e.g. DAY_SHIFT" /></div>
           </div>
+          <fieldset>
+            <legend className="block text-sm font-medium mb-2">Allowed Meal Types</legend>
+            <div className="flex flex-wrap gap-3">
+              {mealTypes.map(option => (
+                <label key={option.id} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={form.allowedMealTypes.includes(option.code)}
+                    onChange={event => setForm(current => ({
+                      ...current,
+                      allowedMealTypes: event.target.checked
+                        ? [...current.allowedMealTypes, option.code]
+                        : current.allowedMealTypes.filter(code => code !== option.code),
+                    }))}
+                  />
+                  {option.displayName}
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={onClose} className="px-4 py-2 border rounded-lg text-sm hover:bg-gray-50">Cancel</button>
-            <button type="submit" disabled={saving} className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50">
+            <button type="submit" disabled={saving || form.allowedMealTypes.length === 0} className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50">
               {saving ? 'Generating...' : 'Generate Link'}
             </button>
           </div>
@@ -261,7 +550,7 @@ function GenerateLinkModal({ entityId, onClose, onCreated }: { entityId: string;
   );
 }
 
-function DepositModal({ entityId, onClose, onDeposited }: { entityId: string; onClose: () => void; onDeposited: () => void }) {
+function DepositModal({ entityId, currency, onClose, onDeposited }: { entityId: string; currency: string; onClose: () => void; onDeposited: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogAccessibility(dialogRef, onClose);
   const [amount, setAmount] = useState('');
@@ -274,8 +563,8 @@ function DepositModal({ entityId, onClose, onDeposited }: { entityId: string; on
     try {
       await api.post(`/meal-booking/entities/${entityId}/ledger/deposit`, {
         amount: +amount,
-        currency: 'GHS',
-        description: description || 'Credit deposit',
+        paymentMethod: 'collection',
+        description: description || 'Group meal credit deposit',
       });
       onDeposited();
     } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
@@ -288,7 +577,7 @@ function DepositModal({ entityId, onClose, onDeposited }: { entityId: string; on
         <h2 id="deposit-funds-title" className="text-lg font-bold mb-4">Deposit Funds</h2>
         <form onSubmit={handleSubmit} className="space-y-3">
           <div>
-            <label className="block text-sm font-medium mb-1">Amount (GHS) *</label>
+            <label className="block text-sm font-medium mb-1">Amount ({currency}) *</label>
             <input type="number" step="0.01" required value={amount} onChange={e => setAmount(e.target.value)}
               className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="0.00" />
           </div>
@@ -297,6 +586,9 @@ function DepositModal({ entityId, onClose, onDeposited }: { entityId: string; on
             <input value={description} onChange={e => setDescription(e.target.value)}
               className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="e.g. Bank transfer, Mobile money" />
           </div>
+          <p className="text-sm text-gray-600">
+            This credits the group&apos;s prepaid balance. The tenant Collection account receives the deposit.
+          </p>
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={onClose} className="px-4 py-2 border rounded-lg text-sm hover:bg-gray-50">Cancel</button>
             <button type="submit" disabled={saving || !amount} className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm hover:bg-green-700 disabled:opacity-50">

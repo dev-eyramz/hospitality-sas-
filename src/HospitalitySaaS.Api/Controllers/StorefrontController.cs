@@ -151,9 +151,12 @@ public class StorefrontBrowseController : ControllerBase
         var tenantCurrency = await _db.Tenants.AsNoTracking()
             .Where(tenant => tenant.Id == _tenantContext.TenantId)
             .Select(tenant => tenant.CurrencyCode)
-            .FirstOrDefaultAsync(ct) ?? "USD";
+            .FirstOrDefaultAsync(ct);
+        tenantCurrency = string.IsNullOrWhiteSpace(tenantCurrency)
+            ? null
+            : tenantCurrency.Trim().ToUpperInvariant();
 
-        var items = await (
+        var rows = await (
             from item in query
             join venue in _db.Venues.AsNoTracking()
                 on item.VenueId equals venue.Id
@@ -161,10 +164,38 @@ public class StorefrontBrowseController : ControllerBase
                 on item.MenuCategoryId equals (Guid?)category.Id into itemCategories
             from category in itemCategories.DefaultIfEmpty()
             orderby category.Name ?? item.Category, item.Name
-            select new StorefrontMenuItemDto(
-                item.Id, item.Name, item.Description, category != null ? category.Name : item.Category,
-                item.Price, item.PhotoUrl, item.VenueId, venue.CurrencyCode ?? tenantCurrency))
+            select new
+            {
+                item.Id,
+                item.Name,
+                item.Description,
+                Category = category != null ? category.Name : item.Category,
+                item.Price,
+                item.PhotoUrl,
+                item.VenueId,
+                venue.CurrencyCode
+            })
             .ToListAsync(ct);
+
+        var items = rows.Select(item => new StorefrontMenuItemDto(
+                item.Id, item.Name, item.Description, item.Category,
+                item.Price, item.PhotoUrl, item.VenueId,
+                string.IsNullOrWhiteSpace(item.CurrencyCode) ? tenantCurrency ?? string.Empty : item.CurrencyCode.Trim().ToUpperInvariant()))
+            .ToList();
+
+        var currencyCodes = items.Select(item => item.CurrencyCode).Distinct().ToArray();
+        if (currencyCodes.Any(string.IsNullOrWhiteSpace))
+            return Conflict("A currency must be configured for this storefront.");
+
+        if (currencyCodes.Length > 0)
+        {
+            var supportedCurrencyCodes = await _db.IsoCurrencies.AsNoTracking()
+                .Where(currency => currencyCodes.Contains(currency.Code))
+                .Select(currency => currency.Code)
+                .ToListAsync(ct);
+            if (supportedCurrencyCodes.Count != currencyCodes.Length)
+                return Conflict("A supported currency must be configured for this storefront.");
+        }
 
         return Ok(items);
     }

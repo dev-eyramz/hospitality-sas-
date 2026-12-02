@@ -2,7 +2,7 @@ import { confirmAction } from '../../components/shared';
 import { useMemo, useState } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Download, Save, Trash2 } from 'lucide-react';
-import { reportsApi } from '../../lib/services';
+import { reportsApi, venuesApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, VenueSelector } from '../../components/shared';
 
@@ -45,6 +45,14 @@ export function ReportsPage() {
 
   const needsVenue = useMemo(() => REPORT_OPTIONS.find(r => r.key === reportType)?.requiresVenue ?? false, [reportType]);
   const ready = !needsVenue || !!venueId;
+  const venueDetails = useApi(
+    () => venueId ? venuesApi.get(venueId) : Promise.resolve(null),
+    [venueId],
+    needsVenue && !!venueId
+  );
+  const formatMoney = (amount: number) => venueDetails.data?.currencyCode
+    ? new Intl.NumberFormat(undefined, { style: 'currency', currency: venueDetails.data.currencyCode }).format(amount)
+    : `${amount.toFixed(2)} (currency not set)`;
 
   const sales = useApi(() => reportsApi.salesSummary(venueId, dates.from, dates.to), [venueId, dates.from, dates.to], ready && reportType === 'sales');
   const items = useApi(() => reportsApi.salesByItem(venueId, dates.from, dates.to), [venueId, dates.from, dates.to], ready && (reportType === 'sales' || reportType === 'items'));
@@ -173,6 +181,9 @@ export function ReportsPage() {
       </div>
 
       {needsVenue && !venueId ? <div className="card p-6 text-sm text-gray-600">Select a venue to load this report.</div>
+        : needsVenue && venueDetails.loading ? <LoadingSpinner message="Loading venue currency..." />
+        : needsVenue && venueDetails.error ? <ErrorBanner error={venueDetails.error} onRetry={venueDetails.refresh} />
+        : needsVenue && !venueDetails.data?.currencyCode ? <ErrorBanner error="Configure a supported currency for the selected venue before viewing financial totals." />
         : active.loading ? <LoadingSpinner message="Loading report..." />
         : active.error ? <ErrorBanner error={active.error} onRetry={active.refresh} />
         : (
@@ -180,14 +191,14 @@ export function ReportsPage() {
             {reportType === 'sales' && sales.data && (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                  <div className="stat-card"><p className="text-sm text-gray-500">Revenue</p><p className="text-2xl font-bold mt-1">${sales.data.revenue.toLocaleString()}</p></div>
+                  <div className="stat-card"><p className="text-sm text-gray-500">Revenue</p><p className="text-2xl font-bold mt-1">{formatMoney(sales.data.revenue)}</p></div>
                   <div className="stat-card"><p className="text-sm text-gray-500">Orders</p><p className="text-2xl font-bold mt-1">{sales.data.orderCount.toLocaleString()}</p></div>
-                  <div className="stat-card"><p className="text-sm text-gray-500">Avg Order</p><p className="text-2xl font-bold mt-1">${sales.data.averageOrderValue.toFixed(2)}</p></div>
-                  <div className="stat-card"><p className="text-sm text-gray-500">Tips</p><p className="text-2xl font-bold mt-1">${sales.data.tipsCollected.toLocaleString()}</p></div>
+                  <div className="stat-card"><p className="text-sm text-gray-500">Avg Order</p><p className="text-2xl font-bold mt-1">{formatMoney(sales.data.averageOrderValue)}</p></div>
+                  <div className="stat-card"><p className="text-sm text-gray-500">Tips</p><p className="text-2xl font-bold mt-1">{formatMoney(sales.data.tipsCollected)}</p></div>
                 </div>
                 {items.data && items.data.length > 0 && (
                   <div className="card p-6"><h3 className="text-lg font-semibold mb-4">Revenue by Item (top 10)</h3>
-                    <ResponsiveContainer width="100%" height={300}><BarChart data={items.data.slice(0, 10)}><CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" /><XAxis dataKey="menuItemName" stroke="var(--chart-axis)" tick={{ fill: 'var(--chart-axis)' }} fontSize={11} angle={-20} textAnchor="end" height={60} /><YAxis stroke="var(--chart-axis)" tick={{ fill: 'var(--chart-axis)' }} fontSize={12} tickFormatter={v => `$${v}`} /><Tooltip contentStyle={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)', borderRadius: '0.75rem' }} labelStyle={{ color: 'var(--text-primary)' }} itemStyle={{ color: 'var(--text-secondary)' }} formatter={value => [typeof value === 'number' ? `$${value.toFixed(2)}` : String(value ?? ''), 'Revenue']} /><Bar dataKey="revenue" fill="var(--chart-blue)" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer>
+                    <ResponsiveContainer width="100%" height={300}><BarChart data={items.data.slice(0, 10)}><CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" /><XAxis dataKey="menuItemName" stroke="var(--chart-axis)" tick={{ fill: 'var(--chart-axis)' }} fontSize={11} angle={-20} textAnchor="end" height={60} /><YAxis stroke="var(--chart-axis)" tick={{ fill: 'var(--chart-axis)' }} fontSize={12} tickFormatter={v => formatMoney(Number(v))} /><Tooltip contentStyle={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)', borderRadius: '0.75rem' }} labelStyle={{ color: 'var(--text-primary)' }} itemStyle={{ color: 'var(--text-secondary)' }} formatter={value => [typeof value === 'number' ? formatMoney(value) : String(value ?? ''), 'Revenue']} /><Bar dataKey="revenue" fill="var(--chart-blue)" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer>
                   </div>
                 )}
               </>
@@ -195,15 +206,15 @@ export function ReportsPage() {
 
             {reportType === 'items' && items.data && (
               <div className="card overflow-hidden"><div className="p-6 border-b border-gray-100"><h3 className="text-lg font-semibold">Sales by Item</h3></div>
-                {items.data.length === 0 ? <div className="p-8 text-center text-sm text-gray-500">No sales data for this period.</div> : <table className="w-full"><thead><tr className="border-b border-gray-200 bg-gray-50"><th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Item</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Units</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Revenue</th></tr></thead><tbody className="divide-y divide-gray-100">{items.data.map((item, i) => <tr key={i} className="hover:bg-gray-50"><td className="px-6 py-4 font-medium">{item.menuItemName}</td><td className="px-6 py-4 text-right text-sm">{item.quantitySold}</td><td className="px-6 py-4 text-right font-medium">${item.revenue.toFixed(2)}</td></tr>)}</tbody></table>}
+                {items.data.length === 0 ? <div className="p-8 text-center text-sm text-gray-500">No sales data for this period.</div> : <table className="w-full"><thead><tr className="border-b border-gray-200 bg-gray-50"><th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Item</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Units</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Revenue</th></tr></thead><tbody className="divide-y divide-gray-100">{items.data.map((item, i) => <tr key={i} className="hover:bg-gray-50"><td className="px-6 py-4 font-medium">{item.menuItemName}</td><td className="px-6 py-4 text-right text-sm">{item.quantitySold}</td><td className="px-6 py-4 text-right font-medium">{formatMoney(item.revenue)}</td></tr>)}</tbody></table>}
               </div>
             )}
 
             {reportType === 'labor' && labor.data && (
               <div className="card p-6"><h3 className="text-lg font-semibold mb-4">Labor Cost Analysis</h3>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 sm:gap-6">
-                  <div><p className="text-sm text-gray-500">Labor Cost</p><p className="text-2xl font-bold">${labor.data.laborCost.toLocaleString()}</p></div>
-                  <div><p className="text-sm text-gray-500">Revenue</p><p className="text-2xl font-bold">${labor.data.revenue.toLocaleString()}</p></div>
+                  <div><p className="text-sm text-gray-500">Labor Cost</p><p className="text-2xl font-bold">{formatMoney(labor.data.laborCost)}</p></div>
+                  <div><p className="text-sm text-gray-500">Revenue</p><p className="text-2xl font-bold">{formatMoney(labor.data.revenue)}</p></div>
                   <div><p className="text-sm text-gray-500">Labor Cost %</p><p className={`text-2xl font-bold ${labor.data.laborCostPercentage !== null && labor.data.laborCostPercentage > 30 ? 'text-red-600' : 'text-brand-600'}`}>{labor.data.laborCostPercentage === null ? '—' : `${labor.data.laborCostPercentage.toFixed(1)}%`}</p>{labor.data.laborCostPercentage === null && <p className="text-xs text-gray-500">Unavailable when revenue is zero.</p>}</div>
                 </div>
               </div>
@@ -212,9 +223,9 @@ export function ReportsPage() {
             {reportType === 'pnl' && pnl.data && (
               <div className="space-y-4">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div className="stat-card"><p className="text-sm text-gray-500">Revenue</p><p className="mt-1 text-xl font-bold">${pnl.data.revenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p></div>
-                  <div className="stat-card"><p className="text-sm text-gray-500">Labor Cost</p><p className="mt-1 text-xl font-bold">${pnl.data.laborCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p></div>
-                  <div className="stat-card"><p className="text-sm text-gray-500">Net Before COGS &amp; Overhead</p><p className="mt-1 text-xl font-bold">${pnl.data.netBeforeCogsAndOverhead.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p></div>
+                  <div className="stat-card"><p className="text-sm text-gray-500">Revenue</p><p className="mt-1 text-xl font-bold">{formatMoney(pnl.data.revenue)}</p></div>
+                  <div className="stat-card"><p className="text-sm text-gray-500">Labor Cost</p><p className="mt-1 text-xl font-bold">{formatMoney(pnl.data.laborCost)}</p></div>
+                  <div className="stat-card"><p className="text-sm text-gray-500">Net Before COGS &amp; Overhead</p><p className="mt-1 text-xl font-bold">{formatMoney(pnl.data.netBeforeCogsAndOverhead)}</p></div>
                 </div>
                 <p className="text-xs text-gray-500">Period: {pnl.data.periodStart} to {pnl.data.periodEnd}. This report excludes cost of goods and overhead.</p>
               </div>
@@ -222,13 +233,13 @@ export function ReportsPage() {
 
             {reportType === 'hourly' && hourly.data && (
               <div className="card p-6"><h3 className="text-lg font-semibold mb-4">Hourly Sales</h3>
-                {hourly.data.length === 0 ? <p className="text-sm text-gray-500">No hourly sales data for this period.</p> : <ResponsiveContainer width="100%" height={320}><BarChart data={hourly.data}><CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" /><XAxis dataKey="hour" stroke="var(--chart-axis)" tick={{ fill: 'var(--chart-axis)' }} tickFormatter={h => `${h}:00`} /><YAxis yAxisId="left" stroke="var(--chart-axis)" tick={{ fill: 'var(--chart-axis)' }} tickFormatter={v => `$${v}`} /><YAxis yAxisId="right" orientation="right" stroke="var(--chart-axis)" tick={{ fill: 'var(--chart-axis)' }} /><Tooltip contentStyle={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)', borderRadius: '0.75rem' }} labelStyle={{ color: 'var(--text-primary)' }} itemStyle={{ color: 'var(--text-secondary)' }} formatter={(value, name) => [name === 'revenue' && typeof value === 'number' ? `$${value.toFixed(2)}` : value ?? '', name === 'revenue' ? 'Revenue' : 'Orders']} /><Bar yAxisId="left" dataKey="revenue" fill="var(--chart-blue)" radius={[6,6,0,0]} /><Bar yAxisId="right" dataKey="orderCount" fill="var(--chart-green)" radius={[6,6,0,0]} /></BarChart></ResponsiveContainer>}
+                {hourly.data.length === 0 ? <p className="text-sm text-gray-500">No hourly sales data for this period.</p> : <ResponsiveContainer width="100%" height={320}><BarChart data={hourly.data}><CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" /><XAxis dataKey="hour" stroke="var(--chart-axis)" tick={{ fill: 'var(--chart-axis)' }} tickFormatter={h => `${h}:00`} /><YAxis yAxisId="left" stroke="var(--chart-axis)" tick={{ fill: 'var(--chart-axis)' }} tickFormatter={v => formatMoney(Number(v))} /><YAxis yAxisId="right" orientation="right" stroke="var(--chart-axis)" tick={{ fill: 'var(--chart-axis)' }} /><Tooltip contentStyle={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)', borderRadius: '0.75rem' }} labelStyle={{ color: 'var(--text-primary)' }} itemStyle={{ color: 'var(--text-secondary)' }} formatter={(value, name) => [name === 'revenue' && typeof value === 'number' ? formatMoney(value) : value ?? '', name === 'revenue' ? 'Revenue' : 'Orders']} /><Bar yAxisId="left" dataKey="revenue" fill="var(--chart-blue)" radius={[6,6,0,0]} /><Bar yAxisId="right" dataKey="orderCount" fill="var(--chart-green)" radius={[6,6,0,0]} /></BarChart></ResponsiveContainer>}
               </div>
             )}
 
             {reportType === 'staff' && staffPerf.data && (
               <div className="card overflow-hidden"><div className="p-6 border-b border-gray-100"><h3 className="text-lg font-semibold">Staff Performance</h3></div>
-                {staffPerf.data.length === 0 ? <div className="p-8 text-center text-sm text-gray-500">No staff performance data for this period.</div> : <table className="w-full"><thead><tr className="border-b border-gray-200 bg-gray-50"><th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Staff</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Orders</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Revenue</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Tips</th></tr></thead><tbody className="divide-y divide-gray-100">{staffPerf.data.map(s => <tr key={s.staffMemberId}><td className="px-6 py-4 font-medium">{s.staffName}</td><td className="px-6 py-4 text-right">{s.ordersServed}</td><td className="px-6 py-4 text-right">${s.revenueServed.toFixed(2)}</td><td className="px-6 py-4 text-right">${s.tipsEarned.toFixed(2)}</td></tr>)}</tbody></table>}
+                {staffPerf.data.length === 0 ? <div className="p-8 text-center text-sm text-gray-500">No staff performance data for this period.</div> : <table className="w-full"><thead><tr className="border-b border-gray-200 bg-gray-50"><th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Staff</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Orders</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Revenue</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Tips</th></tr></thead><tbody className="divide-y divide-gray-100">{staffPerf.data.map(s => <tr key={s.staffMemberId}><td className="px-6 py-4 font-medium">{s.staffName}</td><td className="px-6 py-4 text-right">{s.ordersServed}</td><td className="px-6 py-4 text-right">{formatMoney(s.revenueServed)}</td><td className="px-6 py-4 text-right">{formatMoney(s.tipsEarned)}</td></tr>)}</tbody></table>}
               </div>
             )}
 
@@ -250,7 +261,7 @@ export function ReportsPage() {
                 </div>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {[{ label: 'Current Period', s: comparison.data.current }, { label: 'Previous Period', s: comparison.data.previous }].map(block => (
-                    <div key={block.label} className="card p-6"><h4 className="font-semibold mb-3">{block.label}</h4><div className="grid grid-cols-2 gap-3 text-sm"><div><p className="text-gray-500">Revenue</p><p className="font-semibold">${block.s.revenue.toLocaleString()}</p></div><div><p className="text-gray-500">Orders</p><p className="font-semibold">{block.s.orderCount}</p></div><div><p className="text-gray-500">Avg Order</p><p className="font-semibold">${block.s.averageOrderValue.toFixed(2)}</p></div><div><p className="text-gray-500">Tips</p><p className="font-semibold">${block.s.tipsCollected.toLocaleString()}</p></div></div></div>
+                    <div key={block.label} className="card p-6"><h4 className="font-semibold mb-3">{block.label}</h4><div className="grid grid-cols-2 gap-3 text-sm"><div><p className="text-gray-500">Revenue</p><p className="font-semibold">{formatMoney(block.s.revenue)}</p></div><div><p className="text-gray-500">Orders</p><p className="font-semibold">{block.s.orderCount}</p></div><div><p className="text-gray-500">Avg Order</p><p className="font-semibold">{formatMoney(block.s.averageOrderValue)}</p></div><div><p className="text-gray-500">Tips</p><p className="font-semibold">{formatMoney(block.s.tipsCollected)}</p></div></div></div>
                   ))}
                 </div>
               </div>
@@ -260,13 +271,13 @@ export function ReportsPage() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="stat-card"><p className="text-sm text-gray-500">Total Customers</p><p className="text-2xl font-bold mt-1">{customers.data.totalCustomers}</p></div>
                 <div className="stat-card"><p className="text-sm text-gray-500">Repeat Customers</p><p className="text-2xl font-bold mt-1">{customers.data.repeatCustomers}</p></div>
-                <div className="stat-card"><p className="text-sm text-gray-500">Avg Lifetime Value</p><p className="text-2xl font-bold mt-1">${customers.data.averageLifetimeValue.toFixed(2)}</p></div>
+                <div className="stat-card"><p className="text-sm text-gray-500">Avg Lifetime Value (currency not provided)</p><p className="text-2xl font-bold mt-1">{customers.data.averageLifetimeValue.toFixed(2)}</p></div>
               </div>
             )}
 
             {reportType === 'ltv' && ltv.data && (
               <div className="card overflow-hidden"><div className="p-6 border-b border-gray-100"><h3 className="text-lg font-semibold">Top Customers by LTV</h3></div>
-                {ltv.data.length === 0 ? <div className="p-8 text-center text-sm text-gray-500">No customer LTV data available.</div> : <table className="w-full"><thead><tr className="border-b border-gray-200 bg-gray-50"><th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Customer</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Visits</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Lifetime Value</th></tr></thead><tbody className="divide-y divide-gray-100">{ltv.data.map(c => <tr key={c.customerId}><td className="px-6 py-4 font-medium">{c.customerName}</td><td className="px-6 py-4 text-right">{c.visitCount}</td><td className="px-6 py-4 text-right">${c.lifetimeValue.toFixed(2)}</td></tr>)}</tbody></table>}
+                {ltv.data.length === 0 ? <div className="p-8 text-center text-sm text-gray-500">No customer LTV data available.</div> : <table className="w-full"><thead><tr className="border-b border-gray-200 bg-gray-50"><th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Customer</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Visits</th><th className="text-right text-xs font-medium text-gray-500 uppercase px-6 py-3">Lifetime Value (currency not provided)</th></tr></thead><tbody className="divide-y divide-gray-100">{ltv.data.map(c => <tr key={c.customerId}><td className="px-6 py-4 font-medium">{c.customerName}</td><td className="px-6 py-4 text-right">{c.visitCount}</td><td className="px-6 py-4 text-right">{c.lifetimeValue.toFixed(2)}</td></tr>)}</tbody></table>}
               </div>
             )}
 
@@ -278,7 +289,7 @@ export function ReportsPage() {
 
             {reportType === 'valuation' && valuation.data && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="stat-card"><p className="text-sm text-gray-500">Total Inventory Value</p><p className="text-2xl font-bold mt-1">${valuation.data.totalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p></div>
+                <div className="stat-card"><p className="text-sm text-gray-500">Total Inventory Value</p><p className="text-2xl font-bold mt-1">{formatMoney(valuation.data.totalValue)}</p></div>
                 <div className="stat-card"><p className="text-sm text-gray-500">Items Missing Cost</p><p className={`text-2xl font-bold mt-1 ${valuation.data.itemsMissingCost ? 'text-amber-700' : ''}`}>{valuation.data.itemsMissingCost}</p><p className="mt-1 text-xs text-gray-500">{valuation.data.lines.length} active inventory items</p></div>
               </div>
             )}

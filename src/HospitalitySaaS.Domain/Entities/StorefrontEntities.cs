@@ -202,6 +202,8 @@ public class StorefrontSettings : IMustHaveTenant
     public string? Description { get; set; }
     public string? LogoUrl { get; set; }
     public string? PrimaryColor { get; set; }
+    public string? WallpaperUrl { get; set; }
+    public string ProductHoverEffect { get; set; } = "lift";
     public string? TermsAndConditions { get; set; }
     public string? PrivacyPolicy { get; set; }
     public string? ContactPhone { get; set; }

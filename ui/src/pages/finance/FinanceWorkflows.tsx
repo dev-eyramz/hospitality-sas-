@@ -91,6 +91,7 @@ const emptySettlement = (): SettlementForm => ({
 });
 
 export function FinanceWorkflows({ accounts, currencies, settings, venues, selectedVenueId }: Props) {
+  const defaultCurrencyCode = settings?.baseCurrencyCode ?? '';
   const [section, setSection] = useState<'ar' | 'ap' | 'bank'>('ar');
   const [customers, setCustomers] = useState<CustomerDto[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierDto[]>([]);
@@ -107,14 +108,14 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
     debit: number; credit: number; transactionCurrencyCode: string | null; transactionAmount: number | null;
   }[]>>({});
   const [selectedMatches, setSelectedMatches] = useState<Record<string, string>>({});
-  const [arForm, setArForm] = useState<InvoiceForm>(emptyInvoiceForm(settings?.baseCurrencyCode ?? 'USD'));
-  const [apForm, setApForm] = useState<InvoiceForm>(emptyInvoiceForm(settings?.baseCurrencyCode ?? 'USD'));
+  const [arForm, setArForm] = useState<InvoiceForm>(emptyInvoiceForm(defaultCurrencyCode));
+  const [apForm, setApForm] = useState<InvoiceForm>(emptyInvoiceForm(defaultCurrencyCode));
   const [editingApDraftId, setEditingApDraftId] = useState<string | null>(null);
   const [settlementForm, setSettlementForm] = useState<SettlementForm>(emptySettlement());
   const [settlementInvoiceId, setSettlementInvoiceId] = useState<string | null>(null);
   const [settlementType, setSettlementType] = useState<'ar' | 'ap'>('ar');
   const [bankAccountForm, setBankAccountForm] = useState({
-    name: '', glAccountId: '', accountNumberMask: '', currencyCode: settings?.baseCurrencyCode ?? 'USD',
+    name: '', glAccountId: '', accountNumberMask: '', currencyCode: defaultCurrencyCode,
     openingBalance: '0',
   });
   const [reconciliationForm, setReconciliationForm] = useState<ReconciliationForm>({
@@ -161,6 +162,13 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
   useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
+    if (!defaultCurrencyCode) return;
+    setArForm(form => ({ ...form, currencyCode: form.currencyCode || defaultCurrencyCode }));
+    setApForm(form => ({ ...form, currencyCode: form.currencyCode || defaultCurrencyCode }));
+    setBankAccountForm(form => ({ ...form, currencyCode: form.currencyCode || defaultCurrencyCode }));
+  }, [defaultCurrencyCode]);
+
+  useEffect(() => {
     if (selectedApPurchaseOrderId &&
         !purchaseOrders.some(order =>
           order.id === selectedApPurchaseOrderId &&
@@ -194,6 +202,7 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
 
   const createInvoice = (type: 'ar' | 'ap') => runAction(async () => {
     const form = type === 'ar' ? arForm : apForm;
+    if (!form.currencyCode) throw new Error('Select a supported currency before creating the invoice.');
     const linkedPurchaseOrder = type === 'ap'
       ? availablePurchaseOrders.find(order => order.id === selectedApPurchaseOrderId)
       : undefined;
@@ -222,7 +231,7 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
         revenueAccountId: data.operationAccountId, taxAccountId: data.taxAccountId,
         dueDate: data.dueDate, memo: data.memo,
       });
-      setArForm(emptyInvoiceForm(settings?.baseCurrencyCode ?? 'USD'));
+      setArForm(emptyInvoiceForm(defaultCurrencyCode));
     } else {
       const payload = {
         supplierId: data.partyId, venueId: data.venueId,
@@ -237,7 +246,7 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
       } else {
         await financeApi.createApInvoice({ idempotencyKey: data.idempotencyKey, ...payload });
       }
-      setApForm(emptyInvoiceForm(settings?.baseCurrencyCode ?? 'USD'));
+      setApForm(emptyInvoiceForm(defaultCurrencyCode));
       setSelectedApPurchaseOrderId('');
     }
   }, `${type === 'ar' ? 'AR invoice posted.' : editingApDraftId ? 'Draft AP invoice updated.' : 'AP invoice posted.'}`);
@@ -249,7 +258,7 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
     setApForm({
       partyId: detail.supplierId ?? '',
       invoiceNumber: detail.invoiceNumber ?? '',
-      currencyCode: detail.currencyCode ?? settings?.baseCurrencyCode ?? 'USD',
+      currencyCode: detail.currencyCode ?? defaultCurrencyCode,
       invoiceDate: detail.invoiceDate ?? localDate(),
       subtotal: String(detail.subtotal ?? ''),
       tax: String(detail.tax ?? 0),
@@ -265,7 +274,7 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
     await financeApi.postDraftApInvoice(invoice.id);
     if (editingApDraftId === invoice.id) {
       setEditingApDraftId(null);
-      setApForm(emptyInvoiceForm(settings?.baseCurrencyCode ?? 'USD'));
+      setApForm(emptyInvoiceForm(defaultCurrencyCode));
       setSelectedApPurchaseOrderId('');
     }
   }, 'Draft AP invoice posted.');
@@ -292,6 +301,7 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
   };
 
   const createBankAccount = () => runAction(async () => {
+    if (!bankAccountForm.currencyCode) throw new Error('Select a supported currency before creating the bank account.');
     await financeApi.createBankAccount({
       venueId: selectedVenueId || null,
       glAccountId: bankAccountForm.glAccountId,
@@ -302,7 +312,7 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
     });
     setBankAccountForm({
       name: '', glAccountId: '', accountNumberMask: '',
-      currencyCode: settings?.baseCurrencyCode ?? 'USD', openingBalance: '0',
+      currencyCode: defaultCurrencyCode, openingBalance: '0',
     });
   }, 'Bank account created.');
 
@@ -420,7 +430,7 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
           {editingApDraftId && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
               Editing draft AP invoice. Assign GL accounts, review totals, then save draft or post it from the table.
-              <button className="ml-3 font-medium underline" onClick={() => { setEditingApDraftId(null); setApForm(emptyInvoiceForm(settings?.baseCurrencyCode ?? 'USD')); setSelectedApPurchaseOrderId(''); }}>Cancel edit</button>
+              <button className="ml-3 font-medium underline" onClick={() => { setEditingApDraftId(null); setApForm(emptyInvoiceForm(defaultCurrencyCode)); setSelectedApPurchaseOrderId(''); }}>Cancel edit</button>
             </div>
           )}
           <InvoiceEditor
@@ -483,9 +493,11 @@ export function FinanceWorkflows({ accounts, currencies, settings, venues, selec
                 <option value="">GL cash account</option>{accountsOfType('Asset').filter(account => account.normalBalance === 'Debit').map(account => <option key={account.id} value={account.id}>{account.code} — {account.name}</option>)}
               </select>
               <input className="input-field" placeholder="Account mask (optional)" value={bankAccountForm.accountNumberMask} onChange={event => setBankAccountForm(form => ({ ...form, accountNumberMask: event.target.value }))} />
-              <select className="input-field" value={bankAccountForm.currencyCode} onChange={event => setBankAccountForm(form => ({ ...form, currencyCode: event.target.value }))}>{currencies.map(currency => <option key={currency.code} value={currency.code}>{currency.code}</option>)}</select>
+              <select required className="input-field" value={bankAccountForm.currencyCode} onChange={event => setBankAccountForm(form => ({ ...form, currencyCode: event.target.value }))}>
+                <option value="">Select currency...</option>{currencies.map(currency => <option key={currency.code} value={currency.code}>{currency.code}</option>)}
+              </select>
               <input className="input-field" type="number" step="0.0001" placeholder="Opening balance" value={bankAccountForm.openingBalance} onChange={event => setBankAccountForm(form => ({ ...form, openingBalance: event.target.value }))} />
-              <button className="btn-primary" disabled={saving || !bankAccountForm.name.trim() || !bankAccountForm.glAccountId} onClick={createBankAccount}><Plus size={15} className="mr-1 inline" />Add bank</button>
+              <button className="btn-primary" disabled={saving || !bankAccountForm.name.trim() || !bankAccountForm.glAccountId || !bankAccountForm.currencyCode} onClick={createBankAccount}><Plus size={15} className="mr-1 inline" />Add bank</button>
             </div>
           </div>
           <div className="card overflow-x-auto">
@@ -630,7 +642,8 @@ function InvoiceEditor({
             ))}
           </select>
         )}
-        <select className="input-field" value={form.currencyCode} disabled={Boolean(purchaseOrderId)} onChange={event => update('currencyCode', event.target.value)}>
+        <select required className="input-field" value={form.currencyCode} disabled={Boolean(purchaseOrderId)} onChange={event => update('currencyCode', event.target.value)}>
+          <option value="">Select currency...</option>
           {currencies.map(currency => <option key={currency.code} value={currency.code}>{currency.code} — {currency.name}</option>)}
         </select>
         <input className="input-field" type="number" min="0.0001" step="0.0001" placeholder="Subtotal" value={form.subtotal} disabled={Boolean(purchaseOrderId)} onChange={event => update('subtotal', event.target.value)} />
@@ -650,7 +663,7 @@ function InvoiceEditor({
             <option value="">{type === 'ar' ? 'Tax payable account' : 'Recoverable tax account'}</option>{accountOptions(taxType).map(account => <option key={account.id} value={account.id}>{account.code} — {account.name}</option>)}
           </select>
         )}
-        <button className="btn-primary" disabled={saving || !form.partyId || !form.invoiceNumber.trim() || !form.subtotal || !form.operationAccountId || (basis === 'Accrual' && !form.subledgerAccountId) || (Number(form.tax) > 0 && !form.taxAccountId)} onClick={onSubmit}>
+        <button className="btn-primary" disabled={saving || !form.partyId || !form.invoiceNumber.trim() || !form.currencyCode || !form.subtotal || !form.operationAccountId || (basis === 'Accrual' && !form.subledgerAccountId) || (Number(form.tax) > 0 && !form.taxAccountId)} onClick={onSubmit}>
           <Plus size={15} className="mr-1 inline" />{submitLabel ?? 'Create invoice'}
         </button>
       </div>

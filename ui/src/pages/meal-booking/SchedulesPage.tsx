@@ -3,10 +3,11 @@ import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Plus, Calendar, Edit2, Trash2, Send, X } from 'lucide-react';
 import { api } from '../../lib/api';
-import type { MealPlanSchedule, ScheduleMenuItem } from '../../lib/mealBookingTypes';
+import type { MealPlanSchedule, MealTypeOption, ScheduleMenuItem } from '../../lib/mealBookingTypes';
 
 export function SchedulesPage() {
   const [schedules, setSchedules] = useState<MealPlanSchedule[]>([]);
+  const [mealTypes, setMealTypes] = useState<MealTypeOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<MealPlanSchedule | null>(null);
@@ -15,8 +16,12 @@ export function SchedulesPage() {
 
   async function loadSchedules() {
     try {
-      const data = await api.get<MealPlanSchedule[]>('/meal-booking/schedules');
+      const [data, options] = await Promise.all([
+        api.get<MealPlanSchedule[]>('/meal-booking/schedules'),
+        api.get<MealTypeOption[]>('/meal-booking/meal-types'),
+      ]);
       setSchedules(data);
+      setMealTypes(options);
     } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
     finally { setLoading(false); }
   }
@@ -64,7 +69,7 @@ export function SchedulesPage() {
             <div className="flex items-start justify-between mb-3">
               <div>
                 <h3 className="font-semibold">{s.name}</h3>
-                <div className="text-sm text-gray-500">{s.mealType} {s.shiftPattern ? `• ${s.shiftPattern}` : ''}</div>
+                <div className="text-sm text-gray-500">{mealTypes.find(option => option.code === s.mealType)?.displayName || s.mealType} {s.shiftPattern ? `• ${s.shiftPattern}` : ''}</div>
               </div>
               <span className={`px-2 py-0.5 rounded-sm text-xs ${statusColors[s.status] || 'bg-gray-100'}`}>{s.status}</span>
             </div>
@@ -108,12 +113,12 @@ export function SchedulesPage() {
         )}
       </div>
 
-      {showForm && <ScheduleFormModal schedule={editing} onClose={() => setShowForm(false)} onSaved={() => { loadSchedules(); setShowForm(false); }} />}
+      {showForm && <ScheduleFormModal schedule={editing} mealTypes={mealTypes.filter(option => option.isActive)} onClose={() => setShowForm(false)} onSaved={() => { loadSchedules(); setShowForm(false); }} />}
     </div>
   );
 }
 
-function ScheduleFormModal({ schedule, onClose, onSaved }: { schedule: MealPlanSchedule | null; onClose: () => void; onSaved: () => void }) {
+function ScheduleFormModal({ schedule, mealTypes, onClose, onSaved }: { schedule: MealPlanSchedule | null; mealTypes: MealTypeOption[]; onClose: () => void; onSaved: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogAccessibility(dialogRef, onClose);
   const [form, setForm] = useState({
@@ -121,7 +126,7 @@ function ScheduleFormModal({ schedule, onClose, onSaved }: { schedule: MealPlanS
     validFrom: schedule?.validFrom || '',
     validTo: schedule?.validTo || '',
     activeDays: schedule?.activeDays || 'MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY',
-    mealType: schedule?.mealType || 'LUNCH',
+    mealType: schedule?.mealType || mealTypes[0]?.code || '',
     shiftPattern: schedule?.shiftPattern || '',
   });
   const [menuItems, setMenuItems] = useState<ScheduleMenuItem[]>(schedule?.menuItems || []);
@@ -137,11 +142,23 @@ function ScheduleFormModal({ schedule, onClose, onSaved }: { schedule: MealPlanS
   }
 
   function addMenuItem() {
-    setMenuItems(prev => [...prev, { menuItemId: null, name: '', price: 0, description: '' }]);
+    setMenuItems(prev => [...prev, { menuItemId: null, name: '', price: 0, description: '', imageUrl: null }]);
   }
 
-  function updateMenuItem(index: number, field: keyof ScheduleMenuItem, value: any) {
+  function updateMenuItem(index: number, field: keyof ScheduleMenuItem, value: ScheduleMenuItem[keyof ScheduleMenuItem]) {
     setMenuItems(prev => prev.map((item, i) => i === index ? { ...item, [field]: value } : item));
+  }
+
+  async function uploadMenuImage(index: number, file: File) {
+    setError('');
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const result = await api.postFormData<{ url: string }>('/files', formData);
+      updateMenuItem(index, 'imageUrl', result.url);
+    } catch (uploadError) {
+      setError(uploadError instanceof Error ? uploadError.message : 'Menu item photo upload failed.');
+    }
   }
 
   function removeMenuItem(index: number) {
@@ -178,12 +195,10 @@ function ScheduleFormModal({ schedule, onClose, onSaved }: { schedule: MealPlanS
             </div>
             <div>
               <label className="block text-sm font-medium mb-1">Meal Type *</label>
-              <select value={form.mealType} onChange={e => setForm(p => ({ ...p, mealType: e.target.value }))}
+              <select required value={form.mealType} onChange={e => setForm(p => ({ ...p, mealType: e.target.value }))}
                 className="w-full border rounded-lg px-3 py-2 text-sm">
-                <option value="BREAKFAST">Breakfast</option>
-                <option value="LUNCH">Lunch</option>
-                <option value="DINNER">Dinner</option>
-                <option value="SNACK">Snack</option>
+                <option value="">Select a meal type</option>
+                {mealTypes.map(option => <option key={option.id} value={option.code}>{option.displayName}</option>)}
               </select>
             </div>
           </div>
@@ -228,16 +243,28 @@ function ScheduleFormModal({ schedule, onClose, onSaved }: { schedule: MealPlanS
             </div>
             <div className="space-y-2">
               {menuItems.map((item, i) => (
-                <div key={i} className="flex gap-2 items-center">
-                  <input value={item.name} onChange={e => updateMenuItem(i, 'name', e.target.value)} placeholder="Item name"
-                    className="flex-1 border rounded-lg px-3 py-2 text-sm" />
-                  <input type="number" step="0.01" value={item.price} onChange={e => updateMenuItem(i, 'price', +e.target.value)} placeholder="Price"
-                    className="w-24 border rounded-lg px-3 py-2 text-sm" />
-                  <input value={item.description || ''} onChange={e => updateMenuItem(i, 'description', e.target.value)} placeholder="Description"
-                    className="flex-1 border rounded-lg px-3 py-2 text-sm" />
-                  <button type="button" onClick={() => removeMenuItem(i)} className="text-red-400 hover:text-red-600 p-1">
-                    <X className="w-4 h-4" />
-                  </button>
+                <div key={i} className="grid gap-2 rounded-md border border-gray-200 p-3 sm:grid-cols-[1fr_auto]">
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <input value={item.name} onChange={e => updateMenuItem(i, 'name', e.target.value)} placeholder="Item name"
+                      className="border rounded-lg px-3 py-2 text-sm" />
+                    <input type="number" step="0.01" value={item.price} onChange={e => updateMenuItem(i, 'price', +e.target.value)} placeholder="Price"
+                      className="border rounded-lg px-3 py-2 text-sm" />
+                    <input value={item.description || ''} onChange={e => updateMenuItem(i, 'description', e.target.value)} placeholder="Description"
+                      className="border rounded-lg px-3 py-2 text-sm" />
+                    <label className="text-xs text-gray-600 sm:col-span-3">Meal photo
+                      <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={e => {
+                        const file = e.target.files?.[0];
+                        if (file) void uploadMenuImage(i, file);
+                        e.target.value = '';
+                      }} className="mt-1 block w-full text-sm" />
+                    </label>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    {item.imageUrl && <img src={item.imageUrl} alt={item.name || 'Meal item'} className="h-16 w-20 rounded object-cover" />}
+                    <button type="button" onClick={() => removeMenuItem(i)} className="text-red-400 hover:text-red-600 p-1" aria-label="Remove menu item">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               ))}
               {menuItems.length === 0 && <p className="text-sm text-gray-400 text-center py-4">No menu items added yet</p>}
