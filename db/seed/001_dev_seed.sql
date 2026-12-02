@@ -145,6 +145,14 @@ INSERT INTO platform_admins (id, email, password_hash, is_active, created_at) VA
      TRUE, NOW())
 ON CONFLICT DO NOTHING;
 
+-- Tenant owner for the beta tenant.
+INSERT INTO user_accounts (id, tenant_id, email, password_hash, role, is_active) VALUES
+    ('dddddddd-0000-0000-0000-000000000001', '99999999-9999-9999-9999-999999999999',
+     'lesaandrews214@gmail.com',
+     '$2b$12$/aGwtN63dN/YO8IwOR/wyOVU9R1X49tIh8jxI/wJ7Q4nDEZP0aeUu',
+     'Owner', TRUE)
+ON CONFLICT DO NOTHING;
+
 -- Ensure the development platform admin keeps SuperAdmin access when seeds are rerun.
 UPDATE platform_admins
 SET role = 'SuperAdmin'
