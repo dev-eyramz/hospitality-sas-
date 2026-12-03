@@ -255,7 +255,10 @@ try
     else
         builder.Services.AddSingleton<HospitalitySaaS.Infrastructure.Storage.IFileStorage, HospitalitySaaS.Infrastructure.Storage.LocalFileStorage>();
     builder.Services.AddScoped<HospitalitySaaS.Application.Files.FileUploadService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.Files.TenantStorageQuotaService>();
     builder.Services.AddHostedService<OutboxDispatcherService>();
+    builder.Services.AddHostedService<DataRetentionCleanupService>();
+    builder.Services.AddHostedService<OrphanedUploadCleanupService>();
 
     // --- Auth ---
     // See AuthService's doc comment for the signing-key/secret-store and

@@ -181,7 +181,7 @@ export default function App() {
           <Route path="storefront/registrations" element={<PermissionGate controllers={['StorefrontRegistrationFiles', 'StorefrontAdmin']}><ModuleGate moduleKey="storefront_online_ordering"><StorefrontRegistrationsPage /></ModuleGate></PermissionGate>} />
           <Route path="storefront" element={<PermissionGate controllers="StorefrontAdmin"><ModuleGate moduleKey="storefront_online_ordering"><StorefrontDashboardPage /></ModuleGate></PermissionGate>} />
           <Route path="storefront/operations" element={<PermissionGate controllers={['StorefrontAdmin', 'StorefrontOrders', 'StorefrontSettings']}><ModuleGate moduleKey="storefront_online_ordering"><StorefrontOperationsPage /></ModuleGate></PermissionGate>} />
-          <Route path="storefront/settings" element={<PermissionGate controllers="StorefrontSettings"><ModuleGate moduleKey="storefront_online_ordering"><StorefrontSettingsPage /></ModuleGate></PermissionGate>} />
+          <Route path="storefront/settings" element={<PermissionGate actions={[{ controller: 'StorefrontSettings', action: 'Put', httpMethod: 'PUT' }]}><ModuleGate moduleKey="storefront_online_ordering"><StorefrontSettingsPage /></ModuleGate></PermissionGate>} />
         </Route>
 
         {/* Catch-all redirect */}

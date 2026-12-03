@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
+using HospitalitySaaS.Api.Common;
 using HospitalitySaaS.Application.Storefront;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
@@ -145,10 +146,20 @@ public class StorefrontBrowseController : ControllerBase
     /// projection to storefront-safe fields only.
     /// </summary>
     [HttpGet("menu")]
-    public async Task<IActionResult> ListMenu([FromQuery] Guid? venueId, CancellationToken ct)
+    public async Task<IActionResult> ListMenu(
+        [FromQuery] Guid? venueId,
+        [FromQuery] string? search,
+        [FromQuery] PageRequest page,
+        CancellationToken ct)
     {
         var query = _db.MenuItems.AsNoTracking().Where(m => m.IsActive && m.IsAvailable);
         if (venueId is not null) query = query.Where(m => m.VenueId == venueId);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(item => EF.Functions.ILike(item.Name, $"%{term}%") ||
+                                        (item.Description != null && EF.Functions.ILike(item.Description, $"%{term}%")));
+        }
         var tenantCurrency = await _db.Tenants.AsNoTracking()
             .Where(tenant => tenant.Id == _tenantContext.TenantId)
             .Select(tenant => tenant.CurrencyCode)
@@ -164,7 +175,6 @@ public class StorefrontBrowseController : ControllerBase
             join category in _db.MenuCategories.AsNoTracking()
                 on item.MenuCategoryId equals (Guid?)category.Id into itemCategories
             from category in itemCategories.DefaultIfEmpty()
-            orderby category.Name ?? item.Category, item.Name
             select new
             {
                 item.Id,
@@ -176,20 +186,24 @@ public class StorefrontBrowseController : ControllerBase
                 item.VenueId,
                 venue.CurrencyCode
             })
-            .ToListAsync(ct);
+            .OrderBy(item => item.Category)
+            .ThenBy(item => item.Name)
+            .ToPagedResultAsync(page, ct);
 
-        var menuItemIds = rows.Select(item => item.Id).ToArray();
         var ratings = new Dictionary<Guid, (double AverageRating, int RatingCount)>();
+        var menuItemIds = rows.Items.Select(item => item.Id).ToArray();
         if (menuItemIds.Length > 0)
         {
-            var ratingRows = await _db.StorefrontProductReviews.AsNoTracking()
-                .Where(review => menuItemIds.Contains(review.MenuItemId))
-                .GroupBy(review => review.MenuItemId)
-                .Select(group => new
+            var ratingRows = await (
+                from review in _db.StorefrontProductReviews.AsNoTracking()
+                join item in query.Where(item => menuItemIds.Contains(item.Id))
+                    on review.MenuItemId equals item.Id
+                group review by review.MenuItemId into itemReviews
+                select new
                 {
-                    MenuItemId = group.Key,
-                    AverageRating = group.Average(review => (double)review.Rating),
-                    RatingCount = group.Count()
+                    MenuItemId = itemReviews.Key,
+                    AverageRating = itemReviews.Average(review => (double)review.Rating),
+                    RatingCount = itemReviews.Count()
                 })
                 .ToListAsync(ct);
             ratings = ratingRows.ToDictionary(
@@ -197,7 +211,7 @@ public class StorefrontBrowseController : ControllerBase
                 rating => (rating.AverageRating, rating.RatingCount));
         }
 
-        var items = rows.Select(item =>
+        var items = rows.Items.Select(item =>
         {
             double? averageRating = null;
             var ratingCount = 0;
@@ -213,21 +227,22 @@ public class StorefrontBrowseController : ControllerBase
                 averageRating, ratingCount);
         }).ToList();
 
-        var currencyCodes = items.Select(item => item.CurrencyCode).Distinct().ToArray();
+        var currencyCodes = items.Select(item => item.CurrencyCode).Distinct().ToList();
         if (currencyCodes.Any(string.IsNullOrWhiteSpace))
             return Conflict("A currency must be configured for this storefront.");
 
-        if (currencyCodes.Length > 0)
+        if (currencyCodes.Count > 0)
         {
             var supportedCurrencyCodes = await _db.IsoCurrencies.AsNoTracking()
                 .Where(currency => currencyCodes.Contains(currency.Code))
                 .Select(currency => currency.Code)
                 .ToListAsync(ct);
-            if (supportedCurrencyCodes.Count != currencyCodes.Length)
+            if (supportedCurrencyCodes.Count != currencyCodes.Count)
                 return Conflict("A supported currency must be configured for this storefront.");
         }
 
-        return Ok(items);
+        return Ok(new PagedResult<StorefrontMenuItemDto>(
+            items, rows.Page, rows.PageSize, rows.TotalCount));
     }
 }
 

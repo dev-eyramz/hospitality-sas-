@@ -1,0 +1,31 @@
+- generic [ref=f1e3]:
+  - button "Switch to dark mode" [ref=f1e5] [cursor=pointer]
+  - generic [ref=f1e8]:
+    - generic [ref=f1e14]:
+      - heading "Control Center" [level=2] [ref=f1e15]
+      - paragraph [ref=f1e16]: HospitalityOS Platform
+    - heading "Platform Administration" [level=1] [ref=f1e17]: PlatformAdministration
+    - paragraph [ref=f1e18]: Manage tenants, configure payment gateways, oversee platform operations, and monitor system health.
+    - generic [ref=f1e19]:
+      - generic [ref=f1e24]:
+        - paragraph [ref=f1e25]: Tenant Management
+        - paragraph [ref=f1e26]: Onboard and manage organizations
+      - generic [ref=f1e31]:
+        - paragraph [ref=f1e32]: Payment Gateways
+        - paragraph [ref=f1e33]: Configure payment providers per tenant
+      - generic [ref=f1e38]:
+        - paragraph [ref=f1e39]: Audit & Compliance
+        - paragraph [ref=f1e40]: Full activity trail and oversight
+  - generic [ref=f1e42]:
+    - generic [ref=f1e43]:
+      - heading "Sign in" [level=1] [ref=f1e47]
+      - paragraph [ref=f1e48]: Platform admin access required
+    - generic [ref=f1e49]:
+      - generic [ref=f1e50]:
+        - generic [ref=f1e51]: Email
+        - textbox "admin@company.com" [ref=f1e52]
+      - generic [ref=f1e53]:
+        - generic [ref=f1e54]: Password
+        - textbox "Enter your password" [ref=f1e55]
+      - button "Access Control Center" [ref=f1e56] [cursor=pointer]
+    - paragraph [ref=f1e57]: Authorized personnel only. All actions are logged.

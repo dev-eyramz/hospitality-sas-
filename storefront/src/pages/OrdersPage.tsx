@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
 import { CustomerPaymentPanel } from '../components/CustomerPaymentPanel';
@@ -21,6 +21,14 @@ interface OrderSummary {
   riderLatitude?: number | null;
   riderLongitude?: number | null;
   riderLocationUpdatedAt?: string | null;
+}
+
+interface PagedResponse<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  totalPages: number;
 }
 
 const STEP_LABEL: Record<string, string> = {
@@ -97,6 +105,8 @@ interface RecurringTemplate {
  */
 export function OrdersPage() {
   const [orders, setOrders] = useState<OrderSummary[]>([]);
+  const [orderPage, setOrderPage] = useState<PagedResponse<OrderSummary> | null>(null);
+  const [page, setPage] = useState(1);
   const [templates, setTemplates] = useState<RecurringTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -104,25 +114,26 @@ export function OrdersPage() {
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
 
-  async function load(silent = false) {
+  const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
       const [orderResult, templateResult] = await Promise.all([
-        api.get<OrderSummary[]>('/orders'),
+        api.get<PagedResponse<OrderSummary>>(`/orders?page=${page}&pageSize=25`),
         api.get<RecurringTemplate[]>('/orders/templates'),
       ]);
-      setOrders(orderResult);
+      setOrders(orderResult.items);
+      setOrderPage(orderResult);
       setTemplates(templateResult);
     } catch (err) {
       if (!silent) setError(err instanceof Error ? err.message : 'Could not load your orders.');
     } finally {
       setLoading(false);
     }
-  }
+  }, [page]);
 
   useEffect(() => {
-    load();
-  }, []);
+    void load();
+  }, [load]);
 
   // Live tracking: refresh every 10s, but only while something is still in
   // progress and the tab is visible — no polling for a finished history.
@@ -131,7 +142,7 @@ export function OrdersPage() {
     if (!hasActive) return;
     const timer = setInterval(() => { if (!document.hidden) load(true); }, 10_000);
     return () => clearInterval(timer);
-  }, [hasActive]);
+  }, [hasActive, load]);
 
   async function handlePlaceFromTemplate(templateId: string) {
     setPlacingTemplateId(templateId);
@@ -262,6 +273,31 @@ export function OrdersPage() {
                 )}
               </div>
             ))}
+          </div>
+        )}
+        {orderPage && orderPage.totalPages > 1 && (
+          <div className="mt-4 flex items-center justify-between">
+            <p className="text-sm text-gray-500">
+              {orderPage.totalCount} orders · Page {orderPage.page} of {orderPage.totalPages}
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="rounded-lg border px-3 py-1.5 text-sm disabled:opacity-50"
+                disabled={page <= 1 || loading}
+                onClick={() => setPage(current => current - 1)}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="rounded-lg border px-3 py-1.5 text-sm disabled:opacity-50"
+                disabled={page >= orderPage.totalPages || loading}
+                onClick={() => setPage(current => current + 1)}
+              >
+                Next
+              </button>
+            </div>
           </div>
         )}
       </section>

@@ -133,12 +133,9 @@ public class PlatformAdminTenantService
                 .AnyAsync(currency => currency.Code == currencyCode, ct))
             return new OnboardTenantResult(false, "Select a supported currency.", null, null, null);
 
-        var countryCode = string.IsNullOrWhiteSpace(request.CountryCode)
-            ? null
-            : request.CountryCode.Trim().ToUpperInvariant();
-        if (countryCode is not null
-            && (countryCode.Length != 2 || countryCode.Any(character => character is < 'A' or > 'Z')))
-            return new OnboardTenantResult(false, "Country code must use the ISO 3166-1 alpha-2 format.", null, null, null);
+        var countryCode = NormalizeOperatingJurisdictionCode(request.CountryCode);
+        if (countryCode is null)
+            return new OnboardTenantResult(false, "Select a valid operating jurisdiction using an ISO 3166-1 alpha-2 country code.", null, null, null);
 
         var timeZone = request.TimeZone?.Trim() ?? string.Empty;
         if (timeZone.Length == 0)
@@ -203,9 +200,25 @@ public class PlatformAdminTenantService
         await _db.SaveChangesAsync(ct);
 
         await _auditLogger.LogAsync(actorAdminId, "tenants", tenant.Id, "INSERT", tenant.Id,
-            newData: new { tenant.Id, tenant.Name, tenant.Subdomain, tenant.PlanTier, OwnerEmail = request.OwnerEmail, VenueId = venue.Id }, ct);
+            newData: new
+            {
+                tenant.Id,
+                tenant.Name,
+                tenant.Subdomain,
+                tenant.PlanTier,
+                OwnerEmail = request.OwnerEmail,
+                VenueId = venue.Id
+            }, ct);
 
         return new OnboardTenantResult(true, null, tenant.Id, owner.Id, venue.Id);
+    }
+
+    internal static string? NormalizeOperatingJurisdictionCode(string? countryCode)
+    {
+        var normalized = countryCode?.Trim().ToUpperInvariant();
+        return normalized is { Length: 2 } && normalized.All(char.IsAsciiLetter)
+            ? normalized
+            : null;
     }
 
     public async Task<bool> UpdateAsync(Guid actorAdminId, Guid tenantId, UpdateTenantRequest request, CancellationToken ct)

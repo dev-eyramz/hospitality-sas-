@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using HospitalitySaaS.Api.Common;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
@@ -33,7 +34,11 @@ public sealed class StorefrontAdminController : ControllerBase
     private Guid TenantId => _tenantContext.TenantId ?? throw new InvalidOperationException("Tenant not resolved.");
 
     [HttpGet("accounts")]
-    public async Task<IActionResult> ListAccounts([FromQuery] string? entityType, [FromQuery] string? status, CancellationToken ct)
+    public async Task<IActionResult> ListAccounts(
+        [FromQuery] string? entityType,
+        [FromQuery] string? status,
+        [FromQuery] PageRequest page,
+        CancellationToken ct)
     {
         var query = _db.CustomerAccounts.AsNoTracking().Where(a => a.TenantId == TenantId);
         if (!string.IsNullOrWhiteSpace(entityType) && Enum.TryParse<CustomerEntityType>(entityType, true, out var et))
@@ -61,12 +66,12 @@ public sealed class StorefrontAdminController : ControllerBase
                 a.CreatedAt,
                 a.ApprovedAt
             })
-            .ToListAsync(ct);
+            .ToPagedResultAsync(page, ct);
         return Ok(rows);
     }
 
     [HttpGet("accounts/{accountId:guid}/orders")]
-    public async Task<IActionResult> ListCustomerOrders(Guid accountId, CancellationToken ct)
+    public async Task<IActionResult> ListCustomerOrders(Guid accountId, [FromQuery] PageRequest page, CancellationToken ct)
     {
         var accountExists = await _db.CustomerAccounts.AsNoTracking()
             .AnyAsync(a => a.Id == accountId && a.TenantId == TenantId, ct);
@@ -83,7 +88,7 @@ public sealed class StorefrontAdminController : ControllerBase
                 o.PlacedAt, o.ReadyAt, o.CompletedAt, o.Total,
                 PaymentStatus = o.PaymentStatus.ToString()
             })
-            .ToListAsync(ct);
+            .ToPagedResultAsync(page, ct);
         return Ok(rows);
     }
 

@@ -195,6 +195,7 @@ function OnboardTenantModal({ onClose, onDone }: { onClose: () => void; onDone: 
         {error && <div role="alert" className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm"><AlertCircle size={16} />{error}</div>}
         {optionsError && <div role="alert" className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm"><AlertCircle size={16} />{optionsError}</div>}
         {loadingOptions && <p className="text-sm text-slate-500">Loading setup options…</p>}
+        <p className="text-sm text-slate-600">Operating jurisdiction and currency are set for every tenant. Detailed payroll rules can be configured later when payroll is included in the tenant’s subscription.</p>
         <div className="grid grid-cols-2 gap-4">
           <Input label="Tenant Name" value={form.tenantName} onChange={v => update('tenantName', v)} required />
           <Input label="Subdomain" value={form.subdomain} onChange={v => update('subdomain', v)} required />
@@ -209,8 +210,10 @@ function OnboardTenantModal({ onClose, onDone }: { onClose: () => void; onDone: 
           <Input label="Owner Password" value={form.ownerPassword} onChange={v => update('ownerPassword', v)} type="password" required />
           <Input label="First Venue Name" value={form.firstVenueName} onChange={v => update('firstVenueName', v)} placeholder="Leave blank for auto" />
           <Select label="First Venue Type" value={form.firstVenueType} onChange={v => update('firstVenueType', v)} options={options?.venueTypes ?? []} required />
-          <Input label="Country Code (ISO 3166-1 alpha-2, optional)" value={form.countryCode} onChange={v => update('countryCode', v)} />
-          <label className="block text-sm font-medium text-slate-700">Currency
+          <label className="block text-sm font-medium text-slate-700">Operating jurisdiction (ISO 3166-1 alpha-2)
+            <input value={form.countryCode} onChange={event => update('countryCode', event.target.value.toUpperCase())} placeholder="e.g. GH" required maxLength={2} pattern="[A-Za-z]{2}" className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" />
+          </label>
+          <label className="block text-sm font-medium text-slate-700">Operating currency
             <select value={form.currencyCode} onChange={e => update('currencyCode', e.target.value)} required disabled={loadingOptions || !options?.currencies.length} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm">
               <option value="">Select a currency</option>
               {options?.currencies.map(currency => <option key={currency.code} value={currency.code}>{currency.code} · {currency.name}</option>)}

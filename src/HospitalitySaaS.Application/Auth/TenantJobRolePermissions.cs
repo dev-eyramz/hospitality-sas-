@@ -10,7 +10,10 @@ public static class TenantJobRolePermissions
         !hasExplicitDeny && allowedRoles.Contains(nameof(UserRole.Manager), StringComparer.Ordinal);
 
     public static bool IsManagerAllowed(string controller, string action, string method) =>
-        IsController(controller, "StorefrontSettings")
+        IsController(controller, "GlobalSearch")
+            && string.Equals(action, "Search", StringComparison.Ordinal)
+            && string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase)
+        || IsController(controller, "StorefrontSettings")
             && (string.Equals(method, "PUT", StringComparison.OrdinalIgnoreCase)
                     && string.Equals(action, "Put", StringComparison.Ordinal)
                 || string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase)
@@ -97,7 +100,8 @@ public static class TenantJobRolePermissions
     public static bool IsUniversalAllowed(string controller, string action, string method)
     {
         var isRead = string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase);
-        if (IsController(controller, "Auth") && IsAnyAction(action, "Me", "Logout", "ChangePassword")
+        if (IsController(controller, "GlobalSearch") && action == "Search" && isRead
+            || IsController(controller, "Auth") && IsAnyAction(action, "Me", "Logout", "ChangePassword")
             || IsController(controller, "Mfa")
             || IsController(controller, "Notifications")
             || IsController(controller, "OAuth")

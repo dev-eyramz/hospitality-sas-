@@ -19,7 +19,7 @@ public class PageRequest
     public int Page
     {
         get => _page;
-        set => _page = value < 1 ? 1 : value;
+        set => _page = value < 1 ? 1 : Math.Min(value, int.MaxValue / MaxPageSize);
     }
 
     public int PageSize

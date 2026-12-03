@@ -51,16 +51,28 @@ public class InventoryController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<IActionResult> List([FromQuery] Guid? venueId, [FromQuery] bool lowStockOnly, [FromQuery] PageRequest page, CancellationToken ct)
+    public async Task<IActionResult> List(
+        [FromQuery] Guid? venueId,
+        [FromQuery] bool lowStockOnly,
+        [FromQuery] string? search,
+        [FromQuery] PageRequest page,
+        CancellationToken ct)
     {
         var query = _db.Set<InventoryItem>().AsNoTracking().Where(i => i.IsActive);
         if (venueId is not null)
             query = query.Where(i => i.VenueId == venueId);
         if (lowStockOnly)
             query = query.Where(i => i.CurrentQuantity <= i.ReorderThreshold);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(item => EF.Functions.ILike(item.Name, $"%{term}%") ||
+                                        (item.Sku != null && EF.Functions.ILike(item.Sku, $"%{term}%")));
+        }
 
         var result = await query
             .OrderBy(i => i.Name)
+            .ThenBy(i => i.Id)
             .Select(i => new InventoryItemDto(i.Id, i.Name, i.Unit.ToString(), i.CurrentQuantity, i.ReorderThreshold, i.InventoryCategoryId, i.Sku))
             .ToPagedResultAsync(page, ct);
 

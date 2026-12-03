@@ -72,4 +72,13 @@ public sealed class TenantJobRolePermissionTests
     {
         Assert.False(TenantJobRolePermissions.CanJobRoleSatisfyRoleRequirement(["Owner", "Manager"], hasExplicitDeny: true));
     }
+
+    [Fact]
+    public void Global_search_is_readable_without_granting_access_to_search_categories()
+    {
+        Assert.True(TenantJobRolePermissions.IsUniversalAllowed("GlobalSearch", "Search", "GET"));
+        Assert.True(TenantJobRolePermissions.IsManagerAllowed("GlobalSearch", "Search", "GET"));
+        Assert.False(TenantJobRolePermissions.IsUniversalAllowed("GlobalSearch", "Search", "POST"));
+        Assert.False(TenantJobRolePermissions.IsAllowed(TenantJobRole.GeneralStaff, "Customers", "List", "GET"));
+    }
 }

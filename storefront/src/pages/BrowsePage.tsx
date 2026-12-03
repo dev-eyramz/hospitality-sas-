@@ -4,7 +4,7 @@ import { useCustomerAuth } from '../hooks/useCustomerAuth';
 import { useStorefrontSettings, type StorefrontPageBlock } from '../hooks/useStorefrontSettings';
 import { api } from '../lib/api';
 import { useTheme } from '../hooks/useTheme';
-import { Heart, MessageCircle, Monitor, Moon, Share2, Star, Sun, X } from 'lucide-react';
+import { Heart, MessageCircle, Monitor, Moon, Search, Share2, Star, Sun, X } from 'lucide-react';
 import { CustomerPaymentPanel } from '../components/CustomerPaymentPanel';
 
 const DeliveryTrackingMap = lazy(() => import('../components/DeliveryTrackingMap')
@@ -49,6 +49,14 @@ interface ProductReviewSummary {
   ratingCount: number;
   myReview: ProductReview | null;
   reviews: ProductReview[];
+}
+
+interface PagedResponse<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  totalPages: number;
 }
 
 interface CheckoutDraft {
@@ -135,6 +143,9 @@ export function BrowsePage() {
   const [venues, setVenues] = useState<Venue[]>([]);
   const [selectedVenueId, setSelectedVenueId] = useState<string | null>(initialCheckoutDraft?.selectedVenueId ?? null);
   const [menu, setMenu] = useState<MenuItem[]>([]);
+  const [menuSearch, setMenuSearch] = useState('');
+  const [menuPageNumber, setMenuPageNumber] = useState(1);
+  const [menuPageInfo, setMenuPageInfo] = useState<PagedResponse<MenuItem> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [favoriteItemIds, setFavoriteItemIds] = useState<Set<string>>(() => new Set());
@@ -209,13 +220,24 @@ export function BrowsePage() {
   }, [tenant?.id]);
 
   useEffect(() => {
+    setMenuPageNumber(1);
+    setMenu([]);
+    setMenuPageInfo(null);
+  }, [selectedVenueId, menuSearch]);
+
+  useEffect(() => {
     let cancelled = false;
     async function loadMenu() {
       setLoading(true);
       try {
-        const path = selectedVenueId ? `/menu?venueId=${selectedVenueId}` : '/menu';
-        const items = await api.get<MenuItem[]>(path);
-        if (!cancelled) setMenu(items);
+        const params = new URLSearchParams({ page: String(menuPageNumber), pageSize: '24' });
+        if (selectedVenueId) params.set('venueId', selectedVenueId);
+        if (menuSearch.trim()) params.set('search', menuSearch.trim());
+        const result = await api.get<PagedResponse<MenuItem>>(`/menu?${params.toString()}`);
+        if (!cancelled) {
+          setMenu(items => menuPageNumber === 1 ? result.items : [...items, ...result.items]);
+          setMenuPageInfo(result);
+        }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load the menu.');
       } finally {
@@ -225,7 +247,7 @@ export function BrowsePage() {
     loadMenu();
     setOrderConfirmation(null);
     return () => { cancelled = true; };
-  }, [selectedVenueId]);
+  }, [selectedVenueId, menuSearch, menuPageNumber]);
 
   useEffect(() => {
     if (!reviewMenuItem) return;
@@ -273,6 +295,7 @@ export function BrowsePage() {
 
   function selectVenue(venueId: string) {
     setSelectedVenueId(venueId);
+    setMenuPageNumber(1);
     setCart({});
     setOrderConfirmation(null);
   }
@@ -790,6 +813,19 @@ export function BrowsePage() {
       )}
 
       <main className="px-4 sm:px-6 py-6">
+        <label className="mb-6 flex max-w-md items-center gap-2 rounded-lg border bg-white px-3 py-2">
+          <Search size={16} className="text-gray-400" aria-hidden="true" />
+          <span className="sr-only">Search menu</span>
+          <input
+            value={menuSearch}
+            onChange={event => {
+              setMenuSearch(event.target.value);
+              setMenuPageNumber(1);
+            }}
+            placeholder="Search menu items"
+            className="min-w-0 flex-1 bg-transparent text-sm outline-none"
+          />
+        </label>
         {pageBuilder?.version === 1 ? (
           pageBuilder.sections.filter(section => section.visible).map(section => (
             <section key={section.id} className="storefront-builder-section mb-10">
@@ -799,7 +835,7 @@ export function BrowsePage() {
               </div>
             </section>
           ))
-        ) : loading ? (
+        ) : loading && menu.length === 0 ? (
           <p className="text-gray-500">Loading menu…</p>
         ) : menu.length === 0 ? (
           <p className="text-gray-500">Nothing on the menu yet — check back soon.</p>
@@ -810,6 +846,21 @@ export function BrowsePage() {
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">{renderMenuItems(items)}</div>
             </section>
           ))
+        )}
+        {menuPageInfo && menuPageInfo.page < menuPageInfo.totalPages && (
+          <div className="mt-8 flex flex-col items-center gap-2">
+            <p className="text-xs text-gray-500">
+              Showing {menu.length} of {menuPageInfo.totalCount} items
+            </p>
+            <button
+              type="button"
+              onClick={() => setMenuPageNumber(current => current + 1)}
+              disabled={loading}
+              className="rounded-lg border px-4 py-2 text-sm font-medium text-brand-700 disabled:opacity-50"
+            >
+              {loading ? 'Loading…' : 'Load more menu items'}
+            </button>
+          </div>
         )}
       </main>
 

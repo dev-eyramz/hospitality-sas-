@@ -9,11 +9,21 @@ import { useAuth } from '../../hooks/useAuth';
 
 export function InventoryPage() {
   const [venueId, setVenueId] = useState('');
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState('');
+  const [activeSearch, setActiveSearch] = useState('');
+  const [lowStockOnly, setLowStockOnly] = useState(false);
   const { user } = useAuth();
   const canManageCounts = user?.role === 'Owner' || user?.role === 'Manager';
   const { data: items, loading, error, refresh } = useApi(
-    () => inventoryApi.list({ venueId: venueId || undefined, page: 1, pageSize: 100 }),
-    [venueId]
+    () => inventoryApi.list({
+      venueId: venueId || undefined,
+      lowStockOnly,
+      search: activeSearch || undefined,
+      page,
+      pageSize: 25,
+    }),
+    [venueId, lowStockOnly, activeSearch, page]
   );
   const { data: categories } = useApi<InventoryCategoryDto[]>(
     () => venueId ? inventoryCategoriesApi.list(venueId) : Promise.resolve([]),
@@ -33,8 +43,6 @@ export function InventoryPage() {
   const [countNotes, setCountNotes] = useState('');
   const [countedValues, setCountedValues] = useState<Record<string, string>>({});
   const [savingCountLine, setSavingCountLine] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
-  const [lowStockOnly, setLowStockOnly] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [newItem, setNewItem] = useState({ name: '', sku: '', unit: 'Each', reorderThreshold: '', inventoryCategoryId: '' });
   const [creating, setCreating] = useState(false);
@@ -51,14 +59,21 @@ export function InventoryPage() {
   );
 
   const inventoryItems = items?.items ?? [];
-  const filtered = inventoryItems.filter(i => {
-    const matchesSearch = i.name.toLowerCase().includes(search.toLowerCase());
-    const isLow = i.currentQuantity <= i.reorderThreshold;
-    const matchesLowStock = !lowStockOnly || isLow;
-    return matchesSearch && matchesLowStock;
-  });
+  const filtered = inventoryItems;
 
   const lowStockCount = inventoryItems.filter(i => i.currentQuantity <= i.reorderThreshold).length;
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setActiveSearch(search.trim());
+      setPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [venueId, lowStockOnly]);
 
   useEffect(() => {
     if (!selectedCount) return;
@@ -244,9 +259,9 @@ export function InventoryPage() {
         : <>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="stat-card"><p className="text-sm text-gray-500 mb-1">Total Items</p><p className="text-2xl font-bold">{inventoryItems.length}</p></div>
-        <div className="stat-card"><p className="text-sm text-gray-500 mb-1">Low Stock Alerts</p><p className="text-2xl font-bold text-red-600">{lowStockCount}</p></div>
-        <div className="stat-card"><p className="text-sm text-gray-500 mb-1">Total Units</p><p className="text-2xl font-bold">{inventoryItems.reduce((sum, i) => sum + i.currentQuantity, 0).toFixed(0)}</p></div>
+        <div className="stat-card"><p className="text-sm text-gray-500 mb-1">Matching Items</p><p className="text-2xl font-bold">{items?.totalCount ?? inventoryItems.length}</p></div>
+        <div className="stat-card"><p className="text-sm text-gray-500 mb-1">Low Stock on Page</p><p className="text-2xl font-bold text-red-600">{lowStockCount}</p></div>
+        <div className="stat-card"><p className="text-sm text-gray-500 mb-1">Units on Page</p><p className="text-2xl font-bold">{inventoryItems.reduce((sum, i) => sum + i.currentQuantity, 0).toFixed(0)}</p></div>
       </div>
 
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -312,6 +327,17 @@ export function InventoryPage() {
               })}
             </tbody>
           </table>
+        </div>
+      )}
+      {items && items.totalPages > 1 && (
+        <div className="flex items-center justify-between">
+          <p className="text-sm text-gray-500">
+            Page {items.page} of {items.totalPages}
+          </p>
+          <div className="flex gap-2">
+            <button className="btn-secondary" disabled={page <= 1} onClick={() => setPage(current => current - 1)}>Previous</button>
+            <button className="btn-secondary" disabled={page >= items.totalPages} onClick={() => setPage(current => current + 1)}>Next</button>
+          </div>
         </div>
       )}
 

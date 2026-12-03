@@ -388,7 +388,7 @@ export interface InventoryCountDetailDto extends InventoryCountDto {
 }
 
 export const inventoryApi = {
-  list: (params?: { venueId?: string; lowStockOnly?: boolean; page?: number; pageSize?: number }) =>
+  list: (params?: { venueId?: string; lowStockOnly?: boolean; search?: string; page?: number; pageSize?: number }) =>
     api.getPaged<PagedResponse<InventoryItemDto>>('/inventory-items', stripUndefined(params)),
 
   get: (id: string) =>

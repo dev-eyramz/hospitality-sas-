@@ -27,12 +27,18 @@ public class DiningTablesController : ControllerBase
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
     private readonly FileUploadService _fileUploadService;
+    private readonly TenantStorageQuotaService _storageQuota;
 
-    public DiningTablesController(AppDbContext db, ITenantContext tenantContext, FileUploadService fileUploadService)
+    public DiningTablesController(
+        AppDbContext db,
+        ITenantContext tenantContext,
+        FileUploadService fileUploadService,
+        TenantStorageQuotaService storageQuota)
     {
         _db = db;
         _tenantContext = tenantContext;
         _fileUploadService = fileUploadService;
+        _storageQuota = storageQuota;
     }
 
     [HttpGet]
@@ -79,10 +85,15 @@ public class DiningTablesController : ControllerBase
         var result = await _fileUploadService.UploadAsync(
             uploadedBy, file.FileName, file.ContentType, file.Length, stream, ct);
         if (!result.Success || result.Url is null)
-            return BadRequest(new { error = result.Error ?? "Table photo upload failed." });
+            return result.QuotaExceeded
+                ? StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = result.Error })
+                : BadRequest(new { error = result.Error ?? "Table photo upload failed." });
 
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        await _storageQuota.AcquireTenantWriteLockAsync(table.TenantId, ct);
         table.PhotoUrl = result.Url;
         await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return Ok(new { photoUrl = result.Url });
     }
 

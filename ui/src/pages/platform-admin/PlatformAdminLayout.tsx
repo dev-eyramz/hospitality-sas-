@@ -6,6 +6,7 @@ import {
 import { useState } from 'react';
 import { usePlatformAdminAuth } from '../../hooks/usePlatformAdminAuth';
 import { ThemeToggle } from '../../components/shared/ThemeToggle';
+import { GlobalSearch } from '../../components/layout/GlobalSearch';
 
 interface NavItem {
   to: string;
@@ -140,6 +141,7 @@ export function PlatformAdminHeader({ onMenuToggle }: { onMenuToggle: () => void
         </div>
       </div>
       <div className="flex items-center gap-3">
+        <GlobalSearch scope="platformAdmin" />
         <a href="/swagger" target="_blank" rel="noreferrer" className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-600 hover:text-brand-700 rounded-lg hover:bg-brand-50" aria-label="Open API documentation">
           <ExternalLink size={15} />
           <span className="hidden sm:inline">API docs</span>

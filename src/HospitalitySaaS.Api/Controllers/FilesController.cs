@@ -40,8 +40,22 @@ public class FilesController : ControllerBase
         var result = await _service.UploadAsync(uploadedBy, file.FileName, file.ContentType, file.Length, stream, ct);
 
         if (!result.Success)
-            return BadRequest(new { error = result.Error });
+            return result.QuotaExceeded
+                ? StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = result.Error })
+                : BadRequest(new { error = result.Error });
 
         return Ok(new { fileId = result.FileId, url = result.Url });
+    }
+
+    [HttpGet("usage")]
+    public async Task<IActionResult> GetUsage(CancellationToken ct)
+    {
+        var usage = await _service.GetUsageAsync(ct);
+        return Ok(new
+        {
+            usedBytes = usage.UsedBytes,
+            quotaBytes = usage.QuotaBytes,
+            availableBytes = usage.AvailableBytes
+        });
     }
 }

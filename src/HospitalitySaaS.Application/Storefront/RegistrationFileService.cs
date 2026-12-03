@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using HospitalitySaaS.Application.Files;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
@@ -9,7 +10,7 @@ namespace HospitalitySaaS.Application.Storefront;
 
 public record RegistrationFileInfo(Guid Id, string DocumentType, string FileName, string ContentType, int SizeBytes, DateTimeOffset CreatedAt);
 public record RegistrationFileContent(string FileName, string ContentType, byte[] Content);
-public record RegistrationFileUploadResult(bool Success, string? Error, Guid? FileId);
+public record RegistrationFileUploadResult(bool Success, string? Error, Guid? FileId, bool QuotaExceeded = false);
 
 /// <summary>
 /// KYC/KYB document intake for the storefront registration flow (062).
@@ -33,11 +34,13 @@ public class RegistrationFileService
 
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
+    private readonly TenantStorageQuotaService _quota;
 
-    public RegistrationFileService(AppDbContext db, ITenantContext tenantContext)
+    public RegistrationFileService(AppDbContext db, ITenantContext tenantContext, TenantStorageQuotaService quota)
     {
         _db = db;
         _tenantContext = tenantContext;
+        _quota = quota;
     }
 
     private Guid TenantId => _tenantContext.TenantId
@@ -88,8 +91,14 @@ public class RegistrationFileService
             Content = bytes,
             CreatedAt = now,
         };
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        await _quota.AcquireTenantWriteLockAsync(TenantId, ct);
+        if (!await _quota.CanStoreAsync(TenantId, row.SizeBytes, ct))
+            return new(false, "The tenant's storage quota has been reached.", null, true);
+
         _db.CustomerRegistrationFiles.Add(row);
         await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return new(true, null, row.Id);
     }
 

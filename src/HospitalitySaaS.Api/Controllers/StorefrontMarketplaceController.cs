@@ -1,3 +1,4 @@
+using HospitalitySaaS.Api.Common;
 using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -25,7 +26,9 @@ public sealed class StorefrontMarketplaceController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<MarketplaceStorefrontDto>>> List(CancellationToken ct)
+    public async Task<ActionResult<PagedResult<MarketplaceStorefrontDto>>> List(
+        [FromQuery] PageRequest page,
+        CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
         var moduleId = await _db.PlatformModules.AsNoTracking()
@@ -34,19 +37,17 @@ public sealed class StorefrontMarketplaceController : ControllerBase
             .FirstOrDefaultAsync(ct);
 
         if (moduleId is null)
-            return Ok(Array.Empty<MarketplaceStorefrontDto>());
+            return Ok(new PagedResult<MarketplaceStorefrontDto>(Array.Empty<MarketplaceStorefrontDto>(), page.Page, page.PageSize, 0));
 
-        var addonTenantIds = await _db.TenantModuleSubscriptions.AsNoTracking()
+        var addonTenantIds = _db.TenantModuleSubscriptions.AsNoTracking()
             .Where(subscription =>
                 subscription.ModuleId == moduleId.Value &&
                 subscription.Status == "active" &&
                 subscription.StartsAt <= now &&
                 (subscription.EndsAt == null || subscription.EndsAt > now))
-            .Select(subscription => subscription.TenantId)
-            .Distinct()
-            .ToListAsync(ct);
+            .Select(subscription => subscription.TenantId);
 
-        var planTenantIds = await (
+        var planTenantIds =
             from subscription in _db.TenantSubscriptions.AsNoTracking()
             join plan in _db.PlatformSubscriptionPlans.AsNoTracking()
                 on subscription.PlanId equals plan.Id
@@ -57,24 +58,21 @@ public sealed class StorefrontMarketplaceController : ControllerBase
                   subscription.CurrentPeriodEnd > now &&
                   plan.IsActive &&
                   entitlement.ModuleId == moduleId.Value
-            select subscription.TenantId)
-            .Distinct()
-            .ToListAsync(ct);
+            select subscription.TenantId;
 
-        var entitledTenantIds = addonTenantIds.Concat(planTenantIds).Distinct().ToArray();
-        if (entitledTenantIds.Length == 0)
-            return Ok(Array.Empty<MarketplaceStorefrontDto>());
+        var entitledTenantIds = addonTenantIds.Union(planTenantIds);
 
         var storefronts = await _db.Tenants.AsNoTracking()
             .Where(tenant => tenant.Status == "active" && entitledTenantIds.Contains(tenant.Id))
             .OrderBy(tenant => tenant.Name)
+            .ThenBy(tenant => tenant.Id)
             .Select(tenant => new MarketplaceStorefrontDto(
                 tenant.Name,
                 tenant.Subdomain,
                 tenant.VenueTypeDefault,
                 tenant.CountryCode,
                 tenant.CurrencyCode))
-            .ToListAsync(ct);
+            .ToPagedResultAsync(page, ct);
 
         return Ok(storefronts);
     }

@@ -22,6 +22,7 @@ public class Tenant
     public string? BillingEmail { get; set; }
     public int? MaxVenues { get; set; }
     public int? MaxStaff { get; set; }
+    public long FileStorageQuotaBytes { get; set; } = 5L * 1024 * 1024 * 1024;
 }
 
 public enum VenueType { Restaurant, Bar, Spot, Lounge, Hotel }

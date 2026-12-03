@@ -30,9 +30,9 @@ function accountLabel(a: AccountRow) {
 
 export function StorefrontOperationsPage() {
   const [searchParams] = useSearchParams();
-  const { canAccessController } = useMyPermissions();
+  const { canAccessController, canAccessAction } = useMyPermissions();
   const canOperate = canAccessController(['StorefrontAdmin', 'StorefrontOrders']);
-  const canSetup = canAccessController('StorefrontSettings');
+  const canSetup = canAccessAction('StorefrontSettings', 'Put', 'PUT');
   const showSetup = canSetup && (searchParams.get('tab') === 'setup' || !canOperate);
 
   return (

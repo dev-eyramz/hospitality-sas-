@@ -4,6 +4,7 @@ import {
   getStorefrontUrl,
   listMarketplaceProducts,
   listMarketplaceStorefronts,
+  type PagedResponse,
   type MarketplaceProduct,
   type MarketplaceStorefront,
 } from '../lib/marketplaceApi';
@@ -11,30 +12,41 @@ import {
 export function MarketplacePage() {
   const [storefronts, setStorefronts] = useState<MarketplaceStorefront[]>([]);
   const [products, setProducts] = useState<MarketplaceProduct[]>([]);
+  const [storePage, setStorePage] = useState(1);
+  const [storePageInfo, setStorePageInfo] = useState<PagedResponse<MarketplaceStorefront> | null>(null);
+  const [productPages, setProductPages] = useState<Record<string, { page: number; totalPages: number }>>({});
   const [catalogErrors, setCatalogErrors] = useState<{ name: string; message: string }[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     async function loadMarketplace() {
+      setLoading(true);
+      setProducts([]);
+      setProductPages({});
+      setCatalogErrors([]);
       try {
-        const stores = await listMarketplaceStorefronts();
+        const storeResult = await listMarketplaceStorefronts(storePage);
+        const stores = storeResult.items;
         if (cancelled) return;
         setStorefronts(stores);
+        setStorePageInfo(storeResult);
 
         const loadedProducts: MarketplaceProduct[] = [];
+        const loadedPages: Record<string, { page: number; totalPages: number }> = {};
         const failedCatalogs: { name: string; message: string }[] = [];
         for (let offset = 0; offset < stores.length; offset += 8) {
           const batch = stores.slice(offset, offset + 8);
           const results = await Promise.all(batch.map(async (store) => {
             try {
-              return { store, products: await listMarketplaceProducts(store), error: null };
+              return { store, result: await listMarketplaceProducts(store), error: null };
             } catch (err) {
               return {
                 store,
-                products: [],
+                result: null,
                 error: err instanceof Error ? err.message : 'Could not load this storefront catalog.',
               };
             }
@@ -42,10 +54,17 @@ export function MarketplacePage() {
           if (cancelled) return;
 
           for (const result of results) {
-            loadedProducts.push(...result.products);
+            if (result.result) {
+              loadedProducts.push(...result.result.items);
+              loadedPages[result.store.subdomain] = {
+                page: result.result.page,
+                totalPages: result.result.totalPages,
+              };
+            }
             if (result.error) failedCatalogs.push({ name: result.store.name, message: result.error });
           }
           setProducts([...loadedProducts]);
+          setProductPages({ ...loadedPages });
           setCatalogErrors([...failedCatalogs]);
         }
       } catch (err) {
@@ -56,7 +75,56 @@ export function MarketplacePage() {
     }
     void loadMarketplace();
     return () => { cancelled = true; };
-  }, []);
+  }, [storePage]);
+
+  async function loadMoreProducts() {
+    const remaining = storefronts.filter((store) => {
+      const progress = productPages[store.subdomain];
+      return progress && progress.page < progress.totalPages;
+    });
+    if (remaining.length === 0) return;
+
+    setLoadingMore(true);
+    try {
+      for (let offset = 0; offset < remaining.length; offset += 8) {
+        const batch = remaining.slice(offset, offset + 8);
+        const results = await Promise.all(batch.map(async (store) => {
+          const progress = productPages[store.subdomain];
+          if (!progress) return { store, result: null, error: 'Catalog page state is missing.' };
+          try {
+            return {
+              store,
+              result: await listMarketplaceProducts(store, progress.page + 1),
+              error: null,
+            };
+          } catch (err) {
+            return {
+              store,
+              result: null,
+              error: err instanceof Error ? err.message : 'Could not load more products.',
+            };
+          }
+        }));
+
+        for (const result of results) {
+          if (result.result) {
+            setProducts(current => [...current, ...result.result.items]);
+            setProductPages(current => ({
+              ...current,
+              [result.store.subdomain]: {
+                page: result.result.page,
+                totalPages: result.result.totalPages,
+              },
+            }));
+          } else {
+            setCatalogErrors(current => [...current, { name: result.store.name, message: result.error ?? 'Could not load more products.' }]);
+          }
+        }
+      }
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   const normalizedSearch = search.trim().toLocaleLowerCase();
   const filteredProducts = useMemo(() => {
@@ -107,7 +175,7 @@ export function MarketplacePage() {
             <Search size={18} className="text-slate-400" aria-hidden="true" />
             <span className="sr-only">Search storefronts</span>
             <input
-              className="w-full bg-transparent text-sm outline-none"
+              className="w-full bg-transparent text-sm outline-none placeholder:text-slate-600"
               placeholder="Search products, meals, categories, or shops"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -174,6 +242,16 @@ export function MarketplacePage() {
                 {loading && products.length > 0 && (
                   <p className="mt-3 text-xs text-slate-500">Loading remaining storefront catalogs…</p>
                 )}
+                {Object.values(productPages).some(progress => progress.page < progress.totalPages) && (
+                  <button
+                    type="button"
+                    onClick={() => void loadMoreProducts()}
+                    disabled={loadingMore}
+                    className="mt-5 rounded-lg border px-4 py-2 text-sm font-medium text-brand-700 disabled:opacity-50"
+                  >
+                    {loadingMore ? 'Loading products…' : 'Load more products'}
+                  </button>
+                )}
               </section>
 
               <section aria-labelledby="marketplace-stores-title" className="mt-12">
@@ -209,6 +287,31 @@ export function MarketplacePage() {
                         </a>
                       </article>
                     ))}
+                  </div>
+                )}
+                {storePageInfo && storePageInfo.totalPages > 1 && (
+                  <div className="mt-6 flex items-center justify-between">
+                    <p className="text-sm text-slate-500">
+                      {storePageInfo.totalCount} storefronts · Page {storePageInfo.page} of {storePageInfo.totalPages}
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={storePage <= 1 || loading}
+                        onClick={() => setStorePage(current => current - 1)}
+                        className="rounded-lg border px-3 py-1.5 text-sm disabled:opacity-50"
+                      >
+                        Previous
+                      </button>
+                      <button
+                        type="button"
+                        disabled={storePage >= storePageInfo.totalPages || loading}
+                        onClick={() => setStorePage(current => current + 1)}
+                        className="rounded-lg border px-3 py-1.5 text-sm disabled:opacity-50"
+                      >
+                        Next
+                      </button>
+                    </div>
                   </div>
                 )}
               </section>

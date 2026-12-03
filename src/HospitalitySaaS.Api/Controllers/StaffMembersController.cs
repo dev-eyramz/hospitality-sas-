@@ -43,12 +43,18 @@ public class StaffMembersController : ControllerBase
     private readonly AppDbContext _db;
     private readonly StaffManagementService _service;
     private readonly FileUploadService _fileUploadService;
+    private readonly TenantStorageQuotaService _storageQuota;
 
-    public StaffMembersController(AppDbContext db, StaffManagementService service, FileUploadService fileUploadService)
+    public StaffMembersController(
+        AppDbContext db,
+        StaffManagementService service,
+        FileUploadService fileUploadService,
+        TenantStorageQuotaService storageQuota)
     {
         _db = db;
         _service = service;
         _fileUploadService = fileUploadService;
+        _storageQuota = storageQuota;
     }
 
     [HttpGet]
@@ -196,10 +202,15 @@ public class StaffMembersController : ControllerBase
         await using var stream = file.OpenReadStream();
         var result = await _fileUploadService.UploadAsync(null, file.FileName, file.ContentType, file.Length, stream, ct);
         if (!result.Success)
-            return BadRequest(new { error = result.Error });
+            return result.QuotaExceeded
+                ? StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = result.Error })
+                : BadRequest(new { error = result.Error });
 
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        await _storageQuota.AcquireTenantWriteLockAsync(staff.TenantId, ct);
         staff.PhotoUrl = result.Url;
         await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
 
         return Ok(new { photoUrl = result.Url });
     }

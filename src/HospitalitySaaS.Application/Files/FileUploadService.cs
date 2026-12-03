@@ -3,10 +3,11 @@ using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Storage;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace HospitalitySaaS.Application.Files;
 
-public record UploadFileResult(bool Success, string? Error, Guid? FileId, string? Url);
+public record UploadFileResult(bool Success, string? Error, Guid? FileId, string? Url, bool QuotaExceeded = false);
 
 /// <summary>
 /// Validation lives here (not the controller) so both the generic
@@ -29,12 +30,21 @@ public class FileUploadService
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
     private readonly IFileStorage _storage;
+    private readonly TenantStorageQuotaService _quota;
+    private readonly ILogger<FileUploadService> _logger;
 
-    public FileUploadService(AppDbContext db, ITenantContext tenantContext, IFileStorage storage)
+    public FileUploadService(
+        AppDbContext db,
+        ITenantContext tenantContext,
+        IFileStorage storage,
+        TenantStorageQuotaService quota,
+        ILogger<FileUploadService> logger)
     {
         _db = db;
         _tenantContext = tenantContext;
         _storage = storage;
+        _quota = quota;
+        _logger = logger;
     }
 
     public async Task<UploadFileResult> UploadAsync(
@@ -75,6 +85,11 @@ public class FileUploadService
             return new UploadFileResult(false, "The file content does not match its declared type.", null, null);
 
         var tenantId = _tenantContext.TenantId.Value;
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        await _quota.AcquireTenantWriteLockAsync(tenantId, ct);
+        if (!await _quota.CanStoreAsync(tenantId, sizeBytes, ct))
+            return new UploadFileResult(false, "The tenant's storage quota has been reached.", null, null, true);
+
         var storageKey = $"{tenantId}/{Guid.NewGuid()}{extension}";
 
         bufferedContent.Position = 0;
@@ -96,8 +111,35 @@ public class FileUploadService
         };
 
         _db.Set<FileUpload>().Add(upload);
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch (Exception saveException)
+        {
+            try
+            {
+                if (!await _storage.DeleteAsync(saveResult.StoragePath!, CancellationToken.None))
+                    _logger.LogError("Could not remove uploaded file {StoragePath} after its database write failed.", saveResult.StoragePath);
+            }
+            catch (Exception cleanupException)
+            {
+                _logger.LogError(cleanupException, "Could not remove uploaded file {StoragePath} after its database write failed.", saveResult.StoragePath);
+            }
+
+            _logger.LogError(saveException, "Could not register uploaded file {StoragePath} in the database.", saveResult.StoragePath);
+            throw;
+        }
 
         return new UploadFileResult(true, null, upload.Id, upload.Url);
+    }
+
+    public Task<TenantStorageUsage> GetUsageAsync(CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            throw new InvalidOperationException("No tenant resolved for this request.");
+
+        return _quota.GetUsageAsync(tenantId, ct);
     }
 }

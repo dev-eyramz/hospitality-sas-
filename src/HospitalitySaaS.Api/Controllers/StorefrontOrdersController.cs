@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using System.Text.Json.Serialization;
+using HospitalitySaaS.Api.Common;
 using HospitalitySaaS.Application.Payments;
 using HospitalitySaaS.Application.Storefront;
 using HospitalitySaaS.Domain.Entities;
@@ -74,8 +75,8 @@ public sealed class StorefrontOrdersController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<IActionResult> List(CancellationToken ct) =>
-        Ok(await _service.ListMyOrdersAsync(AccountId, ct));
+    public async Task<IActionResult> List([FromQuery] PageRequest page, CancellationToken ct) =>
+        Ok(await _service.ListMyOrdersAsync(AccountId, page.Page, page.PageSize, ct));
 
     [HttpGet("{orderId:guid}/collection-partners")]
     public async Task<IActionResult> CollectionPartners(Guid orderId, CancellationToken ct)

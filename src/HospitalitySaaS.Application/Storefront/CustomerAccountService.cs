@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using HospitalitySaaS.Application.Files;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Notifications;
 using HospitalitySaaS.Infrastructure.Persistence;
@@ -50,6 +51,7 @@ public record CustomerMarketingPreferences(
 public class CustomerAccountService
 {
     private readonly AppDbContext _db;
+    private readonly TenantStorageQuotaService _storageQuota;
     private readonly ITenantContext _tenantContext;
     private readonly IConfiguration _config;
     private readonly IEmailSenderFactory _emailSenderFactory;
@@ -57,11 +59,12 @@ public class CustomerAccountService
     private readonly ILogger<CustomerAccountService> _logger;
 
     public CustomerAccountService(
-        AppDbContext db, ITenantContext tenantContext, IConfiguration config,
+        AppDbContext db, TenantStorageQuotaService storageQuota, ITenantContext tenantContext, IConfiguration config,
         IEmailSenderFactory emailSenderFactory,
         TenantSessionCommandInterceptor interceptor, ILogger<CustomerAccountService> logger)
     {
         _db = db;
+        _storageQuota = storageQuota;
         _tenantContext = tenantContext;
         _config = config;
         _emailSenderFactory = emailSenderFactory;
@@ -207,6 +210,9 @@ public class CustomerAccountService
         if (account.Status != CustomerAccountStatus.PendingApproval)
             return new RegistrationResult(false, "Documents can only be attached to a pending registration.", null);
 
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        await _storageQuota.AcquireTenantWriteLockAsync(TenantId, ct);
+
         // This endpoint is [AllowAnonymous] (an applicant isn't logged
         // in yet — that's the whole point of KYC/KYB review), so the
         // only things standing between "attach my own ID photo" and
@@ -236,6 +242,7 @@ public class CustomerAccountService
             CreatedAt = DateTimeOffset.UtcNow,
         });
         await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return new RegistrationResult(true, null, customerAccountId);
     }
 

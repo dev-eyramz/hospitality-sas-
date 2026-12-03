@@ -191,6 +191,7 @@ public sealed class HotelPmsController : ControllerBase
     private readonly HotelNightAuditService _nightAuditService;
     private readonly HotelPmsReportService _reportService;
     private readonly FileUploadService _fileUploadService;
+    private readonly TenantStorageQuotaService _storageQuota;
 
     public HotelPmsController(
         AppDbContext db,
@@ -201,7 +202,8 @@ public sealed class HotelPmsController : ControllerBase
         HotelFolioService folioService,
         HotelNightAuditService nightAuditService,
         HotelPmsReportService reportService,
-        FileUploadService fileUploadService)
+        FileUploadService fileUploadService,
+        TenantStorageQuotaService storageQuota)
     {
         _db = db;
         _service = service;
@@ -212,6 +214,7 @@ public sealed class HotelPmsController : ControllerBase
         _nightAuditService = nightAuditService;
         _reportService = reportService;
         _fileUploadService = fileUploadService;
+        _storageQuota = storageQuota;
     }
 
     [HttpGet("room-types")]
@@ -484,10 +487,15 @@ public sealed class HotelPmsController : ControllerBase
         var result = await _fileUploadService.UploadAsync(
             uploadedBy, file.FileName, file.ContentType, file.Length, stream, ct);
         if (!result.Success)
-            return BadRequest(new { error = result.Error });
+            return result.QuotaExceeded
+                ? StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = result.Error })
+                : BadRequest(new { error = result.Error });
 
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        await _storageQuota.AcquireTenantWriteLockAsync(room.TenantId, ct);
         room.PhotoUrl = result.Url;
         await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return Ok(new { photoUrl = result.Url });
     }
 

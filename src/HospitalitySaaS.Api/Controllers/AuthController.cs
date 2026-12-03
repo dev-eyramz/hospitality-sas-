@@ -55,6 +55,7 @@ public class AuthController : ControllerBase
     private readonly AuthService _authService;
     private readonly AppDbContext _db;
     private readonly FileUploadService _fileUploadService;
+    private readonly TenantStorageQuotaService _storageQuota;
     private readonly ITenantContext _tenantContext;
     private readonly TenantSessionCommandInterceptor _sessionInterceptor;
 
@@ -62,12 +63,14 @@ public class AuthController : ControllerBase
         AuthService authService,
         AppDbContext db,
         FileUploadService fileUploadService,
+        TenantStorageQuotaService storageQuota,
         ITenantContext tenantContext,
         TenantSessionCommandInterceptor sessionInterceptor)
     {
         _authService = authService;
         _db = db;
         _fileUploadService = fileUploadService;
+        _storageQuota = storageQuota;
         _tenantContext = tenantContext;
         _sessionInterceptor = sessionInterceptor;
     }
@@ -358,10 +361,15 @@ public class AuthController : ControllerBase
         var result = await _fileUploadService.UploadAsync(
             userId, file.FileName, file.ContentType, file.Length, stream, ct);
         if (!result.Success)
-            return BadRequest(new { error = result.Error });
+            return result.QuotaExceeded
+                ? StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = result.Error })
+                : BadRequest(new { error = result.Error });
 
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        await _storageQuota.AcquireTenantWriteLockAsync(user.TenantId, ct);
         user.ProfilePhotoUrl = result.Url;
         await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
 
         return Ok(new { profilePhotoUrl = user.ProfilePhotoUrl });
     }

@@ -12,6 +12,7 @@ import { useEntitlements } from '../../hooks/useEntitlements';
 import { useMyPermissions } from '../../hooks/useMyPermissions';
 import { NotificationBell } from './NotificationBell';
 import { ThemeToggle } from '../shared/ThemeToggle';
+import { GlobalSearch } from './GlobalSearch';
 
 interface NavItem {
   to: string;
@@ -68,7 +69,7 @@ const navItems: NavItem[] = [
   { to: '/storefront/registrations', label: 'Storefront Signups', icon: <UserCheck size={20} />, permissionControllers: ['StorefrontRegistrationFiles', 'StorefrontAdmin'], moduleKey: 'storefront_online_ordering' },
   { to: '/storefront', label: 'Storefront Dashboard', icon: <Store size={20} />, permissionControllers: ['StorefrontAdmin'], moduleKey: 'storefront_online_ordering' },
   { to: '/storefront/operations', label: 'Storefront Operations', icon: <ShoppingBag size={20} />, permissionControllers: ['StorefrontAdmin', 'StorefrontOrders'], moduleKey: 'storefront_online_ordering' },
-  { to: '/storefront/operations?tab=setup', label: 'Storefront Setup', icon: <Store size={20} />, permissionControllers: ['StorefrontSettings'], moduleKey: 'storefront_online_ordering' },
+  { to: '/storefront/operations?tab=setup', label: 'Storefront Setup', icon: <Store size={20} />, permissionActions: [{ controller: 'StorefrontSettings', action: 'Put', httpMethod: 'PUT' }], moduleKey: 'storefront_online_ordering' },
   { to: '/reports', label: 'Reports', icon: <BarChart3 size={20} />, permissionControllers: ['Reporting'], moduleKey: 'reporting_analytics' },
   { to: '/settings/integrations', label: 'Integrations', icon: <Plug size={20} />, permissionControllers: ['WebhookSubscriptions', 'StorefrontChannels'] },
   { to: '/settings/billing', label: 'Subscription & Billing', icon: <Receipt size={20} />, permissionControllers: ['TenantSubscription'] },
@@ -234,6 +235,7 @@ export function Header({ onMenuToggle }: { onMenuToggle: () => void }) {
         <h1 className="min-w-0 truncate text-lg font-semibold text-gray-900 sm:text-xl">{getPageTitle()}</h1>
       </div>
       <div className="flex items-center gap-4">
+        <GlobalSearch scope="tenant" />
         <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-gray-100 rounded-lg">
           <Timer size={14} className="text-gray-500" />
           <span className="text-sm text-gray-600">{new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>

@@ -37,6 +37,7 @@ public class OutboxDbContext : DbContext
     public DbSet<CustomerMessageDelivery> CustomerMessageDeliveries => Set<CustomerMessageDelivery>();
     public DbSet<CustomerMessageContactState> CustomerMessageContactStates => Set<CustomerMessageContactState>();
     public DbSet<StorefrontChannelConnection> StorefrontChannelConnections => Set<StorefrontChannelConnection>();
+    public DbSet<FileUpload> FileUploads => Set<FileUpload>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -52,6 +53,21 @@ public class OutboxDbContext : DbContext
             entity.Property(e => e.DeadLetteredAt).HasColumnName("dead_lettered_at");
             entity.Property(e => e.LastError).HasColumnName("last_error");
             entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+        });
+
+        modelBuilder.Entity<FileUpload>(entity =>
+        {
+            entity.ToTable("file_uploads");
+            entity.HasKey(file => file.Id);
+            entity.Property(file => file.Id).HasColumnName("id");
+            entity.Property(file => file.TenantId).HasColumnName("tenant_id");
+            entity.Property(file => file.UploadedBy).HasColumnName("uploaded_by");
+            entity.Property(file => file.FileName).HasColumnName("file_name");
+            entity.Property(file => file.ContentType).HasColumnName("content_type");
+            entity.Property(file => file.SizeBytes).HasColumnName("size_bytes");
+            entity.Property(file => file.StoragePath).HasColumnName("storage_path");
+            entity.Property(file => file.Url).HasColumnName("url");
+            entity.Property(file => file.CreatedAt).HasColumnName("created_at");
         });
 
         modelBuilder.Entity<StorefrontChannelConnection>(entity =>

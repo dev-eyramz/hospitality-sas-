@@ -18,6 +18,14 @@ export interface MarketplaceProduct {
   storefront: MarketplaceStorefront;
 }
 
+export interface PagedResponse<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  totalPages: number;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -44,8 +52,8 @@ function responseError(body: string, statusText: string, status: number): string
   }
 }
 
-export async function listMarketplaceStorefronts(): Promise<MarketplaceStorefront[]> {
-  const response = await fetch('/api/v1/marketplace/storefronts', {
+export async function listMarketplaceStorefronts(page = 1): Promise<PagedResponse<MarketplaceStorefront>> {
+  const response = await fetch(`/api/v1/marketplace/storefronts?page=${page}&pageSize=24`, {
     headers: { Accept: 'application/json' },
   });
   const body = await response.text();
@@ -53,22 +61,39 @@ export async function listMarketplaceStorefronts(): Promise<MarketplaceStorefron
   if (!response.ok)
     throw new Error(responseError(body, response.statusText, response.status));
 
-  return body ? JSON.parse(body) as MarketplaceStorefront[] : [];
+  const result: unknown = body ? JSON.parse(body) : null;
+  if (!isRecord(result) || !Array.isArray(result.items) ||
+      typeof result.page !== 'number' || typeof result.pageSize !== 'number' ||
+      typeof result.totalCount !== 'number' || typeof result.totalPages !== 'number') {
+    throw new Error('The marketplace returned an invalid storefront response.');
+  }
+  return {
+    items: result.items as MarketplaceStorefront[],
+    page: result.page,
+    pageSize: result.pageSize,
+    totalCount: result.totalCount,
+    totalPages: result.totalPages,
+  };
 }
 
-export async function listMarketplaceProducts(store: MarketplaceStorefront): Promise<MarketplaceProduct[]> {
-  const response = await fetch(`${storefrontOrigin(store)}/api/v1/storefront/menu`, {
+export async function listMarketplaceProducts(
+  store: MarketplaceStorefront,
+  page = 1,
+): Promise<PagedResponse<MarketplaceProduct>> {
+  const response = await fetch(`${storefrontOrigin(store)}/api/v1/storefront/menu?page=${page}&pageSize=24`, {
     headers: { Accept: 'application/json' },
   });
   const body = await response.text();
   if (!response.ok)
     throw new Error(responseError(body, response.statusText, response.status));
 
-  const items: unknown = body ? JSON.parse(body) : [];
-  if (!Array.isArray(items))
+  const result: unknown = body ? JSON.parse(body) : null;
+  if (!isRecord(result) || !Array.isArray(result.items) ||
+      typeof result.page !== 'number' || typeof result.pageSize !== 'number' ||
+      typeof result.totalCount !== 'number' || typeof result.totalPages !== 'number')
     throw new Error('The storefront returned an invalid catalog response.');
 
-  return items.map((value): MarketplaceProduct => {
+  const items = result.items.map((value): MarketplaceProduct => {
     if (!isRecord(value) ||
         typeof value.id !== 'string' ||
         typeof value.name !== 'string' ||
@@ -94,4 +119,11 @@ export async function listMarketplaceProducts(store: MarketplaceStorefront): Pro
       storefront: store,
     };
   });
+  return {
+    items,
+    page: result.page,
+    pageSize: result.pageSize,
+    totalCount: result.totalCount,
+    totalPages: result.totalPages,
+  };
 }

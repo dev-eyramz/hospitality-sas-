@@ -10,9 +10,10 @@ const tagColors = ['bg-blue-100 text-blue-800', 'bg-green-100 text-green-800', '
 export function CustomersPage() {
   const [search, setSearch] = useState('');
   const [activeSearch, setActiveSearch] = useState('');
+  const [page, setPage] = useState(1);
   const { data: customers, loading, error, refresh } = useApi(
-    () => customersApi.list({ ...(activeSearch ? { search: activeSearch } : {}), page: 1, pageSize: 100 }),
-    [activeSearch]
+    () => customersApi.list({ ...(activeSearch ? { search: activeSearch } : {}), page, pageSize: 25 }),
+    [activeSearch, page]
   );
 
   const [showModal, setShowModal] = useState(false);
@@ -59,6 +60,7 @@ export function CustomersPage() {
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     setActiveSearch(search);
+    setPage(1);
   };
 
   const updateMarketingConsent = async (
@@ -104,15 +106,15 @@ export function CustomersPage() {
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="card p-4">
-          <p className="text-sm text-gray-500">Total Customers</p>
-          <p className="text-2xl font-bold text-gray-900">{allCustomers.length}</p>
+          <p className="text-sm text-gray-500">Matching Customers</p>
+          <p className="text-2xl font-bold text-gray-900">{customers?.totalCount ?? allCustomers.length}</p>
         </div>
         <div className="card p-4">
-          <p className="text-sm text-gray-500">Total Lifetime Value</p>
+          <p className="text-sm text-gray-500">Lifetime Value on Page</p>
           <p className="text-2xl font-bold text-green-600">${allCustomers.reduce((s, c) => s + c.lifetimeValue, 0).toFixed(2)}</p>
         </div>
         <div className="card p-4">
-          <p className="text-sm text-gray-500">Total Visits</p>
+          <p className="text-sm text-gray-500">Visits on Page</p>
           <p className="text-2xl font-bold text-brand-600">{allCustomers.reduce((s, c) => s + c.visitCount, 0)}</p>
         </div>
       </div>
@@ -171,6 +173,31 @@ export function CustomersPage() {
               )}
             </div>
           ))}
+        </div>
+      )}
+      {customers && customers.totalPages > 1 && (
+        <div className="flex items-center justify-between">
+          <p className="text-sm text-gray-500">
+            Page {customers.page} of {customers.totalPages}
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={page <= 1}
+              onClick={() => setPage(current => current - 1)}
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={page >= customers.totalPages}
+              onClick={() => setPage(current => current + 1)}
+            >
+              Next
+            </button>
+          </div>
         </div>
       )}
 

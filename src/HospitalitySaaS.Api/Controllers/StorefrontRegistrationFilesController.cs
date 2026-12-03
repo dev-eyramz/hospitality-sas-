@@ -30,7 +30,10 @@ public class StorefrontRegistrationFilesController : ControllerBase
         if (file is null || file.Length == 0) return BadRequest(new { error = "No file was uploaded." });
         await using var stream = file.OpenReadStream();
         var r = await _service.UploadAsync(customerAccountId, documentType, file.FileName, stream, ct);
-        return r.Success ? Ok(new { fileId = r.FileId }) : BadRequest(new { error = r.Error });
+        if (r.Success) return Ok(new { fileId = r.FileId });
+        return r.QuotaExceeded
+            ? StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = r.Error })
+            : BadRequest(new { error = r.Error });
     }
 
     [HttpGet("registrations/{customerAccountId:guid}/files")]

@@ -36,6 +36,10 @@ public record RecurringTemplateDto(
     Guid Id, Guid VenueId, string Name, [property: JsonConverter(typeof(JsonStringEnumConverter))] FulfillmentType FulfillmentType,
     List<RecurringOrderTemplateLine> LineItems, string ActiveDays,
     bool IsActive, DateTimeOffset? LastPlacedAt, DateTimeOffset CreatedAt);
+public record StorefrontOrderHistoryPage(IReadOnlyList<object> Items, int Page, int PageSize, int TotalCount)
+{
+    public int TotalPages => TotalCount == 0 ? 0 : (int)Math.Ceiling(TotalCount / (double)PageSize);
+}
 
 /// <summary>
 /// Order placement for Individual storefront CustomerAccounts, plus
@@ -147,12 +151,20 @@ public class CustomerOrderService
         return await _orderService.PlaceOrderAsync(orderRequest, ct);
     }
 
-    public async Task<List<object>> ListMyOrdersAsync(Guid customerAccountId, CancellationToken ct)
+    public async Task<StorefrontOrderHistoryPage> ListMyOrdersAsync(
+        Guid customerAccountId, int requestedPage, int requestedPageSize, CancellationToken ct)
     {
-        var rows = await _db.Set<Order>()
+        var page = Math.Clamp(requestedPage, 1, int.MaxValue / 100);
+        var pageSize = Math.Clamp(requestedPageSize, 1, 100);
+        var query = _db.Set<Order>()
             .AsNoTracking()
-            .Where(o => o.CustomerAccountId == customerAccountId && o.TenantId == TenantId)
+            .Where(o => o.CustomerAccountId == customerAccountId && o.TenantId == TenantId);
+        var totalCount = await query.CountAsync(ct);
+        var rows = await query
             .OrderByDescending(o => o.PlacedAt)
+            .ThenByDescending(o => o.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .Select(o => new { o.Id, o.OrderNumber, o.VenueId, o.Status, o.FulfillmentType, o.PlacedAt, o.ReadyAt, o.CompletedAt, o.Total, o.PaymentStatus })
             .ToListAsync(ct);
 
@@ -191,7 +203,7 @@ public class CustomerOrderService
             RiderLocationUpdatedAt = delivery is { Status: DeliveryStatus.InTransit } ? delivery.RiderLocationUpdatedAt : null,
         }).ToList();
 
-        return orders.Cast<object>().ToList();
+        return new StorefrontOrderHistoryPage(orders.Cast<object>().ToList(), page, pageSize, totalCount);
     }
 
     public async Task<(RecurringTemplateDto? Template, string? Error)> CreateTemplateAsync(Guid customerAccountId, CreateRecurringTemplateRequest request, CancellationToken ct)

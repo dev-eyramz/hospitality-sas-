@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using HospitalitySaaS.Api.Security;
+using HospitalitySaaS.Application.Files;
 using HospitalitySaaS.Application.Inventory;
 using HospitalitySaaS.Application.MealBooking;
 using HospitalitySaaS.Application.PlatformAdmin;
@@ -39,6 +40,7 @@ public sealed class CatalogImportsController : ControllerBase
     };
 
     private readonly AppDbContext _db;
+    private readonly TenantStorageQuotaService _storageQuota;
     private readonly ITenantContext _tenantContext;
     private readonly PlatformModuleBillingService _billing;
     private readonly InventoryService _inventory;
@@ -48,6 +50,7 @@ public sealed class CatalogImportsController : ControllerBase
 
     public CatalogImportsController(
         AppDbContext db,
+        TenantStorageQuotaService storageQuota,
         ITenantContext tenantContext,
         PlatformModuleBillingService billing,
         InventoryService inventory,
@@ -56,6 +59,7 @@ public sealed class CatalogImportsController : ControllerBase
         MealTypeCatalogService mealTypes)
     {
         _db = db;
+        _storageQuota = storageQuota;
         _tenantContext = tenantContext;
         _billing = billing;
         _inventory = inventory;
@@ -143,6 +147,8 @@ public sealed class CatalogImportsController : ControllerBase
         await using var transaction = await _db.Database.BeginTransactionAsync(ct);
         try
         {
+            if (batch.ImportType == "menu_items")
+                await _storageQuota.AcquireTenantWriteLockAsync(tenantId, ct);
             await ApplyRowsAsync(batch, rows, ct);
             batch.Status = "applied";
             batch.AppliedAt = DateTimeOffset.UtcNow;

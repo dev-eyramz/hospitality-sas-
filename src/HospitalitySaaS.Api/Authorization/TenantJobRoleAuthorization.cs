@@ -11,6 +11,12 @@ namespace HospitalitySaaS.Api.Authorization;
 
 public sealed class TenantJobRolePermissionRequirement : IAuthorizationRequirement;
 
+public sealed record TenantControllerActionAuthorizationResource(
+    HttpContext HttpContext,
+    string Controller,
+    string Action,
+    string Method);
+
 public sealed class TenantJobRoleAuthorizationHandler : IAuthorizationHandler
 {
     private readonly AppDbContext _db;
@@ -39,7 +45,7 @@ public sealed class TenantJobRoleAuthorizationHandler : IAuthorizationHandler
         }
 
         var httpContext = GetHttpContext(context.Resource);
-        var controllerAction = GetControllerAction(httpContext);
+        var controllerAction = GetControllerAction(context.Resource, httpContext);
         if (context.User.HasClaim("auth_method", "api_key"))
         {
             if (claimedRole == UserRole.Owner)
@@ -159,11 +165,17 @@ public sealed class TenantJobRoleAuthorizationHandler : IAuthorizationHandler
     private static HttpContext? GetHttpContext(object? resource) => resource switch
     {
         HttpContext httpContext => httpContext,
+        TenantControllerActionAuthorizationResource actionResource => actionResource.HttpContext,
         _ => null
     };
 
-    private static (string Controller, string Action, string Method) GetControllerAction(HttpContext? httpContext)
+    private static (string Controller, string Action, string Method) GetControllerAction(
+        object? resource,
+        HttpContext? httpContext)
     {
+        if (resource is TenantControllerActionAuthorizationResource actionResource)
+            return (actionResource.Controller, actionResource.Action, actionResource.Method);
+
         var endpoint = httpContext?.GetEndpoint();
         var descriptor = endpoint?.Metadata.GetMetadata<ControllerActionDescriptor>();
         return descriptor is null

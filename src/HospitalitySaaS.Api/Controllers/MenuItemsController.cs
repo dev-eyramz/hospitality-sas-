@@ -31,17 +31,20 @@ public class MenuItemsController : ControllerBase
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
     private readonly FileUploadService _fileUploadService;
+    private readonly TenantStorageQuotaService _storageQuota;
     private readonly StorefrontChannelSyncService _channelSync;
 
     public MenuItemsController(
         AppDbContext db,
         ITenantContext tenantContext,
         FileUploadService fileUploadService,
+        TenantStorageQuotaService storageQuota,
         StorefrontChannelSyncService channelSync)
     {
         _db = db;
         _tenantContext = tenantContext;
         _fileUploadService = fileUploadService;
+        _storageQuota = storageQuota;
         _channelSync = channelSync;
     }
 
@@ -155,11 +158,16 @@ public class MenuItemsController : ControllerBase
         await using var stream = file.OpenReadStream();
         var result = await _fileUploadService.UploadAsync(null, file.FileName, file.ContentType, file.Length, stream, ct);
         if (!result.Success)
-            return BadRequest(new { error = result.Error });
+            return result.QuotaExceeded
+                ? StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = result.Error })
+                : BadRequest(new { error = result.Error });
 
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        await _storageQuota.AcquireTenantWriteLockAsync(item.TenantId, ct);
         item.PhotoUrl = result.Url;
         await _channelSync.StageMenuItemChangeAsync(item, "upsert", ct);
         await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
 
         return Ok(new { photoUrl = result.Url });
     }
