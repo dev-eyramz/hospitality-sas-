@@ -7,8 +7,8 @@
 
 BEGIN;
 
-INSERT INTO tenants (id, name, subdomain, venue_type_default)
-VALUES ('11111111-1111-1111-1111-111111111111', 'Acme Hospitality', 'acme', 'Restaurant')
+INSERT INTO tenants (id, name, subdomain, venue_type_default, currency_code, timezone)
+VALUES ('11111111-1111-1111-1111-111111111111', 'Acme Hospitality', 'acme', 'Restaurant', 'USD', 'UTC')
 ON CONFLICT DO NOTHING;
 
 -- Everything below runs as app_migrator (BYPASSRLS) so it doesn't need
@@ -72,8 +72,8 @@ ON CONFLICT DO NOTHING;
 -- different venue_type and staff, so a leak between the two would be
 -- immediately obvious (wrong venue name/type showing up cross-tenant),
 -- not just a subtle id mismatch.
-INSERT INTO tenants (id, name, subdomain, venue_type_default)
-VALUES ('99999999-9999-9999-9999-999999999999', 'Beta Lounges Inc', 'beta', 'Lounge')
+INSERT INTO tenants (id, name, subdomain, venue_type_default, currency_code, timezone)
+VALUES ('99999999-9999-9999-9999-999999999999', 'Beta Lounges Inc', 'beta', 'Lounge', 'USD', 'UTC')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO venues (id, tenant_id, name, venue_type)
