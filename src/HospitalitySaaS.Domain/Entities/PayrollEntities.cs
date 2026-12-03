@@ -102,13 +102,14 @@ public class PayrollLineItem : IMustHaveTenant
 /// <summary>
 /// Backs tenant_payroll_settings (050_payroll_overtime_rules_and_tip_allocation.sql).
 /// TenantId is the PK — one row per tenant, absence means "use
-/// PayrollService's built-in defaults."
+/// PayrollService's built-in overtime and rest defaults."
 /// </summary>
 public class TenantPayrollSettings
 {
     public Guid TenantId { get; set; }
     public decimal OvertimeThresholdHours { get; set; } = 40m;
     public decimal OvertimeMultiplier { get; set; } = 1.5m;
+    public decimal MinimumRestHours { get; set; } = 11m;
     public int WeekStartDay { get; set; }
     public bool IncludeTipsInPayroll { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }

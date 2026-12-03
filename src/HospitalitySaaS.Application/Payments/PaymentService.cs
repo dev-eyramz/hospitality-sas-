@@ -1,5 +1,6 @@
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Application.PlatformAdmin;
+using HospitalitySaaS.Application.MealBooking;
 using HospitalitySaaS.Infrastructure.Observability;
 using HospitalitySaaS.Infrastructure.Outbox;
 using HospitalitySaaS.Infrastructure.Payments;
@@ -28,6 +29,7 @@ public class PaymentService
     private readonly PaymentAccountingService? _accountingService;
     private readonly PlatformSubscriptionService? _platformSubscriptionService;
     private readonly ILogger<PaymentService>? _logger;
+    private readonly EntityCreditTopUpService? _entityCreditTopUpService;
 
     public PaymentService(
         AppDbContext db,
@@ -37,7 +39,8 @@ public class PaymentService
         TenantPaymentAccountsService accountsService,
         PaymentAccountingService? accountingService = null,
         PlatformSubscriptionService? platformSubscriptionService = null,
-        ILogger<PaymentService>? logger = null)
+        ILogger<PaymentService>? logger = null,
+        EntityCreditTopUpService? entityCreditTopUpService = null)
     {
         _db = db;
         _tenantContext = tenantContext;
@@ -47,6 +50,7 @@ public class PaymentService
         _accountingService = accountingService;
         _platformSubscriptionService = platformSubscriptionService;
         _logger = logger;
+        _entityCreditTopUpService = entityCreditTopUpService;
     }
 
     public async Task<(bool Success, string? Error, CustomerPaymentStatusDto? Status)> RefreshPaymentStatusAsync(
@@ -346,6 +350,10 @@ public class PaymentService
 
         ((TenantContext)_tenantContext).Set(webhookEvent.TenantId, "payment-webhook");
 
+        if (_entityCreditTopUpService is not null
+            && await _entityCreditTopUpService.HandleWebhookAsync(webhookEvent, ct))
+            return new WebhookProcessResult(true, null);
+
         return await ApplyWebhookEventAsync(webhookEvent, ct);
     }
 
@@ -468,13 +476,19 @@ public class PaymentService
             return new WebhookProcessResult(handled.Success, handled.Error);
         }
 
+        var verifiedCollectionGateway = verifiedGateways.FirstOrDefault(item => item.Purpose == "collection");
+        if (verifiedCollectionGateway is not null
+            && _entityCreditTopUpService is not null
+            && await _entityCreditTopUpService.TryHandlePluggableWebhookAsync(
+                tenantId, provider, verifiedCollectionGateway.Gateway, webhookEvent, ct))
+            return new WebhookProcessResult(true, null);
+
         var payment = await _db.Set<Payment>()
             .FirstOrDefaultAsync(item => item.TenantId == tenantId
                 && item.Provider == provider.ToString()
                 && item.ProviderPaymentIntentId == webhookEvent.ProviderPaymentIntentId, ct);
         if (payment is null)
             return new WebhookProcessResult(false, "No matching payment or payout record for this transaction.");
-        var verifiedCollectionGateway = verifiedGateways.FirstOrDefault(item => item.Purpose == "collection");
         if (verifiedCollectionGateway is null)
             return new WebhookProcessResult(false, "Third-party payment credentials cannot authenticate collection webhooks.");
         if (webhookEvent.Type == WebhookEventType.Unknown)

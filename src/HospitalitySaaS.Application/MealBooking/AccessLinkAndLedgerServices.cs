@@ -45,6 +45,11 @@ public class AccessLinkService
     /// </summary>
     public async Task<AccessLinkDto> CreateLinkAsync(Guid entityId, CreateLinkRequest request, CancellationToken ct)
     {
+        if (request.ValidTo <= request.ValidFrom)
+            throw new InvalidOperationException("The ordering link must expire after it becomes active.");
+        if (request.MaxUses is <= 0)
+            throw new InvalidOperationException("Maximum link uses must be positive or left blank.");
+
         var entity = await _db.ContractEntities.FirstOrDefaultAsync(e => e.Id == entityId, ct)
             ?? throw new InvalidOperationException("Contract entity not found.");
         var activeMealTypes = await _mealTypes.GetActiveCodesAsync(entity.TenantId, ct);
@@ -280,6 +285,67 @@ public class CreditLedgerService
         );
     }
 
+    public async Task<LedgerEntryDto> DepositVerifiedTopUpAsync(
+        Guid entityId, Guid topUpPaymentId, decimal amount, string currency, CancellationToken ct)
+    {
+        if (amount <= 0 || decimal.Round(amount, 4) != amount)
+            throw new InvalidOperationException("Top-up amount must be positive and use no more than four decimal places.");
+
+        var tenantId = _db.CurrentTenantId;
+        if (tenantId == Guid.Empty)
+            throw new InvalidOperationException("Tenant context is required to credit a top-up.");
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var entity = await _db.ContractEntities
+            .FromSqlInterpolated($"SELECT * FROM contract_entities WHERE tenant_id = {tenantId} AND id = {entityId} FOR UPDATE")
+            .FirstOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException("Contract entity not found.");
+        if (entity.BillingMode != BillingMode.Prepaid)
+            throw new InvalidOperationException("Only prepaid contract entities can receive credit top-ups.");
+        if (!string.Equals(entity.Currency, currency, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Top-up currency does not match the contract entity.");
+
+        var existing = await _db.CreditLedger.AsNoTracking()
+            .FirstOrDefaultAsync(entry => entry.TenantId == tenantId
+                && entry.ContractEntityId == entityId
+                && entry.ReferenceType == "CREDIT_TOP_UP_PAYMENT"
+                && entry.ReferenceId == topUpPaymentId, ct);
+        if (existing is not null)
+        {
+            await transaction.CommitAsync(ct);
+            return ToDto(existing);
+        }
+
+        var entryId = Guid.NewGuid();
+        var financeResult = await _financeService.PostDepositAsync(entity, entryId, amount, ct);
+        if (!financeResult.Success)
+            throw new InvalidOperationException(financeResult.Error);
+
+        entity.CreditBalance += amount;
+        entity.UpdatedAt = DateTimeOffset.UtcNow;
+        var entry = new CreditLedgerEntry
+        {
+            Id = entryId,
+            ContractEntityId = entityId,
+            TenantId = tenantId,
+            TransactionType = "DEPOSIT",
+            Amount = amount,
+            Currency = entity.Currency,
+            RunningBalance = entity.CreditBalance,
+            ReferenceType = "CREDIT_TOP_UP_PAYMENT",
+            ReferenceId = topUpPaymentId,
+            JournalEntryId = financeResult.Id,
+            Description = "Verified online credit top-up",
+            InitiatedBy = "ENTITY_ADMIN",
+            PaymentMethod = "collection",
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        _db.CreditLedger.Add(entry);
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
+        await transaction.CommitAsync(ct);
+
+        return ToDto(entry);
+    }
+
     /// <summary>
     /// Gets the current credit balance for a contract entity.
     /// </summary>
@@ -291,4 +357,11 @@ public class CreditLedgerService
 
         return entity?.CreditBalance ?? 0;
     }
+
+    private static LedgerEntryDto ToDto(CreditLedgerEntry entry) => new(
+        entry.Id, entry.ContractEntityId, entry.TransactionType,
+        entry.Amount, entry.Currency, entry.RunningBalance,
+        entry.ReferenceType, entry.ReferenceId,
+        entry.JournalEntryId, entry.PaymentMethod,
+        entry.Description, entry.InitiatedBy, entry.CreatedAt);
 }

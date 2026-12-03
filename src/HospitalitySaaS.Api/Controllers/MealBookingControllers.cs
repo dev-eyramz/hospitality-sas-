@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using HospitalitySaaS.Application.MealBooking;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authorization;
@@ -18,15 +19,18 @@ public class ContractEntitiesController : ControllerBase
 {
     private readonly ContractEntityService _service;
     private readonly EntityAdminPortalService _adminPortalService;
+    private readonly EntityContractProposalService _proposalService;
     private readonly ITenantContext _tenantContext;
 
     public ContractEntitiesController(
         ContractEntityService service,
         EntityAdminPortalService adminPortalService,
+        EntityContractProposalService proposalService,
         ITenantContext tenantContext)
     {
         _service = service;
         _adminPortalService = adminPortalService;
+        _proposalService = proposalService;
         _tenantContext = tenantContext;
     }
 
@@ -96,6 +100,34 @@ public class ContractEntitiesController : ControllerBase
         var dashboard = await _service.GetDashboardAsync(RequireTenantId(), id, ct);
         if (dashboard is null) return NotFound();
         return Ok(dashboard);
+    }
+
+    [HttpGet("{id:guid}/contract-proposals")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> ListContractProposals(Guid id, CancellationToken ct)
+    {
+        var proposals = await _proposalService.ListForTenantAsync(RequireTenantId(), id, ct);
+        return Ok(proposals);
+    }
+
+    [HttpPost("{id:guid}/contract-proposals/{proposalId:guid}/review")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> ReviewContractProposal(
+        Guid id, Guid proposalId,
+        [FromBody] ReviewEntityContractProposalRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+            Guid? reviewerId = Guid.TryParse(userId, out var parsedUserId) ? parsedUserId : null;
+            var proposal = await _proposalService.ReviewAsync(
+                RequireTenantId(), id, proposalId, request, reviewerId, ct);
+            return proposal is null ? NotFound() : Ok(proposal);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
     }
 
     [HttpGet("{id:guid}/admin-access-links")]

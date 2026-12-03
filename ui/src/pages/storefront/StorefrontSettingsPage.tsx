@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { LoadingSpinner } from '../../components/shared';
+import {
+  createDefaultPageBuilder,
+  StorefrontPageBuilderEditor,
+  type StorefrontPageBuilder,
+} from './StorefrontPageBuilderEditor';
 
 interface Settings {
   storefrontSlug: string | null; tagline: string | null; description: string | null;
@@ -11,6 +16,7 @@ interface Settings {
   contactPhone: string | null; contactEmail: string | null; address: string | null; openingHours: string | null;
   minOrderAmount: number; orderingPaused: boolean; pausedMessage: string | null;
   shopName: string | null; termsAndConditions: string | null; privacyPolicy: string | null;
+  pageBuilder: StorefrontPageBuilder | null;
 }
 
 /** Tenant-admin editor for what customers see on the storefront (StorefrontSettingsController, Owner/Manager). */
@@ -24,7 +30,10 @@ export function StorefrontSettingsPage() {
 
   useEffect(() => {
     api.get<Settings>('/storefront/settings')
-      .then(setForm)
+      .then(settings => setForm({
+        ...settings,
+        pageBuilder: settings.pageBuilder ?? createDefaultPageBuilder(),
+      }))
       .catch((e) => setMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not load settings.' }));
   }, []);
 
@@ -122,6 +131,13 @@ export function StorefrontSettingsPage() {
         <p className="mt-1 text-xs text-gray-500">The storefront is public on this tenant URL; saving settings publishes changes immediately.</p>
         <p className="mt-1 text-xs text-gray-500">Update product names, prices, availability, and photos in <a className="font-medium text-indigo-600 underline" href="/menu">Menu items</a>.</p>
       </div>
+
+      {form.pageBuilder && (
+        <StorefrontPageBuilderEditor
+          value={form.pageBuilder}
+          onChange={(pageBuilder: StorefrontPageBuilder) => setForm(current => current ? { ...current, pageBuilder } : current)}
+        />
+      )}
 
       <section className="space-y-4">
         <div>

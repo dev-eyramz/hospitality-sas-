@@ -26,7 +26,7 @@ public class MealPlanScheduleService
 
     // DTOs
     public record ScheduleDto(
-        Guid Id, Guid TenantId, string Name,
+        Guid Id, Guid TenantId, string CurrencyCode, string Name,
         DateOnly ValidFrom, DateOnly ValidTo,
         string ActiveDays, string MealType, string? ShiftPattern,
         List<ScheduleMenuItem>? MenuItems, string Status,
@@ -50,13 +50,14 @@ public class MealPlanScheduleService
     /// </summary>
     public async Task<List<ScheduleDto>> ListAsync(Guid tenantId, CancellationToken ct)
     {
+        var currencyCode = await GetTenantCurrencyCodeAsync(tenantId, ct);
         var schedules = await _db.MealPlanSchedules
             .AsNoTracking()
             .Where(s => s.TenantId == tenantId)
             .OrderByDescending(s => s.ValidFrom)
             .ToListAsync(ct);
 
-        return schedules.Select(ToDto).ToList();
+        return schedules.Select(schedule => ToDto(schedule, currencyCode)).ToList();
     }
 
     /// <summary>
@@ -68,7 +69,10 @@ public class MealPlanScheduleService
             .AsNoTracking()
             .FirstOrDefaultAsync(s => s.Id == id, ct);
 
-        return schedule is null ? null : ToDto(schedule);
+        if (schedule is null)
+            return null;
+        var currencyCode = await GetTenantCurrencyCodeAsync(schedule.TenantId, ct);
+        return ToDto(schedule, currencyCode);
     }
 
     /// <summary>
@@ -94,7 +98,8 @@ public class MealPlanScheduleService
             query = query.Where(s => s.MealType == normalizedMealType);
 
         var schedules = await query.ToListAsync(ct);
-        return schedules.Select(ToDto).ToList();
+        var currencyCode = await GetTenantCurrencyCodeAsync(tenantId, ct);
+        return schedules.Select(schedule => ToDto(schedule, currencyCode)).ToList();
     }
 
     /// <summary>
@@ -124,7 +129,8 @@ public class MealPlanScheduleService
         _db.MealPlanSchedules.Add(schedule);
         await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
 
-        return ToDto(schedule);
+        var currencyCode = await GetTenantCurrencyCodeAsync(tenantId, ct);
+        return ToDto(schedule, currencyCode);
     }
 
     /// <summary>
@@ -153,7 +159,8 @@ public class MealPlanScheduleService
         schedule.UpdatedAt = DateTimeOffset.UtcNow;
         await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
 
-        return ToDto(schedule);
+        var currencyCode = await GetTenantCurrencyCodeAsync(schedule.TenantId, ct);
+        return ToDto(schedule, currencyCode);
     }
 
     /// <summary>
@@ -185,8 +192,21 @@ public class MealPlanScheduleService
         return true;
     }
 
-    private static ScheduleDto ToDto(MealPlanSchedule s) => new(
-        s.Id, s.TenantId, s.Name, s.ValidFrom, s.ValidTo,
+    private async Task<string> GetTenantCurrencyCodeAsync(Guid tenantId, CancellationToken ct)
+    {
+        var currencyCode = await _db.Tenants.AsNoTracking()
+            .Where(tenant => tenant.Id == tenantId)
+            .Select(tenant => tenant.CurrencyCode)
+            .FirstOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(currencyCode)
+            || !await _db.IsoCurrencies.AsNoTracking()
+                .AnyAsync(currency => currency.Code == currencyCode, ct))
+            throw new InvalidOperationException("Configure a supported ISO currency for this tenant before using meal schedules.");
+        return currencyCode;
+    }
+
+    private static ScheduleDto ToDto(MealPlanSchedule s, string currencyCode) => new(
+        s.Id, s.TenantId, currencyCode, s.Name, s.ValidFrom, s.ValidTo,
         s.ActiveDays, s.MealType, s.ShiftPattern,
         s.MenuItems, s.Status, s.CreatedAt
     );

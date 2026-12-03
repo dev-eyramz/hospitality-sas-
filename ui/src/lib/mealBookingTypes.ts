@@ -103,6 +103,7 @@ export interface MemberPreferences {
 export interface MealPlanSchedule {
   id: string;
   tenantId: string;
+  currencyCode: string;
   name: string;
   validFrom: string;
   validTo: string;

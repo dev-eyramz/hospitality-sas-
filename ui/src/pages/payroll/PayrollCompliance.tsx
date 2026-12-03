@@ -16,9 +16,9 @@ export function PayrollCompliance() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [jurisdictionForm, setJurisdictionForm] = useState({
-    countryCode: 'GHA', currencyCode: 'GHS', taxYear: 2026,
-    regionCode: '', effectiveFrom: '2026-09-01', effectiveTo: '',
-    rulesVersion: '2026-GHA-1', sourceUrl: '', taxRulesJson: '',
+    countryCode: '', currencyCode: '', taxYear: new Date().getFullYear(),
+    regionCode: '', effectiveFrom: today, effectiveTo: '',
+    rulesVersion: '', sourceUrl: '', taxRulesJson: '',
   });
   const [profileForm, setProfileForm] = useState({
     staffMemberId: '', payrollJurisdictionId: '', taxResidency: 'Resident' as 'Resident' | 'NonResident',
@@ -26,13 +26,13 @@ export function PayrollCompliance() {
   });
   const [profileEndDate, setProfileEndDate] = useState(today);
   const [deductionForm, setDeductionForm] = useState({
-    code: 'SSNIT_EMPLOYEE', name: 'Employee SSNIT contribution',
-    calculationType: 'Percentage' as 'Fixed' | 'Percentage',
-    calculationBasis: 'BasicPay' as 'BasicPay' | 'GrossPay',
-    jurisdictionId: '', isEmployeeDeduction: true, isEmployerContribution: false, isPreTax: true,
+    code: '', name: '',
+    calculationType: '' as '' | 'Fixed' | 'Percentage',
+    calculationBasis: '' as '' | 'BasicPay' | 'GrossPay',
+    jurisdictionId: '', isEmployeeDeduction: false, isEmployerContribution: false, isPreTax: false,
   });
   const [assignmentForm, setAssignmentForm] = useState({
-    staffMemberId: '', deductionTypeId: '', value: 5.5, effectiveFrom: today,
+    staffMemberId: '', deductionTypeId: '', value: '' as number | '', effectiveFrom: today,
   });
   const [deductionLookupStaffId, setDeductionLookupStaffId] = useState('');
   const [staffDeductions, setStaffDeductions] = useState<Array<{ id: string; deductionTypeId?: string; deductionTypeCode?: string; deductionTypeName?: string; fixedAmount?: number | null; percentage?: number | null; effectiveFrom?: string; effectiveTo?: string | null; isActive?: boolean }>>([]);
@@ -108,8 +108,18 @@ export function PayrollCompliance() {
   }, 'Staff tax profile end date saved.');
 
   const createDeductionType = () => runAction(async () => {
+    const calculationType = deductionForm.calculationType;
+    const calculationBasis = deductionForm.calculationBasis;
+    if (!calculationType || !calculationBasis)
+      throw new Error('Select a calculation type and basis.');
+    if (!deductionForm.isEmployeeDeduction && !deductionForm.isEmployerContribution)
+      throw new Error('Choose whether this is an employee deduction or an employer contribution.');
+    if (deductionForm.isPreTax && !deductionForm.isEmployeeDeduction)
+      throw new Error('Only employee deductions can be pre-tax.');
     await payrollApi.createDeductionType({
       ...deductionForm,
+      calculationType,
+      calculationBasis,
       jurisdictionId: deductionForm.jurisdictionId || null,
     });
     refreshDeductionTypes();
@@ -118,6 +128,7 @@ export function PayrollCompliance() {
   const assignDeduction = () => runAction(async () => {
     const type = deductionTypes?.find(item => item.id === assignmentForm.deductionTypeId);
     if (!type) throw new Error('Select a deduction type.');
+    if (assignmentForm.value === '') throw new Error('Enter a deduction value.');
     await payrollApi.createStaffDeduction(assignmentForm.staffMemberId, {
       deductionTypeId: type.id,
       fixedAmount: type.calculationType === 'Fixed' ? assignmentForm.value : null,
@@ -234,7 +245,7 @@ export function PayrollCompliance() {
         <summary className="cursor-pointer font-medium">Tax jurisdictions</summary>
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           <form className="space-y-3" onSubmit={event => { event.preventDefault(); void createJurisdiction(); }}>
-            <p className="text-sm text-gray-600">Create a jurisdiction ruleset. Ghana 2026 uses the GRA schedule effective 1 September 2026. Other countries require verified rules JSON and a source.</p>
+            <p className="text-sm text-gray-600">Create a jurisdiction ruleset from verified local requirements. Every jurisdiction requires its own approved rules JSON and source.</p>
             <div className="grid grid-cols-2 gap-3">
               <label className="text-sm">Country code (ISO alpha-3)
                 <input className="input-field mt-1" value={jurisdictionForm.countryCode}
@@ -272,7 +283,7 @@ export function PayrollCompliance() {
             <label className="block text-sm">Tax rules JSON
               <textarea className="input-field mt-1 min-h-40 font-mono text-xs" value={jurisdictionForm.taxRulesJson}
                 onChange={event => setJurisdictionForm({ ...jurisdictionForm, taxRulesJson: event.target.value })}
-                placeholder="Required outside the Ghana 2026 preset. Paste verified PayrollTaxRules JSON with matching effective dates." />
+                placeholder="Paste verified PayrollTaxRules JSON with effective dates matching this jurisdiction." />
             </label>
             <button disabled={busy} className="btn-primary">{busy ? 'Saving...' : 'Create draft rules'}</button>
           </form>
@@ -293,10 +304,6 @@ export function PayrollCompliance() {
             {!(jurisdictions ?? []).length && <p className="text-sm text-gray-500">No tax jurisdictions configured.</p>}
           </div>
         </div>
-        <p className="mt-3 text-xs text-amber-700">
-          The Ghana 2026 preset applies the GRA-published 5.5% SSNIT deduction on basic pay
-          to Employee profiles before PAYE. Review eligibility and the official schedule before approving rules.
-        </p>
       </details>
 
       <details>
@@ -372,14 +379,16 @@ export function PayrollCompliance() {
                   onChange={event => setDeductionForm({ ...deductionForm, name: event.target.value })} />
               </label>
               <label className="text-sm">Calculation
-                <select className="input-field mt-1" value={deductionForm.calculationType}
-                  onChange={event => setDeductionForm({ ...deductionForm, calculationType: event.target.value as 'Fixed' | 'Percentage' })}>
+                <select className="input-field mt-1" required value={deductionForm.calculationType}
+                  onChange={event => setDeductionForm({ ...deductionForm, calculationType: event.target.value as '' | 'Fixed' | 'Percentage' })}>
+                  <option value="">Select calculation</option>
                   <option value="Percentage">Percentage</option><option value="Fixed">Fixed amount</option>
                 </select>
               </label>
               <label className="text-sm">Basis
-                <select className="input-field mt-1" value={deductionForm.calculationBasis}
-                  onChange={event => setDeductionForm({ ...deductionForm, calculationBasis: event.target.value as 'BasicPay' | 'GrossPay' })}>
+                <select className="input-field mt-1" required value={deductionForm.calculationBasis}
+                  onChange={event => setDeductionForm({ ...deductionForm, calculationBasis: event.target.value as '' | 'BasicPay' | 'GrossPay' })}>
+                  <option value="">Select basis</option>
                   <option value="BasicPay">Basic pay</option><option value="GrossPay">Gross pay</option>
                 </select>
               </label>
@@ -417,7 +426,7 @@ export function PayrollCompliance() {
             </label>
             <label className="block text-sm">Percentage or amount
               <input className="input-field mt-1" type="number" min="0" step="0.01" required value={assignmentForm.value}
-                onChange={event => setAssignmentForm({ ...assignmentForm, value: Number(event.target.value) })} />
+                onChange={event => setAssignmentForm({ ...assignmentForm, value: event.target.value === '' ? '' : Number(event.target.value) })} />
             </label>
             <label className="block text-sm">Effective from
               <input className="input-field mt-1" type="date" required value={assignmentForm.effectiveFrom}

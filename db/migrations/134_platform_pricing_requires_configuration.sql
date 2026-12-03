@@ -1,6 +1,7 @@
 ALTER TABLE platform_subscription_plans
     ALTER COLUMN monthly_price DROP NOT NULL;
 
+-- Clear only untouched seed prices; preserve any plan or module price an admin changed.
 WITH seeded_plans(plan_key, monthly_price, annual_price) AS (
     VALUES
         ('starter', 29.00::numeric, 290.00::numeric),
@@ -13,7 +14,8 @@ SET monthly_price = NULL,
 FROM seeded_plans AS seeded
 WHERE plan.plan_key = seeded.plan_key
   AND plan.monthly_price = seeded.monthly_price
-  AND plan.annual_price = seeded.annual_price;
+  AND plan.annual_price = seeded.annual_price
+  AND plan.updated_at = plan.created_at;
 
 WITH seeded_modules(module_key, monthly_price, annual_price) AS (
     VALUES
@@ -41,4 +43,5 @@ SET default_monthly_price = NULL,
 FROM seeded_modules AS seeded
 WHERE module.module_key = seeded.module_key
   AND module.default_monthly_price = seeded.monthly_price
-  AND module.default_annual_price = seeded.annual_price;
+  AND module.default_annual_price = seeded.annual_price
+  AND module.updated_at = module.created_at;

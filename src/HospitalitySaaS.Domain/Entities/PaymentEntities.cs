@@ -11,7 +11,7 @@ public class Payment : IMustHaveTenant
     public string Provider { get; set; } = "Stripe";
     public string? ProviderPaymentIntentId { get; set; }
     public decimal Amount { get; set; }
-    public string Currency { get; set; } = "usd";
+    public string Currency { get; set; } = string.Empty;
     public PaymentRecordStatus Status { get; set; } = PaymentRecordStatus.Pending;
     public string? FailureReason { get; set; }
     public DateTimeOffset CreatedAt { get; set; }

@@ -5,6 +5,10 @@ import { ArrowLeft, Plus, Calendar, Edit2, Trash2, Send, X } from 'lucide-react'
 import { api } from '../../lib/api';
 import type { MealPlanSchedule, MealTypeOption, ScheduleMenuItem } from '../../lib/mealBookingTypes';
 
+function formatCurrency(amount: number, currencyCode: string) {
+  return new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode }).format(amount);
+}
+
 export function SchedulesPage() {
   const [schedules, setSchedules] = useState<MealPlanSchedule[]>([]);
   const [mealTypes, setMealTypes] = useState<MealTypeOption[]>([]);
@@ -84,7 +88,7 @@ export function SchedulesPage() {
                 <div className="text-xs text-gray-500 mb-1">Menu Items:</div>
                 <div className="flex flex-wrap gap-1">
                   {s.menuItems.slice(0, 5).map((item, i) => (
-                    <span key={i} className="px-2 py-0.5 bg-gray-100 rounded-sm text-xs">{item.name} — {item.price.toFixed(2)}</span>
+                    <span key={i} className="px-2 py-0.5 bg-gray-100 rounded-sm text-xs">{item.name} — {formatCurrency(item.price, s.currencyCode)}</span>
                   ))}
                   {s.menuItems.length > 5 && <span className="text-xs text-gray-400">+{s.menuItems.length - 5} more</span>}
                 </div>

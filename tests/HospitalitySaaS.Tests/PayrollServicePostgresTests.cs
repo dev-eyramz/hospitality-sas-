@@ -99,7 +99,7 @@ public sealed class PayrollServicePostgresTests
                 {
                     new NpgsqlParameter("jurisdictionId", jurisdictionId),
                     new NpgsqlParameter("tenantId", tenantId),
-                    new NpgsqlParameter("taxRules", PayrollTaxCalculator.Serialize(PayrollTaxCalculator.Ghana2026()))
+                    new NpgsqlParameter("taxRules", PayrollTaxCalculator.Serialize(PayrollTaxTestRules.Ghana2026()))
                 }),
                 ("""
                  INSERT INTO staff_payroll_profiles

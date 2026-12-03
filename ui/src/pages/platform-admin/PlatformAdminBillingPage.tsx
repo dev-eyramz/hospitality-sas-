@@ -391,7 +391,7 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
     annualPrice: '',
     discountType: 'none' as 'none' | 'percentage' | 'fixed',
     discountValue: '',
-    currency: 'GHS',
+    currency: '',
     maxVenues: '',
     maxStaff: '',
     sortOrder: '',
@@ -418,7 +418,7 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
         annualPrice: form.annualPrice.trim() === '' ? null : Number(form.annualPrice),
         discountType: form.discountType,
         discountValue: form.discountType === 'none' ? null : Number(form.discountValue),
-        currency: form.currency.trim() || 'GHS',
+        currency: form.currency.trim(),
         maxVenues: form.maxVenues.trim() === '' ? null : Number(form.maxVenues),
         maxStaff: form.maxStaff.trim() === '' ? null : Number(form.maxStaff),
         sortOrder: form.sortOrder.trim() === '' ? null : Number(form.sortOrder),
@@ -442,7 +442,7 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
           annualPrice: '',
           discountType: 'none',
           discountValue: '',
-          currency: 'GHS',
+          currency: '',
           maxVenues: '',
           maxStaff: '',
           sortOrder: '',
@@ -521,7 +521,7 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
       annualPrice: '0',
       discountType: 'none',
       discountValue: '',
-      currency: 'GHS',
+      currency: '',
       maxVenues: '',
       maxStaff: '',
       sortOrder: '0',
@@ -646,10 +646,13 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
             <label className="block text-sm font-medium text-slate-700 mb-1">Currency</label>
             <input
               type="text"
+              required
+              minLength={3}
+              maxLength={3}
               value={form.currency}
               onChange={e => setForm(f => ({ ...f, currency: e.target.value }))}
               className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-              placeholder="GHS"
+              placeholder="ISO 4217 code"
             />
           </div>
           <div>
@@ -754,7 +757,7 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
                   setMessage(null);
                   setForm({
                     planKey: '', displayName: '', description: '', monthlyPrice: '', annualPrice: '',
-                    discountType: 'none', discountValue: '', currency: 'GHS', maxVenues: '', maxStaff: '',
+                    discountType: 'none', discountValue: '', currency: '', maxVenues: '', maxStaff: '',
                     sortOrder: '', moduleKeys: [], bundleKeys: [], isActive: true,
                   });
                 }}

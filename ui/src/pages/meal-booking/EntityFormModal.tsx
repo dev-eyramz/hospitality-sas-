@@ -16,15 +16,15 @@ function createEntityForm(existing?: ContractEntity) {
     name: existing?.name || '',
     entityType: existing?.entityType || 'CORPORATE',
     billingMode: existing?.billingMode === 'POSTPAID' ? 'POSTPAID' : 'PREPAID',
-    creditLimit: existing?.creditLimit ?? 5000,
-    currency: existing?.currency || 'GHS',
-    allowanceAmount: existing?.allowanceAmount ?? 25,
-    allowancePeriod: existing ? existing.allowancePeriod ?? '' : 'DAILY',
+    creditLimit: existing?.creditLimit ?? 0,
+    currency: existing?.currency || '',
+    allowanceAmount: existing?.allowanceAmount ?? 0,
+    allowancePeriod: existing?.allowancePeriod ?? '',
     allowExcessCopay: existing?.allowExcessCopay ?? false,
-    cutoffHoursBefore: existing?.cutoffHoursBefore ?? 14,
+    cutoffHoursBefore: existing?.cutoffHoursBefore ?? null,
     mealTimesPerWeek: existing?.mealTimesPerWeek ?? null,
     mealTimesPerMonth: existing?.mealTimesPerMonth ?? null,
-    activeDays: existing?.activeDays || 'MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY',
+    activeDays: existing?.activeDays || '',
     contractMealPlanId: existing?.contractMealPlanId || '',
     adminName: existing?.adminName || '',
     adminEmail: existing?.adminEmail || '',
@@ -59,6 +59,11 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!existing && !form.contractMealPlanId
+      && (form.cutoffHoursBefore === null || !form.activeDays)) {
+      setError('Set an order cut-off and select at least one ordering day.');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
@@ -193,8 +198,9 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Currency</label>
-                <input value={form.currency} onChange={e => update('currency', e.target.value)}
+                <input maxLength={3} value={form.currency} onChange={e => update('currency', e.target.value.toUpperCase())}
                   className="w-full border rounded-lg px-3 py-2 text-sm" />
+                {!existing && !form.contractMealPlanId && <p className="mt-1 text-xs text-gray-500">Leave blank to use the tenant’s configured currency.</p>}
               </div>
             </div>
             {form.billingMode === 'POSTPAID' && <p className="text-xs text-amber-700">Orders accrue against the credit limit. Invoices are generated and marked paid manually; no automatic payment is taken.</p>}
@@ -230,7 +236,9 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Cut-off (hours before)</label>
-                <input type="number" value={form.cutoffHoursBefore} onChange={e => update('cutoffHoursBefore', +e.target.value)}
+                <input type="number" min={0} max={168} required={!existing && !form.contractMealPlanId}
+                  value={form.cutoffHoursBefore ?? ''}
+                  onChange={e => update('cutoffHoursBefore', e.target.value === '' ? null : Number(e.target.value))}
                   className="w-full border rounded-lg px-3 py-2 text-sm" />
               </div>
               <div>
@@ -254,6 +262,9 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
                     }`}>{day.slice(0, 3)}</button>
                 ))}
               </div>
+              {!existing && !form.contractMealPlanId && !form.activeDays && (
+                <p className="mt-2 text-xs text-amber-700">Select at least one ordering day when setting terms manually.</p>
+              )}
             </div>
           </div>
 

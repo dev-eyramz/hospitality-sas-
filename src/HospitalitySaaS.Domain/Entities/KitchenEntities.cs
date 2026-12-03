@@ -7,6 +7,8 @@ public class KitchenStation : IMustHaveTenant
     public Guid VenueId { get; set; }
     public string Name { get; set; } = string.Empty;
     public int DisplayOrder { get; set; }
+    public int WarningThresholdMinutes { get; set; }
+    public int LateThresholdMinutes { get; set; }
     public bool IsActive { get; set; } = true;
 
     public Venue? Venue { get; set; }

@@ -35,17 +35,17 @@ public class ContractEntity : IMustHaveTenant
     public BillingMode BillingMode { get; set; } = BillingMode.Prepaid;
     public decimal CreditLimit { get; set; }
     public decimal CreditBalance { get; set; }
-    public string Currency { get; set; } = "GHS";
+    public string Currency { get; set; } = string.Empty;
     // Allowance caps per member
     public decimal AllowanceAmount { get; set; }
     public AllowancePeriod? AllowancePeriod { get; set; }
     public bool AllowExcessCopay { get; set; }
     // Cut-off configuration
-    public int CutoffHoursBefore { get; set; } = 14;
+    public int CutoffHoursBefore { get; set; }
     // Subscription settings
     public int? MealTimesPerWeek { get; set; }
     public int? MealTimesPerMonth { get; set; }
-    public string ActiveDays { get; set; } = "MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY";
+    public string ActiveDays { get; set; } = string.Empty;
     // Entity admin contact
     public string? AdminName { get; set; }
     public string? AdminEmail { get; set; }
@@ -136,19 +136,32 @@ public class ContractMealPlan : IMustHaveTenant
     public ContractEntityType EntityType { get; set; } = ContractEntityType.Corporate;
     public BillingMode BillingMode { get; set; } = BillingMode.Prepaid;
     public decimal CreditLimit { get; set; }
-    public string Currency { get; set; } = "GHS";
+    public string Currency { get; set; } = string.Empty;
     public decimal AllowanceAmount { get; set; }
     public AllowancePeriod? AllowancePeriod { get; set; }
     public bool AllowExcessCopay { get; set; }
-    public int CutoffHoursBefore { get; set; } = 14;
+    public int CutoffHoursBefore { get; set; }
     public int? MealTimesPerWeek { get; set; }
     public int? MealTimesPerMonth { get; set; }
-    public string ActiveDays { get; set; } = "MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY";
+    public string ActiveDays { get; set; } = string.Empty;
     public bool IsActive { get; set; } = true;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 
     public List<ContractEntity>? ContractEntities { get; set; }
+}
+
+public class EntityContractProposal : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid ContractEntityId { get; set; }
+    public string TermsJson { get; set; } = "{}";
+    public string Status { get; set; } = "PENDING";
+    public string? ReviewNote { get; set; }
+    public Guid? ReviewedByUserId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? ReviewedAt { get; set; }
 }
 
 /// <summary>
@@ -357,7 +370,7 @@ public class CreditLedgerEntry
     // DEPOSIT, TOP_UP, CONSUMPTION, INVOICE, PAYMENT, REFUND, ADJUSTMENT, EXPIRY
     // Amount (positive = credit in, negative = debit out)
     public decimal Amount { get; set; }
-    public string Currency { get; set; } = "GHS";
+    public string Currency { get; set; } = string.Empty;
     // Running balance after this transaction
     public decimal RunningBalance { get; set; }
     // Reference to related entity
@@ -371,6 +384,21 @@ public class CreditLedgerEntry
 
     // Navigation
     public ContractEntity? ContractEntity { get; set; }
+}
+
+public class EntityCreditTopUpPayment : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid ContractEntityId { get; set; }
+    public string Provider { get; set; } = string.Empty;
+    public string? ProviderPaymentIntentId { get; set; }
+    public decimal Amount { get; set; }
+    public string Currency { get; set; } = string.Empty;
+    public string Status { get; set; } = "PENDING";
+    public string? FailureReason { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? SucceededAt { get; set; }
 }
 
 /// <summary>
@@ -427,7 +455,7 @@ public class EntityInvoice
     public string InvoiceNumber { get; set; } = string.Empty;
     // Amount
     public decimal Amount { get; set; }
-    public string Currency { get; set; } = "GHS";
+    public string Currency { get; set; } = string.Empty;
     // Period covered
     public DateOnly? PeriodFrom { get; set; }
     public DateOnly? PeriodTo { get; set; }

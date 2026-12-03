@@ -28,6 +28,8 @@ public sealed record EntityAdminPortalDashboard(
     string EntityName, string? AdminName, string Currency,
     ContractEntityService.DashboardDto Summary);
 
+public sealed record EntityAdminSession(Guid TenantId, Guid ContractEntityId, Guid AccessLinkId);
+
 public sealed class EntityAdminPortalService
 {
     private static readonly TimeSpan LinkLifetime = TimeSpan.FromDays(90);
@@ -296,6 +298,26 @@ public sealed class EntityAdminPortalService
     public async Task<EntityAdminPortalDashboard?> GetDashboardAsync(
         string linkToken, string sessionToken, CancellationToken ct)
     {
+        var session = await AuthenticateAsync(linkToken, sessionToken, ct);
+        if (session is null)
+            return null;
+
+        var entity = await _db.ContractEntities.AsNoTracking()
+            .FirstOrDefaultAsync(candidate => candidate.TenantId == session.TenantId
+                && candidate.Id == session.ContractEntityId
+                && candidate.Status == "ACTIVE", ct);
+        if (entity is null)
+            return null;
+
+        var summary = await _entityService.GetDashboardAsync(session.TenantId, entity.Id, ct);
+        return summary is null
+            ? null
+            : new EntityAdminPortalDashboard(entity.Name, entity.AdminName, entity.Currency, summary);
+    }
+
+    public async Task<EntityAdminSession?> AuthenticateAsync(
+        string linkToken, string sessionToken, CancellationToken ct)
+    {
         var tenantId = _tenantContext.TenantId;
         if (tenantId is null || string.IsNullOrWhiteSpace(linkToken) || string.IsNullOrWhiteSpace(sessionToken))
             return null;
@@ -323,17 +345,13 @@ public sealed class EntityAdminPortalService
         if (!linkIsValid)
             return null;
 
-        var entity = await _db.ContractEntities.AsNoTracking()
-            .FirstOrDefaultAsync(candidate => candidate.TenantId == tenantId
-                && candidate.Id == authentication.ContractEntityId
-                && candidate.Status == "ACTIVE", ct);
-        if (entity is null)
-            return null;
-
-        var summary = await _entityService.GetDashboardAsync(tenantId.Value, entity.Id, ct);
-        return summary is null
-            ? null
-            : new EntityAdminPortalDashboard(entity.Name, entity.AdminName, entity.Currency, summary);
+        var entityIsActive = await _db.ContractEntities.AsNoTracking()
+            .AnyAsync(entity => entity.TenantId == tenantId
+                && entity.Id == authentication.ContractEntityId
+                && entity.Status == "ACTIVE", ct);
+        return entityIsActive
+            ? new EntityAdminSession(tenantId.Value, authentication.ContractEntityId, authentication.AccessLinkId)
+            : null;
     }
 
     private async Task ExpireUndeliveredChallengeAsync(Guid challengeId, Guid tenantId, CancellationToken ct)

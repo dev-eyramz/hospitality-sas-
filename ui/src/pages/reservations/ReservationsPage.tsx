@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Plus, Users, Eye, Edit2, Armchair } from 'lucide-react';
 import { reservationsApi, diningTablesApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
+import { useAuth } from '../../hooks/useAuth';
 
 const statusBadge: Record<string, string> = {
   Requested: 'bg-gray-100 text-gray-800', Confirmed: 'bg-blue-100 text-blue-800',
@@ -18,6 +19,8 @@ function localDateTimeValue(value: string) {
 }
 
 export function ReservationsPage() {
+  const { user } = useAuth();
+  const canManageAvailabilitySettings = user?.role === 'Owner' || user?.role === 'Manager';
   const [venueId, setVenueId] = useState('');
   const { data: reservations, loading, error, refresh } = useApi(
     () => venueId ? reservationsApi.list(venueId) : Promise.resolve([]),
@@ -26,6 +29,11 @@ export function ReservationsPage() {
   const { data: tables } = useApi(
     () => venueId ? diningTablesApi.list(venueId) : Promise.resolve([]),
     [venueId]
+  );
+  const { data: availabilitySettings, refresh: refreshAvailabilitySettings } = useApi(
+    () => venueId ? reservationsApi.getAvailabilitySettings(venueId) : Promise.resolve(null),
+    [venueId],
+    !!venueId,
   );
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({ customerName: '', customerPhone: '', partySize: '2', reservationTime: '', notes: '' });
@@ -42,9 +50,37 @@ export function ReservationsPage() {
   const [saving, setSaving] = useState(false);
   const [seatRes, setSeatRes] = useState<{ id: string; customerName: string } | null>(null);
   const [seatTableId, setSeatTableId] = useState('');
-  const [availabilityForm, setAvailabilityForm] = useState({ date: new Date().toISOString().split('T')[0] || '', partySize: '2', windowStart: '11:00', windowEnd: '21:00', durationMinutes: '90' });
+  const [availabilityForm, setAvailabilityForm] = useState({ date: new Date().toISOString().split('T')[0] || '', partySize: '2', windowStart: '11:00', windowEnd: '21:00', durationMinutes: '120' });
+  const [availabilitySettingsForm, setAvailabilitySettingsForm] = useState({ reservationDurationMinutes: 120, availabilityIntervalMinutes: 30 });
+  const [savingAvailabilitySettings, setSavingAvailabilitySettings] = useState(false);
   const [availabilitySlots, setAvailabilitySlots] = useState<{ slotTime: string; remainingCapacity: number; fitsRequestedParty: boolean }[]>([]);
   const [checkingAvailability, setCheckingAvailability] = useState(false);
+
+  useEffect(() => {
+    if (availabilitySettings) {
+      setAvailabilitySettingsForm(availabilitySettings);
+      setAvailabilityForm(current => ({
+        ...current,
+        durationMinutes: String(availabilitySettings.reservationDurationMinutes),
+      }));
+    }
+  }, [availabilitySettings]);
+
+  const saveAvailabilitySettings = async () => {
+    if (!venueId) return;
+    setSavingAvailabilitySettings(true);
+    setFormError(null);
+    try {
+      await reservationsApi.updateAvailabilitySettings(venueId, availabilitySettingsForm);
+      await refreshAvailabilitySettings();
+      setSuccessMsg('Availability settings saved.');
+      setTimeout(() => setSuccessMsg(null), 3000);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to save availability settings.');
+    } finally {
+      setSavingAvailabilitySettings(false);
+    }
+  };
 
   const handleCreate = async () => {
     if (!venueId || !form.customerName.trim() || !form.reservationTime) return;
@@ -158,6 +194,35 @@ export function ReservationsPage() {
         : error ? <ErrorBanner error={error} onRetry={refresh} />
         : <>
       {venueId && (
+        <div className="space-y-4">
+        {canManageAvailabilitySettings && <section className="card p-4 space-y-3" aria-labelledby="availability-settings-heading">
+          <div>
+            <h2 id="availability-settings-heading" className="font-semibold text-gray-900">Availability defaults</h2>
+            <p className="mt-1 text-sm text-gray-500">Set the usual table-turn duration and how often reservation slots are offered for this venue.</p>
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="w-44 text-xs text-gray-600">Reservation duration (minutes)
+              <input type="number" min="15" max="1440" step="15"
+                value={availabilitySettingsForm.reservationDurationMinutes}
+                onChange={event => setAvailabilitySettingsForm({
+                  ...availabilitySettingsForm, reservationDurationMinutes: Number(event.target.value),
+                })}
+                className="input-field mt-1" />
+            </label>
+            <label className="w-44 text-xs text-gray-600">Availability interval (minutes)
+              <input type="number" min="5" max="240" step="5"
+                value={availabilitySettingsForm.availabilityIntervalMinutes}
+                onChange={event => setAvailabilitySettingsForm({
+                  ...availabilitySettingsForm, availabilityIntervalMinutes: Number(event.target.value),
+                })}
+                className="input-field mt-1" />
+            </label>
+            <button type="button" onClick={() => void saveAvailabilitySettings()}
+              disabled={savingAvailabilitySettings} className="btn-secondary">
+              {savingAvailabilitySettings ? 'Saving...' : 'Save defaults'}
+            </button>
+          </div>
+        </section>}
         <div className="card p-4 space-y-3">
           <div className="flex flex-wrap items-end gap-3">
             <div className="min-w-[180px]"><label className="block text-xs text-gray-500 mb-1">Availability date</label><input type="date" value={availabilityForm.date} onChange={e => setAvailabilityForm({ ...availabilityForm, date: e.target.value })} className="input-field" /></div>
@@ -178,6 +243,7 @@ export function ReservationsPage() {
               ))}
             </div>
           )}
+        </div>
         </div>
       )}
 

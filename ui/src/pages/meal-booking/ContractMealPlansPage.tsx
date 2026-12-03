@@ -4,7 +4,9 @@ import { confirmAction } from '../../components/shared';
 import { api } from '../../lib/api';
 import type { ContractMealPlan } from '../../lib/mealBookingTypes';
 
-type PlanForm = Omit<ContractMealPlan, 'id' | 'tenantId' | 'createdAt' | 'updatedAt'>;
+type PlanForm = Omit<ContractMealPlan, 'id' | 'tenantId' | 'createdAt' | 'updatedAt' | 'cutoffHoursBefore'> & {
+  cutoffHoursBefore: number | '';
+};
 
 const days = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 const emptyForm: PlanForm = {
@@ -12,15 +14,15 @@ const emptyForm: PlanForm = {
   description: '',
   entityType: 'CORPORATE',
   billingMode: 'PREPAID',
-  creditLimit: 5000,
-  currency: 'GHS',
-  allowanceAmount: 25,
-  allowancePeriod: 'DAILY',
+  creditLimit: 0,
+  currency: '',
+  allowanceAmount: 0,
+  allowancePeriod: '',
   allowExcessCopay: false,
-  cutoffHoursBefore: 14,
+  cutoffHoursBefore: '',
   mealTimesPerWeek: null,
   mealTimesPerMonth: null,
-  activeDays: 'MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY',
+  activeDays: '',
   isActive: true,
 };
 
@@ -85,11 +87,16 @@ export function ContractMealPlansPage() {
 
   async function savePlan(event: React.FormEvent) {
     event.preventDefault();
+    if (form.cutoffHoursBefore === '' || !form.activeDays) {
+      setError('Set an order cut-off and select at least one active day.');
+      return;
+    }
     setSaving(true);
     setError('');
     setMessage('');
     const body = {
       ...form,
+      cutoffHoursBefore: Number(form.cutoffHoursBefore),
       name: form.name.trim(),
       description: form.description?.trim() || null,
       allowancePeriod: form.allowancePeriod || null,
@@ -190,8 +197,8 @@ export function ContractMealPlansPage() {
               <input required={form.billingMode === 'POSTPAID'} min={form.billingMode === 'POSTPAID' ? 0.01 : 0} step="0.01" type="number" value={form.creditLimit} onChange={event => update('creditLimit', +event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
             </label>
             <label className="text-sm font-medium text-gray-700">
-              Currency
-              <input required minLength={3} maxLength={3} value={form.currency} onChange={event => update('currency', event.target.value.toUpperCase())} className="mt-1 w-full rounded-lg border px-3 py-2" />
+              Currency *
+              <input required minLength={3} maxLength={3} value={form.currency} onChange={event => update('currency', event.target.value.toUpperCase())} className="mt-1 w-full rounded-lg border px-3 py-2" placeholder="ISO 4217 code" />
             </label>
             <label className="text-sm font-medium text-gray-700">
               Member allowance
@@ -208,8 +215,8 @@ export function ContractMealPlansPage() {
               Allow excess co-pay
             </label>
             <label className="text-sm font-medium text-gray-700">
-              Meal cut-off (hours)
-              <input min={0} max={168} type="number" value={form.cutoffHoursBefore} onChange={event => update('cutoffHoursBefore', +event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+              Meal cut-off (hours) *
+              <input required min={0} max={168} type="number" value={form.cutoffHoursBefore} onChange={event => update('cutoffHoursBefore', event.target.value === '' ? '' : Number(event.target.value))} className="mt-1 w-full rounded-lg border px-3 py-2" />
             </label>
             <label className="text-sm font-medium text-gray-700">
               Meals per member / week
@@ -229,6 +236,7 @@ export function ContractMealPlansPage() {
                   </label>
                 ))}
               </div>
+              {!form.activeDays && <p className="mt-2 text-xs text-amber-700">Select at least one day for this plan.</p>}
             </div>
           </div>
           {form.billingMode === 'POSTPAID' && <p className="text-xs text-amber-700">Postpaid orders accrue against this credit limit. Invoices are generated and marked paid manually; no automatic payment is taken.</p>}
@@ -236,7 +244,7 @@ export function ContractMealPlansPage() {
           {editing && <label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={form.isActive} onChange={event => update('isActive', event.target.checked)} /> Plan is active for new contracts</label>}
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setShowForm(false)} className="rounded-lg border px-4 py-2 text-sm">Cancel</button>
-            <button type="submit" disabled={saving} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{saving ? 'Saving…' : editing ? 'Save Plan' : 'Create Plan'}</button>
+            <button type="submit" disabled={saving || form.cutoffHoursBefore === '' || !form.activeDays} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{saving ? 'Saving…' : editing ? 'Save Plan' : 'Create Plan'}</button>
           </div>
         </form>
       ) : null}

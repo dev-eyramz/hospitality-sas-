@@ -189,8 +189,8 @@ export function PlatformAdminPaymentAccountsPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="presentation" onClick={() => setSelected(null)}>
           <form ref={transferDialogRef} onSubmit={transfer} className="w-full max-w-md space-y-4 rounded-xl bg-white p-6 shadow-xl" role="dialog" aria-modal="true" aria-labelledby="transfer-title" onClick={event => event.stopPropagation()}>
             <div><h3 id="transfer-title" className="text-lg font-semibold">Internal transfer</h3><p className="mt-1 text-sm text-slate-600">{tenantNames.get(selected.tenantId) ?? selected.tenantId}</p></div>
-            <label className="block text-sm font-medium text-slate-700">Amount (GHS)<input type="number" min="0.01" step="0.01" required className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" value={amount} onChange={event => setAmount(event.target.value)} /></label>
-            <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">Direction: Collection → Payout (GHS).</p>
+            <label className="block text-sm font-medium text-slate-700">Amount ({selected.collectionCurrency})<input type="number" min="0.01" step="0.01" required className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" value={amount} onChange={event => setAmount(event.target.value)} /></label>
+            <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">Direction: Collection → Payout ({selected.collectionCurrency}).</p>
             <div className="flex justify-end gap-2">
               <button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700" disabled={busy} onClick={() => setSelected(null)}>Cancel</button>
               <button className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50" disabled={busy || !amount}>{busy ? 'Submitting…' : 'Review and transfer'}</button>

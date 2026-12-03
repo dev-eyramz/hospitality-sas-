@@ -56,6 +56,55 @@ public sealed class StorefrontModelTests
         Assert.Equal("header_content", settings.FindProperty(nameof(StorefrontSettings.HeaderContent))?.GetColumnName(settingsTable));
         Assert.Equal("footer_content", settings.FindProperty(nameof(StorefrontSettings.FooterContent))?.GetColumnName(settingsTable));
         Assert.Equal("product_transition", settings.FindProperty(nameof(StorefrontSettings.ProductTransition))?.GetColumnName(settingsTable));
+        Assert.Equal("jsonb", settings.FindProperty(nameof(StorefrontSettings.PageBuilderJson))?.GetColumnType());
+        Assert.Equal("page_builder", settings.FindProperty(nameof(StorefrontSettings.PageBuilderJson))?.GetColumnName(settingsTable));
+    }
+
+    [Fact]
+    public void EntityCreditTopUpsMapToTheirTenantScopedPaymentTable()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql("Host=localhost;Database=not_used;Username=not_used;Password=not_used")
+            .Options;
+        using var db = new AppDbContext(options, new TenantContext());
+        var topUps = db.Model.FindEntityType(typeof(EntityCreditTopUpPayment))!;
+        var table = StoreObjectIdentifier.Table("entity_credit_top_up_payments", null);
+
+        Assert.Equal("entity_credit_top_up_payments", topUps.GetTableName());
+        Assert.Equal("provider_payment_intent_id",
+            topUps.FindProperty(nameof(EntityCreditTopUpPayment.ProviderPaymentIntentId))?.GetColumnName(table));
+        Assert.Contains(topUps.GetIndexes(), index =>
+            index.IsUnique
+            && index.GetFilter() == "provider_payment_intent_id IS NOT NULL"
+            && index.Properties.Select(property => property.Name)
+                .SequenceEqual([
+                    nameof(EntityCreditTopUpPayment.TenantId),
+                    nameof(EntityCreditTopUpPayment.Provider),
+                    nameof(EntityCreditTopUpPayment.ProviderPaymentIntentId)
+                ]));
+    }
+
+    [Fact]
+    public void EntityContractProposalsStoreJsonTermsAndOnlyAllowOnePendingProposalPerEntity()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql("Host=localhost;Database=not_used;Username=not_used;Password=not_used")
+            .Options;
+        using var db = new AppDbContext(options, new TenantContext());
+        var proposals = db.Model.FindEntityType(typeof(EntityContractProposal))!;
+        var table = StoreObjectIdentifier.Table("entity_contract_proposals", null);
+
+        Assert.Equal("jsonb", proposals.FindProperty(nameof(EntityContractProposal.TermsJson))?.GetColumnType());
+        Assert.Equal("terms_json",
+            proposals.FindProperty(nameof(EntityContractProposal.TermsJson))?.GetColumnName(table));
+        Assert.Contains(proposals.GetIndexes(), index =>
+            index.IsUnique
+            && index.GetFilter() == "status = 'PENDING'"
+            && index.Properties.Select(property => property.Name)
+                .SequenceEqual([
+                    nameof(EntityContractProposal.TenantId),
+                    nameof(EntityContractProposal.ContractEntityId)
+                ]));
     }
 
     [Fact]

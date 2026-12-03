@@ -8,6 +8,7 @@
 -- =========================================================================
 -- Defines what plans are available and how much they cost.
 -- The platform admin manages these. Tenants pick a plan when subscribing.
+-- Null prices mean the platform admin has not configured that billing cycle yet.
 CREATE TABLE IF NOT EXISTS platform_subscription_plans (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     plan_key TEXT NOT NULL UNIQUE,        -- 'starter', 'professional', 'enterprise'

@@ -194,6 +194,7 @@ public class AppDbContext : DbContext
     public DbSet<EntityAdminAccessLink> EntityAdminAccessLinks => Set<EntityAdminAccessLink>();
     public DbSet<EntityAdminOtpChallenge> EntityAdminOtpChallenges => Set<EntityAdminOtpChallenge>();
     public DbSet<ContractMealPlan> ContractMealPlans => Set<ContractMealPlan>();
+    public DbSet<EntityContractProposal> EntityContractProposals => Set<EntityContractProposal>();
     public DbSet<EntityMember> EntityMembers => Set<EntityMember>();
     public DbSet<MemberPreferences> MemberPreferences => Set<MemberPreferences>();
     public DbSet<MealTypeOption> MealTypeOptions => Set<MealTypeOption>();
@@ -201,6 +202,7 @@ public class AppDbContext : DbContext
     public DbSet<MealOrder> MealOrders => Set<MealOrder>();
     public DbSet<TeamMealOrderRequest> TeamMealOrderRequests => Set<TeamMealOrderRequest>();
     public DbSet<CreditLedgerEntry> CreditLedger => Set<CreditLedgerEntry>();
+    public DbSet<EntityCreditTopUpPayment> EntityCreditTopUpPayments => Set<EntityCreditTopUpPayment>();
     public DbSet<EntityAccessLink> EntityAccessLinks => Set<EntityAccessLink>();
     public DbSet<EntityInvoice> EntityInvoices => Set<EntityInvoice>();
     public DbSet<EntityInvoiceMealOrder> EntityInvoiceMealOrders => Set<EntityInvoiceMealOrder>();
@@ -281,6 +283,10 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<Venue>().Property(v => v.HotelCheckOutTime).HasColumnName("hotel_check_out_time");
         modelBuilder.Entity<Venue>().Property(v => v.HotelEarlyCheckInMinutes).HasColumnName("hotel_early_check_in_minutes");
         modelBuilder.Entity<Venue>().Property(v => v.HotelLateCheckOutMinutes).HasColumnName("hotel_late_check_out_minutes");
+        modelBuilder.Entity<Venue>().Property(v => v.ReservationDurationMinutes).HasColumnName("reservation_duration_minutes");
+        modelBuilder.Entity<Venue>().Property(v => v.ReservationAvailabilityIntervalMinutes).HasColumnName("reservation_availability_interval_minutes");
+        modelBuilder.Entity<Venue>().Property(v => v.KitchenWarningThresholdMinutes).HasColumnName("kitchen_warning_threshold_minutes");
+        modelBuilder.Entity<Venue>().Property(v => v.KitchenLateThresholdMinutes).HasColumnName("kitchen_late_threshold_minutes");
         modelBuilder.Entity<StaffRole>().ToTable("staff_roles");
         modelBuilder.Entity<StaffMember>().ToTable("staff_members");
         modelBuilder.Entity<OperationalShift>().ToTable("operational_shifts");
@@ -333,6 +339,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<PayrollLineItem>().Property(line => line.TaxRulesSnapshotJson).HasColumnType("jsonb");
         modelBuilder.Entity<PayrollLineItem>().Property(line => line.DeductionsSnapshotJson).HasColumnType("jsonb");
         modelBuilder.Entity<TenantPayrollSettings>().ToTable("tenant_payroll_settings").HasKey(s => s.TenantId);
+        modelBuilder.Entity<TenantPayrollSettings>().Property(s => s.MinimumRestHours).HasColumnName("minimum_rest_hours");
         modelBuilder.Entity<PayrollJurisdiction>().ToTable("payroll_jurisdictions")
             .Property(j => j.TaxRulesJson).HasColumnType("jsonb");
         modelBuilder.Entity<PayrollJurisdiction>().Property(j => j.Status).HasConversion<string>();
@@ -384,6 +391,8 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<OrderSplit>().ToTable("order_splits");
         modelBuilder.Entity<OrderSplitLineAllocation>().ToTable("order_split_line_allocations");
         modelBuilder.Entity<KitchenStation>().ToTable("kitchen_stations");
+        modelBuilder.Entity<KitchenStation>().Property(station => station.WarningThresholdMinutes).HasColumnName("warning_threshold_minutes");
+        modelBuilder.Entity<KitchenStation>().Property(station => station.LateThresholdMinutes).HasColumnName("late_threshold_minutes");
         modelBuilder.Entity<KitchenTicket>().ToTable("kitchen_tickets");
         modelBuilder.Entity<KitchenTicketLineItem>().ToTable("kitchen_ticket_line_items");
         modelBuilder.Entity<KitchenProductionEntry>().ToTable("kitchen_production_entries")
@@ -1211,6 +1220,27 @@ public class AppDbContext : DbContext
             .HasPrincipalKey(plan => new { plan.TenantId, plan.Id })
             .OnDelete(DeleteBehavior.NoAction);
 
+        modelBuilder.Entity<EntityContractProposal>().ToTable("entity_contract_proposals");
+        modelBuilder.Entity<EntityContractProposal>().HasKey(e => e.Id);
+        modelBuilder.Entity<EntityContractProposal>().HasIndex(e => new { e.TenantId, e.ContractEntityId, e.CreatedAt });
+        modelBuilder.Entity<EntityContractProposal>().HasIndex(e => new { e.TenantId, e.ContractEntityId })
+            .IsUnique().HasFilter("status = 'PENDING'");
+        modelBuilder.Entity<EntityContractProposal>().Property(e => e.Id).HasColumnName("id");
+        modelBuilder.Entity<EntityContractProposal>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<EntityContractProposal>().Property(e => e.ContractEntityId).HasColumnName("contract_entity_id");
+        modelBuilder.Entity<EntityContractProposal>().Property(e => e.TermsJson).HasColumnName("terms_json").HasColumnType("jsonb");
+        modelBuilder.Entity<EntityContractProposal>().Property(e => e.Status).HasColumnName("status");
+        modelBuilder.Entity<EntityContractProposal>().Property(e => e.ReviewNote).HasColumnName("review_note");
+        modelBuilder.Entity<EntityContractProposal>().Property(e => e.ReviewedByUserId).HasColumnName("reviewed_by_user_id");
+        modelBuilder.Entity<EntityContractProposal>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<EntityContractProposal>().Property(e => e.ReviewedAt).HasColumnName("reviewed_at");
+        modelBuilder.Entity<EntityContractProposal>()
+            .HasOne<ContractEntity>()
+            .WithMany()
+            .HasForeignKey(e => new { e.TenantId, e.ContractEntityId })
+            .HasPrincipalKey(e => new { e.TenantId, e.Id })
+            .OnDelete(DeleteBehavior.Cascade);
+
         modelBuilder.Entity<MealBookingFinanceSettings>().ToTable("meal_booking_finance_settings");
         modelBuilder.Entity<MealBookingFinanceSettings>().HasKey(e => e.Id);
         modelBuilder.Entity<MealBookingFinanceSettings>().HasIndex(e => e.TenantId).IsUnique();
@@ -1452,6 +1482,28 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.InitiatedBy).HasColumnName("initiated_by");
         modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.CreatedAt).HasColumnName("created_at");
         modelBuilder.Entity<CreditLedgerEntry>().HasOne(e => e.ContractEntity).WithMany(c => c.LedgerEntries).HasForeignKey(e => e.ContractEntityId);
+
+        modelBuilder.Entity<EntityCreditTopUpPayment>().ToTable("entity_credit_top_up_payments");
+        modelBuilder.Entity<EntityCreditTopUpPayment>().HasKey(payment => payment.Id);
+        modelBuilder.Entity<EntityCreditTopUpPayment>().Property(payment => payment.Id).HasColumnName("id");
+        modelBuilder.Entity<EntityCreditTopUpPayment>().Property(payment => payment.TenantId).HasColumnName("tenant_id");
+        modelBuilder.Entity<EntityCreditTopUpPayment>().Property(payment => payment.ContractEntityId).HasColumnName("contract_entity_id");
+        modelBuilder.Entity<EntityCreditTopUpPayment>().Property(payment => payment.Provider).HasColumnName("provider");
+        modelBuilder.Entity<EntityCreditTopUpPayment>().Property(payment => payment.ProviderPaymentIntentId).HasColumnName("provider_payment_intent_id");
+        modelBuilder.Entity<EntityCreditTopUpPayment>().Property(payment => payment.Amount).HasColumnName("amount").HasPrecision(18, 4);
+        modelBuilder.Entity<EntityCreditTopUpPayment>().Property(payment => payment.Currency).HasColumnName("currency");
+        modelBuilder.Entity<EntityCreditTopUpPayment>().Property(payment => payment.Status).HasColumnName("status");
+        modelBuilder.Entity<EntityCreditTopUpPayment>().Property(payment => payment.FailureReason).HasColumnName("failure_reason");
+        modelBuilder.Entity<EntityCreditTopUpPayment>().Property(payment => payment.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<EntityCreditTopUpPayment>().Property(payment => payment.SucceededAt).HasColumnName("succeeded_at");
+        modelBuilder.Entity<EntityCreditTopUpPayment>().HasIndex(payment => new
+        {
+            payment.TenantId, payment.Provider, payment.ProviderPaymentIntentId
+        }).IsUnique().HasFilter("provider_payment_intent_id IS NOT NULL");
+        modelBuilder.Entity<EntityCreditTopUpPayment>().HasIndex(payment => new
+        {
+            payment.TenantId, payment.ContractEntityId, payment.CreatedAt
+        });
 
         // EntityAccessLink
         modelBuilder.Entity<EntityAccessLink>().ToTable("entity_access_links");

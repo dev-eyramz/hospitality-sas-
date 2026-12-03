@@ -510,6 +510,9 @@ try
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.MealBookingFinanceService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.MealPortalOtpService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.EntityAdminPortalService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.EntityAdminOperationsService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.EntityContractProposalService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.EntityCreditTopUpService>();
 
     // --- MFA/2FA & OAuth/SSO ---
     builder.Services.AddScoped<HospitalitySaaS.Application.Auth.MfaService>();

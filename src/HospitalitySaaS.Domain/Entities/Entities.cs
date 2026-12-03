@@ -15,7 +15,7 @@ public class Tenant
     public DateTimeOffset CreatedAt { get; set; }
     public string? CountryCode { get; set; }
     public string CurrencyCode { get; set; } = string.Empty;
-    public string TimeZone { get; set; } = "UTC";
+    public string TimeZone { get; set; } = string.Empty;
 
     // --- Platform-admin-managed plan/quota fields (031_platform_admin_backoffice.sql) ---
     public string PlanTier { get; set; } = "starter";
@@ -28,6 +28,9 @@ public enum VenueType { Restaurant, Bar, Spot, Lounge, Hotel }
 
 public class Venue : IMustHaveTenant
 {
+    public const int DefaultReservationDurationMinutes = 120;
+    public const int DefaultReservationAvailabilityIntervalMinutes = 30;
+
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }
     public string Name { get; set; } = string.Empty;
@@ -43,6 +46,10 @@ public class Venue : IMustHaveTenant
     public TimeOnly HotelCheckOutTime { get; set; } = new(11, 0);
     public int HotelEarlyCheckInMinutes { get; set; }
     public int HotelLateCheckOutMinutes { get; set; }
+    public int ReservationDurationMinutes { get; set; } = DefaultReservationDurationMinutes;
+    public int ReservationAvailabilityIntervalMinutes { get; set; } = DefaultReservationAvailabilityIntervalMinutes;
+    public int KitchenWarningThresholdMinutes { get; set; } = 10;
+    public int KitchenLateThresholdMinutes { get; set; } = 15;
     public DateTimeOffset CreatedAt { get; set; }
 
     public ICollection<StaffMember> StaffMembers { get; set; } = new List<StaffMember>();

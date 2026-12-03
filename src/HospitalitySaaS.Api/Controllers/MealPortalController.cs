@@ -22,12 +22,16 @@ public class MealPortalController : ControllerBase
     private readonly ContractEntityService _entityService;
     private readonly MealPortalOtpService _otpService;
     private readonly EntityAdminPortalService _adminPortalService;
+    private readonly EntityAdminOperationsService _adminOperationsService;
+    private readonly EntityCreditTopUpService _creditTopUpService;
 
     public MealPortalController(
         AccessLinkService linkService, MealOrderService orderService,
         MealPlanScheduleService scheduleService, EntityMemberService memberService,
         ContractEntityService entityService, MealPortalOtpService otpService,
-        EntityAdminPortalService adminPortalService)
+        EntityAdminPortalService adminPortalService,
+        EntityAdminOperationsService adminOperationsService,
+        EntityCreditTopUpService creditTopUpService)
     {
         _linkService = linkService;
         _orderService = orderService;
@@ -36,6 +40,8 @@ public class MealPortalController : ControllerBase
         _entityService = entityService;
         _otpService = otpService;
         _adminPortalService = adminPortalService;
+        _adminOperationsService = adminOperationsService;
+        _creditTopUpService = creditTopUpService;
     }
 
     /// <summary>
@@ -223,12 +229,215 @@ public class MealPortalController : ControllerBase
             ? Unauthorized(new { message = "Verify with the entity admin's registered email or phone to view this dashboard." })
             : Ok(dashboard);
     }
+
+    [HttpGet("admin/contract")]
+    public async Task<IActionResult> GetAdminContract([FromQuery] string token, CancellationToken ct)
+    {
+        var contract = await _adminOperationsService.GetContractAsync(
+            token, Request.Headers["X-Entity-Admin-Token"].ToString(), ct);
+        return contract is null ? Unauthorized() : Ok(contract);
+    }
+
+    [HttpGet("admin/plans")]
+    public async Task<IActionResult> ListAdminPlans([FromQuery] string token, CancellationToken ct)
+    {
+        var plans = await _adminOperationsService.ListPlansAsync(
+            token, Request.Headers["X-Entity-Admin-Token"].ToString(), ct);
+        return plans is null ? Unauthorized() : Ok(plans);
+    }
+
+    [HttpPut("admin/contract")]
+    public async Task<IActionResult> ApplyAdminContractPlan(
+        [FromQuery] string token, [FromBody] EntityAdminContractRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var contract = await _adminOperationsService.ApplyPlanAsync(
+                token, Request.Headers["X-Entity-Admin-Token"].ToString(),
+                request.ContractMealPlanId, ct);
+            return contract is null ? Unauthorized() : Ok(contract);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+    }
+
+    [HttpGet("admin/contract-proposals")]
+    public async Task<IActionResult> ListAdminContractProposals([FromQuery] string token, CancellationToken ct)
+    {
+        var proposals = await _adminOperationsService.ListContractProposalsAsync(
+            token, Request.Headers["X-Entity-Admin-Token"].ToString(), ct);
+        return proposals is null ? Unauthorized() : Ok(proposals);
+    }
+
+    [HttpPost("admin/contract-proposals")]
+    public async Task<IActionResult> SubmitAdminContractProposal(
+        [FromQuery] string token,
+        [FromBody] ContractMealPlanService.SaveContractMealPlanRequest terms,
+        CancellationToken ct)
+    {
+        try
+        {
+            var proposal = await _adminOperationsService.SubmitCustomContractProposalAsync(
+                token, Request.Headers["X-Entity-Admin-Token"].ToString(), terms, ct);
+            return proposal is null ? Unauthorized() : Ok(proposal);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+    }
+
+    [HttpGet("admin/members")]
+    public async Task<IActionResult> ListAdminMembers([FromQuery] string token, CancellationToken ct)
+    {
+        var members = await _adminOperationsService.ListMembersAsync(
+            token, Request.Headers["X-Entity-Admin-Token"].ToString(), ct);
+        return members is null ? Unauthorized() : Ok(members);
+    }
+
+    [HttpPost("admin/members")]
+    public async Task<IActionResult> CreateAdminMember(
+        [FromQuery] string token, [FromBody] EntityMemberService.CreateMemberRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var member = await _adminOperationsService.CreateMemberAsync(
+                token, Request.Headers["X-Entity-Admin-Token"].ToString(), request, ct);
+            return member is null ? Unauthorized() : Ok(member);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+    }
+
+    [HttpPut("admin/members/{memberId:guid}")]
+    public async Task<IActionResult> UpdateAdminMember(
+        [FromQuery] string token, Guid memberId,
+        [FromBody] EntityMemberService.UpdateMemberRequest request, CancellationToken ct)
+    {
+        var member = await _adminOperationsService.UpdateMemberAsync(
+            token, Request.Headers["X-Entity-Admin-Token"].ToString(), memberId, request, ct);
+        return member is null ? NotFound() : Ok(member);
+    }
+
+    [HttpDelete("admin/members/{memberId:guid}")]
+    public async Task<IActionResult> DeleteAdminMember(
+        [FromQuery] string token, Guid memberId, CancellationToken ct)
+    {
+        var deleted = await _adminOperationsService.DeleteMemberAsync(
+            token, Request.Headers["X-Entity-Admin-Token"].ToString(), memberId, ct);
+        return deleted is null ? Unauthorized() : deleted.Value ? NoContent() : NotFound();
+    }
+
+    [HttpGet("admin/orders")]
+    public async Task<IActionResult> ListAdminOrders(
+        [FromQuery] string token, [FromQuery] DateOnly? date,
+        [FromQuery] string? status, CancellationToken ct)
+    {
+        var orders = await _adminOperationsService.ListOrdersAsync(
+            token, Request.Headers["X-Entity-Admin-Token"].ToString(), date, status, ct);
+        return orders is null ? Unauthorized() : Ok(orders);
+    }
+
+    [HttpPost("admin/orders/{orderId:guid}/cancel")]
+    public async Task<IActionResult> CancelAdminOrder(
+        [FromQuery] string token, Guid orderId,
+        [FromBody] EntityAdminCancelOrderRequest request, CancellationToken ct)
+    {
+        var cancelled = await _adminOperationsService.CancelOrderAsync(
+            token, Request.Headers["X-Entity-Admin-Token"].ToString(), orderId, request.Reason, ct);
+        return cancelled is null
+            ? Unauthorized()
+            : cancelled.Value
+                ? Ok(new { message = "Order cancelled." })
+                : Conflict(new { message = "This order cannot be cancelled." });
+    }
+
+    [HttpGet("admin/access-links")]
+    public async Task<IActionResult> ListAdminOrderingLinks([FromQuery] string token, CancellationToken ct)
+    {
+        var links = await _adminOperationsService.ListOrderingLinksAsync(
+            token, Request.Headers["X-Entity-Admin-Token"].ToString(), ct);
+        return links is null ? Unauthorized() : Ok(links);
+    }
+
+    [HttpPost("admin/access-links")]
+    public async Task<IActionResult> CreateAdminOrderingLink(
+        [FromQuery] string token, [FromBody] CreateOrderingLinkRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var link = await _adminOperationsService.CreateOrderingLinkAsync(
+                token, Request.Headers["X-Entity-Admin-Token"].ToString(), request, ct);
+            return link is null ? Unauthorized() : Ok(link);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+    }
+
+    [HttpPost("admin/access-links/{linkId:guid}/deactivate")]
+    public async Task<IActionResult> DeactivateAdminOrderingLink(
+        [FromQuery] string token, Guid linkId, CancellationToken ct)
+    {
+        var deactivated = await _adminOperationsService.DeactivateOrderingLinkAsync(
+            token, Request.Headers["X-Entity-Admin-Token"].ToString(), linkId, ct);
+        return deactivated is null ? Unauthorized() : deactivated.Value ? NoContent() : NotFound();
+    }
+
+    [HttpGet("admin/ledger")]
+    public async Task<IActionResult> ListAdminLedger([FromQuery] string token, CancellationToken ct)
+    {
+        var entries = await _adminOperationsService.ListLedgerAsync(
+            token, Request.Headers["X-Entity-Admin-Token"].ToString(), ct);
+        return entries is null ? Unauthorized() : Ok(entries);
+    }
+
+    [HttpGet("admin/collection-partners")]
+    public async Task<IActionResult> ListAdminCollectionPartners([FromQuery] string token, CancellationToken ct)
+    {
+        var partners = await _creditTopUpService.GetCollectionPartnersAsync(
+            token, Request.Headers["X-Entity-Admin-Token"].ToString(), ct);
+        return partners is null ? Unauthorized() : Ok(partners);
+    }
+
+    [HttpGet("admin/top-ups")]
+    public async Task<IActionResult> ListAdminTopUps([FromQuery] string token, CancellationToken ct)
+    {
+        var topUps = await _creditTopUpService.ListAsync(
+            token, Request.Headers["X-Entity-Admin-Token"].ToString(), ct);
+        return topUps is null ? Unauthorized() : Ok(topUps);
+    }
+
+    [HttpPost("admin/top-ups")]
+    public async Task<IActionResult> CreateAdminTopUp(
+        [FromQuery] string token, [FromBody] EntityCreditTopUpRequest request, CancellationToken ct)
+    {
+        var result = await _creditTopUpService.InitiateAsync(
+            token, Request.Headers["X-Entity-Admin-Token"].ToString(), request, ct);
+        return result.Error is null ? Ok(result) : BadRequest(new { message = result.Error });
+    }
+
+    [HttpPost("admin/top-ups/{topUpId:guid}/refresh")]
+    public async Task<IActionResult> RefreshAdminTopUp(
+        [FromQuery] string token, Guid topUpId, CancellationToken ct)
+    {
+        var result = await _creditTopUpService.RefreshAsync(
+            token, Request.Headers["X-Entity-Admin-Token"].ToString(), topUpId, ct);
+        return result is null ? NotFound() : Ok(result);
+    }
 }
 
 public record PortalOtpRequest(string Token, Guid MemberId, string Channel);
 public record PortalOtpVerifyRequest(Guid ChallengeId, string Code);
 public record EntityAdminOtpRequest(string Token, string Channel);
 public record EntityAdminOtpVerifyRequest(Guid ChallengeId, string Code);
+public record EntityAdminContractRequest(Guid ContractMealPlanId);
+public record EntityAdminCancelOrderRequest(string? Reason);
 public record PortalOrderRequest(
     string Token, string AuthenticationToken, Guid MemberId,
     List<MealOrderService.OrderSelection> Selections);

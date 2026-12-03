@@ -14,9 +14,13 @@ using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record KitchenStationDto(Guid Id, string Name, int DisplayOrder);
-public record CreateKitchenStationDto(Guid VenueId, string Name, int DisplayOrder);
-public record UpdateKitchenStationDto(string? Name, int? DisplayOrder);
+public record KitchenStationDto(
+    Guid Id, string Name, int DisplayOrder, int WarningThresholdMinutes, int LateThresholdMinutes);
+public record CreateKitchenStationDto(
+    Guid VenueId, string Name, int DisplayOrder, int WarningThresholdMinutes, int LateThresholdMinutes);
+public record UpdateKitchenStationDto(
+    string? Name, int? DisplayOrder, int? WarningThresholdMinutes = null, int? LateThresholdMinutes = null);
+public record KitchenVenueTimingSettingsDto(int WarningThresholdMinutes, int LateThresholdMinutes);
 public record ReorderStationsDto(List<Guid> OrderedStationIds);
 
 public record KitchenRecipeIngredientDto(
@@ -86,13 +90,44 @@ public class KitchenController : ControllerBase
         _inventoryService = inventoryService;
     }
 
+    [HttpGet("venues/{venueId:guid}/timing-settings")]
+    public async Task<IActionResult> GetVenueTimingSettings(Guid venueId, CancellationToken ct)
+    {
+        var settings = await _db.Venues.AsNoTracking()
+            .Where(venue => venue.Id == venueId && venue.TenantId == _tenantContext.TenantId)
+            .Select(venue => new KitchenVenueTimingSettingsDto(
+                venue.KitchenWarningThresholdMinutes, venue.KitchenLateThresholdMinutes))
+            .FirstOrDefaultAsync(ct);
+        return settings is null ? NotFound() : Ok(settings);
+    }
+
+    [HttpPut("venues/{venueId:guid}/timing-settings")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> UpdateVenueTimingSettings(
+        Guid venueId, [FromBody] KitchenVenueTimingSettingsDto dto, CancellationToken ct)
+    {
+        if (!AreValidThresholds(dto.WarningThresholdMinutes, dto.LateThresholdMinutes))
+            return BadRequest(new { error = "Warning threshold must be nonnegative and earlier than the late threshold." });
+
+        var venue = await _db.Venues.FirstOrDefaultAsync(
+            candidate => candidate.Id == venueId && candidate.TenantId == _tenantContext.TenantId, ct);
+        if (venue is null)
+            return NotFound();
+
+        venue.KitchenWarningThresholdMinutes = dto.WarningThresholdMinutes;
+        venue.KitchenLateThresholdMinutes = dto.LateThresholdMinutes;
+        await _db.SaveChangesAsync(ct);
+        return Ok();
+    }
+
     [HttpGet("stations")]
     public async Task<ActionResult<IEnumerable<KitchenStationDto>>> ListStations([FromQuery] Guid venueId, CancellationToken ct)
     {
         var stations = await _db.Set<KitchenStation>().AsNoTracking()
             .Where(s => s.VenueId == venueId && s.IsActive)
             .OrderBy(s => s.DisplayOrder)
-            .Select(s => new KitchenStationDto(s.Id, s.Name, s.DisplayOrder))
+            .Select(s => new KitchenStationDto(
+                s.Id, s.Name, s.DisplayOrder, s.WarningThresholdMinutes, s.LateThresholdMinutes))
             .ToListAsync(ct);
 
         return Ok(stations);
@@ -104,6 +139,8 @@ public class KitchenController : ControllerBase
     {
         if (_tenantContext.TenantId is null)
             return BadRequest("No tenant resolved for this request.");
+        if (!AreValidThresholds(dto.WarningThresholdMinutes, dto.LateThresholdMinutes))
+            return BadRequest(new { error = "Warning threshold must be nonnegative and earlier than the late threshold." });
 
         var station = new KitchenStation
         {
@@ -111,7 +148,9 @@ public class KitchenController : ControllerBase
             TenantId = _tenantContext.TenantId.Value,
             VenueId = dto.VenueId,
             Name = dto.Name,
-            DisplayOrder = dto.DisplayOrder
+            DisplayOrder = dto.DisplayOrder,
+            WarningThresholdMinutes = dto.WarningThresholdMinutes,
+            LateThresholdMinutes = dto.LateThresholdMinutes
         };
 
         _db.Set<KitchenStation>().Add(station);
@@ -127,7 +166,9 @@ public class KitchenController : ControllerBase
         if (station is null)
             return NotFound();
 
-        return Ok(new KitchenStationDto(station.Id, station.Name, station.DisplayOrder));
+        return Ok(new KitchenStationDto(
+            station.Id, station.Name, station.DisplayOrder,
+            station.WarningThresholdMinutes, station.LateThresholdMinutes));
     }
 
     [HttpPut("stations/{id:guid}")]
@@ -138,12 +179,24 @@ public class KitchenController : ControllerBase
         if (station is null)
             return NotFound();
 
+        var warningMinutes = dto.WarningThresholdMinutes ?? station.WarningThresholdMinutes;
+        var lateMinutes = dto.LateThresholdMinutes ?? station.LateThresholdMinutes;
+        if (!AreValidThresholds(warningMinutes, lateMinutes))
+            return BadRequest(new { error = "Warning threshold must be nonnegative and earlier than the late threshold." });
+
         if (dto.Name is not null) station.Name = dto.Name;
         if (dto.DisplayOrder is not null) station.DisplayOrder = dto.DisplayOrder.Value;
+        station.WarningThresholdMinutes = warningMinutes;
+        station.LateThresholdMinutes = lateMinutes;
 
         await _db.SaveChangesAsync(ct);
-        return Ok(new KitchenStationDto(station.Id, station.Name, station.DisplayOrder));
+        return Ok(new KitchenStationDto(
+            station.Id, station.Name, station.DisplayOrder,
+            station.WarningThresholdMinutes, station.LateThresholdMinutes));
     }
+
+    private static bool AreValidThresholds(int warningMinutes, int lateMinutes) =>
+        warningMinutes >= 0 && lateMinutes > warningMinutes && lateMinutes <= 1440;
 
     /// <summary>
     /// Soft-delete only. MenuItem.KitchenStationId and
@@ -309,14 +362,25 @@ public class KitchenController : ControllerBase
         var deliveryStatusByOrderId = await _db.Deliveries.AsNoTracking()
             .Where(delivery => orderIds.Contains(delivery.OrderId))
             .ToDictionaryAsync(delivery => delivery.OrderId, delivery => delivery.Status.ToString(), ct);
+        var venueIds = tickets.Select(ticket => ticket.VenueId).Distinct().ToList();
+        var venueTimingSettingsById = await _db.Venues.AsNoTracking()
+            .Where(venue => venueIds.Contains(venue.Id))
+            .ToDictionaryAsync(
+                venue => venue.Id,
+                venue => new KitchenVenueTimingSettingsDto(
+                    venue.KitchenWarningThresholdMinutes, venue.KitchenLateThresholdMinutes),
+                ct);
 
         var now = DateTimeOffset.UtcNow;
         return tickets.Select(ticket =>
         {
             var elapsed = now - ticket.FiredAt;
-            var severity = elapsed >= KitchenTicketService.LateAge ? "Late"
-                : elapsed >= KitchenTicketService.WarningAge ? "Warning"
-                : "OnTime";
+            if (!venueTimingSettingsById.TryGetValue(ticket.VenueId, out var venueTimingSettings))
+                throw new InvalidOperationException($"Kitchen ticket {ticket.Id} references a missing venue.");
+            var severity = KitchenTicketService.GetAgeSeverity(
+                elapsed,
+                ticket.Station?.WarningThresholdMinutes ?? venueTimingSettings.WarningThresholdMinutes,
+                ticket.Station?.LateThresholdMinutes ?? venueTimingSettings.LateThresholdMinutes);
 
             var lines = ticket.LineItems
                 .Where(ticketLine => !ticketLine.IsVoided

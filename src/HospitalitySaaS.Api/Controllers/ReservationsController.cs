@@ -5,12 +5,14 @@ using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using HospitalitySaaS.Api.Security;
+using HospitalitySaaS.Infrastructure.Tenancy;
 
 namespace HospitalitySaaS.Api.Controllers;
 
 public record CreateReservationDto(Guid VenueId, string CustomerName, string? CustomerPhone, int PartySize, DateTimeOffset ReservationTime, string? Notes);
 public record UpdateReservationDto(string? CustomerName, string? CustomerPhone, int? PartySize, DateTimeOffset? ReservationTime, string? Notes);
 public record SeatReservationDto(Guid DiningTableId);
+public record UpdateReservationAvailabilitySettingsDto(int ReservationDurationMinutes, int AvailabilityIntervalMinutes);
 
 [ApiController]
 [Route("api/v1/reservations")]
@@ -19,11 +21,46 @@ public class ReservationsController : ControllerBase
 {
     private readonly ReservationService _service;
     private readonly AppDbContext _db;
+    private readonly ITenantContext _tenantContext;
 
-    public ReservationsController(ReservationService service, AppDbContext db)
+    public ReservationsController(ReservationService service, AppDbContext db, ITenantContext tenantContext)
     {
         _service = service;
         _db = db;
+        _tenantContext = tenantContext;
+    }
+
+    [HttpGet("venues/{venueId:guid}/availability-settings")]
+    [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> GetAvailabilitySettings(Guid venueId, CancellationToken ct)
+    {
+        var venue = await _db.Venues.AsNoTracking()
+            .Where(candidate => candidate.Id == venueId && candidate.TenantId == _tenantContext.TenantId)
+            .Select(candidate => new UpdateReservationAvailabilitySettingsDto(
+                candidate.ReservationDurationMinutes, candidate.ReservationAvailabilityIntervalMinutes))
+            .FirstOrDefaultAsync(ct);
+        return venue is null ? NotFound() : Ok(venue);
+    }
+
+    [HttpPut("venues/{venueId:guid}/availability-settings")]
+    [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> UpdateAvailabilitySettings(
+        Guid venueId, [FromBody] UpdateReservationAvailabilitySettingsDto dto, CancellationToken ct)
+    {
+        if (dto.ReservationDurationMinutes is < 15 or > 1440)
+            return BadRequest(new { error = "Reservation duration must be between 15 and 1440 minutes." });
+        if (dto.AvailabilityIntervalMinutes is < 5 or > 240)
+            return BadRequest(new { error = "Availability interval must be between 5 and 240 minutes." });
+
+        var venue = await _db.Venues
+            .FirstOrDefaultAsync(candidate => candidate.Id == venueId && candidate.TenantId == _tenantContext.TenantId, ct);
+        if (venue is null)
+            return NotFound();
+
+        venue.ReservationDurationMinutes = dto.ReservationDurationMinutes;
+        venue.ReservationAvailabilityIntervalMinutes = dto.AvailabilityIntervalMinutes;
+        await _db.SaveChangesAsync(ct);
+        return Ok();
     }
 
     [HttpPost]
@@ -71,17 +108,19 @@ public class ReservationsController : ControllerBase
     [HttpGet("availability")]
     public async Task<IActionResult> Availability(
         [FromQuery] Guid venueId, [FromQuery] DateOnly date, [FromQuery] int partySize,
-        [FromQuery] TimeOnly? windowStart, [FromQuery] TimeOnly? windowEnd, [FromQuery] int durationMinutes,
+        [FromQuery] TimeOnly? windowStart, [FromQuery] TimeOnly? windowEnd, [FromQuery] int? durationMinutes,
         CancellationToken ct)
     {
         if (partySize <= 0)
             return BadRequest(new { error = "partySize must be greater than zero." });
+        if (durationMinutes is > 0 and (< 15 or > 1440))
+            return BadRequest(new { error = "durationMinutes must be between 15 and 1440 when specified." });
 
         var slots = await _service.GetAvailabilityAsync(
             venueId, date, partySize,
             windowStart ?? new TimeOnly(11, 0),
             windowEnd ?? new TimeOnly(21, 0),
-            durationMinutes <= 0 ? 90 : durationMinutes,
+            durationMinutes.GetValueOrDefault(),
             ct);
 
         return Ok(slots);

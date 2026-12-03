@@ -20,7 +20,8 @@ public record UpdatePayrollSettingsDto(
     decimal OvertimeThresholdHours,
     decimal OvertimeMultiplier,
     bool IncludeTipsInPayroll,
-    int WeekStartDay = 0);
+    int WeekStartDay = 0,
+    decimal? MinimumRestHours = null);
 public record CreatePayrollJurisdictionDto(
     string CountryCode,
     string? RegionCode,
@@ -340,13 +341,6 @@ public class PayrollController : ControllerBase
         var currencyCode = dto.CurrencyCode?.Trim().ToUpperInvariant() ?? string.Empty;
         var taxRulesJson = dto.TaxRulesJson;
         var sourceUrl = dto.SourceUrl;
-        if (countryCode == "GHA" && dto.TaxYear == 2026 && string.IsNullOrWhiteSpace(taxRulesJson))
-        {
-            if (currencyCode != "GHS" || dto.EffectiveFrom != new DateOnly(2026, 9, 1))
-                return BadRequest(new { error = "Ghana 2026 PAYE rules use GHS and take effect on 2026-09-01." });
-            taxRulesJson = PayrollTaxCalculator.Serialize(PayrollTaxCalculator.Ghana2026());
-            sourceUrl ??= "https://gra.gov.gh/domestic-tax/tax-types/paye/";
-        }
 
         if (string.IsNullOrWhiteSpace(countryCode) || countryCode.Length != 3 ||
             string.IsNullOrWhiteSpace(currencyCode) || currencyCode.Length != 3 ||
@@ -1046,7 +1040,8 @@ public class PayrollController : ControllerBase
             settings.OvertimeThresholdHours,
             settings.OvertimeMultiplier,
             settings.IncludeTipsInPayroll,
-            settings.WeekStartDay
+            settings.WeekStartDay,
+            settings.MinimumRestHours
         });
     }
 
@@ -1060,9 +1055,17 @@ public class PayrollController : ControllerBase
             return BadRequest(new { error = "OvertimeMultiplier must be at least 1." });
         if (dto.WeekStartDay is < 0 or > 6)
             return BadRequest(new { error = "WeekStartDay must be between 0 (Sunday) and 6 (Saturday)." });
+        if (dto.MinimumRestHours is <= 0 or > 24)
+            return BadRequest(new { error = "MinimumRestHours must be greater than zero and at most 24." });
 
-        await _payrollService.UpdatePayrollSettingsAsync(
-            dto.OvertimeThresholdHours, dto.OvertimeMultiplier, dto.IncludeTipsInPayroll, dto.WeekStartDay, ct);
+        if (dto.MinimumRestHours is decimal minimumRestHours)
+            await _payrollService.UpdatePayrollSettingsAsync(
+                dto.OvertimeThresholdHours, dto.OvertimeMultiplier, dto.IncludeTipsInPayroll,
+                dto.WeekStartDay, minimumRestHours, ct);
+        else
+            await _payrollService.UpdatePayrollSettingsAsync(
+                dto.OvertimeThresholdHours, dto.OvertimeMultiplier, dto.IncludeTipsInPayroll,
+                dto.WeekStartDay, ct);
         return Ok();
     }
 }

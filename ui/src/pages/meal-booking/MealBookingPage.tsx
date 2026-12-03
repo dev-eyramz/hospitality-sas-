@@ -15,6 +15,7 @@ import { AccessLinksPage } from './AccessLinksPage';
 import { KitchenSummaryPage } from './KitchenSummaryPage';
 import { EntityFormModal } from './EntityFormModal';
 import { ContractMealPlansPage } from './ContractMealPlansPage';
+import { EntityContractProposalsPanel } from './EntityContractProposalsPanel';
 import { EntityInvoicesPage } from './EntityInvoicesPage';
 import { MealTypesPage } from './MealTypesPage';
 
@@ -58,6 +59,20 @@ function Dashboard() {
       const data = await api.get<EntityDashboard>(`/meal-booking/entities/${entityId}/dashboard`);
       setDashboard(data);
     } catch (err) { showError(`Could not load meal booking dashboard: ${err instanceof Error ? err.message : 'Please try again.'}`); }
+  }
+
+  async function refreshSelectedEntity(entityId: string) {
+    try {
+      const [entity, updatedDashboard] = await Promise.all([
+        api.get<ContractEntity>(`/meal-booking/entities/${entityId}`),
+        api.get<EntityDashboard>(`/meal-booking/entities/${entityId}/dashboard`),
+      ]);
+      setEntities(current => current.map(item => item.id === entity.id ? entity : item));
+      setSelectedEntity(entity);
+      setDashboard(updatedDashboard);
+    } catch (err) {
+      showError(`Could not refresh the contract: ${err instanceof Error ? err.message : 'Please try again.'}`);
+    }
   }
 
   function handleEntityCreated(entity: ContractEntity) {
@@ -145,6 +160,10 @@ function Dashboard() {
               {selectedEntity.adminEmail && <div><span className="text-gray-500">Email:</span> <span className="font-medium">{selectedEntity.adminEmail}</span></div>}
             </div>
           </div>
+          <EntityContractProposalsPanel
+            entityId={selectedEntity.id}
+            onDecision={() => void refreshSelectedEntity(selectedEntity.id)}
+          />
 
           {/* Quick Actions */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

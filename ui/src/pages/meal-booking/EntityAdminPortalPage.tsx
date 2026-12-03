@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AlertCircle, ShieldCheck } from 'lucide-react';
+import { EntityAdminWorkspace } from './EntityAdminWorkspace';
 
 const API_BASE = '/api/v1';
 
@@ -58,6 +59,7 @@ export default function EntityAdminPortalPage() {
   );
   const [info, setInfo] = useState<PortalInfo | null>(null);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
+  const [sessionToken, setSessionToken] = useState('');
   const [step, setStep] = useState<'request' | 'verify' | 'dashboard'>('request');
   const [channel, setChannel] = useState<'email' | 'sms'>('email');
   const [challengeId, setChallengeId] = useState('');
@@ -143,6 +145,7 @@ export default function EntityAdminPortalPage() {
   }
 
   async function loadDashboard(authenticationToken: string) {
+    setSessionToken(authenticationToken);
     const response = await fetch(
       `${API_BASE}/meal-portal/admin/dashboard?token=${encodeURIComponent(token)}`,
       { headers: { ...tenantHeaders, 'X-Entity-Admin-Token': authenticationToken } },
@@ -158,6 +161,7 @@ export default function EntityAdminPortalPage() {
 
   function startAgain() {
     setError('');
+    setSessionToken('');
     setChallengeId('');
     setDestination('');
     setCode('');
@@ -291,7 +295,7 @@ export default function EntityAdminPortalPage() {
               <div>
                 <h2 className="text-xl font-semibold text-gray-900">{dashboard.entityName}</h2>
                 <p className="mt-1 text-sm text-gray-600">
-                  {dashboard.adminName ? `Admin: ${dashboard.adminName} · ` : ''}Read-only meal and account summary
+                  {dashboard.adminName ? `Admin: ${dashboard.adminName} · ` : ''}Workspace for this institution only
                 </p>
               </div>
               <button
@@ -357,6 +361,13 @@ export default function EntityAdminPortalPage() {
                 </table>
               </div>
             </section>
+            <EntityAdminWorkspace
+              token={token}
+              sessionToken={sessionToken}
+              tenantHeaders={tenantHeaders}
+              currency={dashboard.currency}
+              onTopUpComplete={() => void loadDashboard(sessionToken)}
+            />
           </>
         )}
       </div>

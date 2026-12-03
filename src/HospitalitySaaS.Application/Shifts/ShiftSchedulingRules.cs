@@ -4,19 +4,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HospitalitySaaS.Application.Shifts;
 
-/// <summary>
-/// Labor-law-style guardrails. Rest-period and overtime limits are
-/// tenant-configurable in a full build (jurisdictions differ); the
-/// constants here are conservative US defaults and MUST be sourced
-/// from tenant/jurisdiction config before this ships to a real market
-/// with different labor law.
-/// </summary>
-public static class LaborRules
-{
-    public static readonly TimeSpan MinimumRestBetweenShifts = TimeSpan.FromHours(11);
-    public const double WeeklyOvertimeThresholdHours = 40.0;
-}
-
 public record SchedulingCheckResult(bool Allowed, string? Reason, bool IsOvertimeWarning = false);
 
 /// <summary>
@@ -35,6 +22,12 @@ public class ShiftSchedulingRules
 {
     private readonly AppDbContext _db;
 
+    public static bool MeetsMinimumRest(TimeSpan rest, decimal minimumRestHours) =>
+        rest >= TimeSpan.FromHours((double)minimumRestHours);
+
+    public static bool IsOvertimeWarning(double projectedHours, decimal overtimeThresholdHours) =>
+        projectedHours > (double)overtimeThresholdHours;
+
     public ShiftSchedulingRules(AppDbContext db)
     {
         _db = db;
@@ -47,6 +40,9 @@ public class ShiftSchedulingRules
     public async Task<SchedulingCheckResult> CheckAsync(
         Guid staffMemberId, OperationalShift targetShift, Guid? excludeAssignmentId, CancellationToken ct)
     {
+        var settings = await _db.PayrollSettings.AsNoTracking().FirstOrDefaultAsync(ct)
+            ?? new TenantPayrollSettings();
+
         var activeAssignments = await _db.ShiftAssignments
             .AsNoTracking()
             .Where(a => a.StaffMemberId == staffMemberId)
@@ -74,17 +70,20 @@ public class ShiftSchedulingRules
             var gapBefore = targetShift.StartsAt - other.EndsAt;
             var gapAfter = other.StartsAt - targetShift.EndsAt;
 
-            if (gapBefore >= TimeSpan.Zero && gapBefore < LaborRules.MinimumRestBetweenShifts)
+            if (gapBefore >= TimeSpan.Zero && !MeetsMinimumRest(gapBefore, settings.MinimumRestHours))
                 return new SchedulingCheckResult(false,
-                    $"Only {gapBefore.TotalHours:F1}h rest before this shift starts; minimum is {LaborRules.MinimumRestBetweenShifts.TotalHours}h.");
+                    $"Only {gapBefore.TotalHours:F1}h rest before this shift starts; minimum is {settings.MinimumRestHours:0.##}h.");
 
-            if (gapAfter >= TimeSpan.Zero && gapAfter < LaborRules.MinimumRestBetweenShifts)
+            if (gapAfter >= TimeSpan.Zero && !MeetsMinimumRest(gapAfter, settings.MinimumRestHours))
                 return new SchedulingCheckResult(false,
-                    $"Only {gapAfter.TotalHours:F1}h rest after this shift ends before the next one; minimum is {LaborRules.MinimumRestBetweenShifts.TotalHours}h.");
+                    $"Only {gapAfter.TotalHours:F1}h rest after this shift ends before the next one; minimum is {settings.MinimumRestHours:0.##}h.");
         }
 
         // --- Weekly overtime (soft warning, does not block) ---
-        var weekStart = targetShift.StartsAt.AddDays(-(int)targetShift.StartsAt.DayOfWeek);
+        var daysSinceWeekStart = ((int)targetShift.StartsAt.DayOfWeek - settings.WeekStartDay + 7) % 7;
+        var weekStart = new DateTimeOffset(
+            targetShift.StartsAt.Year, targetShift.StartsAt.Month, targetShift.StartsAt.Day,
+            0, 0, 0, targetShift.StartsAt.Offset).AddDays(-daysSinceWeekStart);
         var weekEnd = weekStart.AddDays(7);
 
         var hoursThisWeek = activeAssignments
@@ -92,7 +91,7 @@ public class ShiftSchedulingRules
             .Sum(s => (s.EndsAt - s.StartsAt).TotalHours);
 
         var projectedHours = hoursThisWeek + (targetShift.EndsAt - targetShift.StartsAt).TotalHours;
-        var isOvertimeWarning = projectedHours > LaborRules.WeeklyOvertimeThresholdHours;
+        var isOvertimeWarning = IsOvertimeWarning(projectedHours, settings.OvertimeThresholdHours);
 
         return new SchedulingCheckResult(true, null, isOvertimeWarning);
     }

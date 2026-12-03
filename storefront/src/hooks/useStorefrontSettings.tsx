@@ -2,6 +2,33 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { api } from '../lib/api';
 import { applyBrandColor } from '../lib/theme';
 
+export interface StorefrontPageBlock {
+  id: string;
+  type: 'hero' | 'text' | 'image' | 'menu' | 'cta';
+  column: number;
+  row: number;
+  columnSpan: number;
+  rowSpan: number;
+  title: string | null;
+  text: string | null;
+  imageUrl: string | null;
+  buttonLabel: string | null;
+  buttonUrl: string | null;
+  productCategory: string | null;
+}
+
+export interface StorefrontPageSection {
+  id: string;
+  name: string;
+  visible: boolean;
+  blocks: StorefrontPageBlock[];
+}
+
+export interface StorefrontPageBuilder {
+  version: number;
+  sections: StorefrontPageSection[];
+}
+
 export interface StorefrontSettings {
   storefrontSlug: string | null;
   shopName: string | null;
@@ -13,7 +40,7 @@ export interface StorefrontSettings {
   bannerImageUrl: string | null;
   primaryColor: string | null;
   wallpaperUrl: string | null;
-  productHoverEffect: 'none' | 'lift' | 'reveal';
+  productHoverEffect: 'none' | 'lift' | 'reveal' | 'scale' | 'glow';
   productTransition: 'none' | 'fast' | 'smooth' | 'slow';
   contactPhone: string | null;
   contactEmail: string | null;
@@ -24,6 +51,7 @@ export interface StorefrontSettings {
   pausedMessage: string | null;
   termsAndConditions: string | null;
   privacyPolicy: string | null;
+  pageBuilder: StorefrontPageBuilder | null;
 }
 
 interface StorefrontSettingsState {

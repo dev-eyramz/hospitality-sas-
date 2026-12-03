@@ -209,6 +209,7 @@ public class StorefrontSettings : IMustHaveTenant
     public string? WallpaperUrl { get; set; }
     public string ProductHoverEffect { get; set; } = "lift";
     public string ProductTransition { get; set; } = "smooth";
+    public string? PageBuilderJson { get; set; }
     public string? TermsAndConditions { get; set; }
     public string? PrivacyPolicy { get; set; }
     public string? ContactPhone { get; set; }

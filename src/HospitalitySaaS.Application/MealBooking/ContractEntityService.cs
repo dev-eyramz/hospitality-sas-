@@ -33,9 +33,9 @@ public class ContractEntityService
 
     public record CreateEntityRequest(
         string Name, string EntityType = "CORPORATE", string BillingMode = "PREPAID",
-        decimal CreditLimit = 0, string Currency = "GHS",
+        decimal CreditLimit = 0, string? Currency = null,
         decimal AllowanceAmount = 0, string? AllowancePeriod = null,
-        bool AllowExcessCopay = false, int CutoffHoursBefore = 14,
+        bool AllowExcessCopay = false, int? CutoffHoursBefore = null,
         int? MealTimesPerWeek = null, int? MealTimesPerMonth = null,
         string? ActiveDays = null, string? AdminName = null,
         string? AdminEmail = null, string? AdminPhone = null,
@@ -129,21 +129,35 @@ public class ContractEntityService
             throw new InvalidOperationException("Postpaid contracts require a positive credit limit.");
         if (request.CreditLimit < 0 || request.AllowanceAmount < 0)
             throw new InvalidOperationException("Credit limit and allowance cannot be negative.");
-        if (request.CutoffHoursBefore is < 0 or > 168)
-            throw new InvalidOperationException("Cut-off must be between 0 and 168 hours.");
         if (request.MealTimesPerWeek is <= 0 || request.MealTimesPerMonth is <= 0)
             throw new InvalidOperationException("Meal frequency caps must be positive or left blank.");
-        if (string.IsNullOrWhiteSpace(request.Currency)
-            || request.Currency.Trim().Length != 3
-            || request.Currency.Trim().Any(character => !char.IsAsciiLetter(character)))
-            throw new InvalidOperationException("Currency must be a three-letter code.");
         if (!string.IsNullOrWhiteSpace(request.AllowancePeriod)
             && !Enum.TryParse<AllowancePeriod>(request.AllowancePeriod, true, out _))
             throw new InvalidOperationException("Choose a valid allowance period.");
-        if (!ContractMealPlanService.TryNormalizeDays(
-                request.ActiveDays ?? "MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY", out var activeDays))
-            throw new InvalidOperationException("Select at least one valid active day.");
+
         var plan = await GetApplicablePlanAsync(tenantId, request.ContractMealPlanId, entityType, null, ct);
+        var cutoffHoursBefore = plan?.CutoffHoursBefore ?? request.CutoffHoursBefore;
+        if (cutoffHoursBefore is null)
+            throw new InvalidOperationException("Set an order cut-off or choose a contract plan.");
+        if (cutoffHoursBefore is < 0 or > 168)
+            throw new InvalidOperationException("Cut-off must be between 0 and 168 hours.");
+
+        if (!ContractMealPlanService.TryNormalizeDays(plan?.ActiveDays ?? request.ActiveDays, out var activeDays))
+            throw new InvalidOperationException("Select at least one valid active day.");
+
+        var configuredCurrency = plan?.Currency ?? request.Currency;
+        if (string.IsNullOrWhiteSpace(configuredCurrency))
+        {
+            configuredCurrency = await _db.Tenants.AsNoTracking()
+                .Where(tenant => tenant.Id == tenantId)
+                .Select(tenant => tenant.CurrencyCode)
+                .FirstOrDefaultAsync(ct);
+        }
+        var currency = configuredCurrency?.Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(currency)
+            || currency.Length != 3
+            || !await _db.IsoCurrencies.AsNoTracking().AnyAsync(item => item.Code == currency, ct))
+            throw new InvalidOperationException("Configure a supported ISO currency for the tenant or provide a valid contract currency.");
 
         var entity = new ContractEntity
         {
@@ -153,18 +167,18 @@ public class ContractEntityService
             ContractMealPlan = plan,
             EntityType = entityType,
             BillingMode = billingMode,
-            CreditLimit = request.CreditLimit,
+            CreditLimit = plan?.CreditLimit ?? request.CreditLimit,
             CreditBalance = 0,
-            Currency = request.Currency.Trim().ToUpperInvariant(),
-            AllowanceAmount = request.AllowanceAmount,
-            AllowancePeriod = !string.IsNullOrWhiteSpace(request.AllowancePeriod)
+            Currency = currency,
+            AllowanceAmount = plan?.AllowanceAmount ?? request.AllowanceAmount,
+            AllowancePeriod = plan?.AllowancePeriod ?? (!string.IsNullOrWhiteSpace(request.AllowancePeriod)
                 ? Enum.Parse<AllowancePeriod>(request.AllowancePeriod, ignoreCase: true)
-                : null,
-            AllowExcessCopay = request.AllowExcessCopay,
-            CutoffHoursBefore = request.CutoffHoursBefore,
-            MealTimesPerWeek = request.MealTimesPerWeek,
-            MealTimesPerMonth = request.MealTimesPerMonth,
-            ActiveDays = activeDays,
+                : null),
+            AllowExcessCopay = plan?.AllowExcessCopay ?? request.AllowExcessCopay,
+            CutoffHoursBefore = cutoffHoursBefore.Value,
+            MealTimesPerWeek = plan?.MealTimesPerWeek ?? request.MealTimesPerWeek,
+            MealTimesPerMonth = plan?.MealTimesPerMonth ?? request.MealTimesPerMonth,
+            ActiveDays = plan?.ActiveDays ?? activeDays,
             AdminName = request.AdminName,
             AdminEmail = request.AdminEmail,
             AdminPhone = request.AdminPhone,
@@ -220,6 +234,7 @@ public class ContractEntityService
         {
             entity.ContractMealPlanId = plan.Id;
             entity.ContractMealPlan = plan;
+            ApplyPlan(entity, plan);
         }
         else if (request.ClearContractMealPlan)
         {
@@ -254,6 +269,71 @@ public class ContractEntityService
         entity.UpdatedAt = DateTimeOffset.UtcNow;
         await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
 
+        return ToDto(entity);
+    }
+
+    public async Task<ContractEntityDto?> ApplyPlanAsync(
+        Guid tenantId, Guid entityId, Guid planId, CancellationToken ct)
+    {
+        var entity = await _db.ContractEntities
+            .Include(candidate => candidate.ContractMealPlan)
+            .FirstOrDefaultAsync(candidate => candidate.TenantId == tenantId
+                && candidate.Id == entityId, ct);
+        if (entity is null)
+            return null;
+
+        var plan = await GetApplicablePlanAsync(
+            tenantId, planId, entity.EntityType, existingPlanId: null, ct);
+        if (plan is null)
+            throw new InvalidOperationException("Choose an active contract plan offered by this tenant.");
+
+        entity.ContractMealPlanId = plan.Id;
+        entity.ContractMealPlan = plan;
+        ApplyPlan(entity, plan);
+        entity.UpdatedAt = DateTimeOffset.UtcNow;
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
+        return ToDto(entity);
+    }
+
+    public async Task<ContractEntityDto?> ApplyCustomTermsAsync(
+        Guid tenantId, Guid entityId,
+        ContractMealPlanService.SaveContractMealPlanRequest terms,
+        CancellationToken ct)
+    {
+        var entity = await _db.ContractEntities
+            .Include(candidate => candidate.ContractMealPlan)
+            .FirstOrDefaultAsync(candidate => candidate.TenantId == tenantId
+                && candidate.Id == entityId, ct);
+        if (entity is null)
+            return null;
+
+        var validationError = ContractMealPlanService.Validate(terms);
+        if (validationError is not null)
+            throw new InvalidOperationException(validationError);
+        if (!Enum.TryParse<ContractEntityType>(terms.EntityType, true, out var entityType)
+            || entityType != entity.EntityType)
+            throw new InvalidOperationException("A custom contract proposal must match this entity's type.");
+        if (!string.Equals(terms.Currency.Trim(), entity.Currency, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Currency changes require tenant support and cannot be proposed here.");
+        if (!ContractMealPlanService.TryNormalizeDays(terms.ActiveDays, out var activeDays))
+            throw new InvalidOperationException("Select at least one valid active day.");
+
+        entity.ContractMealPlanId = null;
+        entity.ContractMealPlan = null;
+        entity.BillingMode = Enum.Parse<BillingMode>(terms.BillingMode, true);
+        entity.CreditLimit = terms.CreditLimit;
+        entity.AllowanceAmount = terms.AllowanceAmount;
+        entity.AllowancePeriod = terms.AllowancePeriod is null
+            ? null
+            : Enum.Parse<AllowancePeriod>(terms.AllowancePeriod, true);
+        entity.AllowExcessCopay = terms.AllowExcessCopay;
+        entity.CutoffHoursBefore = terms.CutoffHoursBefore;
+        entity.MealTimesPerWeek = terms.MealTimesPerWeek;
+        entity.MealTimesPerMonth = terms.MealTimesPerMonth;
+        entity.ActiveDays = activeDays;
+        entity.UpdatedAt = DateTimeOffset.UtcNow;
+
+        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
         return ToDto(entity);
     }
 
@@ -320,6 +400,20 @@ public class ContractEntityService
         e.ActiveDays, e.AdminName, e.AdminEmail, e.AdminPhone,
         e.Status, e.CreatedAt
     );
+
+    private static void ApplyPlan(ContractEntity entity, ContractMealPlan plan)
+    {
+        entity.BillingMode = plan.BillingMode;
+        entity.CreditLimit = plan.CreditLimit;
+        entity.Currency = plan.Currency;
+        entity.AllowanceAmount = plan.AllowanceAmount;
+        entity.AllowancePeriod = plan.AllowancePeriod;
+        entity.AllowExcessCopay = plan.AllowExcessCopay;
+        entity.CutoffHoursBefore = plan.CutoffHoursBefore;
+        entity.MealTimesPerWeek = plan.MealTimesPerWeek;
+        entity.MealTimesPerMonth = plan.MealTimesPerMonth;
+        entity.ActiveDays = plan.ActiveDays;
+    }
 
     private async Task<ContractMealPlan?> GetApplicablePlanAsync(
         Guid tenantId, Guid? planId, ContractEntityType entityType,

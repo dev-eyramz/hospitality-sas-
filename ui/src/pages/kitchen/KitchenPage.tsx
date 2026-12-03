@@ -162,6 +162,11 @@ export function KitchenPage() {
     [venueId],
     !!venueId
   );
+  const { data: venueTimingSettings, error: timingSettingsError, refresh: refreshVenueTimingSettings } = useApi(
+    () => kitchenApi.getTimingSettings(venueId),
+    [venueId],
+    !!venueId
+  );
   const { data: menuItems } = useApi<MenuItemDto[]>(
     () => menuItemsApi.list({ venueId }),
     [venueId],
@@ -187,9 +192,9 @@ export function KitchenPage() {
     [venueId],
     !!venueId,
   );
-  const error = ticketsError || stationsError;
+  const error = ticketsError || stationsError || timingSettingsError;
   const refresh = () => Promise.all([
-    refreshTickets(), refreshProduction(), refreshStations(), refreshProductionEntries(),
+    refreshTickets(), refreshProduction(), refreshStations(), refreshVenueTimingSettings(), refreshProductionEntries(),
     refreshManualTickets(), refreshTeamMessages(), refreshInventory(),
   ]);
   const productionSummary = useMemo(
@@ -216,12 +221,18 @@ export function KitchenPage() {
   );
 
   const [showStationModal, setShowStationModal] = useState(false);
-  const [stationForm, setStationForm] = useState({ name: '', displayOrder: '1' });
+  const [stationForm, setStationForm] = useState({
+    name: '', displayOrder: '1', warningThresholdMinutes: '', lateThresholdMinutes: '',
+  });
+  const [venueTimingForm, setVenueTimingForm] = useState({ warningThresholdMinutes: '', lateThresholdMinutes: '' });
+  const [savingVenueTimingSettings, setSavingVenueTimingSettings] = useState(false);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [editStation, setEditStation] = useState<KitchenStationDto | null>(null);
-  const [editStationForm, setEditStationForm] = useState({ name: '', displayOrder: '' });
+  const [editStationForm, setEditStationForm] = useState({
+    name: '', displayOrder: '', warningThresholdMinutes: '', lateThresholdMinutes: '',
+  });
   const [showManageStations, setShowManageStations] = useState(false);
   const [detailTicket, setDetailTicket] = useState<KitchenTicketDto | null>(null);
   const [updatingTicketId, setUpdatingTicketId] = useState<string | null>(null);
@@ -240,6 +251,38 @@ export function KitchenPage() {
     inventoryItemId: '', movementType: 'Wasted' as 'Wasted' | 'Adjusted', quantity: '', notes: '',
   });
   const inventoryItems = inventoryPage?.items ?? [];
+
+  useEffect(() => {
+    if (!venueTimingSettings) return;
+    setVenueTimingForm({
+      warningThresholdMinutes: String(venueTimingSettings.warningThresholdMinutes),
+      lateThresholdMinutes: String(venueTimingSettings.lateThresholdMinutes),
+    });
+  }, [venueTimingSettings]);
+
+  const handleSaveVenueTimingSettings = async () => {
+    const warningThresholdMinutes = Number(venueTimingForm.warningThresholdMinutes);
+    const lateThresholdMinutes = Number(venueTimingForm.lateThresholdMinutes);
+    if (!Number.isInteger(warningThresholdMinutes) || warningThresholdMinutes < 0
+      || !Number.isInteger(lateThresholdMinutes) || lateThresholdMinutes <= warningThresholdMinutes) {
+      setFormError('Enter whole-minute thresholds; late must be greater than warning.');
+      return;
+    }
+
+    setSavingVenueTimingSettings(true);
+    setFormError(null);
+    try {
+      await kitchenApi.updateTimingSettings(venueId, { warningThresholdMinutes, lateThresholdMinutes });
+      await refreshVenueTimingSettings();
+      await refreshTickets();
+      setSuccessMsg('Unrouted ticket thresholds saved.');
+      setTimeout(() => setSuccessMsg(null), 3000);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to save kitchen timing settings.');
+    } finally {
+      setSavingVenueTimingSettings(false);
+    }
+  };
 
   const handleStatusChange = async (ticket: KitchenTicketDto) => {
     const next = nextStatus[ticket.status];
@@ -282,9 +325,27 @@ export function KitchenPage() {
     setCreating(true);
     setFormError(null);
     try {
-      await kitchenApi.createStation(venueId, stationForm.name, parseInt(stationForm.displayOrder) || 1);
+      const warningThresholdMinutes = Number(stationForm.warningThresholdMinutes);
+      const lateThresholdMinutes = Number(stationForm.lateThresholdMinutes);
+      if (!Number.isInteger(warningThresholdMinutes) || warningThresholdMinutes < 0
+        || !Number.isInteger(lateThresholdMinutes) || lateThresholdMinutes <= warningThresholdMinutes) {
+        setFormError('Enter whole-minute thresholds; late must be greater than warning.');
+        return;
+      }
+      await kitchenApi.createStation({
+        venueId,
+        name: stationForm.name,
+        displayOrder: parseInt(stationForm.displayOrder) || 1,
+        warningThresholdMinutes,
+        lateThresholdMinutes,
+      });
       setShowStationModal(false);
-      setStationForm({ name: '', displayOrder: '1' });
+      setStationForm({
+        name: '',
+        displayOrder: '1',
+        warningThresholdMinutes: venueTimingSettings ? String(venueTimingSettings.warningThresholdMinutes) : '',
+        lateThresholdMinutes: venueTimingSettings ? String(venueTimingSettings.lateThresholdMinutes) : '',
+      });
       setSuccessMsg('Station created');
       setTimeout(() => setSuccessMsg(null), 3000);
       refreshStations();
@@ -297,10 +358,22 @@ export function KitchenPage() {
 
   const handleEditStation = async () => {
     if (!editStation || !editStationForm.name.trim()) return;
+    const warningThresholdMinutes = Number(editStationForm.warningThresholdMinutes);
+    const lateThresholdMinutes = Number(editStationForm.lateThresholdMinutes);
+    if (!Number.isInteger(warningThresholdMinutes) || warningThresholdMinutes < 0
+      || !Number.isInteger(lateThresholdMinutes) || lateThresholdMinutes <= warningThresholdMinutes) {
+      setFormError('Enter whole-minute thresholds; late must be greater than warning.');
+      return;
+    }
     setCreating(true);
     setFormError(null);
     try {
-      await kitchenApi.updateStation(editStation.id, { name: editStationForm.name, displayOrder: parseInt(editStationForm.displayOrder) || 1 });
+      await kitchenApi.updateStation(editStation.id, {
+        name: editStationForm.name,
+        displayOrder: parseInt(editStationForm.displayOrder) || 1,
+        warningThresholdMinutes,
+        lateThresholdMinutes,
+      });
       setEditStation(null);
       setSuccessMsg('Station updated');
       setTimeout(() => setSuccessMsg(null), 3000);
@@ -543,17 +616,30 @@ export function KitchenPage() {
           </div>
           {canManageKitchen && <div className="flex gap-2">
             <button onClick={() => setShowManageStations(!showManageStations)} className="btn-ghost text-xs py-1.5">Manage Stations</button>
-            <button onClick={() => { setShowStationModal(true); setFormError(null); }} className="btn-secondary text-xs py-1.5"><Plus size={12} className="mr-1" /> Add Station</button>
+            <button onClick={() => {
+              setStationForm({
+                name: '',
+                displayOrder: String(allStations.length + 1),
+                warningThresholdMinutes: venueTimingSettings ? String(venueTimingSettings.warningThresholdMinutes) : '',
+                lateThresholdMinutes: venueTimingSettings ? String(venueTimingSettings.lateThresholdMinutes) : '',
+              });
+              setShowStationModal(true);
+              setFormError(null);
+            }} className="btn-secondary text-xs py-1.5"><Plus size={12} className="mr-1" /> Add Station</button>
           </div>}
         </div>
       )}
 
-      {canManageKitchen && showManageStations && allStations.length > 0 && (
+      {canManageKitchen && showManageStations && (
         <div className="card overflow-hidden">
+          {allStations.length === 0 ? (
+            <p className="p-6 text-sm text-gray-500">No kitchen stations have been configured for this venue.</p>
+          ) : (
           <table className="w-full">
             <thead><tr className="border-b border-gray-200 bg-gray-50">
               <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Station</th>
               <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Order</th>
+              <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Warning / late (min)</th>
               <th className="px-6 py-3"></th>
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
@@ -561,16 +647,51 @@ export function KitchenPage() {
                 <tr key={s.id} className="hover:bg-gray-50">
                   <td className="px-6 py-3 font-medium text-sm">{s.name}</td>
                   <td className="px-6 py-3 text-sm text-gray-600">{s.displayOrder}</td>
+                  <td className="px-6 py-3 text-sm text-gray-600">{s.warningThresholdMinutes} / {s.lateThresholdMinutes}</td>
                   <td className="px-6 py-3 flex gap-1 justify-end">
                     <button onClick={() => void handleMoveStation(s.id, 'up')} className="btn-ghost text-xs py-1" disabled={allStations[0]?.id === s.id}>Up</button>
                     <button onClick={() => void handleMoveStation(s.id, 'down')} className="btn-ghost text-xs py-1" disabled={allStations[allStations.length - 1]?.id === s.id}>Down</button>
-                    <button onClick={() => { setEditStation(s); setEditStationForm({ name: s.name, displayOrder: String(s.displayOrder) }); setFormError(null); }} className="btn-ghost text-xs py-1">Edit</button>
+                    <button onClick={() => {
+                      setEditStation(s);
+                      setEditStationForm({
+                        name: s.name,
+                        displayOrder: String(s.displayOrder),
+                        warningThresholdMinutes: String(s.warningThresholdMinutes),
+                        lateThresholdMinutes: String(s.lateThresholdMinutes),
+                      });
+                      setFormError(null);
+                    }} className="btn-ghost text-xs py-1">Edit</button>
                     <button onClick={() => handleDeactivateStation(s)} className="btn-ghost text-xs py-1 text-red-600">Deactivate</button>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          )}
+          <div className="border-t border-gray-200 p-6">
+            <div className="mb-4">
+              <h3 className="text-sm font-semibold text-gray-900">Unrouted ticket thresholds</h3>
+              <p className="mt-1 text-sm text-gray-500">Used when an order item has no kitchen station assigned.</p>
+            </div>
+            <div className="flex flex-wrap items-end gap-4">
+              <label className="block text-sm font-medium text-gray-700">
+                Warning after (minutes)
+                <input type="number" min={0} step={1} required value={venueTimingForm.warningThresholdMinutes}
+                  onChange={e => setVenueTimingForm({ ...venueTimingForm, warningThresholdMinutes: e.target.value })}
+                  className="input-field mt-1" />
+              </label>
+              <label className="block text-sm font-medium text-gray-700">
+                Late after (minutes)
+                <input type="number" min={1} step={1} required value={venueTimingForm.lateThresholdMinutes}
+                  onChange={e => setVenueTimingForm({ ...venueTimingForm, lateThresholdMinutes: e.target.value })}
+                  className="input-field mt-1" />
+              </label>
+              <button onClick={() => void handleSaveVenueTimingSettings()} className="btn-primary"
+                disabled={savingVenueTimingSettings}>
+                {savingVenueTimingSettings ? 'Saving...' : 'Save thresholds'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -908,8 +1029,8 @@ export function KitchenPage() {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-2 text-sm"><div className="w-3 h-3 rounded-full bg-green-500" /><span className="text-gray-600">On Time</span></div>
-          <div className="flex items-center gap-2 text-sm"><div className="w-3 h-3 rounded-full bg-amber-500" /><span className="text-gray-600">Warning (10m+)</span></div>
-          <div className="flex items-center gap-2 text-sm"><div className="w-3 h-3 rounded-full bg-red-500" /><span className="text-gray-600">Late (15m+)</span></div>
+          <div className="flex items-center gap-2 text-sm"><div className="w-3 h-3 rounded-full bg-amber-500" /><span className="text-gray-600">Warning (configured threshold)</span></div>
+          <div className="flex items-center gap-2 text-sm"><div className="w-3 h-3 rounded-full bg-red-500" /><span className="text-gray-600">Late (configured threshold)</span></div>
         </div>
         <div className="flex items-center gap-3">
           <label className="text-sm text-gray-600">
@@ -981,6 +1102,10 @@ export function KitchenPage() {
             {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Station Name</label><input value={stationForm.name} onChange={e => setStationForm({ ...stationForm, name: e.target.value })} className="input-field" placeholder="e.g. Grill, Sauté, Salad" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Display Order</label><input type="number" min={1} value={stationForm.displayOrder} onChange={e => setStationForm({ ...stationForm, displayOrder: e.target.value })} className="input-field" /></div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-sm font-medium text-gray-700">Warning after (minutes)<input type="number" min={0} step={1} required value={stationForm.warningThresholdMinutes} onChange={e => setStationForm({ ...stationForm, warningThresholdMinutes: e.target.value })} className="input-field mt-1" /></label>
+              <label className="block text-sm font-medium text-gray-700">Late after (minutes)<input type="number" min={1} step={1} required value={stationForm.lateThresholdMinutes} onChange={e => setStationForm({ ...stationForm, lateThresholdMinutes: e.target.value })} className="input-field mt-1" /></label>
+            </div>
             <div className="flex justify-end gap-3 pt-2"><button onClick={() => setShowStationModal(false)} className="btn-secondary">Cancel</button><button onClick={handleCreateStation} disabled={creating} className="btn-primary">{creating ? 'Creating...' : 'Create Station'}</button></div>
           </div>
         </Modal>
@@ -992,6 +1117,10 @@ export function KitchenPage() {
             {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Station Name</label><input value={editStationForm.name} onChange={e => setEditStationForm({ ...editStationForm, name: e.target.value })} className="input-field" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Display Order</label><input type="number" min={1} value={editStationForm.displayOrder} onChange={e => setEditStationForm({ ...editStationForm, displayOrder: e.target.value })} className="input-field" /></div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-sm font-medium text-gray-700">Warning after (minutes)<input type="number" min={0} step={1} value={editStationForm.warningThresholdMinutes} onChange={e => setEditStationForm({ ...editStationForm, warningThresholdMinutes: e.target.value })} className="input-field mt-1" /></label>
+              <label className="block text-sm font-medium text-gray-700">Late after (minutes)<input type="number" min={1} step={1} value={editStationForm.lateThresholdMinutes} onChange={e => setEditStationForm({ ...editStationForm, lateThresholdMinutes: e.target.value })} className="input-field mt-1" /></label>
+            </div>
             <div className="flex justify-end gap-3 pt-2"><button onClick={() => setEditStation(null)} className="btn-secondary">Cancel</button><button onClick={handleEditStation} disabled={creating} className="btn-primary">{creating ? 'Saving...' : 'Save Changes'}</button></div>
           </div>
         </Modal>

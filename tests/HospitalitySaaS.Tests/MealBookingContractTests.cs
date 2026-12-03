@@ -29,6 +29,20 @@ public sealed class MealBookingContractTests
     }
 
     [Fact]
+    public void CustomContractProposalMustMatchItsEntityTypeAndCurrency()
+    {
+        var terms = new ContractMealPlanService.SaveContractMealPlanRequest(
+            "Weekday lunch", null, "CORPORATE", "POSTPAID", 2500, "GHS",
+            25, "DAILY", false, 14, 5, 20, "MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY");
+
+        Assert.Null(EntityContractProposalService.Validate(terms, ContractEntityType.Corporate, "GHS"));
+        Assert.Contains("entity's type",
+            EntityContractProposalService.Validate(terms with { EntityType = "FAMILY" }, ContractEntityType.Corporate, "GHS"));
+        Assert.Contains("Currency",
+            EntityContractProposalService.Validate(terms with { Currency = "USD" }, ContractEntityType.Corporate, "GHS"));
+    }
+
+    [Fact]
     public void InvoiceLinesAggregateMatchingOrdersAndPreserveDifferentPrices()
     {
         var orders = new[]

@@ -44,6 +44,7 @@ export function PayrollPage() {
     overtimeMultiplier: 1.5,
     includeTipsInPayroll: false,
     weekStartDay: 0,
+    minimumRestHours: 11,
   });
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({ periodStart: '', periodEnd: '', currencyCode: '' });
@@ -248,7 +249,7 @@ export function PayrollPage() {
           <ErrorBanner error={rulesError} onRetry={refreshRules} />
         ) : (
           <>
-            <div className="grid gap-4 md:grid-cols-4">
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
               <label className="text-sm text-gray-700">
                 Overtime threshold (hours)
                 <input type="number" min="0.01" step="0.25" value={rulesForm.overtimeThresholdHours}
@@ -268,6 +269,12 @@ export function PayrollPage() {
                   className="input-field mt-1">
                   {weekDays.map((day, index) => <option key={day} value={index}>{day}</option>)}
                 </select>
+              </label>
+              <label className="text-sm text-gray-700">
+                Minimum rest between shifts (hours)
+                <input type="number" min="0.25" max="24" step="0.25" value={rulesForm.minimumRestHours}
+                  onChange={event => setRulesForm({ ...rulesForm, minimumRestHours: Number(event.target.value) })}
+                  className="input-field mt-1" />
               </label>
               <label className="flex items-center gap-2 pt-6 text-sm text-gray-700">
                 <input type="checkbox" checked={rulesForm.includeTipsInPayroll}

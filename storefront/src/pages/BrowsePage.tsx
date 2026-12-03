@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useCustomerAuth } from '../hooks/useCustomerAuth';
-import { useStorefrontSettings } from '../hooks/useStorefrontSettings';
+import { useStorefrontSettings, type StorefrontPageBlock } from '../hooks/useStorefrontSettings';
 import { api } from '../lib/api';
 import { useTheme } from '../hooks/useTheme';
 import { Monitor, Moon, Sun } from 'lucide-react';
@@ -31,6 +31,7 @@ interface MenuItem {
   price: number;
   photoUrl: string | null;
   venueId: string;
+  currencyCode: string;
 }
 
 interface CheckoutDraft {
@@ -90,6 +91,10 @@ function marketplaceUrl(): string {
   const marketHost = apex === 'localhost' ? apex : `www.${apex}`;
   const port = window.location.port ? `:${window.location.port}` : '';
   return `${window.location.protocol}//${marketHost}${port}/shop/`;
+}
+
+function formatCurrency(amount: number, currencyCode: string): string {
+  return new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode }).format(amount);
 }
 
 /**
@@ -186,6 +191,7 @@ export function BrowsePage() {
   const cartLines = Object.entries(cart).filter(([, qty]) => qty > 0);
   const cartTotal = cartLines.reduce((sum, [id, qty]) => sum + (menuById[id]?.price ?? 0) * qty, 0);
   const cartCount = cartLines.reduce((sum, [, qty]) => sum + qty, 0);
+  const cartCurrency = cartLines.map(([id]) => menuById[id]?.currencyCode).find(Boolean) ?? '';
 
   function adjustQuantity(menuItemId: string, delta: number) {
     setCart((prev) => {
@@ -315,6 +321,93 @@ export function BrowsePage() {
     setLocationMessage(null);
   }
 
+  const pageBuilder = settings?.pageBuilder;
+  const hasCustomPage = pageBuilder?.version === 1;
+
+  function renderMenuItems(items: MenuItem[]) {
+    return items.map(item => {
+      const quantity = cart[item.id] ?? 0;
+      return (
+        <article
+          key={item.id}
+          className={`menu-card menu-card--${settings?.productHoverEffect ?? 'lift'} flex flex-col gap-2 rounded-xl border p-4`}
+          data-hover-effect={settings?.productHoverEffect ?? 'lift'}
+          data-transition={settings?.productTransition ?? 'smooth'}
+        >
+          {item.photoUrl && <img src={item.photoUrl} alt={item.name} className="h-32 w-full rounded-lg object-cover" />}
+          <div className="flex items-start justify-between gap-2">
+            <span className="font-medium">{item.name}</span>
+            <span className="whitespace-nowrap text-sm text-gray-700">{formatCurrency(item.price, item.currencyCode)}</span>
+          </div>
+          {item.description && <p className="menu-item-details text-sm text-gray-500">{item.description}</p>}
+          <div className="mt-1 flex items-center justify-end gap-3">
+            {quantity > 0 && (
+              <>
+                <button onClick={() => adjustQuantity(item.id, -1)} className="h-11 w-11 rounded-full border text-lg text-gray-600" aria-label={`Remove one ${item.name}`}>−</button>
+                <span className="w-4 text-center text-sm">{quantity}</span>
+              </>
+            )}
+            <button onClick={() => adjustQuantity(item.id, 1)} className="h-11 w-11 rounded-full bg-brand-600 text-lg text-white shadow-sm transition-transform hover:scale-105" aria-label={`Add one ${item.name}`}>+</button>
+          </div>
+        </article>
+      );
+    });
+  }
+
+  function renderMenuBlock(block: StorefrontPageBlock) {
+    const category = block.productCategory?.trim();
+    const entries = category
+      ? Object.entries(grouped).filter(([name]) => name === category)
+      : Object.entries(grouped);
+    if (loading) return <p className="text-sm text-gray-600">Loading menu…</p>;
+    if (entries.length === 0)
+      return <p className="text-sm text-gray-600">{category ? `No products in ${category} yet.` : 'Nothing on the menu yet — check back soon.'}</p>;
+    return (
+      <>
+        {block.title && <h3 className="mb-4 text-base font-semibold text-gray-800">{block.title}</h3>}
+        {entries.map(([name, items]) => (
+          <section key={name} className="mb-6">
+            {!category && <h4 className="mb-3 text-sm font-medium text-gray-700">{name}</h4>}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">{renderMenuItems(items)}</div>
+          </section>
+        ))}
+      </>
+    );
+  }
+
+  function renderPageBlock(block: StorefrontPageBlock) {
+    const position = {
+      gridColumn: `${block.column + 1} / span ${block.columnSpan}`,
+      gridRow: `${block.row + 1} / span ${block.rowSpan}`,
+    };
+    const blockBody = block.type === 'menu'
+      ? renderMenuBlock(block)
+      : (
+        <>
+          {block.imageUrl && (
+            <img src={block.imageUrl} alt={block.title ?? ''} className="mb-3 max-h-56 w-full rounded-lg object-cover" />
+          )}
+          {block.title && <h2 className="text-xl font-semibold text-gray-900">{block.title}</h2>}
+          {block.text && <p className="mt-2 max-w-prose whitespace-pre-wrap text-sm leading-6 text-gray-700">{block.text}</p>}
+          {block.buttonLabel && block.buttonUrl && (
+            <a href={block.buttonUrl} className="mt-4 inline-flex rounded-md bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">
+              {block.buttonLabel}
+            </a>
+          )}
+        </>
+      );
+    return (
+      <div
+        key={block.id}
+        id={block.type === 'menu' ? 'menu' : undefined}
+        style={position}
+        className={`storefront-builder-block min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white p-4 ${block.type === 'hero' ? 'bg-brand-50' : ''}`}
+      >
+        {blockBody}
+      </div>
+    );
+  }
+
   if (error) {
     return (
       <div className="max-w-md mx-auto mt-16 p-6 text-center text-gray-600">
@@ -367,7 +460,7 @@ export function BrowsePage() {
         </div>
       </header>
 
-      {settings?.bannerImageUrl && (
+      {!hasCustomPage && settings?.bannerImageUrl && (
         <div className="storefront-banner relative h-40 overflow-hidden sm:h-56" role="img" aria-label={`${settings.shopName || tenant?.name || 'Store'} banner`}>
           <img src={settings.bannerImageUrl} alt="" aria-hidden="true" className="h-full w-full object-cover" />
         </div>
@@ -402,7 +495,7 @@ export function BrowsePage() {
         </div>
       )}
 
-      {(settings?.description || settings?.openingHours || settings?.address || settings?.contactPhone) && (
+      {!hasCustomPage && (settings?.description || settings?.openingHours || settings?.address || settings?.contactPhone) && (
         <div className="mx-4 sm:mx-6 mt-4 text-sm text-gray-600 space-y-1">
           {settings.description && <p>{settings.description}</p>}
           {settings.openingHours && <p><span className="text-gray-400">Hours:</span> {settings.openingHours}</p>}
@@ -431,61 +524,24 @@ export function BrowsePage() {
       )}
 
       <main className="px-4 sm:px-6 py-6">
-        {loading ? (
+        {pageBuilder?.version === 1 ? (
+          pageBuilder.sections.filter(section => section.visible).map(section => (
+            <section key={section.id} className="storefront-builder-section mb-10">
+              <h2 className="mb-4 text-lg font-semibold text-gray-900">{section.name}</h2>
+              <div className="storefront-builder-canvas grid grid-cols-12 auto-rows-[36px] gap-3">
+                {section.blocks.map(renderPageBlock)}
+              </div>
+            </section>
+          ))
+        ) : loading ? (
           <p className="text-gray-500">Loading menu…</p>
         ) : menu.length === 0 ? (
           <p className="text-gray-500">Nothing on the menu yet — check back soon.</p>
         ) : (
           Object.entries(grouped).map(([category, items]) => (
-            <section key={category} className="mb-8">
-              <h2 className="text-base font-semibold text-gray-800 mb-3">{category}</h2>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {items.map((item) => {
-                  const qty = cart[item.id] ?? 0;
-                  return (
-                    <div
-                      key={item.id}
-                      className={`menu-card menu-card--${settings?.productHoverEffect ?? 'lift'} border rounded-xl p-4 flex flex-col gap-2`}
-                      data-hover-effect={settings?.productHoverEffect ?? 'lift'}
-                      data-transition={settings?.productTransition ?? 'smooth'}
-                    >
-                      {item.photoUrl && (
-                        <img src={item.photoUrl} alt={item.name} className="w-full h-32 object-cover rounded-lg" />
-                      )}
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="font-medium">{item.name}</span>
-                        <span className="text-sm text-gray-700 whitespace-nowrap">
-                          {item.price.toFixed(2)}
-                        </span>
-                      </div>
-                      {item.description && (
-                        <p className="menu-item-details text-sm text-gray-500">{item.description}</p>
-                      )}
-                      <div className="flex items-center justify-end gap-3 mt-1">
-                        {qty > 0 && (
-                          <>
-                            <button
-                              onClick={() => adjustQuantity(item.id, -1)}
-                              className="h-11 w-11 rounded-full border text-lg text-gray-600"
-                              aria-label={`Remove one ${item.name}`}
-                            >
-                              −
-                            </button>
-                            <span className="text-sm w-4 text-center">{qty}</span>
-                          </>
-                        )}
-                        <button
-                          onClick={() => adjustQuantity(item.id, 1)}
-                          className="h-11 w-11 rounded-full bg-brand-600 text-lg text-white shadow-sm transition-transform hover:scale-105"
-                          aria-label={`Add one ${item.name}`}
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+            <section key={category} id={category === 'Other' ? 'menu' : undefined} className="mb-8">
+              <h2 className="mb-3 text-base font-semibold text-gray-800">{category}</h2>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">{renderMenuItems(items)}</div>
             </section>
           ))
         )}
@@ -554,9 +610,9 @@ export function BrowsePage() {
             {orderError && <p role="alert" className="text-sm">{orderError}</p>}
             <div className="flex items-center justify-between gap-3">
               <span className="text-sm text-gray-600">
-                {cartCount} item{cartCount !== 1 ? 's' : ''} · {cartTotal.toFixed(2)}
+                {cartCount} item{cartCount !== 1 ? 's' : ''} · {cartCurrency ? formatCurrency(cartTotal, cartCurrency) : cartTotal.toFixed(2)}
                 {settings && settings.minOrderAmount > cartTotal && (
-                  <span className="block text-xs text-amber-700">Minimum order {settings.minOrderAmount.toFixed(2)}</span>
+                  <span className="block text-xs text-amber-700">Minimum order {cartCurrency ? formatCurrency(settings.minOrderAmount, cartCurrency) : settings.minOrderAmount.toFixed(2)}</span>
                 )}
               </span>
               <button

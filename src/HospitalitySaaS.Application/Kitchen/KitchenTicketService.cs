@@ -25,13 +25,10 @@ public record TicketOperationResult(bool Success, string? Error, bool AllTickets
 /// </summary>
 public class KitchenTicketService
 {
-    // Ticket-age thresholds for the "how late is this" signal a KDS
-    // screen would color-code. Flat constants, not per-venue or
-    // per-item-complexity config — same kind of placeholder as
-    // OrderService.FlatTaxRate. A real KDS would let a venue tune these
-    // per station (fryer tickets age faster than salad tickets).
-    public static readonly TimeSpan WarningAge = TimeSpan.FromMinutes(10);
-    public static readonly TimeSpan LateAge = TimeSpan.FromMinutes(15);
+    public static string GetAgeSeverity(TimeSpan elapsed, int warningThresholdMinutes, int lateThresholdMinutes) =>
+        elapsed >= TimeSpan.FromMinutes(lateThresholdMinutes) ? "Late"
+        : elapsed >= TimeSpan.FromMinutes(warningThresholdMinutes) ? "Warning"
+        : "OnTime";
 
     private static readonly Dictionary<KitchenTicketStatus, KitchenTicketStatus[]> ValidTransitions = new()
     {

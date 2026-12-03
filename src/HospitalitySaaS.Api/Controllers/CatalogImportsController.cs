@@ -298,7 +298,7 @@ public sealed class CatalogImportsController : ControllerBase
                     ValidateDecimal(row, "allowance_amount", required: false, minimum: 0, errors);
                     ValidateDecimalPrecision(row, "credit_limit", 9_999_999_999_999.99m, 2, errors);
                     ValidateDecimalPrecision(row, "allowance_amount", 99_999_999.99m, 2, errors);
-                    ValidateInteger(row, "cutoff_hours_before", required: false, minimum: 0, errors);
+                    ValidateInteger(row, "cutoff_hours_before", required: true, minimum: 0, errors);
                     ValidateInteger(row, "meal_times_per_week", required: false, minimum: 1, errors);
                     ValidateInteger(row, "meal_times_per_month", required: false, minimum: 1, errors);
                     ValidateBoolean(row, "allow_excess_copay", errors);
@@ -716,13 +716,13 @@ public sealed class CatalogImportsController : ControllerBase
         return new ContractMealPlanService.SaveContractMealPlanRequest(
             Value(row, "name")!.Trim(), Value(row, "description"),
             Value(row, "entity_type") ?? "Corporate", Value(row, "billing_mode") ?? "Prepaid",
-            DecimalValue(row, "credit_limit", 0), Value(row, "currency") ?? "GHS",
+            DecimalValue(row, "credit_limit", 0), Value(row, "currency") ?? string.Empty,
             DecimalValue(row, "allowance_amount", 0), Value(row, "allowance_period"),
             bool.TryParse(Value(row, "allow_excess_copay"), out var allowExcess) && allowExcess,
-            (int)DecimalValue(row, "cutoff_hours_before", 14),
+            TryNullableInt(Value(row, "cutoff_hours_before")) ?? -1,
             TryNullableInt(Value(row, "meal_times_per_week")),
             TryNullableInt(Value(row, "meal_times_per_month")),
-            Value(row, "active_days") ?? "MONDAY,TUESDAY,WEDNESDAY,THURSDAY,FRIDAY",
+            Value(row, "active_days") ?? string.Empty,
             !bool.TryParse(Value(row, "is_active"), out var active) || active);
     }
 

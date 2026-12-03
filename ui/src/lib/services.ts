@@ -496,7 +496,13 @@ export const catalogImportsApi = {
 };
 
 // ─── Kitchen ───────────────────────────────────────────────────────
-export interface KitchenStationDto { id: string; name: string; displayOrder: number; }
+export interface KitchenStationDto {
+  id: string; name: string; displayOrder: number;
+  warningThresholdMinutes: number; lateThresholdMinutes: number;
+}
+export interface KitchenVenueTimingSettingsDto {
+  warningThresholdMinutes: number; lateThresholdMinutes: number;
+}
 export interface KitchenRecipeIngredientDto {
   inventoryItemId: string; name: string; unit: string | null;
   requiredQuantity: number; currentStock: number | null; unitCost: number | null;
@@ -527,16 +533,26 @@ export interface KitchenTeamMessageDto {
 }
 
 export const kitchenApi = {
+  getTimingSettings: (venueId: string) =>
+    api.get<KitchenVenueTimingSettingsDto>(`/kitchen/venues/${venueId}/timing-settings`),
+
+  updateTimingSettings: (venueId: string, settings: KitchenVenueTimingSettingsDto) =>
+    api.put<void>(`/kitchen/venues/${venueId}/timing-settings`, settings),
+
   listStations: (venueId: string) =>
     api.get<KitchenStationDto[]>('/kitchen/stations', { venueId }),
 
   getStation: (id: string) =>
     api.get<KitchenStationDto>(`/kitchen/stations/${id}`),
 
-  createStation: (venueId: string, name: string, displayOrder: number) =>
-    api.post<{ id: string }>('/kitchen/stations', { venueId, name, displayOrder }),
+  createStation: (data: {
+    venueId: string; name: string; displayOrder: number;
+    warningThresholdMinutes: number; lateThresholdMinutes: number;
+  }) => api.post<{ id: string }>('/kitchen/stations', data),
 
-  updateStation: (id: string, data: { name?: string; displayOrder?: number }) =>
+  updateStation: (id: string, data: {
+    name?: string; displayOrder?: number; warningThresholdMinutes?: number; lateThresholdMinutes?: number;
+  }) =>
     api.put<KitchenStationDto>(`/kitchen/stations/${id}`, data),
 
   deactivateStation: (id: string) =>
@@ -772,6 +788,7 @@ export interface PayrollRules {
   overtimeMultiplier: number;
   includeTipsInPayroll: boolean;
   weekStartDay: number;
+  minimumRestHours: number;
 }
 export interface PayrollJurisdiction {
   id: string; countryCode: string; regionCode: string | null; currencyCode: string; taxYear: number;
@@ -1062,6 +1079,15 @@ export const reservationsApi = {
 
   availability: (params: { venueId: string; date: string; partySize: number; windowStart?: string; windowEnd?: string; durationMinutes?: number }) =>
     api.get<ReservationAvailabilitySlot[]>('/reservations/availability', stripUndefined(params)),
+
+  getAvailabilitySettings: (venueId: string) =>
+    api.get<{ reservationDurationMinutes: number; availabilityIntervalMinutes: number }>(
+      `/reservations/venues/${venueId}/availability-settings`
+    ),
+
+  updateAvailabilitySettings: (venueId: string, settings: {
+    reservationDurationMinutes: number; availabilityIntervalMinutes: number;
+  }) => api.put<void>(`/reservations/venues/${venueId}/availability-settings`, settings),
 
   create: (data: CreateReservationRequest) =>
     api.post<{ id: string }>('/reservations', data),

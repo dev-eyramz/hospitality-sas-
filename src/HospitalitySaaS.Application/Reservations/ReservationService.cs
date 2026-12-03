@@ -16,6 +16,7 @@ public record StorefrontReservationSummary(
     string? Notes, DateTimeOffset CreatedAt, string? DiningTableLabel = null);
 public record AvailableDiningTable(Guid Id, string Label, int SeatCapacity);
 public record ReservationOperationResult(bool Success, string? Error, Guid? ReservationId = null);
+public record ReservationAvailabilitySettings(int DurationMinutes, int IntervalMinutes);
 
 /// <summary>
 /// A reservation does NOT lock a specific table until SeatAsync — see
@@ -28,6 +29,20 @@ public record ReservationOperationResult(bool Success, string? Error, Guid? Rese
 /// </summary>
 public class ReservationService
 {
+    public static ReservationAvailabilitySettings ResolveAvailabilitySettings(
+        int? configuredDurationMinutes, int? configuredIntervalMinutes, int? durationOverrideMinutes = null)
+    {
+        var duration = durationOverrideMinutes is > 0
+            ? durationOverrideMinutes.Value
+            : configuredDurationMinutes is > 0
+                ? configuredDurationMinutes.Value
+                : Venue.DefaultReservationDurationMinutes;
+        var interval = configuredIntervalMinutes is > 0
+            ? configuredIntervalMinutes.Value
+            : Venue.DefaultReservationAvailabilityIntervalMinutes;
+        return new ReservationAvailabilitySettings(duration, interval);
+    }
+
     private static readonly Dictionary<ReservationStatus, ReservationStatus[]> ValidTransitions = new()
     {
         [ReservationStatus.Requested] = new[] { ReservationStatus.Confirmed, ReservationStatus.Cancelled },
@@ -97,10 +112,13 @@ public class ReservationService
         if (account is null || account.Status != CustomerAccountStatus.Approved || !account.IsActive)
             return new ReservationOperationResult(false, "This customer account is not active.");
 
-        var venueExists = await _db.Venues.AnyAsync(
-            venue => venue.Id == request.VenueId && venue.TenantId == tenantId && venue.IsActive, ct);
-        if (!venueExists)
+        var venueSettings = await _db.Venues.AsNoTracking()
+            .Where(venue => venue.Id == request.VenueId && venue.TenantId == tenantId && venue.IsActive)
+            .Select(venue => (int?)venue.ReservationDurationMinutes)
+            .FirstOrDefaultAsync(ct);
+        if (venueSettings is null)
             return new ReservationOperationResult(false, "Venue not found or unavailable.");
+        var reservationDurationMinutes = venueSettings.Value;
 
         var customerName = account.EntityType == CustomerEntityType.Team
             ? account.AdminName ?? account.TeamName
@@ -123,7 +141,7 @@ public class ReservationService
         if (table.SeatCapacity < request.PartySize)
             return new ReservationOperationResult(false, "Selected table does not fit your party.");
 
-        var slotEnd = request.ReservationTime.AddMinutes(120);
+        var slotEnd = request.ReservationTime.AddMinutes(reservationDurationMinutes);
         var tableAlreadyBooked = await _db.Set<Reservation>().AnyAsync(reservation =>
             reservation.TenantId == tenantId &&
             reservation.DiningTableId == diningTableId &&
@@ -131,7 +149,7 @@ public class ReservationService
             reservation.Status != ReservationStatus.NoShow &&
             reservation.Status != ReservationStatus.Completed &&
             reservation.ReservationTime < slotEnd &&
-            reservation.ReservationTime.AddMinutes(120) > request.ReservationTime, ct);
+            reservation.ReservationTime.AddMinutes(reservationDurationMinutes) > request.ReservationTime, ct);
         if (tableAlreadyBooked)
             return new ReservationOperationResult(false, "Selected table is no longer available for that time.");
 
@@ -172,7 +190,15 @@ public class ReservationService
         if (partySize is < 1 or > 20 || reservationTime <= DateTimeOffset.UtcNow)
             throw new ArgumentException("Choose a future time and a party size between 1 and 20.");
 
-        var slotEnd = reservationTime.AddMinutes(120);
+        var venueSettings = await _db.Venues.AsNoTracking()
+            .Where(venue => venue.Id == venueId && venue.TenantId == tenantId)
+            .Select(venue => (int?)venue.ReservationDurationMinutes)
+            .FirstOrDefaultAsync(ct);
+        if (venueSettings is null)
+            return [];
+
+        var reservationDurationMinutes = venueSettings.Value;
+        var slotEnd = reservationTime.AddMinutes(reservationDurationMinutes);
         var bookedTableIds = await _db.Set<Reservation>().AsNoTracking()
             .Where(reservation => reservation.TenantId == tenantId &&
                 reservation.VenueId == venueId &&
@@ -181,7 +207,7 @@ public class ReservationService
                 reservation.Status != ReservationStatus.NoShow &&
                 reservation.Status != ReservationStatus.Completed &&
                 reservation.ReservationTime < slotEnd &&
-                reservation.ReservationTime.AddMinutes(120) > reservationTime)
+                reservation.ReservationTime.AddMinutes(reservationDurationMinutes) > reservationTime)
             .Select(reservation => reservation.DiningTableId!.Value)
             .Distinct()
             .ToListAsync(ct);
@@ -280,7 +306,14 @@ public class ReservationService
         if (table is null || table.VenueId != reservation.VenueId || table.Status != TableStatus.Available)
             return new ReservationOperationResult(false, "Table is not available.");
 
-        var reservationEnd = reservation.ReservationTime.AddMinutes(120);
+        var venueSettings = await _db.Venues.AsNoTracking()
+            .Where(venue => venue.Id == reservation.VenueId && venue.TenantId == reservation.TenantId)
+            .Select(venue => (int?)venue.ReservationDurationMinutes)
+            .FirstOrDefaultAsync(ct);
+        if (venueSettings is null)
+            return new ReservationOperationResult(false, "Reservation venue was not found.");
+
+        var reservationEnd = reservation.ReservationTime.AddMinutes(venueSettings.Value);
         var conflictsWithTableHold = await _db.Set<Reservation>().AnyAsync(item =>
             item.Id != reservation.Id &&
             item.TenantId == reservation.TenantId &&
@@ -289,7 +322,7 @@ public class ReservationService
             item.Status != ReservationStatus.NoShow &&
             item.Status != ReservationStatus.Completed &&
             item.ReservationTime < reservationEnd &&
-            item.ReservationTime.AddMinutes(120) > reservation.ReservationTime, ct);
+            item.ReservationTime.AddMinutes(venueSettings.Value) > reservation.ReservationTime, ct);
         if (conflictsWithTableHold)
             return new ReservationOperationResult(false, "Table is held for another reservation during this time.");
 
@@ -356,16 +389,29 @@ public class ReservationService
     /// doesn't try to guarantee. Instead: total venue seating capacity
     /// (sum of active DiningTable.SeatCapacity) minus every
     /// still-active reservation's PartySize whose assumed occupancy
-    /// window overlaps each candidate slot. durationMinutes is a
-    /// CALLER-SUPPLIED assumption, not read from anywhere — Reservation
-    /// has no stored duration/end time, so there's nothing to read; a
-    /// caller who knows their typical table-turn time should pass it,
-    /// and a slot's true availability is only as accurate as that
-    /// guess.
+    /// window overlaps each candidate slot. Venue settings provide the
+    /// default duration and slot interval; a positive duration supplied
+    /// by an internal caller can still override the venue default.
     /// </summary>
     public async Task<List<AvailabilitySlot>> GetAvailabilityAsync(
-        Guid venueId, DateOnly date, int partySize, TimeOnly windowStart, TimeOnly windowEnd, int durationMinutes, CancellationToken ct)
+        Guid venueId, DateOnly date, int partySize, TimeOnly windowStart, TimeOnly windowEnd, int durationMinutes,
+        CancellationToken ct, int? availabilityIntervalMinutes = null)
     {
+        var venueSettings = await _db.Venues.AsNoTracking()
+            .Where(venue => venue.Id == venueId)
+            .Select(venue => new
+            {
+                venue.ReservationDurationMinutes,
+                venue.ReservationAvailabilityIntervalMinutes
+            })
+            .FirstOrDefaultAsync(ct);
+        var availabilitySettings = ResolveAvailabilitySettings(
+            venueSettings?.ReservationDurationMinutes,
+            availabilityIntervalMinutes ?? venueSettings?.ReservationAvailabilityIntervalMinutes,
+            durationMinutes > 0 ? durationMinutes : null);
+        durationMinutes = availabilitySettings.DurationMinutes;
+        var slotInterval = availabilitySettings.IntervalMinutes;
+
         var totalCapacity = await _db.Set<DiningTable>().AsNoTracking()
             .Where(t => t.VenueId == venueId && t.IsActive)
             .SumAsync(t => (int?)t.SeatCapacity, ct) ?? 0;
@@ -386,7 +432,7 @@ public class ReservationService
             .ToListAsync(ct);
 
         var slots = new List<AvailabilitySlot>();
-        for (var time = windowStart; time <= windowEnd; time = time.Add(TimeSpan.FromMinutes(30)))
+        for (var time = windowStart; time <= windowEnd; time = time.Add(TimeSpan.FromMinutes(slotInterval)))
         {
             var slotStart = new DateTimeOffset(date.ToDateTime(time), TimeSpan.Zero);
             var slotEnd = slotStart.AddMinutes(durationMinutes);
@@ -398,7 +444,7 @@ public class ReservationService
             var remaining = totalCapacity - committed;
             slots.Add(new AvailabilitySlot(slotStart, remaining, remaining >= partySize));
 
-            if (time.Add(TimeSpan.FromMinutes(30)) < time)
+            if (time.Add(TimeSpan.FromMinutes(slotInterval)) < time)
                 break; // TimeOnly wraps past midnight — stop rather than looping forever
         }
 

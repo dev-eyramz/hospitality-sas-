@@ -74,6 +74,7 @@ public sealed class ContractMealPlanService
     public async Task<ContractMealPlanDto> CreateAsync(
         Guid tenantId, SaveContractMealPlanRequest request, CancellationToken ct)
     {
+        var currency = await RequireSupportedCurrencyAsync(request.Currency, ct);
         var name = request.Name.Trim();
         if (await _db.ContractMealPlans.AnyAsync(
                 plan => plan.TenantId == tenantId && plan.Name.ToLower() == name.ToLower(), ct))
@@ -88,7 +89,7 @@ public sealed class ContractMealPlanService
             EntityType = ParseEnum<ContractEntityType>(request.EntityType),
             BillingMode = ParseEnum<BillingMode>(request.BillingMode),
             CreditLimit = request.CreditLimit,
-            Currency = request.Currency.Trim().ToUpperInvariant(),
+            Currency = currency,
             AllowanceAmount = request.AllowanceAmount,
             AllowancePeriod = request.AllowancePeriod is null ? null : ParseEnum<AllowancePeriod>(request.AllowancePeriod),
             AllowExcessCopay = request.AllowExcessCopay,
@@ -108,6 +109,7 @@ public sealed class ContractMealPlanService
     public async Task<ContractMealPlanDto?> UpdateAsync(
         Guid tenantId, Guid planId, SaveContractMealPlanRequest request, CancellationToken ct)
     {
+        var currency = await RequireSupportedCurrencyAsync(request.Currency, ct);
         var plan = await _db.ContractMealPlans
             .FirstOrDefaultAsync(candidate => candidate.TenantId == tenantId && candidate.Id == planId, ct);
         if (plan is null)
@@ -125,7 +127,7 @@ public sealed class ContractMealPlanService
         plan.EntityType = ParseEnum<ContractEntityType>(request.EntityType);
         plan.BillingMode = ParseEnum<BillingMode>(request.BillingMode);
         plan.CreditLimit = request.CreditLimit;
-        plan.Currency = request.Currency.Trim().ToUpperInvariant();
+        plan.Currency = currency;
         plan.AllowanceAmount = request.AllowanceAmount;
         plan.AllowancePeriod = request.AllowancePeriod is null ? null : ParseEnum<AllowancePeriod>(request.AllowancePeriod);
         plan.AllowExcessCopay = request.AllowExcessCopay;
@@ -171,6 +173,16 @@ public sealed class ContractMealPlanService
     {
         TryNormalizeDays(days, out var normalized);
         return normalized;
+    }
+
+    private async Task<string> RequireSupportedCurrencyAsync(string? value, CancellationToken ct)
+    {
+        var currency = value?.Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(currency)
+            || currency.Length != 3
+            || !await _db.IsoCurrencies.AsNoTracking().AnyAsync(item => item.Code == currency, ct))
+            throw new InvalidOperationException("Select a supported ISO 4217 currency.");
+        return currency;
     }
 
     private static bool TryParseEnum<TEnum>(string? value, out TEnum result)

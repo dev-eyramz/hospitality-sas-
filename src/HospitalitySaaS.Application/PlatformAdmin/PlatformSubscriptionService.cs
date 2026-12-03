@@ -238,6 +238,9 @@ public class PlatformSubscriptionService
             return (false, "Max venues must be at least 1.", null);
         if (request.MaxStaff is < 1)
             return (false, "Max staff must be at least 1.", null);
+        var currency = await ResolveSupportedCurrencyAsync(request.Currency, ct);
+        if (currency is null)
+            return (false, "Select a supported ISO 4217 currency for this plan.", null);
         var (discountError, discountType, discountValue) = ValidatePlanDiscount(
             request.DiscountType, request.DiscountValue, request.MonthlyPrice, request.AnnualPrice);
         if (discountError is not null)
@@ -293,7 +296,7 @@ public class PlatformSubscriptionService
             AnnualPrice = request.AnnualPrice,
             DiscountType = discountType,
             DiscountValue = discountValue,
-            Currency = string.IsNullOrWhiteSpace(request.Currency) ? "GHS" : request.Currency.Trim().ToUpperInvariant(),
+            Currency = currency,
             MaxVenues = request.MaxVenues,
             MaxStaff = request.MaxStaff,
             IsActive = true,
@@ -361,6 +364,9 @@ public class PlatformSubscriptionService
             return (false, "Max venues must be at least 1.", null);
         if (request.MaxStaff is < 1)
             return (false, "Max staff must be at least 1.", null);
+        var currency = await ResolveSupportedCurrencyAsync(request.Currency ?? plan.Currency, ct);
+        if (currency is null)
+            return (false, "Select a supported ISO 4217 currency for this plan.", null);
         if (await _db.PlatformSubscriptionPlans.AnyAsync(
                 item => item.Id != planId && item.PlanKey.ToLower() == planKey, ct))
             return (false, "A plan with this key already exists.", null);
@@ -413,7 +419,7 @@ public class PlatformSubscriptionService
         plan.AnnualPrice = request.AnnualPrice;
         plan.DiscountType = discountType;
         plan.DiscountValue = discountValue;
-        plan.Currency = string.IsNullOrWhiteSpace(request.Currency) ? "GHS" : request.Currency.Trim().ToUpperInvariant();
+        plan.Currency = currency;
         plan.MaxVenues = request.MaxVenues;
         plan.MaxStaff = request.MaxStaff;
         plan.SortOrder = request.SortOrder ?? plan.SortOrder;
@@ -463,6 +469,21 @@ public class PlatformSubscriptionService
         plan.UpdatedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);
         return (true, null);
+    }
+
+    private async Task<string?> ResolveSupportedCurrencyAsync(string? value, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        var currency = value.Trim().ToUpperInvariant();
+        if (currency.Length != 3 || currency.Any(character => !char.IsAsciiLetter(character)))
+            return null;
+
+        return await _db.IsoCurrencies.AsNoTracking()
+            .AnyAsync(item => item.Code == currency, ct)
+            ? currency
+            : null;
     }
 
     private static (string? Error, string DiscountType, decimal? DiscountValue) ValidatePlanDiscount(

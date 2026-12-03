@@ -109,14 +109,25 @@ public class MenuItemsController : ControllerBase
     {
         var item = await _db.Set<MenuItem>().AsNoTracking()
             .Where(menuItem => menuItem.Id == id && menuItem.IsActive)
-            .Select(menuItem => new MenuItemDto(
-                menuItem.Id, menuItem.Name, menuItem.Category, menuItem.Price,
-                menuItem.IsAvailable, menuItem.KitchenStationId, menuItem.PhotoUrl,
-                menuItem.MenuCategoryId, menuItem.Sku, menuItem.Description,
-                menuItem.Venue!.CurrencyCode ?? _db.Tenants
+            .Select(menuItem => new
+            {
+                menuItem.Id,
+                menuItem.VenueId,
+                menuItem.Name,
+                menuItem.Description,
+                menuItem.Category,
+                menuItem.MenuCategoryId,
+                menuItem.Price,
+                menuItem.IsAvailable,
+                menuItem.KitchenStationId,
+                menuItem.PhotoUrl,
+                menuItem.Sku,
+                CurrencyCode = menuItem.Venue!.CurrencyCode ?? _db.Tenants
                     .Where(tenant => tenant.Id == menuItem.TenantId)
                     .Select(tenant => tenant.CurrencyCode)
-                    .FirstOrDefault()))
+                    .FirstOrDefault(),
+                menuItem.CreatedAt
+            })
             .FirstOrDefaultAsync(ct);
         if (item is null)
             return NotFound();

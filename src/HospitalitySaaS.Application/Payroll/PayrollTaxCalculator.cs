@@ -54,41 +54,6 @@ public static class PayrollTaxCalculator
     public static PayrollTaxRules? Deserialize(string json) =>
         JsonSerializer.Deserialize<PayrollTaxRules>(json, JsonOptions);
 
-    public static PayrollTaxRules Ghana2026() => new()
-    {
-        EffectiveFrom = new DateOnly(2026, 9, 1),
-        CurrencyDecimalPlaces = 2,
-        ResidentAnnualBands =
-        [
-            new(7_056m, 0m),
-            new(8_016m, 5m),
-            new(9_216m, 10m),
-            new(44_016m, 17.5m),
-            new(236_016m, 25m),
-            new(600_000m, 30m),
-            new(decimal.MaxValue, 35m)
-        ],
-        NonResidentRatePercent = 25m,
-        CasualWorkerRatePercent = 5m,
-        JuniorStaffAnnualIncomeLimit = 18_000m,
-        JuniorStaffOvertimeRatePercent = 5m,
-        JuniorStaffOvertimeExcessRatePercent = 10m,
-        NonResidentOvertimeRatePercent = 20m,
-        RequiresMonthlyPeriodsForSpecialOvertime = true,
-        StandardDeductions =
-        [
-            new(
-                "SSNIT_EMPLOYEE",
-                "Employee SSNIT contribution",
-                5.5m,
-                PayrollDeductionBasis.BasicPay,
-                IsEmployeeDeduction: true,
-                IsEmployerContribution: false,
-                IsPreTax: true,
-                AppliesToCategory: PayrollTaxCategory.Employee)
-        ]
-    };
-
     public static PayrollTaxCalculation Calculate(
         PayrollTaxRules rules,
         PayrollTaxResidency residency,

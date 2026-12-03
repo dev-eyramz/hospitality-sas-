@@ -90,7 +90,7 @@ public class PayrollService
     }
 
     /// <summary>
-    /// Reads the tenant's overtime, week-start, and tip settings, falling back to defaults for an unconfigured tenant.
+    /// Reads the tenant's overtime, rest-period, week-start, and tip settings, falling back to defaults for an unconfigured tenant.
     /// </summary>
     public async Task<TenantPayrollSettings> GetPayrollSettingsAsync(CancellationToken ct)
     {
@@ -110,10 +110,25 @@ public class PayrollService
         int weekStartDay,
         CancellationToken ct)
     {
+        var minimumRestHours = (await GetPayrollSettingsAsync(ct)).MinimumRestHours;
+        await UpdatePayrollSettingsAsync(
+            overtimeThresholdHours, overtimeMultiplier, includeTipsInPayroll, weekStartDay, minimumRestHours, ct);
+    }
+
+    public async Task UpdatePayrollSettingsAsync(
+        decimal overtimeThresholdHours,
+        decimal overtimeMultiplier,
+        bool includeTipsInPayroll,
+        int weekStartDay,
+        decimal minimumRestHours,
+        CancellationToken ct)
+    {
         if (_tenantContext.TenantId is null)
             throw new InvalidOperationException("No tenant resolved for this request.");
         if (weekStartDay is < 0 or > 6)
             throw new ArgumentOutOfRangeException(nameof(weekStartDay));
+        if (minimumRestHours <= 0 || minimumRestHours > 24)
+            throw new ArgumentOutOfRangeException(nameof(minimumRestHours));
 
         var tenantId = _tenantContext.TenantId.Value;
         var settings = await _db.PayrollSettings.FirstOrDefaultAsync(s => s.TenantId == tenantId, ct);
@@ -128,6 +143,7 @@ public class PayrollService
         settings.OvertimeMultiplier = overtimeMultiplier;
         settings.IncludeTipsInPayroll = includeTipsInPayroll;
         settings.WeekStartDay = weekStartDay;
+        settings.MinimumRestHours = minimumRestHours;
         settings.UpdatedAt = DateTimeOffset.UtcNow;
 
         await _db.SaveChangesAsync(ct);
