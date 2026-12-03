@@ -140,6 +140,9 @@ public sealed class EntityContractProposalService
         var validationError = ContractMealPlanService.Validate(terms);
         if (validationError is not null)
             return validationError;
+        if (ContractMealPlanService.TryParseBillingMode(terms.BillingMode, out var proposedBillingMode)
+            && proposedBillingMode == BillingMode.PayAsYouEat)
+            return "Pay As You Eat settings can only be changed by the tenant.";
         if (!Enum.TryParse<ContractEntityType>(terms.EntityType, true, out var proposedEntityType)
             || proposedEntityType != entityType)
             return "A custom contract proposal must match this entity's type.";

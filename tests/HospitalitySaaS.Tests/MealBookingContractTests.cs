@@ -17,15 +17,28 @@ public sealed class MealBookingContractTests
     }
 
     [Fact]
-    public void ContractPlanValidationRejectsPayAsYouEatUntilOrderingIsImplemented()
+    public void ContractPlanValidationSupportsPayAsYouEat()
     {
         var request = new ContractMealPlanService.SaveContractMealPlanRequest(
-            "Unsupported", null, "CORPORATE", "PAY_AS_YOU_EAT", 0, "GHS",
+            "Pay as you eat", null, "CORPORATE", "PAY_AS_YOU_EAT", 0, "GHS",
             0, null, false, 14, null, null, "MONDAY");
 
-        Assert.Equal(
-            "Choose Prepaid or Postpaid. Pay-as-you-eat ordering is not available yet.",
-            ContractMealPlanService.Validate(request));
+        Assert.Null(ContractMealPlanService.Validate(request));
+    }
+
+    [Theory]
+    [InlineData("PAY_AS_YOU_EAT")]
+    [InlineData("PayAsYouEat")]
+    public void BillingModeParserAcceptsPayAsYouEatTokens(string value)
+    {
+        Assert.True(ContractMealPlanService.TryParseBillingMode(value, out var billingMode));
+        Assert.Equal(BillingMode.PayAsYouEat, billingMode);
+    }
+
+    [Fact]
+    public void BillingModeParserRejectsUnknownTokens()
+    {
+        Assert.False(ContractMealPlanService.TryParseBillingMode("PAY_AS_YOU_EAT_LATER", out _));
     }
 
     [Fact]

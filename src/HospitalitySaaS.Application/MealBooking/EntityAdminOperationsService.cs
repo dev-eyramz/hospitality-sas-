@@ -4,6 +4,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HospitalitySaaS.Application.MealBooking;
 
+public sealed record EntityAdminContractDto(
+    Guid? ContractMealPlanId, string? ContractMealPlanName,
+    string EntityType, string BillingMode, string Currency,
+    decimal CreditLimit, decimal AllowanceAmount, string? AllowancePeriod,
+    bool AllowExcessCopay, int CutoffHoursBefore,
+    int? MealTimesPerWeek, int? MealTimesPerMonth, string ActiveDays);
+
 public sealed record CreateOrderingLinkRequest(
     string? Name, DateTimeOffset ValidFrom, DateTimeOffset ValidTo,
     string? TargetShift = null, string? AllowedMealTypes = null);
@@ -55,16 +62,18 @@ public sealed class EntityAdminOperationsService
             .FirstOrDefaultAsync(ct);
         var plans = await _plans.ListAsync(session.TenantId, ct);
         return plans.Where(plan => plan.IsActive
+            && !string.Equals(plan.BillingMode, "PAY_AS_YOU_EAT", StringComparison.OrdinalIgnoreCase)
             && string.Equals(plan.EntityType, entityType.ToString(), StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
-    public async Task<ContractEntityService.ContractEntityDto?> ApplyPlanAsync(
+    public async Task<EntityAdminContractDto?> ApplyPlanAsync(
         string token, string sessionToken, Guid planId, CancellationToken ct)
     {
         var session = await AuthenticateAsync(token, sessionToken, ct);
-        return session is null
-            ? null
-            : await _entities.ApplyPlanAsync(session.TenantId, session.ContractEntityId, planId, ct);
+        if (session is null)
+            return null;
+        var entity = await _entities.ApplyPlanAsync(session.TenantId, session.ContractEntityId, planId, ct);
+        return entity is null ? null : ToAdminContract(entity);
     }
 
     public async Task<EntityContractProposalDto?> SubmitCustomContractProposalAsync(
@@ -88,13 +97,14 @@ public sealed class EntityAdminOperationsService
                 session.TenantId, session.ContractEntityId, ct);
     }
 
-    public async Task<ContractEntityService.ContractEntityDto?> GetContractAsync(
+    public async Task<EntityAdminContractDto?> GetContractAsync(
         string token, string sessionToken, CancellationToken ct)
     {
         var session = await AuthenticateAsync(token, sessionToken, ct);
-        return session is null
-            ? null
-            : await _entities.GetAsync(session.TenantId, session.ContractEntityId, ct);
+        if (session is null)
+            return null;
+        var entity = await _entities.GetAsync(session.TenantId, session.ContractEntityId, ct);
+        return entity is null ? null : ToAdminContract(entity);
     }
 
     public async Task<IReadOnlyList<EntityMemberService.MemberDto>?> ListMembersAsync(
@@ -198,6 +208,17 @@ public sealed class EntityAdminOperationsService
     private Task<EntityAdminSession?> AuthenticateAsync(
         string token, string sessionToken, CancellationToken ct) =>
         _portal.AuthenticateAsync(token, sessionToken, ct);
+
+    private static EntityAdminContractDto ToAdminContract(ContractEntityService.ContractEntityDto entity) =>
+        new(
+            entity.ContractMealPlanId, entity.ContractMealPlanName,
+            entity.EntityType,
+            entity.BillingMode == "PREPAID" ? "Prepaid"
+                : entity.BillingMode == "POSTPAID" ? "Postpaid" : "PayAsYouEat",
+            entity.Currency,
+            entity.CreditLimit, entity.AllowanceAmount, entity.AllowancePeriod,
+            entity.AllowExcessCopay, entity.CutoffHoursBefore,
+            entity.MealTimesPerWeek, entity.MealTimesPerMonth, entity.ActiveDays);
 
     private async Task<bool> MemberBelongsToEntityAsync(
         EntityAdminSession session, Guid memberId, CancellationToken ct) =>

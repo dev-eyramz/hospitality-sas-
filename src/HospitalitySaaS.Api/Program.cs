@@ -509,7 +509,6 @@ try
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.MealOrderService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.AccessLinkService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.CreditLedgerService>();
-    builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.MealBookingFinanceService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.MealPortalOtpService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.EntityAdminPortalService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.MealBooking.EntityAdminOperationsService>();

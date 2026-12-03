@@ -15,7 +15,7 @@ function createEntityForm(existing?: ContractEntity) {
   return {
     name: existing?.name || '',
     entityType: existing?.entityType || 'CORPORATE',
-    billingMode: existing?.billingMode === 'POSTPAID' ? 'POSTPAID' : 'PREPAID',
+    billingMode: existing?.billingMode ?? 'PREPAID',
     creditLimit: existing?.creditLimit ?? 0,
     currency: existing?.currency || '',
     allowanceAmount: existing?.allowanceAmount ?? 0,
@@ -29,6 +29,8 @@ function createEntityForm(existing?: ContractEntity) {
     adminName: existing?.adminName || '',
     adminEmail: existing?.adminEmail || '',
     adminPhone: existing?.adminPhone || '',
+    contactAddress: existing?.contactAddress || '',
+    payAsYouEatCollectionDays: existing?.payAsYouEatCollectionDays ?? null,
   };
 }
 
@@ -76,6 +78,10 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
         adminName: form.adminName || null,
         adminEmail: form.adminEmail || null,
         adminPhone: form.adminPhone || null,
+        contactAddress: form.contactAddress.trim() || null,
+        payAsYouEatCollectionDays: form.billingMode === 'PAY_AS_YOU_EAT'
+          ? form.payAsYouEatCollectionDays
+          : null,
       };
       if (existing) {
         const updated = await api.put<ContractEntity>(`/meal-booking/entities/${existing.id}`, {
@@ -84,6 +90,7 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
           clearAllowancePeriod: !form.allowancePeriod && Boolean(existing.allowancePeriod),
           clearMealTimesPerWeek: form.mealTimesPerWeek === null && existing.mealTimesPerWeek !== null,
           clearMealTimesPerMonth: form.mealTimesPerMonth === null && existing.mealTimesPerMonth !== null,
+          clearContactAddress: !form.contactAddress.trim() && Boolean(existing.contactAddress),
         });
         onCreated(updated);
       } else {
@@ -185,10 +192,11 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Billing Mode</label>
-                <select value={form.billingMode} onChange={e => update('billingMode', e.target.value as 'PREPAID' | 'POSTPAID')}
+                <select value={form.billingMode} onChange={e => update('billingMode', e.target.value as 'PREPAID' | 'POSTPAID' | 'PAY_AS_YOU_EAT')}
                   className="w-full border rounded-lg px-3 py-2 text-sm">
-                  <option value="PREPAID">Prepaid</option>
+                  <option value="PREPAID">Prepaid credit</option>
                   <option value="POSTPAID">Postpaid / Invoiced</option>
+                  <option value="PAY_AS_YOU_EAT">Pay as you eat</option>
                 </select>
               </div>
               <div>
@@ -203,7 +211,16 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
                 {!existing && !form.contractMealPlanId && <p className="mt-1 text-xs text-gray-500">Leave blank to use the tenant’s configured currency.</p>}
               </div>
             </div>
-            {form.billingMode === 'POSTPAID' && <p className="text-xs text-amber-700">Orders accrue against the credit limit. Invoices are generated and marked paid manually; no automatic payment is taken.</p>}
+            {form.billingMode === 'POSTPAID' && <p className="text-xs text-amber-700">Orders accumulate against the credit limit. Invoices are generated and marked paid manually; no automatic payment is taken.</p>}
+            {form.billingMode === 'PAY_AS_YOU_EAT' && (
+              <label className="block text-sm font-medium text-gray-700">
+                Payment due window (days) *
+                <input required type="number" min={1} max={365} value={form.payAsYouEatCollectionDays ?? ''}
+                  onChange={event => update('payAsYouEatCollectionDays', event.target.value ? Number(event.target.value) : null)}
+                  className="mt-1 block w-full rounded-lg border px-3 py-2 text-sm" />
+                <span className="mt-1 block text-xs font-normal text-gray-600">The tenant sets this period. Orders not paid by then remain as outstanding debt.</span>
+              </label>
+            )}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Allowance Amount</label>
@@ -271,11 +288,16 @@ export function EntityFormModal({ open, onClose, onCreated, existing }: Props) {
           {/* Admin Contact */}
           <div className="bg-gray-50 rounded-lg p-4 space-y-4">
             <h3 className="font-semibold text-sm text-gray-900">Admin Contact</h3>
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Admin Name</label>
                 <input value={form.adminName} onChange={e => update('adminName', e.target.value)}
                   className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="Optional" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Contact Address</label>
+                <textarea value={form.contactAddress} onChange={event => update('contactAddress', event.target.value)}
+                  maxLength={500} rows={2} className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="Optional" />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Admin Email</label>

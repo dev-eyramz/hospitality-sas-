@@ -28,7 +28,9 @@ public class ContractEntityService
         decimal AllowanceAmount, string? AllowancePeriod, bool AllowExcessCopay,
         int CutoffHoursBefore, int? MealTimesPerWeek, int? MealTimesPerMonth,
         string ActiveDays, string? AdminName, string? AdminEmail, string? AdminPhone,
-        string Status, DateTimeOffset CreatedAt
+        string? ContactAddress,
+        string Status, DateTimeOffset CreatedAt,
+        int? PayAsYouEatCollectionDays = null
     );
 
     public record CreateEntityRequest(
@@ -39,7 +41,9 @@ public class ContractEntityService
         int? MealTimesPerWeek = null, int? MealTimesPerMonth = null,
         string? ActiveDays = null, string? AdminName = null,
         string? AdminEmail = null, string? AdminPhone = null,
-        Guid? ContractMealPlanId = null
+        string? ContactAddress = null,
+        Guid? ContractMealPlanId = null,
+        int? PayAsYouEatCollectionDays = null
     );
 
     public record UpdateEntityRequest(
@@ -49,9 +53,11 @@ public class ContractEntityService
         int? MealTimesPerWeek, int? MealTimesPerMonth,
         string? ActiveDays, string? AdminName, string? AdminEmail,
         string? AdminPhone, string? Status,
+        string? ContactAddress = null, bool ClearContactAddress = false,
         Guid? ContractMealPlanId = null, bool ClearContractMealPlan = false,
         bool ClearAllowancePeriod = false, bool ClearMealTimesPerWeek = false,
-        bool ClearMealTimesPerMonth = false
+        bool ClearMealTimesPerMonth = false,
+        int? PayAsYouEatCollectionDays = null
     );
 
     public record DashboardDto(
@@ -78,12 +84,14 @@ public class ContractEntityService
             .Select(e => new ContractEntityDto(
                 e.Id, e.TenantId, e.ContractMealPlanId,
                 e.ContractMealPlan == null ? null : e.ContractMealPlan.Name,
-                e.Name, e.EntityType.ToString(), e.BillingMode.ToString(),
+                e.Name, e.EntityType.ToString(),
+                e.BillingMode == BillingMode.PayAsYouEat ? "PAY_AS_YOU_EAT"
+                    : e.BillingMode == BillingMode.Postpaid ? "POSTPAID" : "PREPAID",
                 e.CreditLimit, e.CreditBalance, e.Currency,
                 e.AllowanceAmount, e.AllowancePeriod != null ? e.AllowancePeriod.ToString() : null, e.AllowExcessCopay,
                 e.CutoffHoursBefore, e.MealTimesPerWeek, e.MealTimesPerMonth,
-                e.ActiveDays, e.AdminName, e.AdminEmail, e.AdminPhone,
-                e.Status, e.CreatedAt
+                e.ActiveDays, e.AdminName, e.AdminEmail, e.AdminPhone, e.ContactAddress,
+                e.Status, e.CreatedAt, e.PayAsYouEatCollectionDays
             ))
             .ToListAsync(ct);
 
@@ -122,9 +130,8 @@ public class ContractEntityService
         if (!Enum.TryParse<ContractEntityType>(request.EntityType, true, out var entityType)
             || !Enum.IsDefined(entityType))
             throw new InvalidOperationException("Choose a valid contract entity type.");
-        if (!Enum.TryParse<BillingMode>(request.BillingMode, true, out var billingMode)
-            || !Enum.IsDefined(billingMode) || billingMode == BillingMode.PayAsYouEat)
-            throw new InvalidOperationException("Choose Prepaid or Postpaid. Pay-as-you-eat ordering is not available yet.");
+        if (!ContractMealPlanService.TryParseBillingMode(request.BillingMode, out var billingMode))
+            throw new InvalidOperationException("Choose a valid billing mode.");
         if (billingMode == BillingMode.Postpaid && request.CreditLimit <= 0)
             throw new InvalidOperationException("Postpaid contracts require a positive credit limit.");
         if (request.CreditLimit < 0 || request.AllowanceAmount < 0)
@@ -136,6 +143,8 @@ public class ContractEntityService
             throw new InvalidOperationException("Choose a valid allowance period.");
 
         var plan = await GetApplicablePlanAsync(tenantId, request.ContractMealPlanId, entityType, null, ct);
+        billingMode = plan?.BillingMode ?? billingMode;
+        ValidatePayAsYouEatCollectionDays(billingMode, request.PayAsYouEatCollectionDays);
         var cutoffHoursBefore = plan?.CutoffHoursBefore ?? request.CutoffHoursBefore;
         if (cutoffHoursBefore is null)
             throw new InvalidOperationException("Set an order cut-off or choose a contract plan.");
@@ -170,6 +179,9 @@ public class ContractEntityService
             CreditLimit = plan?.CreditLimit ?? request.CreditLimit,
             CreditBalance = 0,
             Currency = currency,
+            PayAsYouEatCollectionDays = billingMode == BillingMode.PayAsYouEat
+                ? request.PayAsYouEatCollectionDays
+                : null,
             AllowanceAmount = plan?.AllowanceAmount ?? request.AllowanceAmount,
             AllowancePeriod = plan?.AllowancePeriod ?? (!string.IsNullOrWhiteSpace(request.AllowancePeriod)
                 ? Enum.Parse<AllowancePeriod>(request.AllowancePeriod, ignoreCase: true)
@@ -182,6 +194,7 @@ public class ContractEntityService
             AdminName = request.AdminName,
             AdminEmail = request.AdminEmail,
             AdminPhone = request.AdminPhone,
+            ContactAddress = request.ContactAddress?.Trim(),
             Status = "ACTIVE",
             CreatedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow
@@ -207,9 +220,8 @@ public class ContractEntityService
         var billingMode = entity.BillingMode;
         if (request.BillingMode is not null)
         {
-            if (!Enum.TryParse<BillingMode>(request.BillingMode, true, out billingMode)
-                || !Enum.IsDefined(billingMode) || billingMode == BillingMode.PayAsYouEat)
-                throw new InvalidOperationException("Choose Prepaid or Postpaid. Pay-as-you-eat ordering is not available yet.");
+            if (!ContractMealPlanService.TryParseBillingMode(request.BillingMode, out billingMode))
+                throw new InvalidOperationException("Choose a valid billing mode.");
         }
         if (billingMode == BillingMode.Postpaid && (request.CreditLimit ?? entity.CreditLimit) <= 0)
             throw new InvalidOperationException("Postpaid contracts require a positive credit limit.");
@@ -230,6 +242,12 @@ public class ContractEntityService
 
         var plan = await GetApplicablePlanAsync(
             tenantId, request.ContractMealPlanId, entity.EntityType, entity.ContractMealPlanId, ct);
+        billingMode = plan?.BillingMode ?? billingMode;
+        ValidatePayAsYouEatCollectionDays(
+            billingMode,
+            billingMode == BillingMode.PayAsYouEat
+                ? request.PayAsYouEatCollectionDays ?? entity.PayAsYouEatCollectionDays
+                : null);
         if (plan is not null)
         {
             entity.ContractMealPlanId = plan.Id;
@@ -244,6 +262,15 @@ public class ContractEntityService
 
         if (request.Name is not null) entity.Name = request.Name.Trim();
         entity.BillingMode = billingMode;
+        if (billingMode == BillingMode.PayAsYouEat)
+        {
+            if (request.PayAsYouEatCollectionDays.HasValue)
+                entity.PayAsYouEatCollectionDays = request.PayAsYouEatCollectionDays;
+        }
+        else
+        {
+            entity.PayAsYouEatCollectionDays = null;
+        }
         if (request.CreditLimit.HasValue) entity.CreditLimit = request.CreditLimit.Value;
         if (request.AllowanceAmount.HasValue) entity.AllowanceAmount = request.AllowanceAmount.Value;
         if (!string.IsNullOrWhiteSpace(request.AllowancePeriod))
@@ -264,6 +291,8 @@ public class ContractEntityService
         if (request.AdminName is not null) entity.AdminName = request.AdminName;
         if (request.AdminEmail is not null) entity.AdminEmail = request.AdminEmail;
         if (request.AdminPhone is not null) entity.AdminPhone = request.AdminPhone;
+        if (request.ContactAddress is not null) entity.ContactAddress = request.ContactAddress.Trim();
+        else if (request.ClearContactAddress) entity.ContactAddress = null;
         if (request.Status is not null) entity.Status = request.Status;
 
         entity.UpdatedAt = DateTimeOffset.UtcNow;
@@ -286,10 +315,15 @@ public class ContractEntityService
             tenantId, planId, entity.EntityType, existingPlanId: null, ct);
         if (plan is null)
             throw new InvalidOperationException("Choose an active contract plan offered by this tenant.");
+        if (plan.BillingMode == BillingMode.PayAsYouEat
+            && entity.PayAsYouEatCollectionDays is not (>= 1 and <= 365))
+            throw new InvalidOperationException("Set a valid Pay As You Eat payment window before applying this plan.");
 
         entity.ContractMealPlanId = plan.Id;
         entity.ContractMealPlan = plan;
         ApplyPlan(entity, plan);
+        if (plan.BillingMode != BillingMode.PayAsYouEat)
+            entity.PayAsYouEatCollectionDays = null;
         entity.UpdatedAt = DateTimeOffset.UtcNow;
         await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
         return ToDto(entity);
@@ -393,13 +427,23 @@ public class ContractEntityService
 
     private static ContractEntityDto ToDto(ContractEntity e) => new(
         e.Id, e.TenantId, e.ContractMealPlanId, e.ContractMealPlan?.Name,
-        e.Name, e.EntityType.ToString(), e.BillingMode.ToString(),
+        e.Name, e.EntityType.ToString(), e.BillingMode == BillingMode.PayAsYouEat
+            ? "PAY_AS_YOU_EAT"
+            : e.BillingMode.ToString().ToUpperInvariant(),
         e.CreditLimit, e.CreditBalance, e.Currency,
         e.AllowanceAmount, e.AllowancePeriod?.ToString(), e.AllowExcessCopay,
         e.CutoffHoursBefore, e.MealTimesPerWeek, e.MealTimesPerMonth,
-        e.ActiveDays, e.AdminName, e.AdminEmail, e.AdminPhone,
-        e.Status, e.CreatedAt
+        e.ActiveDays, e.AdminName, e.AdminEmail, e.AdminPhone, e.ContactAddress,
+        e.Status, e.CreatedAt, e.PayAsYouEatCollectionDays
     );
+
+    private static void ValidatePayAsYouEatCollectionDays(BillingMode billingMode, int? collectionDays)
+    {
+        if (billingMode == BillingMode.PayAsYouEat && collectionDays is not (>= 1 and <= 365))
+            throw new InvalidOperationException("Set a payment collection period between 1 and 365 days for Pay As You Eat.");
+        if (billingMode != BillingMode.PayAsYouEat && collectionDays is not null)
+            throw new InvalidOperationException("A payment collection period can only be set for Pay As You Eat.");
+    }
 
     private static void ApplyPlan(ContractEntity entity, ContractMealPlan plan)
     {

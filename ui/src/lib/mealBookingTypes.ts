@@ -23,6 +23,8 @@ export interface ContractEntity {
   adminName: string | null;
   adminEmail: string | null;
   adminPhone: string | null;
+  contactAddress: string | null;
+  payAsYouEatCollectionDays: number | null;
   status: string;
   createdAt: string;
 }
@@ -33,7 +35,7 @@ export interface ContractMealPlan {
   name: string;
   description: string | null;
   entityType: ContractEntityType;
-  billingMode: 'PREPAID' | 'POSTPAID';
+  billingMode: 'PREPAID' | 'POSTPAID' | 'PAY_AS_YOU_EAT';
   creditLimit: number;
   currency: string;
   allowanceAmount: number;
@@ -178,6 +180,7 @@ export interface LedgerEntry {
   referenceId: string | null;
   journalEntryId: string | null;
   paymentMethod: string | null;
+  paymentDueAt: string | null;
   description: string | null;
   initiatedBy: string;
   createdAt: string;

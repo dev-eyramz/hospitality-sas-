@@ -188,16 +188,13 @@ public class CreditLedgerService
 {
     private readonly AppDbContext _db;
     private readonly TenantSessionCommandInterceptor _sessionInterceptor;
-    private readonly MealBookingFinanceService _financeService;
 
     public CreditLedgerService(
         AppDbContext db,
-        TenantSessionCommandInterceptor sessionInterceptor,
-        MealBookingFinanceService financeService)
+        TenantSessionCommandInterceptor sessionInterceptor)
     {
         _db = db;
         _sessionInterceptor = sessionInterceptor;
-        _financeService = financeService;
     }
 
     // DTOs
@@ -206,10 +203,10 @@ public class CreditLedgerService
         decimal Amount, string Currency, decimal RunningBalance,
         string? ReferenceType, Guid? ReferenceId,
         Guid? JournalEntryId, string? PaymentMethod,
-        string? Description, string InitiatedBy, DateTimeOffset CreatedAt
+        string? Description, string InitiatedBy, DateTimeOffset CreatedAt,
+        DateTimeOffset? PaymentDueAt
     );
 
-    public record DepositRequest(decimal Amount, string? Description, string PaymentMethod = "collection");
     public record TopUpRequest(decimal Amount, string? Description);
 
     /// <summary>
@@ -229,60 +226,8 @@ public class CreditLedgerService
             e.Amount, e.Currency, e.RunningBalance,
             e.ReferenceType, e.ReferenceId,
             e.JournalEntryId, e.PaymentMethod,
-            e.Description, e.InitiatedBy, e.CreatedAt
+            e.Description, e.InitiatedBy, e.CreatedAt, e.PaymentDueAt
         )).ToList();
-    }
-
-    /// <summary>
-    /// Deposits funds into a contract entity's credit balance (prepaid).
-    /// </summary>
-    public async Task<LedgerEntryDto> DepositAsync(Guid entityId, DepositRequest request, CancellationToken ct)
-    {
-        if (request.Amount <= 0 || decimal.Round(request.Amount, 4) != request.Amount)
-            throw new InvalidOperationException("Deposit amount must be positive and use no more than four decimal places.");
-        if (!string.Equals(request.PaymentMethod, "collection", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Meal credit deposits must be recorded through the tenant's Collection account.");
-
-        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
-        var entity = await _db.ContractEntities
-            .FromSqlInterpolated($"SELECT * FROM contract_entities WHERE tenant_id = {_db.CurrentTenantId} AND id = {entityId} FOR UPDATE")
-            .FirstOrDefaultAsync(ct)
-            ?? throw new InvalidOperationException("Contract entity not found.");
-        if (entity.BillingMode != BillingMode.Prepaid)
-            throw new InvalidOperationException("Only prepaid contract entities can receive meal credit deposits.");
-
-        var entry = new CreditLedgerEntry
-        {
-            Id = Guid.NewGuid(),
-            ContractEntityId = entityId,
-            TenantId = entity.TenantId,
-            TransactionType = "DEPOSIT",
-            Amount = request.Amount,
-            Currency = entity.Currency,
-            Description = request.Description ?? "Meal credit deposit",
-            InitiatedBy = "ADMIN",
-            PaymentMethod = "collection",
-            CreatedAt = DateTimeOffset.UtcNow
-        };
-        var financeResult = await _financeService.PostDepositAsync(entity, entry.Id, request.Amount, ct);
-        if (!financeResult.Success)
-            throw new InvalidOperationException(financeResult.Error);
-
-        entity.CreditBalance += request.Amount;
-        entity.UpdatedAt = DateTimeOffset.UtcNow;
-        entry.RunningBalance = entity.CreditBalance;
-        entry.JournalEntryId = financeResult.Id;
-        _db.CreditLedger.Add(entry);
-        await MealBookingSaveChanges.SaveAsync(_db, _sessionInterceptor, ct);
-        await transaction.CommitAsync(ct);
-
-        return new LedgerEntryDto(
-            entry.Id, entry.ContractEntityId, entry.TransactionType,
-            entry.Amount, entry.Currency, entry.RunningBalance,
-            entry.ReferenceType, entry.ReferenceId,
-            entry.JournalEntryId, entry.PaymentMethod,
-            entry.Description, entry.InitiatedBy, entry.CreatedAt
-        );
     }
 
     public async Task<LedgerEntryDto> DepositVerifiedTopUpAsync(
@@ -299,8 +244,8 @@ public class CreditLedgerService
             .FromSqlInterpolated($"SELECT * FROM contract_entities WHERE tenant_id = {tenantId} AND id = {entityId} FOR UPDATE")
             .FirstOrDefaultAsync(ct)
             ?? throw new InvalidOperationException("Contract entity not found.");
-        if (entity.BillingMode != BillingMode.Prepaid)
-            throw new InvalidOperationException("Only prepaid contract entities can receive credit top-ups.");
+        if (entity.BillingMode is not (BillingMode.Prepaid or BillingMode.PayAsYouEat))
+            throw new InvalidOperationException("Only prepaid or Pay As You Eat entities can collect meal payments.");
         if (!string.Equals(entity.Currency, currency, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Top-up currency does not match the contract entity.");
 
@@ -316,10 +261,6 @@ public class CreditLedgerService
         }
 
         var entryId = Guid.NewGuid();
-        var financeResult = await _financeService.PostDepositAsync(entity, entryId, amount, ct);
-        if (!financeResult.Success)
-            throw new InvalidOperationException(financeResult.Error);
-
         entity.CreditBalance += amount;
         entity.UpdatedAt = DateTimeOffset.UtcNow;
         var entry = new CreditLedgerEntry
@@ -333,7 +274,6 @@ public class CreditLedgerService
             RunningBalance = entity.CreditBalance,
             ReferenceType = "CREDIT_TOP_UP_PAYMENT",
             ReferenceId = topUpPaymentId,
-            JournalEntryId = financeResult.Id,
             Description = "Verified online credit top-up",
             InitiatedBy = "ENTITY_ADMIN",
             PaymentMethod = "collection",
@@ -363,5 +303,5 @@ public class CreditLedgerService
         entry.Amount, entry.Currency, entry.RunningBalance,
         entry.ReferenceType, entry.ReferenceId,
         entry.JournalEntryId, entry.PaymentMethod,
-        entry.Description, entry.InitiatedBy, entry.CreatedAt);
+        entry.Description, entry.InitiatedBy, entry.CreatedAt, entry.PaymentDueAt);
 }

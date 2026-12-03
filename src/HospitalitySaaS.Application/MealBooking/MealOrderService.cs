@@ -14,18 +14,15 @@ public class MealOrderService
     private readonly AppDbContext _db;
     private readonly TenantSessionCommandInterceptor _sessionInterceptor;
     private readonly MealTypeCatalogService _mealTypes;
-    private readonly MealBookingFinanceService _financeService;
 
     public MealOrderService(
         AppDbContext db,
         TenantSessionCommandInterceptor sessionInterceptor,
-        MealTypeCatalogService mealTypes,
-        MealBookingFinanceService financeService)
+        MealTypeCatalogService mealTypes)
     {
         _db = db;
         _sessionInterceptor = sessionInterceptor;
         _mealTypes = mealTypes;
-        _financeService = financeService;
     }
 
     // DTOs
@@ -105,8 +102,9 @@ public class MealOrderService
             throw new InvalidOperationException("Member is not active.");
         if (entity.Status != "ACTIVE")
             throw new InvalidOperationException("Contract entity is not active.");
-        if (entity.BillingMode == BillingMode.PayAsYouEat)
-            throw new InvalidOperationException("Pay-as-you-eat ordering is not available yet. Use Prepaid or Postpaid billing.");
+        if (entity.BillingMode == BillingMode.PayAsYouEat
+            && entity.PayAsYouEatCollectionDays is not (>= 1 and <= 365))
+            throw new InvalidOperationException("The tenant has not configured a valid Pay As You Eat payment window.");
         if (request.Quantity is < 1 or > 1000)
             throw new InvalidOperationException("Order quantity must be between 1 and 1000.");
 
@@ -303,20 +301,12 @@ public class MealOrderService
         };
 
         _db.MealOrders.Add(order);
-        Guid? financeJournalId = null;
-        if (totalPrice > 0)
-        {
-            var financeResult = await _financeService.PostOrderAsync(entity, order.Id, totalPrice, ct);
-            if (!financeResult.Success)
-                throw new InvalidOperationException(financeResult.Error);
-            financeJournalId = financeResult.Id;
-        }
-
-        // Deduct from entity credit if prepaid
-        if (entity.BillingMode == BillingMode.Prepaid && totalPrice > 0)
+        // Prepaid orders spend deposited credit; Pay As You Eat orders add to the group's outstanding balance.
+        if ((entity.BillingMode is BillingMode.Prepaid or BillingMode.PayAsYouEat) && totalPrice > 0)
         {
             entity.CreditBalance -= totalPrice;
             entity.UpdatedAt = DateTimeOffset.UtcNow;
+            var createdAt = DateTimeOffset.UtcNow;
 
             // Log ledger entry
             var ledgerEntry = new CreditLedgerEntry
@@ -329,10 +319,12 @@ public class MealOrderService
                 RunningBalance = entity.CreditBalance,
                 ReferenceType = "ORDER",
                 ReferenceId = order.Id,
-                JournalEntryId = financeJournalId,
                 Description = $"Meal order: {request.MenuItemName} for {member.FirstName} {member.LastName}",
                 InitiatedBy = "SYSTEM",
-                CreatedAt = DateTimeOffset.UtcNow
+                PaymentDueAt = entity.BillingMode == BillingMode.PayAsYouEat
+                    ? createdAt.AddDays(entity.PayAsYouEatCollectionDays!.Value)
+                    : null,
+                CreatedAt = createdAt
             };
             _db.CreditLedger.Add(ledgerEntry);
         }
@@ -482,18 +474,8 @@ public class MealOrderService
             Status = order.Status
         });
 
-        Guid? financeJournalId = null;
-        if (order.TotalPrice > 0)
-        {
-            var financeResult = await _financeService.ReverseOrderAsync(
-                order.ContractEntity, order.Id, order.TotalPrice, ct);
-            if (!financeResult.Success)
-                throw new InvalidOperationException(financeResult.Error);
-            financeJournalId = financeResult.Id;
-        }
-
-        // Refund prepaid credit after reversing the sale journal.
-        if (order.ContractEntity.BillingMode == BillingMode.Prepaid && order.TotalPrice > 0)
+        // Restore prepaid credit or reduce outstanding Pay As You Eat debt when an order is cancelled.
+        if ((order.ContractEntity.BillingMode is BillingMode.Prepaid or BillingMode.PayAsYouEat) && order.TotalPrice > 0)
         {
             order.ContractEntity.CreditBalance += order.TotalPrice;
             order.ContractEntity.UpdatedAt = DateTimeOffset.UtcNow;
@@ -508,7 +490,6 @@ public class MealOrderService
                 RunningBalance = order.ContractEntity.CreditBalance,
                 ReferenceType = "ORDER",
                 ReferenceId = order.Id,
-                JournalEntryId = financeJournalId,
                 Description = $"Cancelled order refund: {order.MenuItemName}",
                 InitiatedBy = "SYSTEM",
                 CreatedAt = DateTimeOffset.UtcNow

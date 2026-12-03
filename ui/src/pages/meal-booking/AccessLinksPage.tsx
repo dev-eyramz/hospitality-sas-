@@ -5,23 +5,6 @@ import { ArrowLeft, Plus, Copy, XCircle, DollarSign, ShieldCheck } from 'lucide-
 import { api } from '../../lib/api';
 import type { AccessLink, LedgerEntry, MealTypeOption } from '../../lib/mealBookingTypes';
 
-interface MealFinanceAccount {
-  id: string;
-  code: string;
-  name: string;
-  accountType: string;
-  isActive: boolean;
-}
-
-interface MealFinanceSettings {
-  collectionAccountId: string | null;
-  prepaidLiabilityAccountId: string | null;
-  receivableAccountId: string | null;
-  mealRevenueAccountId: string | null;
-  baseCurrencyCode: string | null;
-  accounts: MealFinanceAccount[];
-}
-
 interface AdminAccessLink {
   id: string;
   createdAt: string;
@@ -37,11 +20,13 @@ export function AccessLinksPage() {
   const [mealTypes, setMealTypes] = useState<MealTypeOption[]>([]);
   const [balance, setBalance] = useState(0);
   const [currency, setCurrency] = useState<string | null>(null);
-  const [financeSettings, setFinanceSettings] = useState<MealFinanceSettings | null>(null);
+  const [entityContact, setEntityContact] = useState<{ billingMode: string; adminEmail: string | null; contactAddress: string | null }>({
+    billingMode: '', adminEmail: null, contactAddress: null,
+  });
   const [loading, setLoading] = useState(true);
   const [showLinkForm, setShowLinkForm] = useState(false);
   const [showDepositForm, setShowDepositForm] = useState(false);
-  const [tab, setTab] = useState<'links' | 'ledger' | 'finance'>('links');
+  const [tab, setTab] = useState<'links' | 'ledger'>('links');
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
   const [issuedAdminLink, setIssuedAdminLink] = useState<{ id: string; url: string } | null>(null);
   const [creatingAdminLink, setCreatingAdminLink] = useState(false);
@@ -51,20 +36,19 @@ export function AccessLinksPage() {
 
   async function loadData() {
     try {
-      const [linksData, ledgerData, balanceData, mealTypeData, entityData, financeData, adminLinksData] = await Promise.all([
+      const [linksData, ledgerData, balanceData, mealTypeData, entityData, adminLinksData] = await Promise.all([
         api.get<AccessLink[]>(`/meal-booking/entities/${entityId}/access-links`),
         api.get<LedgerEntry[]>(`/meal-booking/entities/${entityId}/ledger`, { limit: '50' }),
         api.get<{ balance: number }>(`/meal-booking/entities/${entityId}/balance`),
         api.get<MealTypeOption[]>('/meal-booking/meal-types'),
-        api.get<{ currency: string }>(`/meal-booking/entities/${entityId}`),
-        api.get<MealFinanceSettings>('/meal-booking/finance-settings'),
+        api.get<{ currency: string; billingMode: string; adminEmail: string | null; contactAddress: string | null }>(`/meal-booking/entities/${entityId}`),
         api.get<AdminAccessLink[]>(`/meal-booking/entities/${entityId}/admin-access-links`),
       ]);
       setLinks(linksData);
       setLedger(ledgerData);
       setBalance(balanceData.balance);
       setCurrency(entityData.currency);
-      setFinanceSettings(financeData);
+      setEntityContact(entityData);
       setMealTypes(mealTypeData);
       setAdminLinks(adminLinksData);
     } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
@@ -75,13 +59,6 @@ export function AccessLinksPage() {
     try {
       await api.post(`/meal-booking/entities/${entityId}/access-links/${linkId}/deactivate`);
       loadData();
-    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
-  }
-
-  async function saveFinanceSettings(values: Omit<MealFinanceSettings, 'baseCurrencyCode' | 'accounts'>) {
-    try {
-      await api.put('/meal-booking/finance-settings', values);
-      await loadData();
     } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
   }
 
@@ -157,12 +134,14 @@ export function AccessLinksPage() {
       <div className="bg-linear-to-r from-blue-600 to-blue-700 rounded-xl p-6 text-white">
         <div className="flex items-center justify-between">
           <div>
-            <div className="text-sm opacity-80">Available Credit Balance</div>
+            <div className="text-sm opacity-80">{balance < 0 ? 'Outstanding balance' : 'Available credit balance'}</div>
             <div className="text-3xl font-bold">{currency ?? '—'} {balance.toFixed(2)}</div>
           </div>
-          <button onClick={() => setShowDepositForm(true)} className="bg-white/20 hover:bg-white/30 px-4 py-2 rounded-lg flex items-center gap-2 text-sm">
-            <DollarSign className="w-4 h-4" /> Deposit Funds
-          </button>
+          {['PREPAID', 'PAY_AS_YOU_EAT'].includes(entityContact.billingMode) && (
+            <button onClick={() => setShowDepositForm(true)} className="bg-white/20 hover:bg-white/30 px-4 py-2 rounded-lg flex items-center gap-2 text-sm">
+              <DollarSign className="w-4 h-4" /> Collect Payment
+            </button>
+          )}
         </div>
       </div>
 
@@ -171,22 +150,14 @@ export function AccessLinksPage() {
         <button id="access-tab-links" role="tab" aria-selected={tab === 'links'} aria-controls="access-tabpanel" tabIndex={tab === 'links' ? 0 : -1}
           onClick={() => setTab('links')} onKeyDown={event => {
             if (event.key === 'ArrowRight') { event.preventDefault(); setTab('ledger'); document.getElementById('access-tab-ledger')?.focus(); }
-            if (event.key === 'ArrowLeft') { event.preventDefault(); setTab('finance'); document.getElementById('access-tab-finance')?.focus(); }
           }} className="workspace-tab">
           Access Links
         </button>
         <button id="access-tab-ledger" role="tab" aria-selected={tab === 'ledger'} aria-controls="access-tabpanel" tabIndex={tab === 'ledger' ? 0 : -1}
           onClick={() => setTab('ledger')} onKeyDown={event => {
-            if (event.key === 'ArrowRight') { event.preventDefault(); setTab('finance'); document.getElementById('access-tab-finance')?.focus(); }
             if (event.key === 'ArrowLeft') { event.preventDefault(); setTab('links'); document.getElementById('access-tab-links')?.focus(); }
           }} className="workspace-tab">
           Ledger Transactions
-        </button>
-        <button id="access-tab-finance" role="tab" aria-selected={tab === 'finance'} aria-controls="access-tabpanel" tabIndex={tab === 'finance' ? 0 : -1}
-          onClick={() => setTab('finance')} onKeyDown={event => {
-            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); setTab('ledger'); document.getElementById('access-tab-ledger')?.focus(); }
-          }} className="workspace-tab">
-          Finance setup
         </button>
       </div>
 
@@ -251,6 +222,10 @@ export function AccessLinksPage() {
                 <p className="mt-1 max-w-2xl text-sm text-gray-600">
                   Admins verify with the entity&apos;s registered email or phone. The dashboard link expires after 90 days and can be revoked here.
                 </p>
+                <dl className="mt-3 grid gap-x-8 gap-y-1 text-sm sm:grid-cols-2">
+                  <div><dt className="inline font-medium text-gray-700">Admin email: </dt><dd className="inline text-gray-600">{entityContact.adminEmail || 'Not provided'}</dd></div>
+                  <div><dt className="inline font-medium text-gray-700">Contact address: </dt><dd className="inline text-gray-600">{entityContact.contactAddress || 'Not provided'}</dd></div>
+                </dl>
               </div>
               <button
                 type="button"
@@ -343,7 +318,8 @@ export function AccessLinksPage() {
                 <th className="p-3">Date</th>
                 <th className="p-3">Type</th>
                 <th className="p-3">Description</th>
-                <th className="p-3">Payment account</th>
+                <th className="p-3">Payment method</th>
+                <th className="p-3">Due</th>
                 <th className="p-3 text-right">Amount</th>
                 <th className="p-3 text-right">Balance</th>
                 <th className="p-3">By</th>
@@ -362,6 +338,7 @@ export function AccessLinksPage() {
                   </td>
                   <td className="p-3">{entry.description || '—'}</td>
                   <td className="p-3 text-xs">{entry.paymentMethod ?? '—'}</td>
+                  <td className="p-3 text-xs">{entry.paymentDueAt ? new Date(entry.paymentDueAt).toLocaleDateString() : '—'}</td>
                   <td className={`p-3 text-right font-medium ${
                     entry.transactionType === 'DEPOSIT' || entry.transactionType === 'REFUND' ? 'text-green-600' : 'text-red-600'
                   }`}>
@@ -372,94 +349,17 @@ export function AccessLinksPage() {
                 </tr>
               ))}
               {ledger.length === 0 && (
-                <tr><td colSpan={7} className="p-6 text-center text-gray-500">No transactions yet</td></tr>
+                <tr><td colSpan={8} className="p-6 text-center text-gray-500">No transactions yet</td></tr>
               )}
             </tbody>
           </table>
         </div>
-      )}
-      {tab === 'finance' && financeSettings && (
-        <MealFinanceSettingsForm
-          settings={financeSettings}
-          onSave={saveFinanceSettings}
-        />
       )}
       </div>
 
       {showLinkForm && <GenerateLinkModal entityId={entityId!} mealTypes={mealTypes.filter(option => option.isActive)} onClose={() => setShowLinkForm(false)} onCreated={() => { loadData(); setShowLinkForm(false); }} />}
       {showDepositForm && <DepositModal entityId={entityId!} currency={currency ?? ''} onClose={() => setShowDepositForm(false)} onDeposited={() => { loadData(); setShowDepositForm(false); }} />}
     </div>
-  );
-}
-
-function MealFinanceSettingsForm({ settings, onSave }: {
-  settings: MealFinanceSettings;
-  onSave: (values: Omit<MealFinanceSettings, 'baseCurrencyCode' | 'accounts'>) => Promise<void>;
-}) {
-  const [values, setValues] = useState({
-    collectionAccountId: settings.collectionAccountId ?? '',
-    prepaidLiabilityAccountId: settings.prepaidLiabilityAccountId ?? '',
-    receivableAccountId: settings.receivableAccountId ?? '',
-    mealRevenueAccountId: settings.mealRevenueAccountId ?? '',
-  });
-  const [saving, setSaving] = useState(false);
-
-  async function handleSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    setSaving(true);
-    try {
-      await onSave(values);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const fields = [
-    { key: 'collectionAccountId', label: 'Tenant Collection account', accountType: 'Asset' },
-    { key: 'prepaidLiabilityAccountId', label: 'Group prepaid credit liability', accountType: 'Liability' },
-    { key: 'receivableAccountId', label: 'Group receivable account', accountType: 'Asset' },
-    { key: 'mealRevenueAccountId', label: 'Meal revenue account', accountType: 'Revenue' },
-  ] as const;
-
-  return (
-    <form onSubmit={handleSubmit} className="max-w-3xl space-y-5 rounded-lg border bg-white p-5">
-      <div>
-        <h2 className="text-lg font-semibold">Meal order accounting</h2>
-        <p className="mt-1 text-sm text-gray-600">
-          Meal sales debit the group&apos;s prepaid balance or receivable and credit tenant meal revenue.
-          Deposits debit the tenant Collection account and credit group prepaid credit.
-        </p>
-        {settings.baseCurrencyCode && (
-          <p className="mt-2 text-sm text-gray-500">Finance base currency: {settings.baseCurrencyCode}</p>
-        )}
-      </div>
-      {fields.map(field => {
-        const options = settings.accounts.filter(account => account.accountType.toLowerCase() === field.accountType.toLowerCase());
-        return (
-          <label key={field.key} className="block text-sm font-medium">
-            {field.label}
-            <select
-              required
-              value={values[field.key]}
-              onChange={event => setValues(current => ({ ...current, [field.key]: event.target.value }))}
-              className="mt-1 block w-full rounded-lg border px-3 py-2 text-sm"
-            >
-              <option value="">Select an active {field.accountType.toLowerCase()} account</option>
-              {options.map(account => (
-                <option key={account.id} value={account.id}>{account.code} — {account.name}</option>
-              ))}
-            </select>
-          </label>
-        );
-      })}
-      <div className="flex items-center justify-between gap-4">
-        <p className="text-xs text-gray-500">Choose four distinct, tenant-wide active accounts. The contract currency must match Finance base currency.</p>
-        <button type="submit" disabled={saving || Object.values(values).some(value => !value)}
-          className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700 disabled:opacity-50">
-          {saving ? 'Saving...' : 'Save accounts'}
-        </button>
-      </div>
-    </form>
   );
 }
 
@@ -553,46 +453,152 @@ function GenerateLinkModal({ entityId, mealTypes, onClose, onCreated }: { entity
 function DepositModal({ entityId, currency, onClose, onDeposited }: { entityId: string; currency: string; onClose: () => void; onDeposited: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogAccessibility(dialogRef, onClose);
-  const [amount, setAmount] = useState('');
-  const [description, setDescription] = useState('');
+  const [partners, setPartners] = useState<Array<{ code: string; accountType: string; name: string | null }>>([]);
+  const [paymentType, setPaymentType] = useState<'momo' | 'card'>('momo');
+  const [form, setForm] = useState({
+    amount: '',
+    partnerCode: '',
+    phone: '',
+    cardNumber: '',
+    accountName: '',
+    email: '',
+    expiryMonth: '',
+    expiryYear: '',
+    cvv: '',
+  });
+  const [topUpId, setTopUpId] = useState('');
+  const [topUpStatus, setTopUpStatus] = useState('');
+  const [redirectHtml, setRedirectHtml] = useState('');
+  const [redirectUrl, setRedirectUrl] = useState('');
+  const [loadingPartners, setLoadingPartners] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    api.get<Array<{ code: string; accountType: string; name: string | null }>>(
+      `/meal-booking/entities/${entityId}/collection-partners`,
+    ).then(setPartners)
+      .catch(err => setError(err instanceof Error ? err.message : 'Could not load payment providers.'))
+      .finally(() => setLoadingPartners(false));
+  }, [entityId]);
+
+  const filteredPartners = partners.filter(partner => partner.accountType.toLowerCase() === paymentType);
+
+  useEffect(() => {
+    if (!topUpId || topUpStatus !== 'PENDING') return;
+    const timer = window.setInterval(() => {
+      api.post<{ status: string; failureReason: string | null }>(
+        `/meal-booking/entities/${entityId}/top-ups/${topUpId}/refresh`,
+      ).then(updated => {
+        setTopUpStatus(updated.status);
+        if (updated.status === 'SUCCEEDED') onDeposited();
+        if (updated.status === 'FAILED') setError(updated.failureReason || 'The payment provider declined the payment.');
+      }).catch(err => setError(err instanceof Error ? err.message : 'Could not refresh payment status.'));
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [entityId, onDeposited, topUpId, topUpStatus]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
+    setError('');
     try {
-      await api.post(`/meal-booking/entities/${entityId}/ledger/deposit`, {
-        amount: +amount,
-        paymentMethod: 'collection',
-        description: description || 'Group meal credit deposit',
+      const partner = filteredPartners.find(item => item.code === form.partnerCode);
+      if (!partner) throw new Error('Choose an active card or mobile-money provider.');
+      const payment = await api.post<{
+        id: string;
+        status: string;
+        clientSecret: string | null;
+        redirectHtml: string | null;
+      }>(`/meal-booking/entities/${entityId}/top-ups`, {
+        amount: Number(form.amount),
+        collectionDetails: {
+          partnerCode: partner.code,
+          accountNumber: paymentType === 'card' ? form.cardNumber.replace(/\s/g, '') : form.phone.trim(),
+          accountName: form.accountName.trim() || null,
+          email: form.email.trim() || null,
+          narration: 'Group meal payment',
+          expiryDateMonth: paymentType === 'card' ? Number(form.expiryMonth) : 0,
+          expiryDateYear: paymentType === 'card' ? Number(form.expiryYear) : 0,
+          cvv: paymentType === 'card' ? form.cvv : null,
+          channel: paymentType === 'card' ? 'card' : 'mobile_money',
+        },
       });
-      onDeposited();
-    } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
+      setTopUpId(payment.id);
+      setTopUpStatus(payment.status);
+      setRedirectUrl(payment.clientSecret || '');
+      setRedirectHtml(payment.redirectHtml || '');
+      setForm(current => ({ ...current, cardNumber: '', cvv: '', expiryMonth: '', expiryYear: '' }));
+      if (payment.status === 'SUCCEEDED') onDeposited();
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not start payment. Please try again.'); }
     finally { setSaving(false); }
   }
 
+  const fieldClass = 'mt-1 w-full rounded-lg border px-3 py-2 text-sm';
+
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={onClose}>
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="deposit-funds-title" tabIndex={-1} className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 sm:max-w-md sm:rounded-2xl sm:p-6" onClick={e => e.stopPropagation()}>
-        <h2 id="deposit-funds-title" className="text-lg font-bold mb-4">Deposit Funds</h2>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="deposit-funds-title" tabIndex={-1} className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 sm:max-w-lg sm:rounded-2xl sm:p-6" onClick={e => e.stopPropagation()}>
+        <h2 id="deposit-funds-title" className="text-lg font-bold mb-2">Collect payment</h2>
+        <p className="mb-4 text-sm text-gray-600">The payer is charged by the configured Eganow payment provider. The group balance updates only after payment is verified.</p>
+        {error && <p role="alert" className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+        {topUpStatus && <p role="status" className="mb-3 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">Payment status: {topUpStatus === 'PENDING' ? 'Awaiting provider confirmation' : topUpStatus}</p>}
+        {redirectUrl && <a className="mb-3 inline-flex text-sm font-medium text-blue-700 underline" href={redirectUrl} target="_blank" rel="noreferrer">Continue to secure payment</a>}
+        {redirectHtml && <iframe title="Secure payment verification" sandbox="allow-forms allow-scripts allow-top-navigation-by-user-activation" srcDoc={redirectHtml} className="mb-3 h-72 w-full rounded-md border" />}
         <form onSubmit={handleSubmit} className="space-y-3">
           <div>
             <label className="block text-sm font-medium mb-1">Amount ({currency}) *</label>
-            <input type="number" step="0.01" required value={amount} onChange={e => setAmount(e.target.value)}
-              className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="0.00" />
+            <input type="number" min="0.01" step="0.01" required value={form.amount} onChange={e => setForm(current => ({ ...current, amount: e.target.value }))}
+              className={fieldClass} placeholder="0.00" />
           </div>
-          <div>
-            <label className="block text-sm font-medium mb-1">Description</label>
-            <input value={description} onChange={e => setDescription(e.target.value)}
-              className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="e.g. Bank transfer, Mobile money" />
+          <div className="flex gap-2">
+            {(['momo', 'card'] as const).map(type => <button key={type} type="button" aria-pressed={paymentType === type}
+              onClick={() => { setPaymentType(type); setForm(current => ({ ...current, partnerCode: '' })); }}
+              className={`rounded-lg border px-3 py-2 text-sm ${paymentType === type ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-gray-300 text-gray-700'}`}>
+              {type === 'momo' ? 'Mobile money' : 'Card'}
+            </button>)}
           </div>
-          <p className="text-sm text-gray-600">
-            This credits the group&apos;s prepaid balance. The tenant Collection account receives the deposit.
-          </p>
+          {loadingPartners ? <p className="text-sm text-gray-600">Loading payment providers…</p> : partners.length === 0 ? (
+            <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">No card or mobile-money providers are configured for this tenant.</p>
+          ) : <>
+            <label className="block text-sm font-medium">Payment provider
+              <select required value={form.partnerCode} onChange={event => setForm(current => ({ ...current, partnerCode: event.target.value }))} className={fieldClass}>
+                <option value="">Choose provider</option>
+                {filteredPartners.map(partner => <option key={partner.code} value={partner.code}>{partner.name || partner.code}</option>)}
+              </select>
+            </label>
+            {paymentType === 'momo' ? (
+              <label className="block text-sm font-medium">Mobile-money number
+                <input required type="tel" autoComplete="tel" value={form.phone} onChange={event => setForm(current => ({ ...current, phone: event.target.value }))} className={fieldClass} />
+              </label>
+            ) : <>
+              <label className="block text-sm font-medium">Card number
+                <input required inputMode="numeric" autoComplete="cc-number" value={form.cardNumber} onChange={event => setForm(current => ({ ...current, cardNumber: event.target.value }))} className={fieldClass} />
+              </label>
+              <label className="block text-sm font-medium">Name on card
+                <input required autoComplete="cc-name" value={form.accountName} onChange={event => setForm(current => ({ ...current, accountName: event.target.value }))} className={fieldClass} />
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                <label className="block text-sm font-medium">Expiry month
+                  <input required type="number" min="1" max="12" autoComplete="cc-exp-month" value={form.expiryMonth} onChange={event => setForm(current => ({ ...current, expiryMonth: event.target.value }))} className={fieldClass} />
+                </label>
+                <label className="block text-sm font-medium">Expiry year
+                  <input required type="number" min="2025" max="2100" autoComplete="cc-exp-year" value={form.expiryYear} onChange={event => setForm(current => ({ ...current, expiryYear: event.target.value }))} className={fieldClass} />
+                </label>
+                <label className="block text-sm font-medium">CVV
+                  <input required type="password" inputMode="numeric" autoComplete="cc-csc" value={form.cvv} onChange={event => setForm(current => ({ ...current, cvv: event.target.value }))} className={fieldClass} />
+                </label>
+              </div>
+            </>}
+            <label className="block text-sm font-medium">Receipt email (optional)
+              <input type="email" autoComplete="email" value={form.email} onChange={event => setForm(current => ({ ...current, email: event.target.value }))} className={fieldClass} />
+            </label>
+            <p className="text-xs text-gray-500">Card details are sent to the payment provider and are not saved by this dashboard.</p>
+          </>}
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={onClose} className="px-4 py-2 border rounded-lg text-sm hover:bg-gray-50">Cancel</button>
-            <button type="submit" disabled={saving || !amount} className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm hover:bg-green-700 disabled:opacity-50">
-              {saving ? 'Processing...' : 'Deposit'}
+            <button type="submit" disabled={saving || loadingPartners || !filteredPartners.length || topUpStatus === 'PENDING'} className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm hover:bg-green-700 disabled:opacity-50">
+              {saving ? 'Starting payment…' : 'Start payment'}
             </button>
           </div>
         </form>

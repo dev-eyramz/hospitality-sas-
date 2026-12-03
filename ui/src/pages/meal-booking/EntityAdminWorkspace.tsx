@@ -289,6 +289,7 @@ export function EntityAdminWorkspace({
   );
   const selectedTopUp = topUps.find(item => item.id === activeTopUpId);
   const pendingProposal = proposals.some(proposal => proposal.status === 'PENDING');
+  const payAsYouEat = contract?.billingMode === 'PayAsYouEat';
 
   useEffect(() => {
     if (!selectedTopUp || selectedTopUp.status !== 'PENDING') return;
@@ -297,7 +298,7 @@ export function EntityAdminWorkspace({
         .then(updated => {
           setTopUps(current => current.map(item => item.id === updated.id ? updated : item));
           if (updated.status === 'SUCCEEDED') {
-            setNotice('Payment confirmed. The institution credit balance has been updated.');
+            setNotice('Payment confirmed. The institution meal balance has been updated.');
             onTopUpComplete();
           } else if (updated.status === 'FAILED') {
             setError(updated.failureReason ?? 'The provider declined the top-up.');
@@ -510,7 +511,7 @@ export function EntityAdminWorkspace({
         expiryYear: '',
       }));
       if (payment.status === 'SUCCEEDED') {
-        setNotice('Payment confirmed. The institution credit balance has been updated.');
+        setNotice('Payment confirmed. The institution meal balance has been updated.');
         onTopUpComplete();
       } else {
         setNotice('Top-up started. Credit is added only after the provider confirms payment.');
@@ -788,7 +789,7 @@ export function EntityAdminWorkspace({
                           <td className="whitespace-nowrap px-3 py-3">{new Date(item.createdAt).toLocaleString()}</td>
                           <td className="whitespace-nowrap px-3 py-3 text-right">{item.currency} {item.amount.toFixed(2)}</td>
                           <td className="px-3 py-3">{item.status}</td>
-                          <td className="px-3 py-3">{item.failureReason || (item.status === 'PENDING' ? 'Awaiting provider confirmation' : item.status === 'SUCCEEDED' ? 'Credited to this institution' : '—')}</td>
+                          <td className="px-3 py-3">{item.failureReason || (item.status === 'PENDING' ? 'Awaiting provider confirmation' : item.status === 'SUCCEEDED' ? "Applied to this institution's meal account" : '—')}</td>
                         </tr>
                       ))}
                       {topUps.length === 0 && <tr><td colSpan={4} className="px-3 py-8 text-center text-gray-600">No top-ups yet.</td></tr>}
@@ -805,8 +806,11 @@ export function EntityAdminWorkspace({
               </div>
 
               <form onSubmit={event => void submitTopUp(event)} className="space-y-3 rounded-md border border-gray-200 bg-white p-4">
-                <h3 className="font-semibold text-gray-900">Add meal credit</h3>
-                <p className="text-sm text-gray-600">Collection goes to the tenant's configured payment account. Your credit balance changes after provider confirmation.</p>
+                <h3 className="font-semibold text-gray-900">{payAsYouEat ? 'Pay meal balance' : 'Add meal credit'}</h3>
+                <p className="text-sm text-gray-600">
+                  Payment is collected by the tenant&apos;s configured provider and applied after confirmation.
+                  {payAsYouEat ? ' It reduces the outstanding amount; overdue orders remain payable.' : ' It increases your prepaid balance.'}
+                </p>
                 <label className="block text-sm text-gray-700">Amount ({currency})<input required type="number" min="0.01" step="0.01" className={fieldClass} value={topUpForm.amount} onChange={event => setTopUpForm(current => ({ ...current, amount: event.target.value }))} /></label>
                 <div className="flex gap-2">
                   {(['momo', 'card'] as const).map(type => <button key={type} type="button" aria-pressed={topUpForm.paymentType === type} onClick={() => setTopUpForm(current => ({ ...current, paymentType: type, partnerCode: '' }))} className={`rounded-md border px-3 py-2 text-sm ${topUpForm.paymentType === type ? 'border-indigo-600 bg-indigo-50 text-indigo-800' : 'border-gray-300 text-gray-700'}`}>{type === 'momo' ? 'Mobile money' : 'Card'}</button>)}

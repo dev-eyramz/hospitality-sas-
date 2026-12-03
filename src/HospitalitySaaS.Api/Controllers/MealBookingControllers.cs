@@ -33,7 +33,6 @@ public class ContractEntitiesController : ControllerBase
         _proposalService = proposalService;
         _tenantContext = tenantContext;
     }
-
     private Guid RequireTenantId() => _tenantContext.TenantId
         ?? throw new UnauthorizedAccessException("Tenant context not resolved.");
 
@@ -44,7 +43,6 @@ public class ContractEntitiesController : ControllerBase
         var entities = await _service.ListAsync(tenantId, ct);
         return Ok(entities);
     }
-
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Get(Guid id, CancellationToken ct)
     {
@@ -444,11 +442,16 @@ public class EntityAccessAndLedgerController : ControllerBase
 {
     private readonly AccessLinkService _linkService;
     private readonly CreditLedgerService _ledgerService;
+    private readonly EntityCreditTopUpService _creditTopUpService;
 
-    public EntityAccessAndLedgerController(AccessLinkService linkService, CreditLedgerService ledgerService)
+    public EntityAccessAndLedgerController(
+        AccessLinkService linkService,
+        CreditLedgerService ledgerService,
+        EntityCreditTopUpService creditTopUpService)
     {
         _linkService = linkService;
         _ledgerService = ledgerService;
+        _creditTopUpService = creditTopUpService;
     }
 
     // Access Links
@@ -491,55 +494,35 @@ public class EntityAccessAndLedgerController : ControllerBase
         return Ok(entries);
     }
 
-    [HttpPost("ledger/deposit")]
-    [Authorize(Roles = "Owner,Manager")]
-    public async Task<IActionResult> Deposit(Guid entityId, [FromBody] CreditLedgerService.DepositRequest request, CancellationToken ct)
-    {
-        try
-        {
-            var entry = await _ledgerService.DepositAsync(entityId, request, ct);
-            return Ok(entry);
-        }
-        catch (InvalidOperationException exception)
-        {
-            return BadRequest(new { message = exception.Message });
-        }
-    }
-
     [HttpGet("balance")]
     public async Task<IActionResult> GetBalance(Guid entityId, CancellationToken ct)
     {
         var balance = await _ledgerService.GetBalanceAsync(entityId, ct);
         return Ok(new { balance });
     }
-}
 
-[ApiController]
-[Route("api/v1/meal-booking/finance-settings")]
-[Authorize]
-[RequireModuleEntitlement("corporate_meal_portal")]
-public sealed class MealBookingFinanceSettingsController : ControllerBase
-{
-    private readonly MealBookingFinanceService _service;
-
-    public MealBookingFinanceSettingsController(MealBookingFinanceService service)
+    [HttpGet("collection-partners")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> ListCollectionPartners(Guid entityId, CancellationToken ct)
     {
-        _service = service;
+        var partners = await _creditTopUpService.GetCollectionPartnersForTenantAsync(entityId, ct);
+        return partners is null ? NotFound() : Ok(partners);
     }
 
-    [HttpGet]
-    public async Task<IActionResult> Get(CancellationToken ct) =>
-        Ok(await _service.GetSettingsAsync(ct));
-
-    [HttpPut]
+    [HttpPost("top-ups")]
     [Authorize(Roles = "Owner,Manager")]
-    public async Task<IActionResult> Update(
-        [FromBody] UpdateMealBookingFinanceSettingsRequest request,
-        CancellationToken ct)
+    public async Task<IActionResult> CreateTopUp(
+        Guid entityId, [FromBody] EntityCreditTopUpRequest request, CancellationToken ct)
     {
-        var result = await _service.UpdateSettingsAsync(request, ct);
-        return result.Success
-            ? NoContent()
-            : BadRequest(new { message = result.Error });
+        var result = await _creditTopUpService.InitiateForTenantAsync(entityId, request, ct);
+        return result.Error is null ? Ok(result) : BadRequest(new { message = result.Error });
+    }
+
+    [HttpPost("top-ups/{topUpId:guid}/refresh")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> RefreshTopUp(Guid entityId, Guid topUpId, CancellationToken ct)
+    {
+        var topUp = await _creditTopUpService.RefreshForTenantAsync(entityId, topUpId, ct);
+        return topUp is null ? NotFound() : Ok(topUp);
     }
 }

@@ -188,8 +188,9 @@ export function ContractMealPlansPage() {
             <label className="text-sm font-medium text-gray-700">
               Billing mode
               <select value={form.billingMode} onChange={event => update('billingMode', event.target.value as PlanForm['billingMode'])} className="mt-1 w-full rounded-lg border px-3 py-2">
-                <option value="PREPAID">Prepaid</option>
+                <option value="PREPAID">Prepaid credit</option>
                 <option value="POSTPAID">Postpaid / invoice</option>
+                <option value="PAY_AS_YOU_EAT">Pay as you eat</option>
               </select>
             </label>
             <label className="text-sm font-medium text-gray-700">
@@ -240,6 +241,7 @@ export function ContractMealPlansPage() {
             </div>
           </div>
           {form.billingMode === 'POSTPAID' && <p className="text-xs text-amber-700">Postpaid orders accrue against this credit limit. Invoices are generated and marked paid manually; no automatic payment is taken.</p>}
+          {form.billingMode === 'PAY_AS_YOU_EAT' && <p className="text-xs text-gray-600">Orders add to the group’s outstanding balance. Set the payment window on each entity; unpaid amounts remain as debt after the due date.</p>}
           <p className="text-xs text-amber-700">Allowance and co-pay are stored as contract terms but do not currently change order charges. The entity is billed the full order total; member co-pay is not collected.</p>
           {editing && <label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={form.isActive} onChange={event => update('isActive', event.target.checked)} /> Plan is active for new contracts</label>}
           <div className="flex justify-end gap-2">

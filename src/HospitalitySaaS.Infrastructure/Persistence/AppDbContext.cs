@@ -189,7 +189,6 @@ public class AppDbContext : DbContext
     public DbSet<TenantAccountTransfer> TenantAccountTransfers => Set<TenantAccountTransfer>();
     // Meal booking entities
     public DbSet<ContractEntity> ContractEntities => Set<ContractEntity>();
-    public DbSet<MealBookingFinanceSettings> MealBookingFinanceSettings => Set<MealBookingFinanceSettings>();
     public DbSet<MealPortalOtpChallenge> MealPortalOtpChallenges => Set<MealPortalOtpChallenge>();
     public DbSet<EntityAdminAccessLink> EntityAdminAccessLinks => Set<EntityAdminAccessLink>();
     public DbSet<EntityAdminOtpChallenge> EntityAdminOtpChallenges => Set<EntityAdminOtpChallenge>();
@@ -1201,6 +1200,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<ContractEntity>().Property(e => e.CreditLimit).HasColumnName("credit_limit");
         modelBuilder.Entity<ContractEntity>().Property(e => e.CreditBalance).HasColumnName("credit_balance");
         modelBuilder.Entity<ContractEntity>().Property(e => e.Currency).HasColumnName("currency");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.PayAsYouEatCollectionDays).HasColumnName("pay_as_you_eat_collection_days");
         modelBuilder.Entity<ContractEntity>().Property(e => e.AllowanceAmount).HasColumnName("allowance_amount");
         modelBuilder.Entity<ContractEntity>().Property(e => e.AllowancePeriod).HasConversion<string>().HasColumnName("allowance_period");
         modelBuilder.Entity<ContractEntity>().Property(e => e.AllowExcessCopay).HasColumnName("allow_excess_copay");
@@ -1211,6 +1211,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<ContractEntity>().Property(e => e.AdminName).HasColumnName("admin_name");
         modelBuilder.Entity<ContractEntity>().Property(e => e.AdminEmail).HasColumnName("admin_email");
         modelBuilder.Entity<ContractEntity>().Property(e => e.AdminPhone).HasColumnName("admin_phone");
+        modelBuilder.Entity<ContractEntity>().Property(e => e.ContactAddress).HasColumnName("contact_address");
         modelBuilder.Entity<ContractEntity>().Property(e => e.Status).HasColumnName("status");
         modelBuilder.Entity<ContractEntity>().Property(e => e.Metadata).HasColumnType("jsonb");
         modelBuilder.Entity<ContractEntity>().Property(e => e.CreatedAt).HasColumnName("created_at");
@@ -1241,18 +1242,6 @@ public class AppDbContext : DbContext
             .HasForeignKey(e => new { e.TenantId, e.ContractEntityId })
             .HasPrincipalKey(e => new { e.TenantId, e.Id })
             .OnDelete(DeleteBehavior.Cascade);
-
-        modelBuilder.Entity<MealBookingFinanceSettings>().ToTable("meal_booking_finance_settings");
-        modelBuilder.Entity<MealBookingFinanceSettings>().HasKey(e => e.Id);
-        modelBuilder.Entity<MealBookingFinanceSettings>().HasIndex(e => e.TenantId).IsUnique();
-        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.Id).HasColumnName("id");
-        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.TenantId).HasColumnName("tenant_id");
-        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.CollectionAccountId).HasColumnName("collection_account_id");
-        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.PrepaidLiabilityAccountId).HasColumnName("prepaid_liability_account_id");
-        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.ReceivableAccountId).HasColumnName("receivable_account_id");
-        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.MealRevenueAccountId).HasColumnName("meal_revenue_account_id");
-        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.CreatedAt).HasColumnName("created_at");
-        modelBuilder.Entity<MealBookingFinanceSettings>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
 
         modelBuilder.Entity<MealPortalOtpChallenge>().ToTable("meal_portal_otp_challenges");
         modelBuilder.Entity<MealPortalOtpChallenge>().HasKey(e => e.Id);
@@ -1473,6 +1462,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.TenantId).HasColumnName("tenant_id");
         modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.JournalEntryId).HasColumnName("journal_entry_id");
         modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.PaymentMethod).HasColumnName("payment_method");
+        modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.PaymentDueAt).HasColumnName("payment_due_at");
         modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.TransactionType).HasColumnName("transaction_type");
         modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.Amount).HasColumnName("amount");
         modelBuilder.Entity<CreditLedgerEntry>().Property(e => e.Currency).HasColumnName("currency");

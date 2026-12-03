@@ -45,7 +45,27 @@ public sealed class EntityCreditTopUpService
         if (session is null)
             return null;
 
-        var gateway = await _gatewayFactory.GetGatewayAsync(session.TenantId, ct);
+        return await GetCollectionPartnersAsync(session.TenantId, ct);
+    }
+
+    public async Task<IReadOnlyList<PaymentPartner>?> GetCollectionPartnersForTenantAsync(
+        Guid entityId, CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return null;
+        var entityExists = await _db.ContractEntities.AsNoTracking().AnyAsync(entity =>
+            entity.TenantId == tenantId
+            && entity.Id == entityId
+            && entity.Status == "ACTIVE"
+            && (entity.BillingMode == BillingMode.Prepaid
+                || entity.BillingMode == BillingMode.PayAsYouEat), ct);
+        return entityExists ? await GetCollectionPartnersAsync(tenantId, ct) : null;
+    }
+
+    private async Task<IReadOnlyList<PaymentPartner>> GetCollectionPartnersAsync(
+        Guid tenantId, CancellationToken ct)
+    {
+        var gateway = await _gatewayFactory.GetGatewayAsync(tenantId, ct);
         var partners = await gateway.GetPartnersAsync("GH0233", forPayout: false, ct);
         return partners.Where(partner =>
             partner.AccountType.Equals("momo", StringComparison.OrdinalIgnoreCase)
@@ -75,24 +95,45 @@ public sealed class EntityCreditTopUpService
         var session = await _portal.AuthenticateAsync(linkToken, sessionToken, ct);
         if (session is null)
             return new(Guid.Empty, "FAILED", null, null, "Verify your identity before starting a top-up.");
-        if (request.Amount <= 0 || decimal.Round(request.Amount, 4) != request.Amount)
-            return new(Guid.Empty, "FAILED", null, null, "Top-up amount must be positive and use no more than four decimal places.");
-
         var entity = await _db.ContractEntities.AsNoTracking()
             .FirstOrDefaultAsync(candidate => candidate.TenantId == session.TenantId
                 && candidate.Id == session.ContractEntityId
                 && candidate.Status == "ACTIVE", ct);
         if (entity is null)
             return new(Guid.Empty, "FAILED", null, null, "This entity dashboard is unavailable.");
-        if (entity.BillingMode != BillingMode.Prepaid)
-            return new(Guid.Empty, "FAILED", null, null, "Only prepaid contracts can receive credit top-ups.");
+        return await InitiateForEntityAsync(entity, request, ct);
+    }
 
-        var gateway = await _gatewayFactory.GetGatewayAsync(session.TenantId, ct);
+    public async Task<EntityCreditTopUpResult> InitiateForTenantAsync(
+        Guid entityId, EntityCreditTopUpRequest request, CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return new(Guid.Empty, "FAILED", null, null, "Tenant context is required to start a top-up.");
+        var entity = await _db.ContractEntities.AsNoTracking()
+            .FirstOrDefaultAsync(candidate => candidate.TenantId == tenantId
+                && candidate.Id == entityId
+                && candidate.Status == "ACTIVE", ct);
+        if (entity is null)
+            return new(Guid.Empty, "FAILED", null, null, "Contract entity not found.");
+        return await InitiateForEntityAsync(entity, request, ct);
+    }
+
+    private async Task<EntityCreditTopUpResult> InitiateForEntityAsync(
+        ContractEntity entity, EntityCreditTopUpRequest request, CancellationToken ct)
+    {
+        if (request.Amount <= 0 || decimal.Round(request.Amount, 4) != request.Amount)
+            return new(Guid.Empty, "FAILED", null, null, "Top-up amount must be positive and use no more than four decimal places.");
+        if (entity.BillingMode is not (BillingMode.Prepaid or BillingMode.PayAsYouEat))
+            return new(Guid.Empty, "FAILED", null, null, "Only prepaid or pay-as-you-eat contracts can collect meal payments.");
+        if (request.CollectionDetails is null)
+            return new(Guid.Empty, "FAILED", null, null, "Choose a card or mobile-money payment method.");
+
+        var gateway = await _gatewayFactory.GetGatewayAsync(entity.TenantId, ct);
         var topUp = new EntityCreditTopUpPayment
         {
             Id = Guid.NewGuid(),
-            TenantId = session.TenantId,
-            ContractEntityId = session.ContractEntityId,
+            TenantId = entity.TenantId,
+            ContractEntityId = entity.Id,
             Provider = gateway.GetType().Name.Replace("PaymentGateway", string.Empty),
             Amount = request.Amount,
             Currency = entity.Currency,
@@ -103,41 +144,33 @@ public sealed class EntityCreditTopUpService
         await _db.SaveChangesAsync(ct);
 
         PaymentIntentResult intent;
-        if (request.CollectionDetails is null)
+        var partner = (await gateway.GetPartnersAsync("GH0233", forPayout: false, ct))
+            .FirstOrDefault(item => item.Code == request.CollectionDetails.PartnerCode
+                && (item.AccountType.Equals("momo", StringComparison.OrdinalIgnoreCase)
+                    || item.AccountType.Equals("card", StringComparison.OrdinalIgnoreCase)));
+        if (partner is null)
+            return await FailAsync(topUp, "Choose an active card or mobile-money collection provider.", ct);
+
+        var transactionId = topUp.Id.ToString("N");
+        if (gateway is EganowPaymentGateway)
         {
+            var details = request.CollectionDetails;
             intent = await gateway.CreatePaymentIntentAsync(
-                topUp.Amount, topUp.Currency, topUp.TenantId, topUp.Id, ct);
+                topUp.Amount,
+                topUp.Currency,
+                topUp.TenantId,
+                topUp.Id,
+                new EganowCollectionDetails(
+                    details.PartnerCode, details.AccountNumber, details.AccountName,
+                    details.Narration, details.ExpiryDateMonth, details.ExpiryDateYear,
+                    details.Cvv, transactionId, Email: details.Email),
+                ct);
         }
         else
         {
-            var partner = (await gateway.GetPartnersAsync("GH0233", forPayout: false, ct))
-                .FirstOrDefault(item => item.Code == request.CollectionDetails.PartnerCode
-                    && (item.AccountType.Equals("momo", StringComparison.OrdinalIgnoreCase)
-                        || item.AccountType.Equals("card", StringComparison.OrdinalIgnoreCase)));
-            if (partner is null)
-                return await FailAsync(topUp, "Choose an active card or mobile-money collection provider.", ct);
-
-            var transactionId = topUp.Id.ToString("N");
-            if (gateway is EganowPaymentGateway)
-            {
-                var details = request.CollectionDetails;
-                intent = await gateway.CreatePaymentIntentAsync(
-                    topUp.Amount,
-                    topUp.Currency,
-                    topUp.TenantId,
-                    topUp.Id,
-                    new EganowCollectionDetails(
-                        details.PartnerCode, details.AccountNumber, details.AccountName,
-                        details.Narration, details.ExpiryDateMonth, details.ExpiryDateYear,
-                        details.Cvv, transactionId, Email: details.Email),
-                    ct);
-            }
-            else
-            {
-                var details = request.CollectionDetails with { TransactionId = transactionId };
-                intent = await gateway.CreatePaymentIntentAsync(
-                    topUp.Amount, topUp.Currency, topUp.TenantId, topUp.Id, details, ct);
-            }
+            var details = request.CollectionDetails with { TransactionId = transactionId };
+            intent = await gateway.CreatePaymentIntentAsync(
+                topUp.Amount, topUp.Currency, topUp.TenantId, topUp.Id, details, ct);
         }
 
         if (!intent.Success || string.IsNullOrWhiteSpace(intent.ProviderPaymentIntentId))
@@ -164,15 +197,29 @@ public sealed class EntityCreditTopUpService
         var session = await _portal.AuthenticateAsync(linkToken, sessionToken, ct);
         if (session is null)
             return null;
+        return await RefreshAsync(session.TenantId, session.ContractEntityId, topUpId, ct);
+    }
+
+    public async Task<EntityCreditTopUpDto?> RefreshForTenantAsync(
+        Guid entityId, Guid topUpId, CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return null;
+        return await RefreshAsync(tenantId, entityId, topUpId, ct);
+    }
+
+    private async Task<EntityCreditTopUpDto?> RefreshAsync(
+        Guid tenantId, Guid entityId, Guid topUpId, CancellationToken ct)
+    {
         var topUp = await _db.EntityCreditTopUpPayments.FirstOrDefaultAsync(payment =>
-            payment.TenantId == session.TenantId
-            && payment.ContractEntityId == session.ContractEntityId
+            payment.TenantId == tenantId
+            && payment.ContractEntityId == entityId
             && payment.Id == topUpId, ct);
         if (topUp is null)
             return null;
         if (topUp.Status == "PENDING" && !string.IsNullOrWhiteSpace(topUp.ProviderPaymentIntentId))
         {
-            var gateway = await ResolveGatewayAsync(session.TenantId, topUp.Provider, ct);
+            var gateway = await ResolveGatewayAsync(tenantId, topUp.Provider, ct);
             var providerStatus = await gateway.CheckTransactionStatusAsync(topUp.ProviderPaymentIntentId, ct);
             if (providerStatus is not null && providerStatus.Status != PaymentCheckStatus.Pending)
                 await ApplyVerifiedStatusAsync(
@@ -180,7 +227,7 @@ public sealed class EntityCreditTopUpService
                     providerStatus.Status, providerStatus.FailureReason, ct);
 
             topUp = await _db.EntityCreditTopUpPayments.AsNoTracking()
-                .FirstAsync(payment => payment.TenantId == session.TenantId && payment.Id == topUpId, ct);
+                .FirstAsync(payment => payment.TenantId == tenantId && payment.Id == topUpId, ct);
         }
         return ToDto(topUp);
     }

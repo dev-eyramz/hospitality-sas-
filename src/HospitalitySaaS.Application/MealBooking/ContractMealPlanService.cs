@@ -40,9 +40,8 @@ public sealed class ContractMealPlanService
             return "Plan description cannot exceed 1000 characters.";
         if (!TryParseEnum<ContractEntityType>(request.EntityType, out _))
             return "Choose Corporate, Family, or Other as the plan type.";
-        if (!TryParseEnum<BillingMode>(request.BillingMode, out var billingMode)
-            || billingMode == BillingMode.PayAsYouEat)
-            return "Choose Prepaid or Postpaid. Pay-as-you-eat ordering is not available yet.";
+        if (!TryParseBillingMode(request.BillingMode, out var billingMode))
+            return "Choose a valid billing mode.";
         if (request.CreditLimit < 0 || billingMode == BillingMode.Postpaid && request.CreditLimit <= 0)
             return "Postpaid plans require a positive credit limit.";
         if (request.AllowanceAmount < 0)
@@ -87,7 +86,7 @@ public sealed class ContractMealPlanService
             Name = name,
             Description = NormalizeDescription(request.Description),
             EntityType = ParseEnum<ContractEntityType>(request.EntityType),
-            BillingMode = ParseEnum<BillingMode>(request.BillingMode),
+            BillingMode = ParseBillingMode(request.BillingMode),
             CreditLimit = request.CreditLimit,
             Currency = currency,
             AllowanceAmount = request.AllowanceAmount,
@@ -125,7 +124,7 @@ public sealed class ContractMealPlanService
         plan.Name = name;
         plan.Description = NormalizeDescription(request.Description);
         plan.EntityType = ParseEnum<ContractEntityType>(request.EntityType);
-        plan.BillingMode = ParseEnum<BillingMode>(request.BillingMode);
+        plan.BillingMode = ParseBillingMode(request.BillingMode);
         plan.CreditLimit = request.CreditLimit;
         plan.Currency = currency;
         plan.AllowanceAmount = request.AllowanceAmount;
@@ -189,6 +188,23 @@ public sealed class ContractMealPlanService
         where TEnum : struct, Enum =>
         Enum.TryParse(value, ignoreCase: true, out result) && Enum.IsDefined(result);
 
+    public static bool TryParseBillingMode(string? value, out BillingMode billingMode)
+    {
+        var normalized = value?.Replace("_", string.Empty, StringComparison.Ordinal);
+        return Enum.TryParse(normalized, ignoreCase: true, out billingMode)
+            && Enum.IsDefined(billingMode);
+    }
+
+    public static string BillingModeName(BillingMode billingMode) =>
+        billingMode == BillingMode.PayAsYouEat
+            ? "PAY_AS_YOU_EAT"
+            : billingMode.ToString().ToUpperInvariant();
+
+    private static BillingMode ParseBillingMode(string value) =>
+        TryParseBillingMode(value, out var billingMode)
+            ? billingMode
+            : throw new InvalidOperationException("Choose a valid billing mode.");
+
     private static TEnum ParseEnum<TEnum>(string value)
         where TEnum : struct, Enum =>
         Enum.Parse<TEnum>(value, ignoreCase: true);
@@ -199,7 +215,7 @@ public sealed class ContractMealPlanService
     private static ContractMealPlanDto ToDto(ContractMealPlan plan) => new(
         plan.Id, plan.TenantId, plan.Name, plan.Description,
         plan.EntityType.ToString().ToUpperInvariant(),
-        plan.BillingMode.ToString().ToUpperInvariant(),
+        BillingModeName(plan.BillingMode),
         plan.CreditLimit, plan.Currency, plan.AllowanceAmount,
         plan.AllowancePeriod?.ToString().ToUpperInvariant(), plan.AllowExcessCopay,
         plan.CutoffHoursBefore, plan.MealTimesPerWeek, plan.MealTimesPerMonth,

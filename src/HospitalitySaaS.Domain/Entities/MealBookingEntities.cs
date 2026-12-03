@@ -36,6 +36,7 @@ public class ContractEntity : IMustHaveTenant
     public decimal CreditLimit { get; set; }
     public decimal CreditBalance { get; set; }
     public string Currency { get; set; } = string.Empty;
+    public int? PayAsYouEatCollectionDays { get; set; }
     // Allowance caps per member
     public decimal AllowanceAmount { get; set; }
     public AllowancePeriod? AllowancePeriod { get; set; }
@@ -50,6 +51,7 @@ public class ContractEntity : IMustHaveTenant
     public string? AdminName { get; set; }
     public string? AdminEmail { get; set; }
     public string? AdminPhone { get; set; }
+    public string? ContactAddress { get; set; }
     // Status
     public string Status { get; set; } = "ACTIVE"; // ACTIVE, SUSPENDED, EXPIRED
     // Metadata
@@ -62,18 +64,6 @@ public class ContractEntity : IMustHaveTenant
     public List<CreditLedgerEntry>? LedgerEntries { get; set; }
     public List<EntityInvoice>? Invoices { get; set; }
     public ContractMealPlan? ContractMealPlan { get; set; }
-}
-
-public class MealBookingFinanceSettings : IMustHaveTenant
-{
-    public Guid Id { get; set; }
-    public Guid TenantId { get; set; }
-    public Guid? CollectionAccountId { get; set; }
-    public Guid? PrepaidLiabilityAccountId { get; set; }
-    public Guid? ReceivableAccountId { get; set; }
-    public Guid? MealRevenueAccountId { get; set; }
-    public DateTimeOffset CreatedAt { get; set; }
-    public DateTimeOffset UpdatedAt { get; set; }
 }
 
 public class MealPortalOtpChallenge : IMustHaveTenant
@@ -365,6 +355,7 @@ public class CreditLedgerEntry
     public Guid TenantId { get; set; }
     public Guid? JournalEntryId { get; set; }
     public string? PaymentMethod { get; set; }
+    public DateTimeOffset? PaymentDueAt { get; set; }
     // Transaction type
     public string TransactionType { get; set; } = string.Empty;
     // DEPOSIT, TOP_UP, CONSUMPTION, INVOICE, PAYMENT, REFUND, ADJUSTMENT, EXPIRY
