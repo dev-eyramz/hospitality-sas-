@@ -22,7 +22,7 @@ REVOKE SELECT (file_upload_id) ON customer_account_documents FROM app_worker;
 REVOKE SELECT (photo_url) ON staff_members FROM app_worker;
 REVOKE SELECT (photo_url) ON menu_items FROM app_worker;
 REVOKE SELECT (photo_url) ON dining_tables FROM app_worker;
-REVOKE SELECT (photo_url) ON hotel_rooms FROM app_worker;
+REVOKE SELECT (photo_url) ON rooms FROM app_worker;
 REVOKE SELECT (profile_photo_url) ON user_accounts FROM app_worker;
 REVOKE SELECT (logo_url, wallpaper_url, banner_image_url) ON storefront_settings FROM app_worker;
 
@@ -52,7 +52,7 @@ DROP INDEX IF EXISTS idx_file_uploads_created_at;
 DROP INDEX IF EXISTS idx_staff_members_photo_url;
 DROP INDEX IF EXISTS idx_menu_items_photo_url;
 DROP INDEX IF EXISTS idx_dining_tables_photo_url;
-DROP INDEX IF EXISTS idx_hotel_rooms_photo_url;
+DROP INDEX IF EXISTS idx_rooms_photo_url;
 DROP INDEX IF EXISTS idx_user_accounts_profile_photo_url;
 DROP INDEX IF EXISTS idx_customer_account_documents_file_upload;
 DROP INDEX IF EXISTS idx_storefront_settings_logo_url;

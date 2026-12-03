@@ -25,7 +25,7 @@ public sealed class OrphanedUploadCleanupService : BackgroundService
           AND NOT EXISTS (SELECT 1 FROM staff_members records WHERE records.photo_url = uploads.url)
           AND NOT EXISTS (SELECT 1 FROM menu_items records WHERE records.photo_url = uploads.url)
           AND NOT EXISTS (SELECT 1 FROM dining_tables records WHERE records.photo_url = uploads.url)
-          AND NOT EXISTS (SELECT 1 FROM hotel_rooms records WHERE records.photo_url = uploads.url)
+          AND NOT EXISTS (SELECT 1 FROM rooms records WHERE records.photo_url = uploads.url)
           AND NOT EXISTS (SELECT 1 FROM user_accounts records WHERE records.profile_photo_url = uploads.url)
           AND NOT EXISTS (
               SELECT 1 FROM storefront_settings records
@@ -49,7 +49,7 @@ public sealed class OrphanedUploadCleanupService : BackgroundService
           AND NOT EXISTS (SELECT 1 FROM staff_members records WHERE records.photo_url = uploads.url)
           AND NOT EXISTS (SELECT 1 FROM menu_items records WHERE records.photo_url = uploads.url)
           AND NOT EXISTS (SELECT 1 FROM dining_tables records WHERE records.photo_url = uploads.url)
-          AND NOT EXISTS (SELECT 1 FROM hotel_rooms records WHERE records.photo_url = uploads.url)
+          AND NOT EXISTS (SELECT 1 FROM rooms records WHERE records.photo_url = uploads.url)
           AND NOT EXISTS (SELECT 1 FROM user_accounts records WHERE records.profile_photo_url = uploads.url)
           AND NOT EXISTS (
               SELECT 1 FROM storefront_settings records

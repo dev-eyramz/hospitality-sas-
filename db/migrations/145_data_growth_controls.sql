@@ -44,7 +44,7 @@ CREATE INDEX idx_file_uploads_created_at ON file_uploads (created_at);
 CREATE INDEX idx_staff_members_photo_url ON staff_members (photo_url) WHERE photo_url IS NOT NULL;
 CREATE INDEX idx_menu_items_photo_url ON menu_items (photo_url) WHERE photo_url IS NOT NULL;
 CREATE INDEX idx_dining_tables_photo_url ON dining_tables (photo_url) WHERE photo_url IS NOT NULL;
-CREATE INDEX idx_hotel_rooms_photo_url ON hotel_rooms (photo_url) WHERE photo_url IS NOT NULL;
+CREATE INDEX idx_rooms_photo_url ON rooms (photo_url) WHERE photo_url IS NOT NULL;
 CREATE INDEX idx_user_accounts_profile_photo_url ON user_accounts (profile_photo_url) WHERE profile_photo_url IS NOT NULL;
 CREATE INDEX idx_customer_account_documents_file_upload
     ON customer_account_documents (file_upload_id);
@@ -82,6 +82,6 @@ GRANT SELECT (file_upload_id) ON customer_account_documents TO app_worker;
 GRANT SELECT (photo_url) ON staff_members TO app_worker;
 GRANT SELECT (photo_url) ON menu_items TO app_worker;
 GRANT SELECT (photo_url) ON dining_tables TO app_worker;
-GRANT SELECT (photo_url) ON hotel_rooms TO app_worker;
+GRANT SELECT (photo_url) ON rooms TO app_worker;
 GRANT SELECT (profile_photo_url) ON user_accounts TO app_worker;
 GRANT SELECT (logo_url, wallpaper_url, banner_image_url) ON storefront_settings TO app_worker;
