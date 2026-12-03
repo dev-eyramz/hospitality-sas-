@@ -20,8 +20,14 @@ export function AccessLinksPage() {
   const [mealTypes, setMealTypes] = useState<MealTypeOption[]>([]);
   const [balance, setBalance] = useState(0);
   const [currency, setCurrency] = useState<string | null>(null);
-  const [entityContact, setEntityContact] = useState<{ billingMode: string; adminEmail: string | null; contactAddress: string | null }>({
-    billingMode: '', adminEmail: null, contactAddress: null,
+  const [entityContact, setEntityContact] = useState<{
+    billingMode: string;
+    adminName: string | null;
+    adminEmail: string | null;
+    adminPhone: string | null;
+    contactAddress: string | null;
+  }>({
+    billingMode: '', adminName: null, adminEmail: null, adminPhone: null, contactAddress: null,
   });
   const [loading, setLoading] = useState(true);
   const [showLinkForm, setShowLinkForm] = useState(false);
@@ -41,7 +47,14 @@ export function AccessLinksPage() {
         api.get<LedgerEntry[]>(`/meal-booking/entities/${entityId}/ledger`, { limit: '50' }),
         api.get<{ balance: number }>(`/meal-booking/entities/${entityId}/balance`),
         api.get<MealTypeOption[]>('/meal-booking/meal-types'),
-        api.get<{ currency: string; billingMode: string; adminEmail: string | null; contactAddress: string | null }>(`/meal-booking/entities/${entityId}`),
+        api.get<{
+          currency: string;
+          billingMode: string;
+          adminName: string | null;
+          adminEmail: string | null;
+          adminPhone: string | null;
+          contactAddress: string | null;
+        }>(`/meal-booking/entities/${entityId}`),
         api.get<AdminAccessLink[]>(`/meal-booking/entities/${entityId}/admin-access-links`),
       ]);
       setLinks(linksData);
@@ -76,12 +89,21 @@ export function AccessLinksPage() {
 
   async function createAdminLink() {
     if (!entityId) return;
+    if (!entityContact.adminEmail?.trim()) {
+      showError('Enter the group admin email before generating the dashboard link.');
+      return;
+    }
     setCreatingAdminLink(true);
     setCopiedAdminLink(false);
     try {
       const created = await api.post<{ id: string; token: string; expiresAt: string }>(
         `/meal-booking/entities/${entityId}/admin-access-links`,
-        {},
+        {
+          adminName: entityContact.adminName?.trim() || null,
+          adminEmail: entityContact.adminEmail.trim(),
+          adminPhone: entityContact.adminPhone?.trim() || null,
+          contactAddress: entityContact.contactAddress?.trim() || null,
+        },
       );
       const url = new URL('/meal-portal/admin', window.location.origin);
       url.searchParams.set('token', created.token);
@@ -220,23 +242,43 @@ export function AccessLinksPage() {
                   Entity admin dashboard
                 </h2>
                 <p className="mt-1 max-w-2xl text-sm text-gray-600">
-                  Admins verify with the entity&apos;s registered email or phone. The dashboard link expires after 90 days and can be revoked here.
+                  Enter the group admin&apos;s contact details. The email is saved to this entity and used for verification. Links expire after 90 days and can be revoked here.
                 </p>
-                <dl className="mt-3 grid gap-x-8 gap-y-1 text-sm sm:grid-cols-2">
-                  <div><dt className="inline font-medium text-gray-700">Admin email: </dt><dd className="inline text-gray-600">{entityContact.adminEmail || 'Not provided'}</dd></div>
-                  <div><dt className="inline font-medium text-gray-700">Contact address: </dt><dd className="inline text-gray-600">{entityContact.contactAddress || 'Not provided'}</dd></div>
-                </dl>
               </div>
-              <button
-                type="button"
-                onClick={() => void createAdminLink()}
-                disabled={creatingAdminLink}
-                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
-              >
-                <Plus className="h-4 w-4" />
-                {creatingAdminLink ? 'Generating...' : 'Generate dashboard link'}
-              </button>
             </div>
+
+            <form onSubmit={event => { event.preventDefault(); void createAdminLink(); }} className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-sm font-medium text-gray-700">
+                Group admin name
+                <input value={entityContact.adminName ?? ''} onChange={event => setEntityContact(current => ({ ...current, adminName: event.target.value }))}
+                  className="mt-1 w-full rounded-md border px-3 py-2 text-sm" autoComplete="name" />
+              </label>
+              <label className="block text-sm font-medium text-gray-700">
+                Group admin email *
+                <input required type="email" value={entityContact.adminEmail ?? ''} onChange={event => setEntityContact(current => ({ ...current, adminEmail: event.target.value }))}
+                  className="mt-1 w-full rounded-md border px-3 py-2 text-sm" autoComplete="email" />
+              </label>
+              <label className="block text-sm font-medium text-gray-700">
+                Group admin phone
+                <input type="tel" value={entityContact.adminPhone ?? ''} onChange={event => setEntityContact(current => ({ ...current, adminPhone: event.target.value }))}
+                  className="mt-1 w-full rounded-md border px-3 py-2 text-sm" autoComplete="tel" />
+              </label>
+              <label className="block text-sm font-medium text-gray-700">
+                Contact address
+                <textarea value={entityContact.contactAddress ?? ''} onChange={event => setEntityContact(current => ({ ...current, contactAddress: event.target.value }))}
+                  maxLength={500} rows={2} className="mt-1 w-full rounded-md border px-3 py-2 text-sm" />
+              </label>
+              <div className="sm:col-span-2">
+                <button
+                  type="submit"
+                  disabled={creatingAdminLink}
+                  className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  <Plus className="h-4 w-4" />
+                  {creatingAdminLink ? 'Generating...' : 'Save contact and generate dashboard link'}
+                </button>
+              </div>
+            </form>
 
             {issuedAdminLink && (
               <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-3">

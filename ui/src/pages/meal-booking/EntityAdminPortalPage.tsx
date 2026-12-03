@@ -168,7 +168,7 @@ export default function EntityAdminPortalPage() {
     setStep('request');
   }
 
-  const noRegisteredContact = info && !info.hasEmail && !info.hasPhone;
+  const noRegisteredEmail = info && !info.hasEmail;
 
   return (
     <main className="min-h-screen bg-gray-50">
@@ -200,13 +200,13 @@ export default function EntityAdminPortalPage() {
                 Verify your identity
               </h2>
               <p className="mt-1 text-sm text-gray-600">
-                A code will be sent only to the contact registered for {info.adminName || 'this entity admin'}.
+                A code will be sent only to the registered email for {info.adminName || 'this entity admin'}.
               </p>
             </div>
 
-            {noRegisteredContact ? (
+            {noRegisteredEmail ? (
               <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">
-                This entity has no registered admin email or phone. Ask the tenant to update the admin contact before signing in.
+                This entity has no registered admin email. Ask the tenant to add the group admin&apos;s email before signing in.
               </p>
             ) : (
               <>

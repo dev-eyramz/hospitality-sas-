@@ -12,6 +12,9 @@ namespace HospitalitySaaS.Application.MealBooking;
 public sealed record EntityAdminAccessLinkDto(
     Guid Id, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, DateTimeOffset? RevokedAt);
 
+public sealed record CreateEntityAdminAccessLinkRequest(
+    string? AdminName, string? AdminEmail, string? AdminPhone, string? ContactAddress);
+
 public sealed record EntityAdminAccessLinkCreation(
     Guid Id, string Token, DateTimeOffset ExpiresAt);
 
@@ -71,16 +74,27 @@ public sealed class EntityAdminPortalService
     }
 
     public async Task<EntityAdminAccessLinkCreation?> CreateLinkAsync(
-        Guid tenantId, Guid entityId, CancellationToken ct)
+        Guid tenantId, Guid entityId, CreateEntityAdminAccessLinkRequest request, CancellationToken ct)
     {
-        var entityExists = await _db.ContractEntities.AsNoTracking()
-            .AnyAsync(entity => entity.TenantId == tenantId
+        var adminEmail = request.AdminEmail?.Trim();
+        if (string.IsNullOrWhiteSpace(adminEmail)
+            || !System.Net.Mail.MailAddress.TryCreate(adminEmail, out _))
+            throw new InvalidOperationException("Enter a valid group admin email before generating the dashboard link.");
+
+        var entity = await _db.ContractEntities
+            .FirstOrDefaultAsync(entity => entity.TenantId == tenantId
                 && entity.Id == entityId
                 && entity.Status == "ACTIVE", ct);
-        if (!entityExists)
+        if (entity is null)
             return null;
 
         var now = DateTimeOffset.UtcNow;
+        entity.AdminName = string.IsNullOrWhiteSpace(request.AdminName) ? null : request.AdminName.Trim();
+        entity.AdminEmail = adminEmail;
+        entity.AdminPhone = string.IsNullOrWhiteSpace(request.AdminPhone) ? null : request.AdminPhone.Trim();
+        entity.ContactAddress = string.IsNullOrWhiteSpace(request.ContactAddress) ? null : request.ContactAddress.Trim();
+        entity.UpdatedAt = now;
+
         var token = GenerateToken();
         var link = new EntityAdminAccessLink
         {

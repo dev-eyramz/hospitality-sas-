@@ -134,10 +134,18 @@ public class ContractEntitiesController : ControllerBase
 
     [HttpPost("{id:guid}/admin-access-links")]
     [Authorize(Roles = "Owner,Manager")]
-    public async Task<IActionResult> CreateAdminAccessLink(Guid id, CancellationToken ct)
+    public async Task<IActionResult> CreateAdminAccessLink(
+        Guid id, [FromBody] CreateEntityAdminAccessLinkRequest request, CancellationToken ct)
     {
-        var link = await _adminPortalService.CreateLinkAsync(RequireTenantId(), id, ct);
-        return link is null ? NotFound() : Ok(link);
+        try
+        {
+            var link = await _adminPortalService.CreateLinkAsync(RequireTenantId(), id, request, ct);
+            return link is null ? NotFound() : Ok(link);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
     }
 
     [HttpDelete("{id:guid}/admin-access-links/{linkId:guid}")]
