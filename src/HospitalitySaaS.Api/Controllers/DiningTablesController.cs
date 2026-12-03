@@ -1,5 +1,7 @@
+using System.Security.Claims;
 using System.Text.Json.Serialization;
 using HospitalitySaaS.Api.Common;
+using HospitalitySaaS.Application.Files;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
@@ -10,7 +12,7 @@ using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record TableDto(Guid Id, string Label, int SeatCapacity, string Status, Guid? SectionId, decimal? PosX, decimal? PosY);
+public record TableDto(Guid Id, string Label, int SeatCapacity, string Status, Guid? SectionId, decimal? PosX, decimal? PosY, string? PhotoUrl);
 public record CreateTableDto(Guid VenueId, string Label, int SeatCapacity, Guid? SectionId, decimal? PosX, decimal? PosY);
 public record UpdateTableDto(string? Label, int? SeatCapacity, Guid? SectionId, decimal? PosX, decimal? PosY);
 public record UpdateTableStatusDto(
@@ -24,11 +26,13 @@ public class DiningTablesController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
+    private readonly FileUploadService _fileUploadService;
 
-    public DiningTablesController(AppDbContext db, ITenantContext tenantContext)
+    public DiningTablesController(AppDbContext db, ITenantContext tenantContext, FileUploadService fileUploadService)
     {
         _db = db;
         _tenantContext = tenantContext;
+        _fileUploadService = fileUploadService;
     }
 
     [HttpGet]
@@ -37,7 +41,7 @@ public class DiningTablesController : ControllerBase
         var result = await _db.Set<DiningTable>().AsNoTracking()
             .Where(t => t.VenueId == venueId && t.IsActive)
             .OrderBy(t => t.Label)
-            .Select(t => new TableDto(t.Id, t.Label, t.SeatCapacity, t.Status.ToString(), t.SectionId, t.PosX, t.PosY))
+            .Select(t => new TableDto(t.Id, t.Label, t.SeatCapacity, t.Status.ToString(), t.SectionId, t.PosX, t.PosY, t.PhotoUrl))
             .ToPagedResultAsync(page, ct);
 
         return Ok(result);
@@ -53,8 +57,45 @@ public class DiningTablesController : ControllerBase
         return Ok(new
         {
             table.Id, table.VenueId, table.Label, table.SeatCapacity, Status = table.Status.ToString(),
-            table.SectionId, table.PosX, table.PosY
+            table.SectionId, table.PosX, table.PosY, table.PhotoUrl
         });
+    }
+
+    [HttpPost("{id:guid}/photos")]
+    [Authorize(Roles = "Owner,Manager")]
+    [RequestSizeLimit(10 * 1024 * 1024)]
+    public async Task<IActionResult> UploadPhoto(Guid id, IFormFile file, CancellationToken ct)
+    {
+        if (file is null || file.Length == 0)
+            return BadRequest(new { error = "No file was uploaded." });
+
+        var table = await _db.Set<DiningTable>().FirstOrDefaultAsync(item => item.Id == id && item.IsActive, ct);
+        if (table is null)
+            return NotFound();
+
+        var userIdValue = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        Guid? uploadedBy = Guid.TryParse(userIdValue, out var userId) ? userId : null;
+        await using var stream = file.OpenReadStream();
+        var result = await _fileUploadService.UploadAsync(
+            uploadedBy, file.FileName, file.ContentType, file.Length, stream, ct);
+        if (!result.Success || result.Url is null)
+            return BadRequest(new { error = result.Error ?? "Table photo upload failed." });
+
+        table.PhotoUrl = result.Url;
+        await _db.SaveChangesAsync(ct);
+        return Ok(new { photoUrl = result.Url });
+    }
+
+    [HttpDelete("{id:guid}/photos")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> DeletePhoto(Guid id, CancellationToken ct)
+    {
+        var table = await _db.Set<DiningTable>().FirstOrDefaultAsync(item => item.Id == id && item.IsActive, ct);
+        if (table is null)
+            return NotFound();
+        table.PhotoUrl = null;
+        await _db.SaveChangesAsync(ct);
+        return NoContent();
     }
 
     [HttpPost]

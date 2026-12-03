@@ -151,6 +151,7 @@ public class DiningTable : IMustHaveTenant
     public Guid? SectionId { get; set; }
     public decimal? PosX { get; set; }
     public decimal? PosY { get; set; }
+    public string? PhotoUrl { get; set; }
 
     public Venue? Venue { get; set; }
 }

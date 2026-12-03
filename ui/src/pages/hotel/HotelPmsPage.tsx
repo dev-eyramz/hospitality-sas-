@@ -5,6 +5,7 @@ import {
   customersApi,
   financeApi,
   hotelPmsApi,
+  venuesApi,
   type CustomerDto,
   type FinanceAccountDto,
   type HotelChargeCodeDto,
@@ -31,20 +32,29 @@ import {
 } from '../../lib/services';
 import { EmptyState, LoadingSpinner, VenueSelector } from '../../components/shared';
 import { useAuth } from '../../hooks/useAuth';
+import { useApi } from '../../hooks/useApi';
 
 type HotelTab = 'reservations' | 'rooms' | 'housekeeping' | 'setup' | 'folios' | 'reports';
 
-function localDate(value = new Date()) {
-  const year = value.getFullYear();
-  const month = String(value.getMonth() + 1).padStart(2, '0');
-  const day = String(value.getDate()).padStart(2, '0');
+function localDate(value = new Date(), timeZone?: string) {
+  const options: Intl.DateTimeFormatOptions = {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  };
+  if (timeZone) options.timeZone = timeZone;
+  const parts = new Intl.DateTimeFormat('en-CA', options).formatToParts(value);
+  const year = parts.find(part => part.type === 'year')?.value;
+  const month = parts.find(part => part.type === 'month')?.value;
+  const day = parts.find(part => part.type === 'day')?.value;
+  if (!year || !month || !day) throw new Error('Could not determine the property-local date.');
   return `${year}-${month}-${day}`;
 }
 
-function dateOffset(days: number) {
-  const value = new Date();
-  value.setDate(value.getDate() + days);
-  return localDate(value);
+function dateOffset(days: number, value = new Date(), timeZone?: string) {
+  const offsetDate = new Date(`${localDate(value, timeZone)}T00:00:00.000Z`);
+  offsetDate.setUTCDate(offsetDate.getUTCDate() + days);
+  return offsetDate.toISOString().slice(0, 10);
 }
 
 function displayStringList(json: string) {
@@ -95,6 +105,13 @@ export function HotelPmsPage() {
       || (id === 'folios' && (canFrontDesk || canFinance))
       || (id === 'reports' && canFinance));
   const [venueId, setVenueId] = useState('');
+  const { data: selectedVenue, error: propertyError } = useApi(
+    () => venueId ? venuesApi.get(venueId) : Promise.resolve(null),
+    [venueId],
+    !!venueId,
+  );
+  const venueTimeZone = selectedVenue?.timeZone || 'UTC';
+  const venueLocalToday = selectedVenue ? localDate(new Date(), venueTimeZone) : localDate();
   const [tab, setTab] = useState<HotelTab>(housekeepingOnly ? 'housekeeping' : canFinance && !canFrontDesk && !isManager ? 'folios' : 'reservations');
   const [roomTypes, setRoomTypes] = useState<HotelRoomTypeDto[]>([]);
   const [rooms, setRooms] = useState<HotelRoomDto[]>([]);
@@ -198,6 +215,18 @@ export function HotelPmsPage() {
   });
   const [taskForm, setTaskForm] = useState({ roomId: '', priority: 'Normal' });
 
+  useEffect(() => {
+    if (!venueId || !selectedVenue) return;
+    const today = localDate(new Date(), venueTimeZone);
+    setReportDate(today);
+    setPostChargeForm(current => ({ ...current, businessDate: today }));
+    setReservationForm(current => ({
+      ...current,
+      checkIn: today,
+      checkOut: dateOffset(1, new Date(), venueTimeZone),
+    }));
+  }, [venueId, selectedVenue, venueTimeZone]);
+
   const load = useCallback(async () => {
     if (!venueId) return;
     setLoading(true);
@@ -219,7 +248,7 @@ export function HotelPmsPage() {
         hotelPmsApi.roomTypes(venueId),
         hotelPmsApi.rooms(venueId),
         hotelPmsApi.guests(),
-        hotelPmsApi.reservations(venueId, { from: localDate() }),
+        hotelPmsApi.reservations(venueId, { from: venueLocalToday }),
         hotelPmsApi.housekeeping(venueId),
         hotelPmsApi.ratePlans(venueId),
         hotelPmsApi.chargeCodes(venueId),
@@ -304,7 +333,7 @@ export function HotelPmsPage() {
     } finally {
       setLoading(false);
     }
-  }, [venueId, housekeepingOnly, canFrontDesk]);
+  }, [venueId, venueLocalToday, housekeepingOnly, canFrontDesk]);
 
   const refreshFolio = useCallback(async () => {
     if (!selectedFolioId) {
@@ -964,9 +993,19 @@ export function HotelPmsPage() {
         <div className="w-full shrink-0 sm:w-72">
           <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-500">Property</label>
           <VenueSelector value={venueId} onChange={setVenueId} />
+          {selectedVenue && (
+            <p className="mt-1 text-right text-xs text-gray-500">
+              Property time zone {venueTimeZone} · Check-in {selectedVenue.hotelCheckInTime?.slice(0, 5) ?? '15:00'} · Check-out {selectedVenue.hotelCheckOutTime?.slice(0, 5) ?? '11:00'}
+            </p>
+          )}
         </div>
       </section>
 
+      {propertyError && (
+        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          Property time settings could not be loaded: {propertyError}
+        </p>
+      )}
       {error && (
         <div role="alert" className="flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-3">
           <div className="min-w-0">

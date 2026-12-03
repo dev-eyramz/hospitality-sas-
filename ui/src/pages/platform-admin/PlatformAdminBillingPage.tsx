@@ -414,7 +414,7 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
         planKey: form.planKey.trim(),
         displayName: form.displayName.trim(),
         description: form.description.trim() || null,
-        monthlyPrice: Number(form.monthlyPrice),
+        monthlyPrice: form.monthlyPrice.trim() === '' ? null : Number(form.monthlyPrice),
         annualPrice: form.annualPrice.trim() === '' ? null : Number(form.annualPrice),
         discountType: form.discountType,
         discountValue: form.discountType === 'none' ? null : Number(form.discountValue),
@@ -468,7 +468,7 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
       planKey: plan.planKey,
       displayName: plan.displayName,
       description: plan.description || '',
-      monthlyPrice: String(plan.monthlyPrice),
+      monthlyPrice: plan.monthlyPrice == null ? '' : String(plan.monthlyPrice),
       annualPrice: plan.annualPrice == null ? '' : String(plan.annualPrice),
       discountType: plan.discountType,
       discountValue: plan.discountValue == null ? '' : String(plan.discountValue),
@@ -590,11 +590,10 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
               type="number"
               min="0"
               step="0.01"
-              required
               value={form.monthlyPrice}
               onChange={e => setForm(f => ({ ...f, monthlyPrice: e.target.value }))}
               className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-              placeholder="0.00"
+              placeholder="Set price later"
             />
           </div>
           <div>
@@ -808,7 +807,7 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
                       </div>
                     </td>
                     <td className="px-4 py-3 text-sm text-slate-700">
-                      <div>{plan.currency} {plan.monthlyPrice.toFixed(2)} / month</div>
+                      <div>{plan.monthlyPrice == null ? 'Monthly price not configured' : `${plan.currency} ${plan.monthlyPrice.toFixed(2)} / month`}</div>
                       <div className="text-xs text-slate-500">{plan.annualPrice == null ? 'Annual unavailable' : `${plan.currency} ${plan.annualPrice.toFixed(2)} / year`}</div>
                     </td>
                     <td className="px-4 py-3 text-sm text-slate-700">

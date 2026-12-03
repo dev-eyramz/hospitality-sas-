@@ -86,7 +86,7 @@ export function PlatformAdminPaymentAccountsPage() {
       return;
     }
     const tenantName = tenantNames.get(selected.tenantId) ?? selected.tenantId;
-    if (!await confirmAction(`Transfer GHS ${value.toFixed(2)} for ${tenantName} from collection to payout? This submits a real provider transfer.`)) return;
+    if (!await confirmAction(`Transfer ${formatAmount(value, selected.collectionCurrency)} for ${tenantName} from collection to payout? This submits a real provider transfer.`)) return;
     setBusy(true);
     setActionError('');
     setMessage('');

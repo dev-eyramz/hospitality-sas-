@@ -160,6 +160,7 @@ public class TenantResolutionMiddleware
         path.StartsWithSegments("/api/v1/auth") ||
         path.StartsWithSegments("/api/v1/riders") ||
         path.StartsWithSegments("/rider") ||
+        path.StartsWithSegments("/uploads") ||
         // The platform-owner back office is deliberately cross-tenant —
         // there's no subdomain to resolve, and its controllers are
         // gated by the PlatformAdminOnly claim-based policy instead

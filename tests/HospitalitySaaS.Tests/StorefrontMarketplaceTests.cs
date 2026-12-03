@@ -1,5 +1,6 @@
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
+using HospitalitySaaS.Application.Storefront;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -10,6 +11,26 @@ namespace HospitalitySaaS.Tests;
 
 public sealed class StorefrontMarketplaceTests
 {
+    [Theory]
+    [InlineData("Bad Name")]
+    [InlineData("terms")]
+    [InlineData("two--hyphens")]
+    public async Task StorefrontSettingsRejectInvalidOrReservedSlugs(string slug)
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql("Host=localhost;Database=not_used;Username=not_used;Password=not_used")
+            .Options;
+        await using var db = new AppDbContext(options, new TenantContext());
+        var service = new StorefrontSettingsService(db, new TenantContext());
+
+        var result = await service.UpsertAsync(
+            StorefrontSettingsService.Defaults with { StorefrontSlug = slug },
+            CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Contains("Storefront slug", result.Error);
+    }
+
     [Fact]
     public async Task MarketplaceDirectoryIgnoresHostAndTenantHeader()
     {

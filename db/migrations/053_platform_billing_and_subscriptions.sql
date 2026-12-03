@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS platform_subscription_plans (
     plan_key TEXT NOT NULL UNIQUE,        -- 'starter', 'professional', 'enterprise'
     display_name TEXT NOT NULL,
     description TEXT,
-    monthly_price NUMERIC(12,2) NOT NULL DEFAULT 0,
+    monthly_price NUMERIC(12,2),
     annual_price NUMERIC(12,2),           -- nullable: null = annual not offered
     currency TEXT NOT NULL DEFAULT 'GHS',
     max_venues INT,                       -- null = unlimited
@@ -114,9 +114,9 @@ CREATE TABLE IF NOT EXISTS platform_billing_config (
 -- 5. Seed default subscription plans
 -- =========================================================================
 INSERT INTO platform_subscription_plans (plan_key, display_name, description, monthly_price, annual_price, max_venues, max_staff, sort_order) VALUES
-    ('starter', 'Starter', 'Perfect for small restaurants getting started', 29.00, 290.00, 1, 10, 1),
-    ('professional', 'Professional', 'For growing restaurants with multiple locations', 79.00, 790.00, 5, 50, 2),
-    ('enterprise', 'Enterprise', 'For large restaurant chains with unlimited needs', 199.00, 1990.00, NULL, NULL, 3)
+    ('starter', 'Starter', 'Perfect for small restaurants getting started', NULL, NULL, 1, 10, 1),
+    ('professional', 'Professional', 'For growing restaurants with multiple locations', NULL, NULL, 5, 50, 2),
+    ('enterprise', 'Enterprise', 'For large restaurant chains with unlimited needs', NULL, NULL, NULL, NULL, 3)
 ON CONFLICT (plan_key) DO NOTHING;
 
 -- =========================================================================

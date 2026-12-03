@@ -51,6 +51,11 @@ public sealed class StorefrontModelTests
         Assert.Equal("shop_name", settings.FindProperty(nameof(StorefrontSettings.ShopName))?.GetColumnName(settingsTable));
         Assert.Equal("terms_and_conditions", settings.FindProperty(nameof(StorefrontSettings.TermsAndConditions))?.GetColumnName(settingsTable));
         Assert.Equal("privacy_policy", settings.FindProperty(nameof(StorefrontSettings.PrivacyPolicy))?.GetColumnName(settingsTable));
+        Assert.Equal("storefront_slug", settings.FindProperty(nameof(StorefrontSettings.StorefrontSlug))?.GetColumnName(settingsTable));
+        Assert.Equal("banner_image_url", settings.FindProperty(nameof(StorefrontSettings.BannerImageUrl))?.GetColumnName(settingsTable));
+        Assert.Equal("header_content", settings.FindProperty(nameof(StorefrontSettings.HeaderContent))?.GetColumnName(settingsTable));
+        Assert.Equal("footer_content", settings.FindProperty(nameof(StorefrontSettings.FooterContent))?.GetColumnName(settingsTable));
+        Assert.Equal("product_transition", settings.FindProperty(nameof(StorefrontSettings.ProductTransition))?.GetColumnName(settingsTable));
     }
 
     [Fact]

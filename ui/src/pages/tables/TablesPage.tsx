@@ -48,11 +48,13 @@ export function TablesPage() {
 
   const [showModal, setShowModal] = useState(false);
   const [form, setForm] = useState({ label: '', seatCapacity: '4', sectionId: '' });
+  const [newPhoto, setNewPhoto] = useState<File | null>(null);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [editTable, setEditTable] = useState<DiningTableDto | null>(null);
   const [editForm, setEditForm] = useState({ label: '', seatCapacity: '', sectionId: '' });
+  const [editPhoto, setEditPhoto] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [sectionForm, setSectionForm] = useState({ name: '' });
@@ -103,13 +105,25 @@ export function TablesPage() {
     setCreating(true);
     setFormError(null);
     try {
-      await diningTablesApi.create({
+      const created = await diningTablesApi.create({
         venueId,
         label: form.label.trim(),
         seatCapacity: parseInt(form.seatCapacity, 10) || 4,
         sectionId: form.sectionId || null,
       });
+      if (newPhoto) {
+        try {
+          await diningTablesApi.uploadPhoto(created.id, newPhoto);
+        } catch (photoError) {
+          setShowModal(false);
+          setNewPhoto(null);
+          setFormError(`Table created, but its photo could not be uploaded: ${photoError instanceof Error ? photoError.message : 'Photo upload failed.'}`);
+          refresh();
+          return;
+        }
+      }
       setShowModal(false);
+      setNewPhoto(null);
       setForm({ label: '', seatCapacity: '4', sectionId: '' });
       flashSuccess('Table created');
       refresh();
@@ -130,7 +144,9 @@ export function TablesPage() {
         seatCapacity: parseInt(editForm.seatCapacity, 10) || 4,
         sectionId: editForm.sectionId || null,
       });
+      if (editPhoto) await diningTablesApi.uploadPhoto(editTable.id, editPhoto);
       setEditTable(null);
+      setEditPhoto(null);
       flashSuccess('Table updated');
       refresh();
     } catch (err) {
@@ -290,13 +306,15 @@ export function TablesPage() {
                 <label className="flex items-center justify-center gap-2 text-xs text-gray-500 mb-1 cursor-pointer">
                   <input type="checkbox" checked={combineSelection.includes(table.id)} onChange={() => toggleCombine(table.id)} /> combine
                 </label>
-                <Armchair size={28} className="mx-auto mb-1 opacity-60" />
+                {table.photoUrl
+                  ? <img src={table.photoUrl} alt={`${table.label} dining table`} className="mb-2 h-28 w-full rounded-md object-cover" />
+                  : <Armchair size={28} className="mx-auto mb-1 opacity-60" />}
                 <p className="font-semibold text-gray-900">{table.label}</p>
                 <p className="text-sm text-gray-600">{table.seatCapacity} seats</p>
                 <p className="text-xs text-gray-500 mt-0.5">{table.sectionId ? (sectionById.get(table.sectionId)?.name ?? 'Section') : 'No section'}</p>
                 <span className={`inline-block mt-2 text-xs font-medium px-2 py-0.5 rounded-full ${statusColors[table.status] ?? 'bg-gray-100 text-gray-700'}`}>{table.status}</span>
                 <div className="flex gap-1 mt-3 pt-2 border-t border-gray-100 justify-center">
-                  <button onClick={() => { setEditTable(table); setEditForm({ label: table.label, seatCapacity: String(table.seatCapacity), sectionId: table.sectionId ?? '' }); setFormError(null); }} className="btn-ghost text-xs py-1 flex items-center gap-0.5"><Edit2 size={10} /> Edit</button>
+                  <button onClick={() => { setEditTable(table); setEditPhoto(null); setEditForm({ label: table.label, seatCapacity: String(table.seatCapacity), sectionId: table.sectionId ?? '' }); setFormError(null); }} className="btn-ghost text-xs py-1 flex items-center gap-0.5"><Edit2 size={10} /> Edit</button>
                   <button onClick={() => handleDelete(table)} className="btn-ghost text-xs py-1 text-red-600 flex items-center gap-0.5"><Trash2 size={10} /></button>
                 </div>
                 <div className="flex gap-1 mt-1 justify-center flex-wrap">
@@ -411,6 +429,11 @@ export function TablesPage() {
                 {(sections ?? []).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Table photo</label>
+              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={event => setNewPhoto(event.target.files?.[0] ?? null)} className="input-field" />
+              {newPhoto && <p className="mt-1 text-xs text-gray-500">{newPhoto.name}</p>}
+            </div>
             <div className="flex justify-end gap-3 pt-2">
               <button onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button>
               <button onClick={handleCreate} disabled={creating || !form.label.trim()} className="btn-primary">{creating ? 'Creating...' : 'Create Table'}</button>
@@ -431,6 +454,23 @@ export function TablesPage() {
                 <option value="">No section</option>
                 {(sections ?? []).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Table photo</label>
+              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={event => setEditPhoto(event.target.files?.[0] ?? null)} className="input-field" />
+              {editPhoto && <p className="mt-1 text-xs text-gray-500">{editPhoto.name}</p>}
+              {!editPhoto && editTable.photoUrl && <img src={editTable.photoUrl} alt={editTable.label} className="mt-2 h-28 w-40 rounded-md object-cover" />}
+              {editTable.photoUrl && <button type="button" onClick={async () => {
+                setFormError(null);
+                try {
+                  await diningTablesApi.deletePhoto(editTable.id);
+                  setEditTable({ ...editTable, photoUrl: null });
+                  setEditPhoto(null);
+                  refresh();
+                } catch (deleteError) {
+                  setFormError(deleteError instanceof Error ? deleteError.message : 'Could not remove the table photo.');
+                }
+              }} className="mt-2 text-sm text-red-700 hover:underline">Remove photo</button>}
             </div>
             <div className="flex justify-end gap-3 pt-2">
               <button onClick={() => setEditTable(null)} className="btn-secondary">Cancel</button>

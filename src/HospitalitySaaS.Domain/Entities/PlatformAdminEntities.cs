@@ -158,7 +158,7 @@ public class PlatformSubscriptionPlan
     public string PlanKey { get; set; } = string.Empty;  // 'starter', 'professional', 'enterprise'
     public string DisplayName { get; set; } = string.Empty;
     public string? Description { get; set; }
-    public decimal MonthlyPrice { get; set; }
+    public decimal? MonthlyPrice { get; set; }
     public decimal? AnnualPrice { get; set; }
     public string DiscountType { get; set; } = "none";
     public decimal? DiscountValue { get; set; }

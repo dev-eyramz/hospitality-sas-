@@ -1,5 +1,5 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
-import { StorefrontSettingsProvider } from './hooks/useStorefrontSettings';
+import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom';
+import { StorefrontSettingsProvider, useStorefrontSettings } from './hooks/useStorefrontSettings';
 import { CustomerAuthProvider } from './hooks/useCustomerAuth';
 import { BrowsePage } from './pages/BrowsePage';
 import { StorefrontLegalPage } from './pages/StorefrontLegalPage';
@@ -95,6 +95,18 @@ function TenantStorefrontRoutes() {
           </RequireCustomerAuth>
         }
       />
+      <Route path="/:slug" element={<StorefrontSlugRoute />} />
     </Routes>
   );
+}
+
+function StorefrontSlugRoute() {
+  const { settings, error } = useStorefrontSettings();
+  const { slug } = useParams();
+
+  if (!settings) {
+    return <p role={error ? 'alert' : 'status'} className="p-6 text-center text-sm text-gray-500">{error ?? 'Loading storefront…'}</p>;
+  }
+  if (!settings.storefrontSlug || slug !== settings.storefrontSlug) return <Navigate to="/" replace />;
+  return <BrowsePage />;
 }

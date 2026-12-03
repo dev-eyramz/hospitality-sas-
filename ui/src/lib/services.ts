@@ -97,8 +97,8 @@ export interface VenueTimeZoneDto { id: string; displayName: string; }
 export interface CreateVenueRequest { name: string; venueType: string; timeZone?: string; }
 
 export const venuesApi = {
-  list: () =>
-    api.get<VenueDto[]>('/venues'),
+  list: (activeOnly = true) =>
+    api.get<VenueDto[]>('/venues', { activeOnly: String(activeOnly) }),
 
   get: (id: string) =>
     api.get<VenueDto>(`/venues/${id}`),
@@ -417,7 +417,7 @@ export const inventoryApi = {
 export interface MenuItemDto {
   id: string; name: string; category: string | null; price: number;
   isAvailable: boolean; kitchenStationId: string | null; photoUrl: string | null;
-  menuCategoryId: string | null; sku: string | null;
+  menuCategoryId: string | null; sku: string | null; description?: string | null; currencyCode?: string | null;
 }
 export interface CreateMenuItemRequest {
   venueId: string; name: string; description?: string; category?: string;
@@ -1110,7 +1110,7 @@ export const waitlistApi = {
 // ─── Dining Tables & Sections ──────────────────────────────────────
 export interface DiningTableDto {
   id: string; label: string; seatCapacity: number; status: string;
-  sectionId?: string | null; posX?: number | null; posY?: number | null;
+  sectionId?: string | null; posX?: number | null; posY?: number | null; photoUrl?: string | null;
 }
 export interface DiningSectionDto { id: string; venueId: string; name: string; }
 export interface ServerSectionAssignmentDto {
@@ -1130,6 +1130,15 @@ export const diningTablesApi = {
 
   update: (id: string, data: { label?: string; seatCapacity?: number; sectionId?: string | null; posX?: number; posY?: number }) =>
     api.put<void>(`/dining-tables/${id}`, data),
+
+  uploadPhoto: (id: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api.postFormData<{ photoUrl: string }>(`/dining-tables/${id}/photos`, form);
+  },
+
+  deletePhoto: (id: string) =>
+    api.delete<void>(`/dining-tables/${id}/photos`),
 
   updateStatus: (id: string, status: string) =>
     api.post<void>(`/dining-tables/${id}/status`, { status }),
@@ -1806,7 +1815,7 @@ export interface SubscriptionPlanDto {
   planKey: string;
   displayName: string;
   description: string | null;
-  monthlyPrice: number;
+  monthlyPrice: number | null;
   annualPrice: number | null;
   discountType: 'none' | 'percentage' | 'fixed';
   discountValue: number | null;

@@ -47,7 +47,7 @@ public sealed class HotelPmsWorkflowTests
                 """
                 INSERT INTO venues
                     (id, tenant_id, name, venue_type, timezone, hotel_early_check_in_minutes)
-                VALUES (@venueId, @tenantId, 'PMS test venue', 'Restaurant', 'UTC', 1440);
+                VALUES (@venueId, @tenantId, 'PMS test venue', 'Restaurant', NULL, 1440);
                 """,
                 connection))
             {

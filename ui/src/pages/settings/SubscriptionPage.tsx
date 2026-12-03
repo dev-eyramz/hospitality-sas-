@@ -36,9 +36,11 @@ export function SubscriptionPage() {
     useApi(() => tenantSubscriptionApi.invoices());
   const { data: paymentOptions, error: paymentOptionsError } =
     useApi(() => tenantSubscriptionApi.paymentPartners() as Promise<TenantSubscriptionPaymentOptionsDto>);
-  const { data: entitlements } = useApi(() => tenantSubscriptionApi.entitlements() as Promise<TenantEntitlementsResponse>);
+  const { data: entitlements, loading: entitlementsLoading, error: entitlementsError, refresh: refreshEntitlements } =
+    useApi(() => tenantSubscriptionApi.entitlements() as Promise<TenantEntitlementsResponse>);
   const { data: usage } = useApi(() => tenantSubscriptionApi.usage() as Promise<TenantUsageSummaryDto[]>);
-  const { data: moduleCatalog } = useApi(() => tenantSubscriptionApi.modules() as Promise<PlatformModuleDto[]>);
+  const { data: moduleCatalog, refresh: refreshModuleCatalog } =
+    useApi(() => tenantSubscriptionApi.modules() as Promise<PlatformModuleDto[]>);
   const { data: addonCatalog, error: addonsError, refresh: refreshAddons } =
     useApi(() => tenantSubscriptionApi.addons() as Promise<TenantAddonCatalogDto>);
   const [selectedPlanId, setSelectedPlanId] = useState('');
@@ -277,7 +279,9 @@ export function SubscriptionPage() {
                     {plan.description && <span className="mt-2 block text-sm text-gray-600">{plan.description}</span>}
                     {!!plan.bundleKeys?.length && <span className="mt-3 block text-xs font-medium uppercase tracking-wide text-brand-700">Includes {plan.bundleKeys.map(key => key.toUpperCase()).join(' + ')}</span>}
                     <span className="mt-4 block text-2xl font-bold text-gray-900">
-                      {price === null ? 'Annual unavailable' : formatAmount(price, plan.currency)}
+                      {price === null
+                        ? billingCycle === 'annual' ? 'Annual unavailable' : 'Price not configured'
+                        : formatAmount(price, plan.currency)}
                     </span>
                     {listedPrice != null && price != null && price < listedPrice && (
                       <span className="block text-xs text-gray-500">
@@ -381,10 +385,21 @@ export function SubscriptionPage() {
       </section>
 
       <section className="card p-5 space-y-3">
-        <div>
-          <h3 className="font-semibold">Module entitlements</h3>
-          <p className="text-xs text-gray-500">Modules included by your plan/add-ons. Unentitled module APIs are hard-blocked.</p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="font-semibold">Module entitlements</h3>
+            <p className="text-xs text-gray-500">Modules included by your plan/add-ons. Unentitled module APIs are hard-blocked.</p>
+          </div>
+          <button
+            type="button"
+            className="btn-secondary text-sm"
+            disabled={entitlementsLoading}
+            onClick={() => void Promise.all([refreshPlans(), refreshModuleCatalog(), refreshEntitlements()])}
+          >
+            {entitlementsLoading ? 'Refreshing…' : 'Refresh package details'}
+          </button>
         </div>
+        {entitlementsError && <ErrorBanner error={entitlementsError} onRetry={refreshEntitlements} />}
         {entitlements?.legacyAllowAll && <p className="text-sm text-amber-700 bg-amber-50 rounded-sm p-2">Legacy/unscoped subscription state detected; entitlements are not hard-blocked until plan/module mappings are configured.</p>}
         <div className="flex flex-wrap gap-2">
           {(entitlements?.entitlements ?? []).map(e => (
@@ -393,7 +408,8 @@ export function SubscriptionPage() {
               <span className="text-gray-400">· {e.source}</span>
             </span>
           ))}
-          {!entitlements?.entitlements?.length && <p className="text-sm text-gray-500">No entitlements found.</p>}
+          {entitlementsLoading && <p className="text-sm text-gray-500">Loading package entitlements…</p>}
+          {!entitlementsLoading && !entitlementsError && !entitlements?.entitlements?.length && <p className="text-sm text-gray-500">No entitlements found.</p>}
         </div>
       </section>
 

@@ -197,13 +197,18 @@ public class CustomerRegistrationFile : IMustHaveTenant
 public class StorefrontSettings : IMustHaveTenant
 {
     public Guid TenantId { get; set; }
+    public string? StorefrontSlug { get; set; }
     public string? ShopName { get; set; }
     public string? Tagline { get; set; }
     public string? Description { get; set; }
+    public string? HeaderContent { get; set; }
+    public string? FooterContent { get; set; }
     public string? LogoUrl { get; set; }
+    public string? BannerImageUrl { get; set; }
     public string? PrimaryColor { get; set; }
     public string? WallpaperUrl { get; set; }
     public string ProductHoverEffect { get; set; } = "lift";
+    public string ProductTransition { get; set; } = "smooth";
     public string? TermsAndConditions { get; set; }
     public string? PrivacyPolicy { get; set; }
     public string? ContactPhone { get; set; }

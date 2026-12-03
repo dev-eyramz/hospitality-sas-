@@ -12,7 +12,10 @@ using HospitalitySaaS.Api.Security;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record MenuItemDto(Guid Id, string Name, string? Category, decimal Price, bool IsAvailable, Guid? KitchenStationId, string? PhotoUrl, Guid? MenuCategoryId, string? Sku = null);
+public record MenuItemDto(
+    Guid Id, string Name, string? Category, decimal Price, bool IsAvailable,
+    Guid? KitchenStationId, string? PhotoUrl, Guid? MenuCategoryId,
+    string? Sku = null, string? Description = null, string? CurrencyCode = null);
 public record CreateMenuItemDto(Guid VenueId, string Name, string? Description, string? Category, decimal Price, Guid? KitchenStationId, Guid? MenuCategoryId = null, string? Sku = null);
 public record AddIngredientDto(Guid InventoryItemId, decimal QuantityRequired);
 public record SetAvailabilityDto(bool IsAvailable, string? Reason);
@@ -51,7 +54,13 @@ public class MenuItemsController : ControllerBase
 
         var result = await query
             .OrderBy(m => m.Category).ThenBy(m => m.Name)
-            .Select(m => new MenuItemDto(m.Id, m.Name, m.Category, m.Price, m.IsAvailable, m.KitchenStationId, m.PhotoUrl, m.MenuCategoryId, m.Sku))
+            .Select(m => new MenuItemDto(
+                m.Id, m.Name, m.Category, m.Price, m.IsAvailable, m.KitchenStationId,
+                m.PhotoUrl, m.MenuCategoryId, m.Sku, m.Description,
+                m.Venue!.CurrencyCode ?? _db.Tenants
+                    .Where(tenant => tenant.Id == m.TenantId)
+                    .Select(tenant => tenant.CurrencyCode)
+                    .FirstOrDefault()))
             .ToPagedResultAsync(page, ct);
 
         return Ok(result);
@@ -98,15 +107,21 @@ public class MenuItemsController : ControllerBase
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> Get(Guid id, CancellationToken ct)
     {
-        var item = await _db.Set<MenuItem>().AsNoTracking().FirstOrDefaultAsync(m => m.Id == id, ct);
-        if (item is null || !item.IsActive)
+        var item = await _db.Set<MenuItem>().AsNoTracking()
+            .Where(menuItem => menuItem.Id == id && menuItem.IsActive)
+            .Select(menuItem => new MenuItemDto(
+                menuItem.Id, menuItem.Name, menuItem.Category, menuItem.Price,
+                menuItem.IsAvailable, menuItem.KitchenStationId, menuItem.PhotoUrl,
+                menuItem.MenuCategoryId, menuItem.Sku, menuItem.Description,
+                menuItem.Venue!.CurrencyCode ?? _db.Tenants
+                    .Where(tenant => tenant.Id == menuItem.TenantId)
+                    .Select(tenant => tenant.CurrencyCode)
+                    .FirstOrDefault()))
+            .FirstOrDefaultAsync(ct);
+        if (item is null)
             return NotFound();
 
-        return Ok(new
-        {
-            item.Id, item.VenueId, item.Name, item.Description, item.Category, item.MenuCategoryId,
-            item.Price, item.IsAvailable, item.KitchenStationId, item.PhotoUrl, item.Sku, item.CreatedAt
-        });
+        return Ok(item);
     }
 
     /// <summary>

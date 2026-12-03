@@ -16,6 +16,21 @@ type PermissionItem = {
 };
 
 type JobRoleOption = { roleKey: string; name: string; isCustom: boolean; isAssignable: boolean };
+const BUILT_IN_JOB_ROLES: JobRoleOption[] = [
+  { roleKey: 'GeneralStaff', name: 'General staff', isCustom: false, isAssignable: true },
+  { roleKey: 'FrontDesk', name: 'Front desk', isCustom: false, isAssignable: true },
+  { roleKey: 'Housekeeping', name: 'Housekeeping', isCustom: false, isAssignable: true },
+  { roleKey: 'Finance', name: 'Finance', isCustom: false, isAssignable: true },
+  { roleKey: 'PayrollHr', name: 'Payroll / HR', isCustom: false, isAssignable: true },
+  { roleKey: 'RestaurantOperations', name: 'Restaurant operations', isCustom: false, isAssignable: true },
+  { roleKey: 'KitchenManager', name: 'Kitchen manager', isCustom: false, isAssignable: true },
+  { roleKey: 'KitchenStaff', name: 'Kitchen staff', isCustom: false, isAssignable: true },
+  { roleKey: 'InventoryPurchasing', name: 'Inventory / purchasing', isCustom: false, isAssignable: true },
+  { roleKey: 'Server', name: 'Server', isCustom: false, isAssignable: true },
+  { roleKey: 'Host', name: 'Host', isCustom: false, isAssignable: true },
+  { roleKey: 'Bartender', name: 'Bartender', isCustom: false, isAssignable: true },
+  { roleKey: 'Cashier', name: 'Cashier', isCustom: false, isAssignable: true },
+];
 
 export function UserAccessPage() {
   const { user } = useAuth();
@@ -41,7 +56,8 @@ export function UserAccessPage() {
   const [permissionSaving, setPermissionSaving] = useState(false);
   const [permissionSearch, setPermissionSearch] = useState('');
   const [permissionMessage, setPermissionMessage] = useState('');
-  const [roleOptions, setRoleOptions] = useState<JobRoleOption[]>([]);
+  const [roleOptions, setRoleOptions] = useState<JobRoleOption[]>(BUILT_IN_JOB_ROLES);
+  const [rolesError, setRolesError] = useState('');
   const [rolesLoading, setRolesLoading] = useState(false);
   const [newRoleName, setNewRoleName] = useState('');
   const [roleNameEdit, setRoleNameEdit] = useState('');
@@ -69,13 +85,15 @@ export function UserAccessPage() {
       .then(roles => {
         if (cancelled) return;
         setRoleOptions(roles);
+        setRolesError('');
         setPermissionRole(current => roles.some(role => role.roleKey === current)
           ? current
           : roles.find(role => role.isAssignable)?.roleKey ?? roles[0]?.roleKey ?? '');
       })
       .catch(loadError => {
         if (!cancelled) {
-          setRoleOptions([]);
+          setRoleOptions(BUILT_IN_JOB_ROLES);
+          setRolesError(loadError instanceof Error ? loadError.message : 'Failed to load tenant roles.');
           setPermissionMessage(loadError instanceof Error ? loadError.message : 'Failed to load tenant roles.');
         }
       })
@@ -296,9 +314,7 @@ export function UserAccessPage() {
         {isOwner && <fieldset className="min-w-0 flex-1">
           <legend className="mb-1 text-sm font-medium text-gray-700">Operational roles</legend>
           {rolesLoading ? <p className="text-sm text-gray-500">Loading tenant roles…</p>
-            : roleOptions.filter(role => role.isAssignable).length === 0
-              ? <p role="alert" className="text-sm text-red-700">Tenant roles could not be loaded. Refresh before inviting staff.</p>
-              : <div className="flex flex-wrap gap-2">
+            : <div className="flex flex-wrap gap-2">
                 {roleOptions.filter(role => role.isAssignable).map(role => (
                   <label key={role.roleKey} className="flex items-center gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-700">
                     <input
@@ -313,6 +329,7 @@ export function UserAccessPage() {
                   </label>
                 ))}
               </div>}
+          {rolesError && <p role="alert" className="mt-2 text-sm text-amber-700">Custom tenant roles could not be loaded; built-in operational roles are available. {rolesError}</p>}
         </fieldset>}
         <button type="submit" disabled={inviting || !inviteEmail.trim() || rolesLoading || (isOwner && !roleOptions.some(role => role.isAssignable))} className="btn-primary shrink-0">
           {inviting ? 'Sending invite...' : 'Send invitation'}

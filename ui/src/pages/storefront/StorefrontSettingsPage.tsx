@@ -3,8 +3,11 @@ import { api } from '../../lib/api';
 import { LoadingSpinner } from '../../components/shared';
 
 interface Settings {
-  tagline: string | null; description: string | null; logoUrl: string | null; primaryColor: string | null;
-  wallpaperUrl: string | null; productHoverEffect: 'none' | 'lift' | 'reveal';
+  storefrontSlug: string | null; tagline: string | null; description: string | null;
+  headerContent: string | null; footerContent: string | null; bannerImageUrl: string | null;
+  logoUrl: string | null; primaryColor: string | null;
+  wallpaperUrl: string | null; productHoverEffect: 'none' | 'lift' | 'reveal' | 'scale' | 'glow';
+  productTransition: 'none' | 'fast' | 'smooth' | 'slow';
   contactPhone: string | null; contactEmail: string | null; address: string | null; openingHours: string | null;
   minOrderAmount: number; orderingPaused: boolean; pausedMessage: string | null;
   shopName: string | null; termsAndConditions: string | null; privacyPolicy: string | null;
@@ -16,6 +19,7 @@ export function StorefrontSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadingWallpaper, setUploadingWallpaper] = useState(false);
+  const [uploadingBanner, setUploadingBanner] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -78,6 +82,25 @@ export function StorefrontSettingsPage() {
     }
   }
 
+  async function uploadBanner(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingBanner(true);
+    setMsg(null);
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      const result = await api.postFormData<{ bannerImageUrl: string }>('/storefront/settings/banner', body);
+      setForm(current => current ? { ...current, bannerImageUrl: result.bannerImageUrl } : current);
+      setMsg({ ok: true, text: 'Banner image uploaded and saved.' });
+    } catch (err) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : 'Could not upload banner image.' });
+    } finally {
+      setUploadingBanner(false);
+      e.target.value = '';
+    }
+  }
+
   const input = 'w-full border rounded-lg px-3 py-2 text-sm';
   const label = 'block text-sm font-medium text-gray-700 mb-1';
   const hostname = window.location.hostname;
@@ -85,7 +108,8 @@ export function StorefrontSettingsPage() {
   const storefrontHostname = (hostname === 'localhost' || hostname === '127.0.0.1') && subdomain
     ? `${subdomain}.localhost`
     : hostname;
-  const storefrontUrl = `${window.location.protocol}//${storefrontHostname}${window.location.port ? `:${window.location.port}` : ''}/shop/`;
+  const storefrontPath = form.storefrontSlug ? `/shop/${form.storefrontSlug}` : '/shop/';
+  const storefrontUrl = `${window.location.protocol}//${storefrontHostname}${window.location.port ? `:${window.location.port}` : ''}${storefrontPath}`;
 
   return (
     <form onSubmit={save} className="max-w-2xl space-y-6">
@@ -96,11 +120,21 @@ export function StorefrontSettingsPage() {
           Preview customer storefront
         </a>
         <p className="mt-1 text-xs text-gray-500">The storefront is public on this tenant URL; saving settings publishes changes immediately.</p>
+        <p className="mt-1 text-xs text-gray-500">Update product names, prices, availability, and photos in <a className="font-medium text-indigo-600 underline" href="/menu">Menu items</a>.</p>
       </div>
 
       <section className="space-y-4">
+        <div>
+          <label className={label}>Storefront slug</label>
+          <div className="flex items-center gap-2">
+            <span className="shrink-0 text-sm text-gray-500">/shop/</span>
+            <input className={input} maxLength={80} pattern="[a-z0-9]+(-[a-z0-9]+)*" title="Use lowercase letters, numbers, and single hyphens." value={form.storefrontSlug ?? ''} onChange={text('storefrontSlug')} placeholder="your-store" />
+          </div>
+          <p className="mt-1 text-xs text-gray-500">Use lowercase letters, numbers, and single hyphens. Leave blank to keep the existing /shop/ address.</p>
+        </div>
         <div><label className={label}>Shop name</label><input className={input} maxLength={120} value={form.shopName ?? ''} onChange={text('shopName')} placeholder="Shown instead of your tenant name" /></div>
         <div><label className={label}>Tagline / motto / slogan</label><input className={input} maxLength={160} value={form.tagline ?? ''} onChange={text('tagline')} /></div>
+        <div><label className={label}>Header content</label><textarea className={input} rows={2} maxLength={1000} value={form.headerContent ?? ''} onChange={text('headerContent')} placeholder="A short message shown beneath your shop name" /></div>
         <div><label className={label}>About</label><textarea className={input} rows={3} maxLength={2000} value={form.description ?? ''} onChange={text('description')} /></div>
         <div>
           <label className={label}>Logo image</label>
@@ -118,6 +152,14 @@ export function StorefrontSettingsPage() {
           </div>
         </div>
         <div>
+          <label className={label}>Banner image</label>
+          <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className={input} onChange={uploadBanner} disabled={uploadingBanner} />
+          {uploadingBanner && <p className="mt-1 text-xs text-gray-500">Uploading banner…</p>}
+          {form.bannerImageUrl && <img src={form.bannerImageUrl} alt="Current storefront banner" className="mt-2 h-36 w-full rounded-lg border object-cover" />}
+          <label className={`${label} mt-3`}>Or provide an HTTPS image link or same-site upload path</label>
+          <input type="text" className={input} maxLength={500} value={form.bannerImageUrl ?? ''} onChange={text('bannerImageUrl')} placeholder="https://…" />
+        </div>
+        <div>
           <label className={label}>Storefront wallpaper</label>
           <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className={input} onChange={uploadWallpaper} disabled={uploadingWallpaper} />
           {uploadingWallpaper && <p className="mt-1 text-xs text-gray-500">Uploading wallpaper…</p>}
@@ -131,12 +173,24 @@ export function StorefrontSettingsPage() {
             <option value="none">No hover effect</option>
             <option value="lift">Lift and highlight</option>
             <option value="reveal">Reveal product description</option>
+            <option value="scale">Scale product card</option>
+            <option value="glow">Highlight product card</option>
+          </select>
+        </div>
+        <div>
+          <label className={label}>Product transition</label>
+          <select className={input} value={form.productTransition ?? 'smooth'} onChange={event => setForm({ ...form, productTransition: event.target.value as Settings['productTransition'] })}>
+            <option value="none">No transition</option>
+            <option value="fast">Fast</option>
+            <option value="smooth">Smooth</option>
+            <option value="slow">Relaxed</option>
           </select>
         </div>
       </section>
 
       <section className="space-y-4">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-500">Customer policies</h2>
+        <div><label className={label}>Footer content</label><textarea className={input} rows={3} maxLength={4000} value={form.footerContent ?? ''} onChange={text('footerContent')} placeholder="A closing message or additional customer information" /></div>
         <div>
           <label className={label}>Terms and conditions</label>
           <textarea className={input} rows={6} maxLength={12000} value={form.termsAndConditions ?? ''} onChange={text('termsAndConditions')} />

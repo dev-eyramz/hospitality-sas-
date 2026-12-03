@@ -18,7 +18,7 @@ namespace HospitalitySaaS.Application.PlatformAdmin;
 // DTOs
 public record SubscriptionPlanDto(
     Guid Id, string PlanKey, string DisplayName, string? Description,
-    decimal MonthlyPrice, decimal? AnnualPrice, string Currency,
+    decimal? MonthlyPrice, decimal? AnnualPrice, string Currency,
     int? MaxVenues, int? MaxStaff, IReadOnlyList<string>? ModuleKeys = null,
     IReadOnlyList<string>? BundleKeys = null, int SortOrder = 0, bool IsActive = true,
     DateTimeOffset CreatedAt = default, DateTimeOffset UpdatedAt = default,
@@ -107,7 +107,7 @@ public record SaveSubscriptionPlanRequest(
     string PlanKey,
     string DisplayName,
     string? Description,
-    decimal MonthlyPrice,
+    decimal? MonthlyPrice,
     decimal? AnnualPrice,
     string? Currency,
     int? MaxVenues,
@@ -466,7 +466,7 @@ public class PlatformSubscriptionService
     }
 
     private static (string? Error, string DiscountType, decimal? DiscountValue) ValidatePlanDiscount(
-        string? discountType, decimal? discountValue, decimal monthlyPrice, decimal? annualPrice)
+        string? discountType, decimal? discountValue, decimal? monthlyPrice, decimal? annualPrice)
     {
         var normalizedType = string.IsNullOrWhiteSpace(discountType)
             ? "none"
@@ -480,8 +480,9 @@ public class PlatformSubscriptionService
         if (normalizedType == "percentage" && discountValue > 100)
             return ("Percentage discount cannot exceed 100%.", normalizedType, null);
         if (normalizedType == "fixed"
-            && (discountValue > monthlyPrice || annualPrice is decimal annual && discountValue > annual))
-            return ("Fixed discount cannot exceed the monthly or annual plan price.", normalizedType, null);
+            && (monthlyPrice is null || discountValue > monthlyPrice
+                || annualPrice is decimal annual && discountValue > annual))
+            return ("Fixed discounts require a configured monthly price and cannot exceed any configured plan price.", normalizedType, null);
         return (null, normalizedType, discountValue);
     }
 
@@ -609,7 +610,9 @@ public class PlatformSubscriptionService
         // Determine the package price based on billing cycle
         var listedBaseAmount = request.BillingCycle == "annual" ? plan.AnnualPrice : plan.MonthlyPrice;
         if (listedBaseAmount is null)
-            return new(false, $"Annual billing not available for {plan.DisplayName}.", null, null, false);
+            return new(false,
+                $"{(request.BillingCycle == "annual" ? "Annual" : "Monthly")} pricing is not configured for {plan.DisplayName}.",
+                null, null, false);
         var baseAmount = ApplyPlanDiscount(plan, listedBaseAmount.Value);
 
         var thirdPartyConfig = await GetActiveThirdPartyGatewayConfigAsync(request.TenantId, ct);

@@ -48,10 +48,11 @@ public sealed class HotelNightAuditService
             .FirstOrDefaultAsync(item => item.Id == venueId, ct);
         if (venue is null)
             return NotFound("Hotel venue not found.");
-        var localDate = VenueLocalDate(venue.TimeZone);
-        if (localDate.Error is not null)
-            return Conflict(localDate.Error);
-        if (businessDate > localDate.Date)
+        var (timeZone, timeZoneError) = await HotelVenueTimeZoneResolver.ResolveAsync(_db, venueId, ct);
+        if (timeZoneError is not null || timeZone is null)
+            return Conflict(timeZoneError ?? "Venue time zone could not be determined.");
+        var localDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, timeZone).DateTime);
+        if (businessDate > localDate)
             return Invalid("A future business date cannot be closed.");
 
         await using var transaction = await _db.Database.BeginTransactionAsync(ct);
@@ -355,25 +356,6 @@ public sealed class HotelNightAuditService
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{auditKey:N}:{reservationId:N}:{chargeCodeId:N}"));
         return new Guid(hash.AsSpan(0, 16));
-    }
-
-    private static (DateOnly Date, string? Error) VenueLocalDate(string? timeZoneId)
-    {
-        if (string.IsNullOrWhiteSpace(timeZoneId))
-            return (default, "Configure the venue time zone before running night audit.");
-        try
-        {
-            var zone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
-            return (DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime), null);
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            return (default, $"Venue time zone '{timeZoneId}' is not recognized.");
-        }
-        catch (InvalidTimeZoneException)
-        {
-            return (default, $"Venue time zone '{timeZoneId}' is invalid.");
-        }
     }
 
     private sealed record PlannedCharge(HotelChargeCode Code, decimal Amount);

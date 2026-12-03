@@ -255,27 +255,9 @@ public sealed class HotelPmsReportService
         DateOnly to,
         CancellationToken ct)
     {
-        var timeZoneId = await _db.Venues.AsNoTracking()
-            .Where(venue => venue.Id == venueId)
-            .Select(venue => venue.TimeZone)
-            .FirstOrDefaultAsync(ct);
-
-        var timeZone = TimeZoneInfo.Utc;
-        if (!string.IsNullOrWhiteSpace(timeZoneId))
-        {
-            try
-            {
-                timeZone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
-            }
-            catch (TimeZoneNotFoundException)
-            {
-                timeZone = TimeZoneInfo.Utc;
-            }
-            catch (InvalidTimeZoneException)
-            {
-                timeZone = TimeZoneInfo.Utc;
-            }
-        }
+        var (timeZone, timeZoneError) = await HotelVenueTimeZoneResolver.ResolveAsync(_db, venueId, ct);
+        if (timeZoneError is not null || timeZone is null)
+            throw new InvalidOperationException(timeZoneError ?? "Venue time zone could not be determined.");
 
         var startLocal = DateTime.SpecifyKind(from.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
         var endLocal = DateTime.SpecifyKind(to.AddDays(1).ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);

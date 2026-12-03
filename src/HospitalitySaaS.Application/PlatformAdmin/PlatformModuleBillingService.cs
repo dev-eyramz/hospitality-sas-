@@ -341,8 +341,8 @@ public class PlatformModuleBillingService
         if (tenantSubscription is not null
             && !string.Equals(billingCycle, tenantSubscription.BillingCycle, StringComparison.OrdinalIgnoreCase))
             return (false, "Add-ons must use the tenant package's billing cycle.");
-        if (request.Amount is null
-            && (billingCycle == "annual" ? module.DefaultAnnualPrice : module.DefaultMonthlyPrice) is null)
+        var configuredPrice = billingCycle == "annual" ? module.DefaultAnnualPrice : module.DefaultMonthlyPrice;
+        if (request.Amount is null && configuredPrice is null)
             return (false, $"{(billingCycle == "annual" ? "Annual" : "Monthly")} pricing is not configured for {module.DisplayName}.");
 
         var now = DateTimeOffset.UtcNow;
@@ -361,7 +361,7 @@ public class PlatformModuleBillingService
         existing.Status = status;
         existing.Source = string.IsNullOrWhiteSpace(request.Source) ? "addon" : request.Source.Trim().ToLowerInvariant();
         existing.BillingCycle = billingCycle;
-        existing.Amount = request.Amount ?? (billingCycle == "annual" ? module.DefaultAnnualPrice!.Value : module.DefaultMonthlyPrice ?? 0);
+        existing.Amount = request.Amount ?? configuredPrice!.Value;
         existing.Currency = currency;
         if (status == "active")
         {
@@ -770,7 +770,9 @@ public class PlatformModuleBillingService
             .FirstOrDefaultAsync(item => item.Id == subscription.PlanId, ct);
         var listedBaseAmount = plan is null
             ? subscription.Amount
-            : subscription.BillingCycle == "annual" ? plan.AnnualPrice ?? subscription.Amount : plan.MonthlyPrice;
+            : subscription.BillingCycle == "annual"
+                ? plan.AnnualPrice ?? throw new InvalidOperationException("The subscription plan has no configured annual price.")
+                : plan.MonthlyPrice ?? throw new InvalidOperationException("The subscription plan has no configured monthly price.");
         var baseAmount = plan is null
             ? listedBaseAmount
             : PlatformSubscriptionService.ApplyPlanDiscount(plan, listedBaseAmount);
@@ -910,8 +912,9 @@ public class PlatformModuleBillingService
             return $"The add-on currency ({module.Currency}) must match the package currency ({subscription.Currency}).";
 
         var annual = string.Equals(subscription.BillingCycle, "annual", StringComparison.OrdinalIgnoreCase);
-        if (annual && module.DefaultAnnualPrice is null)
-            return $"Annual pricing is not configured for {module.DisplayName}.";
+        var configuredPrice = annual ? module.DefaultAnnualPrice : module.DefaultMonthlyPrice;
+        if (configuredPrice is null)
+            return $"{(annual ? "Annual" : "Monthly")} pricing is not configured for {module.DisplayName}.";
 
         var now = DateTimeOffset.UtcNow;
         var existing = await _db.TenantModuleSubscriptions.FirstOrDefaultAsync(
@@ -929,7 +932,7 @@ public class PlatformModuleBillingService
         existing.Status = "active";
         existing.Source = "addon";
         existing.BillingCycle = subscription.BillingCycle;
-        existing.Amount = annual ? module.DefaultAnnualPrice!.Value : module.DefaultMonthlyPrice ?? 0;
+        existing.Amount = configuredPrice.Value;
         existing.Currency = module.Currency;
         existing.StartsAt = subscription.CurrentPeriodEnd;
         existing.EndsAt = null;

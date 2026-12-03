@@ -162,9 +162,12 @@ public class VenuesController : ControllerBase
         if (dto.TimeZone is not null)
         {
             var timeZoneId = dto.TimeZone.Trim();
-            if (!IsValidTimeZone(timeZoneId))
+            if (timeZoneId.Length == 0)
+                venue.TimeZone = null;
+            else if (!IsValidTimeZone(timeZoneId))
                 return BadRequest($"Unknown time zone '{timeZoneId}'. Select a supported IANA time zone.");
-            venue.TimeZone = timeZoneId;
+            else
+                venue.TimeZone = timeZoneId;
         }
 
         if (dto.VenueType is not null)

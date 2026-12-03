@@ -207,7 +207,7 @@ export interface RecentOrder {
 export interface KitchenSummary {
   deliveryDate: string;
   totalOrders: number;
-  totalValue: number;
+  totalValueByCurrency: Record<string, number>;
   mealTypeBreakdown: Record<string, number>;
   dietaryBreakdown: Record<string, number>;
   orderLines: KitchenOrderLine[];

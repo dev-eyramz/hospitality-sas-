@@ -84,7 +84,7 @@ export function SchedulesPage() {
                 <div className="text-xs text-gray-500 mb-1">Menu Items:</div>
                 <div className="flex flex-wrap gap-1">
                   {s.menuItems.slice(0, 5).map((item, i) => (
-                    <span key={i} className="px-2 py-0.5 bg-gray-100 rounded-sm text-xs">{item.name} — GHS {item.price.toFixed(2)}</span>
+                    <span key={i} className="px-2 py-0.5 bg-gray-100 rounded-sm text-xs">{item.name} — {item.price.toFixed(2)}</span>
                   ))}
                   {s.menuItems.length > 5 && <span className="text-xs text-gray-400">+{s.menuItems.length - 5} more</span>}
                 </div>

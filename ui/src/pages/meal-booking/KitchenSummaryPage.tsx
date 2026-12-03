@@ -61,7 +61,12 @@ export function KitchenSummaryPage() {
             </div>
             <div className="bg-white rounded-lg border p-4">
               <div className="text-sm text-gray-500">Total Value</div>
-              <div className="text-2xl font-bold">GHS {summary.totalValue.toFixed(2)}</div>
+              <div className="text-2xl font-bold">
+                {Object.entries(summary.totalValueByCurrency)
+                  .sort(([currencyA], [currencyB]) => currencyA.localeCompare(currencyB))
+                  .map(([currency, value]) => `${currency} ${value.toFixed(2)}`)
+                  .join(' · ')}
+              </div>
             </div>
             <div className="bg-white rounded-lg border p-4">
               <div className="text-sm text-gray-500">Meal Types</div>

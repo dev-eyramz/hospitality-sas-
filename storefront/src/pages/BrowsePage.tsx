@@ -335,6 +335,7 @@ export function BrowsePage() {
           <div>
             <span className="font-semibold text-lg block leading-tight">{settings?.shopName || tenant?.name || 'Storefront'}</span>
             {settings?.tagline && <span className="text-xs text-gray-500">{settings.tagline}</span>}
+            {settings?.headerContent && <span className="block max-w-prose text-xs text-gray-600">{settings.headerContent}</span>}
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-3 sm:gap-4">
@@ -365,6 +366,12 @@ export function BrowsePage() {
         </div>
         </div>
       </header>
+
+      {settings?.bannerImageUrl && (
+        <div className="storefront-banner relative h-40 overflow-hidden sm:h-56" role="img" aria-label={`${settings.shopName || tenant?.name || 'Store'} banner`}>
+          <img src={settings.bannerImageUrl} alt="" aria-hidden="true" className="h-full w-full object-cover" />
+        </div>
+      )}
 
       {venues.length > 1 && (
         <div className="flex gap-2 overflow-x-auto px-4 sm:px-6 py-3 border-b">
@@ -440,6 +447,7 @@ export function BrowsePage() {
                       key={item.id}
                       className={`menu-card menu-card--${settings?.productHoverEffect ?? 'lift'} border rounded-xl p-4 flex flex-col gap-2`}
                       data-hover-effect={settings?.productHoverEffect ?? 'lift'}
+                      data-transition={settings?.productTransition ?? 'smooth'}
                     >
                       {item.photoUrl && (
                         <img src={item.photoUrl} alt={item.name} className="w-full h-32 object-cover rounded-lg" />
@@ -484,6 +492,7 @@ export function BrowsePage() {
       </main>
 
       <footer className="flex flex-wrap gap-4 border-t px-4 sm:px-6 py-5 text-sm text-brand-600">
+        {settings?.footerContent && <p className="w-full max-w-3xl text-sm text-gray-600">{settings.footerContent}</p>}
         {settings?.termsAndConditions && <Link to="/terms">Terms and conditions</Link>}
         {settings?.privacyPolicy && <Link to="/privacy">Privacy policy</Link>}
       </footer>

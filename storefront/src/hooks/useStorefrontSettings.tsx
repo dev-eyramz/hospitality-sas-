@@ -3,13 +3,18 @@ import { api } from '../lib/api';
 import { applyBrandColor } from '../lib/theme';
 
 export interface StorefrontSettings {
+  storefrontSlug: string | null;
   shopName: string | null;
   tagline: string | null;
   description: string | null;
+  headerContent: string | null;
+  footerContent: string | null;
   logoUrl: string | null;
+  bannerImageUrl: string | null;
   primaryColor: string | null;
   wallpaperUrl: string | null;
   productHoverEffect: 'none' | 'lift' | 'reveal';
+  productTransition: 'none' | 'fast' | 'smooth' | 'slow';
   contactPhone: string | null;
   contactEmail: string | null;
   address: string | null;

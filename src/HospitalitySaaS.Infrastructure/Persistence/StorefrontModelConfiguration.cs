@@ -157,13 +157,18 @@ public static class StorefrontModelConfiguration
         mb.Entity<StorefrontSettings>().ToTable("storefront_settings");
         mb.Entity<StorefrontSettings>().HasKey(e => e.TenantId);
         mb.Entity<StorefrontSettings>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        mb.Entity<StorefrontSettings>().Property(e => e.StorefrontSlug).HasColumnName("storefront_slug");
         mb.Entity<StorefrontSettings>().Property(e => e.ShopName).HasColumnName("shop_name");
         mb.Entity<StorefrontSettings>().Property(e => e.Tagline).HasColumnName("tagline");
         mb.Entity<StorefrontSettings>().Property(e => e.Description).HasColumnName("description");
+        mb.Entity<StorefrontSettings>().Property(e => e.HeaderContent).HasColumnName("header_content");
+        mb.Entity<StorefrontSettings>().Property(e => e.FooterContent).HasColumnName("footer_content");
         mb.Entity<StorefrontSettings>().Property(e => e.LogoUrl).HasColumnName("logo_url");
+        mb.Entity<StorefrontSettings>().Property(e => e.BannerImageUrl).HasColumnName("banner_image_url");
         mb.Entity<StorefrontSettings>().Property(e => e.PrimaryColor).HasColumnName("primary_color");
         mb.Entity<StorefrontSettings>().Property(e => e.WallpaperUrl).HasColumnName("wallpaper_url");
         mb.Entity<StorefrontSettings>().Property(e => e.ProductHoverEffect).HasColumnName("product_hover_effect");
+        mb.Entity<StorefrontSettings>().Property(e => e.ProductTransition).HasColumnName("product_transition");
         mb.Entity<StorefrontSettings>().Property(e => e.TermsAndConditions).HasColumnName("terms_and_conditions");
         mb.Entity<StorefrontSettings>().Property(e => e.PrivacyPolicy).HasColumnName("privacy_policy");
         mb.Entity<StorefrontSettings>().Property(e => e.ContactPhone).HasColumnName("contact_phone");

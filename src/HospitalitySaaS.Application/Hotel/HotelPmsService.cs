@@ -1629,28 +1629,15 @@ public sealed class HotelPmsService
             .FirstOrDefaultAsync(item => item.Id == reservation.VenueId, ct);
         if (venue is null)
             return "Venue not found.";
-        if (string.IsNullOrWhiteSpace(venue.TimeZone))
-            return "Configure the venue time zone before check-in.";
-
-        try
-        {
-            var zone = TimeZoneInfo.FindSystemTimeZoneById(venue.TimeZone);
-            var localNow = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone);
-            var standard = venue.HotelCheckInTime;
-            var earlyMinutes = venue.HotelEarlyCheckInMinutes;
-            var earliestCheckIn = reservation.CheckIn.ToDateTime(standard).AddMinutes(-earlyMinutes);
-            if (localNow.DateTime < earliestCheckIn)
-                return $"Check-in is not available before {earliestCheckIn:yyyy-MM-dd HH:mm} property time.";
-            return null;
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            return $"Venue time zone '{venue.TimeZone}' is not recognized.";
-        }
-        catch (InvalidTimeZoneException)
-        {
-            return $"Venue time zone '{venue.TimeZone}' is invalid.";
-        }
+        var (zone, timeZoneError) = await HotelVenueTimeZoneResolver.ResolveAsync(_db, venue.Id, ct);
+        if (timeZoneError is not null || zone is null)
+            return timeZoneError ?? "Venue time zone could not be determined.";
+        var localNow = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone);
+        var earliestCheckIn = reservation.CheckIn.ToDateTime(venue.HotelCheckInTime)
+            .AddMinutes(-venue.HotelEarlyCheckInMinutes);
+        if (localNow.DateTime < earliestCheckIn)
+            return $"Check-in is not available before {earliestCheckIn:yyyy-MM-dd HH:mm} property time.";
+        return null;
     }
 
     private async Task<string?> ValidateFrontDeskCheckOutAsync(HotelReservation reservation, CancellationToken ct)
@@ -1659,57 +1646,29 @@ public sealed class HotelPmsService
             .FirstOrDefaultAsync(item => item.Id == reservation.VenueId, ct);
         if (venue is null)
             return "Venue not found.";
-        if (string.IsNullOrWhiteSpace(venue.TimeZone))
-            return "Configure the venue time zone before check-out.";
-
-        try
-        {
-            var zone = TimeZoneInfo.FindSystemTimeZoneById(venue.TimeZone);
-            var localNow = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone);
-            var localDate = DateOnly.FromDateTime(localNow.DateTime);
-            if (localDate < reservation.CheckOut)
-                return null;
-
-            var standard = venue.HotelCheckOutTime;
-            var lateMinutes = venue.HotelLateCheckOutMinutes;
-            var permittedUntil = reservation.CheckOut.ToDateTime(standard).AddMinutes(lateMinutes);
-            if (localDate > reservation.CheckOut || localNow.DateTime > permittedUntil)
-                return $"Late check-out allowance expired at {permittedUntil:yyyy-MM-dd HH:mm}.";
+        var (zone, timeZoneError) = await HotelVenueTimeZoneResolver.ResolveAsync(_db, venue.Id, ct);
+        if (timeZoneError is not null || zone is null)
+            return timeZoneError ?? "Venue time zone could not be determined.";
+        var localNow = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone);
+        var localDate = DateOnly.FromDateTime(localNow.DateTime);
+        if (localDate < reservation.CheckOut)
             return null;
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            return $"Venue time zone '{venue.TimeZone}' is not recognized.";
-        }
-        catch (InvalidTimeZoneException)
-        {
-            return $"Venue time zone '{venue.TimeZone}' is invalid.";
-        }
+
+        var permittedUntil = reservation.CheckOut.ToDateTime(venue.HotelCheckOutTime)
+            .AddMinutes(venue.HotelLateCheckOutMinutes);
+        if (localDate > reservation.CheckOut || localNow.DateTime > permittedUntil)
+            return $"Late check-out allowance expired at {permittedUntil:yyyy-MM-dd HH:mm}.";
+        return null;
     }
 
     private async Task<(DateOnly? LocalDate, string? Error)> GetVenueLocalDateAsync(
         Guid venueId,
         CancellationToken ct)
     {
-        var timeZoneId = await _db.Venues.AsNoTracking()
-            .Where(venue => venue.Id == venueId)
-            .Select(venue => venue.TimeZone)
-            .FirstOrDefaultAsync(ct);
-        if (string.IsNullOrWhiteSpace(timeZoneId))
-            return (null, "Configure the venue time zone before evaluating date-based hotel policies.");
-        try
-        {
-            var zone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
-            return (DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime), null);
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            return (null, $"Venue time zone '{timeZoneId}' is not recognized.");
-        }
-        catch (InvalidTimeZoneException)
-        {
-            return (null, $"Venue time zone '{timeZoneId}' is invalid.");
-        }
+        var (zone, timeZoneError) = await HotelVenueTimeZoneResolver.ResolveAsync(_db, venueId, ct);
+        if (timeZoneError is not null || zone is null)
+            return (null, timeZoneError ?? "Venue time zone could not be determined.");
+        return (DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime), null);
     }
 
     private async Task<(decimal Amount, string? Error)> CalculateCancellationFeeAsync(

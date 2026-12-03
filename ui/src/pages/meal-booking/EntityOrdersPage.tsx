@@ -4,11 +4,12 @@ import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Search, XCircle, CheckCircle } from 'lucide-react';
 import { api } from '../../lib/api';
-import type { MealOrder } from '../../lib/mealBookingTypes';
+import type { ContractEntity, MealOrder } from '../../lib/mealBookingTypes';
 
 export function EntityOrdersPage() {
   const { entityId } = useParams<{ entityId: string }>();
   const [orders, setOrders] = useState<MealOrder[]>([]);
+  const [currencyCode, setCurrencyCode] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [dateFilter, setDateFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -22,8 +23,12 @@ export function EntityOrdersPage() {
       const params: Record<string, string> = {};
       if (dateFilter) params.date = dateFilter;
       if (statusFilter) params.status = statusFilter;
-      const data = await api.get<MealOrder[]>(`/meal-booking/entities/${entityId}/orders`, params);
+      const [data, entity] = await Promise.all([
+        api.get<MealOrder[]>(`/meal-booking/entities/${entityId}/orders`, params),
+        api.get<ContractEntity>(`/meal-booking/entities/${entityId}`),
+      ]);
       setOrders(data);
+      setCurrencyCode(entity.currency);
     } catch (err) { showError(err instanceof Error ? err.message : 'Something went wrong. Please try again.'); }
     finally { setLoading(false); }
   }
@@ -78,15 +83,15 @@ export function EntityOrdersPage() {
         </div>
         <div className="bg-white rounded-lg border p-4">
           <div className="text-sm text-gray-500">Total Value</div>
-          <div className="text-xl font-bold">GHS {totalValue.toFixed(2)}</div>
+          <div className="text-xl font-bold">{currencyCode ? `${currencyCode} ` : ''}{totalValue.toFixed(2)}</div>
         </div>
         <div className="bg-white rounded-lg border p-4">
           <div className="text-sm text-gray-500">Entity Covered</div>
-          <div className="text-xl font-bold text-green-600">GHS {entityCovered.toFixed(2)}</div>
+          <div className="text-xl font-bold text-green-600">{currencyCode ? `${currencyCode} ` : ''}{entityCovered.toFixed(2)}</div>
         </div>
         <div className="bg-white rounded-lg border p-4">
           <div className="text-sm text-gray-500">Member Co-pay</div>
-          <div className="text-xl font-bold text-orange-600">GHS {memberCopay.toFixed(2)}</div>
+          <div className="text-xl font-bold text-orange-600">{currencyCode ? `${currencyCode} ` : ''}{memberCopay.toFixed(2)}</div>
         </div>
       </div>
 
@@ -145,9 +150,9 @@ export function EntityOrdersPage() {
                     {order.status.replace(/_/g, ' ')}
                   </span>
                 </td>
-                <td className="p-3 text-right">GHS {order.totalPrice.toFixed(2)}</td>
-                <td className="p-3 text-right text-green-600">GHS {order.entityCoveredAmount.toFixed(2)}</td>
-                <td className="p-3 text-right text-orange-600">GHS {order.memberCopayAmount.toFixed(2)}</td>
+                <td className="p-3 text-right">{currencyCode ? `${currencyCode} ` : ''}{order.totalPrice.toFixed(2)}</td>
+                <td className="p-3 text-right text-green-600">{currencyCode ? `${currencyCode} ` : ''}{order.entityCoveredAmount.toFixed(2)}</td>
+                <td className="p-3 text-right text-orange-600">{currencyCode ? `${currencyCode} ` : ''}{order.memberCopayAmount.toFixed(2)}</td>
                 <td className="p-3 text-right">
                   <div className="flex justify-end gap-1">
                     {order.status === 'PENDING_PREPARATION' && (

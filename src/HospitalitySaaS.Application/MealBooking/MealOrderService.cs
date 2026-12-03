@@ -57,10 +57,11 @@ public class MealOrderService
     );
 
     public record KitchenSummaryDto(
-        DateOnly DeliveryDate, int TotalOrders, decimal TotalValue,
+        DateOnly DeliveryDate, int TotalOrders,
         Dictionary<string, int> MealTypeBreakdown,
         Dictionary<string, int> DietaryBreakdown,
-        List<KitchenOrderLineDto> OrderLines
+        List<KitchenOrderLineDto> OrderLines,
+        Dictionary<string, decimal> TotalValueByCurrency
     );
 
     public record KitchenOrderLineDto(
@@ -532,6 +533,10 @@ public class MealOrderService
             .ToListAsync(ct);
 
         if (orders.Count == 0) return null;
+        var entityIds = orders.Select(order => order.ContractEntityId).Distinct().ToArray();
+        var entityCurrencies = await _db.ContractEntities.AsNoTracking()
+            .Where(entity => entityIds.Contains(entity.Id))
+            .ToDictionaryAsync(entity => entity.Id, entity => entity.Currency, ct);
 
         var mealTypeBreakdown = orders.GroupBy(o => o.MealType)
             .ToDictionary(g => g.Key, g => g.Count());
@@ -553,10 +558,13 @@ public class MealOrderService
                 new Dictionary<string, int>()
             ))
             .ToList();
+        var totalValueByCurrency = orders
+            .GroupBy(order => entityCurrencies[order.ContractEntityId])
+            .ToDictionary(group => group.Key, group => group.Sum(order => order.TotalPrice));
 
         return new KitchenSummaryDto(
-            date, orders.Count, orders.Sum(o => o.TotalPrice),
-            mealTypeBreakdown, dietaryCounts, orderLines
+            date, orders.Count,
+            mealTypeBreakdown, dietaryCounts, orderLines, totalValueByCurrency
         );
     }
 

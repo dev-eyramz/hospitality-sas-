@@ -100,7 +100,7 @@ export interface SubscriptionPlan {
   planKey: string;
   displayName: string;
   description: string | null;
-  monthlyPrice: number;
+  monthlyPrice: number | null;
   annualPrice: number | null;
   discountType: 'none' | 'percentage' | 'fixed';
   discountValue: number | null;

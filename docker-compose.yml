@@ -84,7 +84,9 @@ services:
       - "5001:8080"
     volumes:
       - dataprotection_keys:/root/.aspnet/DataProtection-Keys
+      - uploads:/app/wwwroot/uploads
 
 volumes:
   pgdata:
   dataprotection_keys:
+  uploads:

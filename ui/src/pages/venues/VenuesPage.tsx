@@ -60,7 +60,7 @@ export function VenuesPage() {
     setSaving(true);
     setFormError(null);
     try {
-      await venuesApi.update(editVenue.id, { ...editForm, timeZone: editForm.timeZone || undefined });
+      await venuesApi.update(editVenue.id, editForm);
       setEditVenue(null);
       setSuccessMsg('Venue updated');
       setTimeout(() => setSuccessMsg(null), 3000);
@@ -149,6 +149,14 @@ export function VenuesPage() {
                 <option>Restaurant</option><option>Bar</option><option>Lounge</option><option>Spot</option>
               </select>
             </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Venue time zone</label>
+              <select value={newVenue.timeZone} onChange={e => setNewVenue({ ...newVenue, timeZone: e.target.value })} className="input-field" disabled={timeZonesLoading}>
+                <option value="">Use tenant time zone</option>
+                {(timeZones ?? []).map(zone => <option key={zone.id} value={zone.id}>{zone.id} · {zone.displayName}</option>)}
+              </select>
+              {timeZonesError && <p role="alert" className="mt-1 text-xs text-red-700">Time zones could not be loaded: {timeZonesError}</p>}
+            </div>
             <div className="flex justify-end gap-3 pt-2">
               <button onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button>
               <button onClick={handleCreate} disabled={creating} className="btn-primary">{creating ? 'Creating...' : 'Create Venue'}</button>
@@ -170,14 +178,6 @@ export function VenuesPage() {
               <select value={editForm.venueType} onChange={e => setEditForm({ ...editForm, venueType: e.target.value })} className="input-field">
                 <option>Restaurant</option><option>Bar</option><option>Lounge</option><option>Spot</option>
               </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Venue time zone</label>
-              <select value={newVenue.timeZone} onChange={e => setNewVenue({ ...newVenue, timeZone: e.target.value })} className="input-field" disabled={timeZonesLoading}>
-                <option value="">Use tenant time zone</option>
-                {(timeZones ?? []).map(zone => <option key={zone.id} value={zone.id}>{zone.id} · {zone.displayName}</option>)}
-              </select>
-              {timeZonesError && <p role="alert" className="mt-1 text-xs text-red-700">Time zones could not be loaded: {timeZonesError}</p>}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>

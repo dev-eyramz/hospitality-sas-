@@ -482,25 +482,10 @@ public sealed partial class HotelFolioService
 
     private async Task<(DateOnly? Date, string? Error)> VenueLocalDateAsync(Guid venueId, CancellationToken ct)
     {
-        var zoneId = await _db.Venues.AsNoTracking()
-            .Where(venue => venue.Id == venueId)
-            .Select(venue => venue.TimeZone)
-            .FirstOrDefaultAsync(ct);
-        if (string.IsNullOrWhiteSpace(zoneId))
-            return (null, "Configure the venue time zone before posting hotel transactions.");
-        try
-        {
-            var zone = TimeZoneInfo.FindSystemTimeZoneById(zoneId);
-            return (DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime), null);
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            return (null, $"Venue time zone '{zoneId}' is not recognized.");
-        }
-        catch (InvalidTimeZoneException)
-        {
-            return (null, $"Venue time zone '{zoneId}' is invalid.");
-        }
+        var (zone, timeZoneError) = await HotelVenueTimeZoneResolver.ResolveAsync(_db, venueId, ct);
+        if (timeZoneError is not null || zone is null)
+            return (null, timeZoneError ?? "Venue time zone could not be determined.");
+        return (DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime), null);
     }
 
     private static bool ValidIdempotencyKey(Guid key) => key != Guid.Empty;
