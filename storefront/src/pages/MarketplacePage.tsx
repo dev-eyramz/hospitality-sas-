@@ -204,33 +204,39 @@ export function MarketplacePage() {
                         : 'No products are available yet. Please check back soon.'}
                   </p>
                 ) : (
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    {filteredProducts.map((product) => (
-                      <article key={`${product.storefront.subdomain}:${product.id}`} className="overflow-hidden rounded-2xl border bg-white shadow-sm">
-                        {product.photoUrl && (
-                          <img src={product.photoUrl} alt={product.name} className="h-44 w-full object-cover" />
-                        )}
-                        <div className="p-5">
-                          <div className="flex items-start justify-between gap-3">
-                            <h3 className="font-semibold text-slate-900">{product.name}</h3>
-                            <span className="shrink-0 text-sm font-semibold text-slate-800">
-                              {product.price.toFixed(2)} {product.currencyCode}
-                            </span>
+                  <div
+                    aria-label="Marketplace products"
+                    className="max-h-[70dvh] overflow-y-auto overscroll-contain pr-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600"
+                    tabIndex={0}
+                  >
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      {filteredProducts.map((product) => (
+                        <article key={`${product.storefront.subdomain}:${product.id}`} className="overflow-hidden rounded-2xl border bg-white shadow-sm">
+                          {product.photoUrl && (
+                            <img src={product.photoUrl} alt={product.name} className="h-44 w-full object-cover" />
+                          )}
+                          <div className="p-5">
+                            <div className="flex items-start justify-between gap-3">
+                              <h3 className="font-semibold text-slate-900">{product.name}</h3>
+                              <span className="shrink-0 text-sm font-semibold text-slate-800">
+                                {product.price.toFixed(2)} {product.currencyCode}
+                              </span>
+                            </div>
+                            {product.category && <p className="mt-1 text-xs text-slate-500">{product.category}</p>}
+                            {product.description && <p className="mt-3 line-clamp-2 text-sm text-slate-600">{product.description}</p>}
+                            <div className="mt-4 flex items-center justify-between gap-3 border-t pt-3">
+                              <span className="truncate text-sm text-slate-600">{product.storefront.name}</span>
+                              <a
+                                className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-brand-600"
+                                href={getStorefrontUrl(product.storefront)}
+                              >
+                                Visit shop <ArrowUpRight size={15} aria-hidden="true" />
+                              </a>
+                            </div>
                           </div>
-                          {product.category && <p className="mt-1 text-xs text-slate-500">{product.category}</p>}
-                          {product.description && <p className="mt-3 line-clamp-2 text-sm text-slate-600">{product.description}</p>}
-                          <div className="mt-4 flex items-center justify-between gap-3 border-t pt-3">
-                            <span className="truncate text-sm text-slate-600">{product.storefront.name}</span>
-                            <a
-                              className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-brand-600"
-                              href={getStorefrontUrl(product.storefront)}
-                            >
-                              Visit shop <ArrowUpRight size={15} aria-hidden="true" />
-                            </a>
-                          </div>
-                        </div>
-                      </article>
-                    ))}
+                        </article>
+                      ))}
+                    </div>
                   </div>
                 )}
                 {catalogErrors.length > 0 && (

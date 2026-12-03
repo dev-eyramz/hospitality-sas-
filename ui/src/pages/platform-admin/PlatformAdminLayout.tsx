@@ -32,11 +32,11 @@ export function PlatformAdminLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-gray-50">
+    <div className="flex h-dvh overflow-hidden bg-gray-50">
       <PlatformAdminSidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <div className="flex-1 flex flex-col overflow-hidden">
         <PlatformAdminHeader onMenuToggle={() => setSidebarOpen(true)} />
-        <main className="app-main flex-1 overflow-y-auto p-4 lg:p-8">
+        <main className="app-main min-h-0 min-w-0 flex-1 overflow-y-auto p-4 lg:p-8">
           <Outlet />
         </main>
       </div>

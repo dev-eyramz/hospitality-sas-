@@ -840,12 +840,18 @@ export function BrowsePage() {
         ) : menu.length === 0 ? (
           <p className="text-gray-500">Nothing on the menu yet — check back soon.</p>
         ) : (
-          Object.entries(grouped).map(([category, items]) => (
-            <section key={category} id={category === 'Other' ? 'menu' : undefined} className="mb-8">
-              <h2 className="mb-3 text-base font-semibold text-gray-800">{category}</h2>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">{renderMenuItems(items)}</div>
-            </section>
-          ))
+          <div
+            aria-label="Menu items"
+            className="max-h-[70dvh] overflow-y-auto overscroll-contain pr-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600"
+            tabIndex={0}
+          >
+            {Object.entries(grouped).map(([category, items]) => (
+              <section key={category} id={category === 'Other' ? 'menu' : undefined} className="mb-8">
+                <h2 className="mb-3 text-base font-semibold text-gray-800">{category}</h2>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">{renderMenuItems(items)}</div>
+              </section>
+            ))}
+          </div>
         )}
         {menuPageInfo && menuPageInfo.page < menuPageInfo.totalPages && (
           <div className="mt-8 flex flex-col items-center gap-2">

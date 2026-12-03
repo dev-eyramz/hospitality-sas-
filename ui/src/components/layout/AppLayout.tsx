@@ -16,7 +16,7 @@ export function AppLayout() {
             <Header onMenuToggle={() => setSidebarOpen(true)} />
             <EntitlementLoadError />
             <PermissionLoadError />
-            <main className="app-main min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
+            <main className="app-main min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
               <Outlet />
             </main>
           </div>
