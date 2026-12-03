@@ -148,9 +148,9 @@ export function DeliveriesPage() {
     try {
       const result = await deliveriesApi.reviewRiderRequest(request.id, approve);
       setMsg(approve
-        ? result.smsSent
-          ? `${request.riderName} approved and notified by SMS.`
-          : `${request.riderName} approved. In-app notification sent${result.smsError ? `; SMS issue: ${result.smsError}` : '; SMS is not configured'}.`
+        ? result.emailSent
+          ? `${request.riderName} approved and notified by email.`
+          : `${request.riderName} approved. In-app notification sent${result.emailError ? `; Email issue: ${result.emailError}` : ''}.`
         : `${request.riderName}'s application was declined.`);
       await refreshRiders();
     } catch (err) {

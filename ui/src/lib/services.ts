@@ -25,6 +25,9 @@ export const authApi = {
   inviteUser: (email: string, staffMemberId?: string) =>
     api.post<{ id: string }>('/auth/users', { email, staffMemberId }),
 
+  createManualUser: (data: { email: string; password: string; staffMemberId: string; operationalRoleKey: string }) =>
+    api.post<{ id: string }>('/auth/users/manual', data),
+
   changeRole: (userId: string, newRole: 'Owner' | 'Manager' | 'Staff') =>
     api.post<void>(`/auth/users/${userId}/role`, { newRole }),
 
@@ -42,6 +45,18 @@ export const authApi = {
 
   deactivateUser: (id: string) =>
     api.delete<void>(`/auth/users/${id}`),
+};
+
+export interface OperationalRoleOptionDto {
+  roleKey: string;
+  name: string;
+  isCustom: boolean;
+  isAssignable: boolean;
+}
+
+export const userAccessApi = {
+  roles: () =>
+    api.get<OperationalRoleOptionDto[]>('/user-access/role-permissions/roles'),
 };
 
 // ─── Tenant Audit Logs ──────────────────────────────────────────────
@@ -127,14 +142,14 @@ export const venuesApi = {
 // ─── Staff Members ─────────────────────────────────────────────────
 export interface StaffMemberDto {
   id: string; firstName: string; lastName: string; email: string | null;
-  employmentStatus: string; employmentType: string; hireDate: string | null;
+  employmentStatus: string; employmentType: string; hireDate: string | null; operationalRoleKey: string | null;
 }
 export interface StaffRoleOptionDto {
   id: string; title: string; functionalGroup: string;
 }
 export interface StaffMemberDetailDto extends StaffMemberDto {
   venueId: string;
-  staffRoleId: string;
+  staffRoleId: string | null;
   phone?: string | null;
   addressLine1?: string | null;
   addressLine2?: string | null;
@@ -146,7 +161,7 @@ export interface StaffMemberDetailDto extends StaffMemberDto {
   terminationReason?: string | null;
 }
 export interface CreateStaffMemberRequest {
-  venueId: string; staffRoleId: string; firstName: string; lastName: string;
+  venueId: string; operationalRoleKey: string; firstName: string; lastName: string;
   email?: string; employmentType: string; hireDate?: string;
 }
 export interface SetCompensationRequest {
@@ -1496,7 +1511,7 @@ export const deliveriesApi = {
     api.get<DeliveryRiderRequestDto[]>('/deliveries/rider-links'),
 
   reviewRiderRequest: (linkId: string, approve: boolean) =>
-    api.post<{ smsSent: boolean | null; smsError: string | null }>(`/deliveries/rider-links/${linkId}/review`, { approve }),
+    api.post<{ emailSent: boolean | null; emailError: string | null }>(`/deliveries/rider-links/${linkId}/review`, { approve }),
 
   updateStatus: (id: string, status: string, driverNotes?: string) =>
     api.post<void>(`/deliveries/${id}/status`, { status, driverNotes }),

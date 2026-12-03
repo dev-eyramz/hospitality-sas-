@@ -52,21 +52,19 @@ public class CustomerAccountService
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
     private readonly IConfiguration _config;
-    private readonly IEmailSender _emailSender;
-    private readonly ISmsSenderFactory _smsSenderFactory;
+    private readonly IEmailSenderFactory _emailSenderFactory;
     private readonly TenantSessionCommandInterceptor _interceptor;
     private readonly ILogger<CustomerAccountService> _logger;
 
     public CustomerAccountService(
         AppDbContext db, ITenantContext tenantContext, IConfiguration config,
-        IEmailSender emailSender, ISmsSenderFactory smsSenderFactory,
+        IEmailSenderFactory emailSenderFactory,
         TenantSessionCommandInterceptor interceptor, ILogger<CustomerAccountService> logger)
     {
         _db = db;
         _tenantContext = tenantContext;
         _config = config;
-        _emailSender = emailSender;
-        _smsSenderFactory = smsSenderFactory;
+        _emailSenderFactory = emailSenderFactory;
         _interceptor = interceptor;
         _logger = logger;
     }
@@ -451,20 +449,14 @@ public class CustomerAccountService
             (loginUrl is not null ? $"Login URL: {loginUrl}\n\n" : "\n") +
             "You'll be asked to set a new password the first time you log in.";
 
-        var emailResult = await _emailSender.SendAsync(account.Email, "Your account has been approved", body, ct);
+        var emailSender = await _emailSenderFactory.GetSenderAsync(ct);
+        var emailResult = await emailSender.SendAsync(account.Email, "Your account has been approved", body, ct);
         // Same "log and move on, don't fail the approval over a
         // downstream notification hiccup" posture as
         // AuthService.SendVerificationEmailAsync — approval already
         // committed; the tenant admin can always resend manually.
         _ = emailResult;
 
-        if (!string.IsNullOrWhiteSpace(account.Phone))
-        {
-            var smsSender = await _smsSenderFactory.GetSenderAsync(ct);
-            var smsBody = $"Your account is approved. Email: {account.Email} Temp password: {tempPassword}" +
-                (loginUrl is not null ? $" Login: {loginUrl}" : "");
-            _ = await smsSender.SendAsync(account.Phone!, smsBody, ct);
-        }
     }
 
     public async Task<CustomerLoginResult> LoginAsync(CustomerLoginRequest request, CancellationToken ct)
@@ -574,7 +566,8 @@ public class CustomerAccountService
         _db.CustomerAuthTokens.Add(authToken);
         await _db.SaveChangesAsync(ct);
 
-        var result = await _emailSender.SendAsync(account.Email, "Your sign-in code",
+        var emailSender = await _emailSenderFactory.GetSenderAsync(ct);
+        var result = await emailSender.SendAsync(account.Email, "Your sign-in code",
             $"Your sign-in code is {code}. It expires in 10 minutes. If you did not request it, you can ignore this email.", ct);
         if (!result.Success)
         {

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Plus, Search, Edit2, UserX, Eye, DollarSign, RotateCcw, Upload } from 'lucide-react';
 import { Modal } from '../venues/VenuesPage';
-import { staffApi, venuesApi, type StaffMemberDto, type StaffMemberDetailDto, type StaffRoleOptionDto, type VenueDto, type CompensationRecord } from '../../lib/services';
+import { authApi, staffApi, userAccessApi, venuesApi, type OperationalRoleOptionDto, type StaffMemberDto, type StaffMemberDetailDto, type VenueDto, type CompensationRecord } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState } from '../../components/shared';
+import { useAuth } from '../../hooks/useAuth';
 
 const statusBadge: Record<string, string> = {
   Active: 'bg-green-100 text-green-800',
@@ -11,17 +12,31 @@ const statusBadge: Record<string, string> = {
   Terminated: 'bg-red-100 text-red-700',
 };
 
+const createEmptyStaffForm = (venueId = '') => ({
+  venueId,
+  firstName: '',
+  lastName: '',
+  email: '',
+  employmentType: 'FullTime',
+  operationalRoleKey: '',
+  accountMode: 'manual' as 'manual' | 'invite',
+  initialPassword: '',
+});
+
 export function StaffPage() {
+  const { user } = useAuth();
+  const canAssignOperationalRoles = user?.role === 'Owner';
   const { data: staff, loading, error, refresh } = useApi(() => staffApi.list());
   const { data: venues, loading: venuesLoading, error: venuesError } = useApi(() => venuesApi.list());
-  const { data: staffRoles, loading: rolesLoading, error: rolesError } = useApi(() => staffApi.roles());
+  const { data: operationalRoles, loading: operationalRolesLoading, error: operationalRolesError } =
+    useApi(() => userAccessApi.roles(), [], canAssignOperationalRoles);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [showModal, setShowModal] = useState(false);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [newStaff, setNewStaff] = useState({ venueId: '', staffRoleId: '', firstName: '', lastName: '', email: '', employmentType: 'FullTime' });
+  const [newStaff, setNewStaff] = useState(createEmptyStaffForm);
   const [editMember, setEditMember] = useState<StaffMemberDto | null>(null);
   const [editForm, setEditForm] = useState({ firstName: '', lastName: '', email: '', employmentType: '' });
   const [saving, setSaving] = useState(false);
@@ -44,9 +59,8 @@ export function StaffPage() {
     setNewStaff(current => ({
       ...current,
       venueId: current.venueId || venues?.[0]?.id || '',
-      staffRoleId: current.staffRoleId || staffRoles?.[0]?.id || '',
     }));
-  }, [venues, staffRoles]);
+  }, [venues]);
 
   const filtered = (staff ?? []).filter(s => {
     const matchesSearch = `${s.firstName} ${s.lastName} ${s.email ?? ''}`.toLowerCase().includes(search.toLowerCase());
@@ -82,24 +96,55 @@ export function StaffPage() {
 
   const handleCreate = async () => {
     if (!newStaff.firstName.trim() || !newStaff.lastName.trim()) return;
-    if (!newStaff.venueId || !newStaff.staffRoleId) {
-      setFormError('Choose a venue and staff role before adding this member.');
+    if (!newStaff.venueId || !newStaff.operationalRoleKey) {
+      setFormError('Choose a venue and operational role before adding this member.');
+      return;
+    }
+    if (!newStaff.email.trim()) {
+      setFormError('An email address is required to create the staff login.');
+      return;
+    }
+    if (newStaff.accountMode === 'manual' && newStaff.initialPassword.length < 12) {
+      setFormError('The initial password must be at least 12 characters.');
       return;
     }
     setCreating(true);
     setFormError(null);
     try {
-      await staffApi.create({
+      const createdStaff = await staffApi.create({
         venueId: newStaff.venueId,
-        staffRoleId: newStaff.staffRoleId,
+        operationalRoleKey: newStaff.operationalRoleKey,
         firstName: newStaff.firstName,
         lastName: newStaff.lastName,
-        email: newStaff.email || undefined,
+        email: newStaff.email.trim(),
         employmentType: newStaff.employmentType,
       });
+      try {
+        if (newStaff.accountMode === 'manual') {
+          await authApi.createManualUser({
+            email: newStaff.email.trim(),
+            password: newStaff.initialPassword,
+            staffMemberId: createdStaff.id,
+            operationalRoleKey: newStaff.operationalRoleKey,
+          });
+        } else {
+          const invitedUser = await authApi.inviteUser(newStaff.email.trim(), createdStaff.id);
+          await authApi.updateJobRoles(invitedUser.id, [newStaff.operationalRoleKey]);
+        }
+      } catch (accountError) {
+        setShowModal(false);
+        setNewStaff(createEmptyStaffForm(venues?.[0]?.id ?? ''));
+        setFormError(
+          `Staff member was added, but login setup failed: ${accountError instanceof Error ? accountError.message : 'Please finish setup from User Access.'}`
+        );
+        refresh();
+        return;
+      }
       setShowModal(false);
-      setNewStaff({ venueId: venues?.[0]?.id ?? '', staffRoleId: staffRoles?.[0]?.id ?? '', firstName: '', lastName: '', email: '', employmentType: 'FullTime' });
-      flash('Staff member added');
+      setNewStaff(createEmptyStaffForm(venues?.[0]?.id ?? ''));
+      flash(newStaff.accountMode === 'manual'
+        ? 'Staff member and login created'
+        : 'Staff member added and invitation sent');
       refresh();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to create staff member');
@@ -231,6 +276,7 @@ export function StaffPage() {
               <tr className="border-b border-gray-200 bg-gray-50">
                 <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Name</th>
                 <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Email</th>
+                <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Staff Position</th>
                 <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Type</th>
                 <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Status</th>
                 <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Hire Date</th>
@@ -251,6 +297,9 @@ export function StaffPage() {
                     </div>
                   </td>
                   <td className="px-6 py-4 text-sm text-gray-500">{s.email || 'No email'}</td>
+                  <td className="px-6 py-4 text-sm text-gray-700">
+                    {operationalRoles?.find(role => role.roleKey === s.operationalRoleKey)?.name ?? s.operationalRoleKey ?? '—'}
+                  </td>
                   <td className="px-6 py-4 text-sm text-gray-700">{s.employmentType}</td>
                   <td className="px-6 py-4"><span className={`badge ${statusBadge[s.employmentStatus] ?? 'bg-gray-100 text-gray-700'}`}>{s.employmentStatus}</span></td>
                   <td className="px-6 py-4 text-sm text-gray-500">{s.hireDate ? new Date(`${s.hireDate}T00:00:00`).toLocaleDateString() : '—'}</td>
@@ -270,10 +319,16 @@ export function StaffPage() {
 
       {showModal && (
         <Modal onClose={() => setShowModal(false)} title="Add Staff Member">
-          <div className="space-y-4">
+          <form
+            className="space-y-4"
+            onSubmit={event => {
+              event.preventDefault();
+              void handleCreate();
+            }}
+          >
             {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             {venuesError && <ErrorBanner error={venuesError} />}
-            {rolesError && <ErrorBanner error={rolesError} />}
+            {operationalRolesError && <ErrorBanner error={operationalRolesError} />}
             <div className="grid grid-cols-2 gap-4">
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Venue</label>
                 <select value={newStaff.venueId} onChange={e => setNewStaff({ ...newStaff, venueId: e.target.value })} className="input-field" disabled={venuesLoading || !venues?.length}>
@@ -281,28 +336,53 @@ export function StaffPage() {
                   {venues?.map((venue: VenueDto) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
                 </select>
               </div>
-              <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Staff Role</label>
-                <select value={newStaff.staffRoleId} onChange={e => setNewStaff({ ...newStaff, staffRoleId: e.target.value })} className="input-field" disabled={rolesLoading || !staffRoles?.length}>
-                  <option value="">Select a role</option>
-                  {staffRoles?.map((role: StaffRoleOptionDto) => <option key={role.id} value={role.id}>{role.title} · {role.functionalGroup}</option>)}
+              <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Staff Position</label>
+                <select value={newStaff.operationalRoleKey} onChange={e => setNewStaff({ ...newStaff, operationalRoleKey: e.target.value })} className="input-field" disabled={operationalRolesLoading || !operationalRoles?.some(role => role.isAssignable)}>
+                  <option value="">Select a position</option>
+                  {(operationalRoles ?? []).filter((role: OperationalRoleOptionDto) => role.isAssignable).map((role: OperationalRoleOptionDto) => <option key={role.roleKey} value={role.roleKey}>{role.name}</option>)}
                 </select>
               </div>
             </div>
+            {canAssignOperationalRoles && (
+              <p className="text-xs text-gray-500">Staff positions use the operational roles and permissions configured in User Access.</p>
+            )}
             <div className="grid grid-cols-2 gap-4">
-              <div><label className="block text-sm font-medium text-gray-700 mb-1.5">First Name</label><input value={newStaff.firstName} onChange={e => setNewStaff({ ...newStaff, firstName: e.target.value })} className="input-field" /></div>
-              <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Last Name</label><input value={newStaff.lastName} onChange={e => setNewStaff({ ...newStaff, lastName: e.target.value })} className="input-field" /></div>
+              <div><label className="block text-sm font-medium text-gray-700 mb-1.5">First Name</label><input required value={newStaff.firstName} onChange={e => setNewStaff({ ...newStaff, firstName: e.target.value })} className="input-field" /></div>
+              <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Last Name</label><input required value={newStaff.lastName} onChange={e => setNewStaff({ ...newStaff, lastName: e.target.value })} className="input-field" /></div>
             </div>
-            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Email</label><input type="email" value={newStaff.email} onChange={e => setNewStaff({ ...newStaff, email: e.target.value })} className="input-field" /></div>
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Email</label><input type="email" required value={newStaff.email} onChange={e => setNewStaff({ ...newStaff, email: e.target.value })} className="input-field" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Employment Type</label>
               <select value={newStaff.employmentType} onChange={e => setNewStaff({ ...newStaff, employmentType: e.target.value })} className="input-field">
                 <option>FullTime</option><option>PartTime</option><option>Seasonal</option><option>Contractor</option>
               </select>
             </div>
+            <fieldset className="space-y-3">
+              <legend className="mb-1.5 text-sm font-medium text-gray-700">Login setup</legend>
+              <div className="flex flex-wrap gap-4">
+                <label className="flex items-center gap-2 text-sm text-gray-700">
+                  <input type="radio" name="accountMode" value="manual" checked={newStaff.accountMode === 'manual'} onChange={() => setNewStaff({ ...newStaff, accountMode: 'manual' })} />
+                  Create login now
+                </label>
+                <label className="flex items-center gap-2 text-sm text-gray-700">
+                  <input type="radio" name="accountMode" value="invite" checked={newStaff.accountMode === 'invite'} onChange={() => setNewStaff({ ...newStaff, accountMode: 'invite' })} />
+                  Send invitation link
+                </label>
+              </div>
+              {newStaff.accountMode === 'manual' ? (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1.5">Initial Password</label>
+                  <input type="password" required minLength={12} autoComplete="new-password" value={newStaff.initialPassword} onChange={e => setNewStaff({ ...newStaff, initialPassword: e.target.value })} className="input-field" />
+                  <p className="mt-1 text-xs text-gray-500">Use at least 12 characters.</p>
+                </div>
+              ) : (
+                <p className="text-xs text-gray-500">The staff member will receive an invitation to set their password.</p>
+              )}
+            </fieldset>
             <div className="flex justify-end gap-3 pt-2">
-              <button onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button>
-              <button onClick={handleCreate} disabled={creating || venuesLoading || rolesLoading || !venues?.length || !staffRoles?.length} className="btn-primary">{creating ? 'Adding...' : 'Add Staff Member'}</button>
+              <button type="button" onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button>
+              <button type="submit" disabled={creating || venuesLoading || operationalRolesLoading || !venues?.length || !operationalRoles?.some(role => role.isAssignable)} className="btn-primary">{creating ? 'Adding...' : 'Add Staff Member'}</button>
             </div>
-          </div>
+          </form>
         </Modal>
       )}
 

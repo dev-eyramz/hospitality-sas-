@@ -118,7 +118,7 @@ export default function MealPortalPage() {
       setEntity(data);
       if (data.members?.length === 1) {
         setSelectedMember(data.members[0].id);
-        setOtpChannel(data.members[0].hasEmail ? 'email' : 'sms');
+        setOtpChannel('email');
       }
       setStep('select');
     } catch (err: any) { setError(err.message || 'Invalid or expired access link.'); }
@@ -414,8 +414,7 @@ export default function MealPortalPage() {
                   setOtpChallengeId('');
                   setCodeSent(false);
                   setOtpCode('');
-                  const selected = entity.members.find(member => member.id === memberId);
-                  setOtpChannel(selected?.hasEmail ? 'email' : 'sms');
+                  setOtpChannel('email');
                   setOrderHistory([]);
                   setHistoryLoadedFor('');
                 }}
@@ -619,21 +618,13 @@ export default function MealPortalPage() {
           <div className="bg-white rounded-lg border p-6 space-y-4">
             <h2 className="text-lg font-bold">Verify your identity</h2>
             <p className="text-sm text-gray-600">
-              Choose a registered contact for {entity?.members.find(member => member.id === selectedMember)?.firstName}
+              Send a one-time code to the registered email for {entity?.members.find(member => member.id === selectedMember)?.firstName}
               {' '}{entity?.members.find(member => member.id === selectedMember)?.lastName}. The code can be used once.
             </p>
             <div className="space-y-3">
               <label className="block text-sm font-medium">
-                Send code by
-                <select value={otpChannel} onChange={event => {
-                  setOtpChannel(event.target.value as 'email' | 'sms');
-                  setCodeSent(false);
-                  setOtpChallengeId('');
-                  setOtpCode('');
-                }} className="mt-1 block w-full rounded-lg border px-3 py-2">
-                  <option value="email" disabled={!entity?.members.find(member => member.id === selectedMember)?.hasEmail}>Email</option>
-                  <option value="sms" disabled={!entity?.members.find(member => member.id === selectedMember)?.hasPhone}>SMS</option>
-                </select>
+                Delivery channel
+                <div className="mt-1 rounded-lg border px-3 py-2 text-sm text-gray-700">Email</div>
               </label>
               {codeSent ? (
                 <>

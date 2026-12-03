@@ -1,8 +1,11 @@
 import { useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Store, Users, ShoppingBag, CalendarClock, ReceiptText, FileText, ShieldAlert } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useApi } from '../../hooks/useApi';
+import { useMyPermissions } from '../../hooks/useMyPermissions';
 import { LoadingSpinner, ErrorBanner, EmptyState } from '../../components/shared';
+import { StorefrontSettingsPage } from './StorefrontSettingsPage';
 
 interface AccountRow {
   id: string;
@@ -26,6 +29,42 @@ function accountLabel(a: AccountRow) {
 }
 
 export function StorefrontOperationsPage() {
+  const [searchParams] = useSearchParams();
+  const { canAccessController } = useMyPermissions();
+  const canOperate = canAccessController(['StorefrontAdmin', 'StorefrontOrders']);
+  const canSetup = canAccessController('StorefrontSettings');
+  const showSetup = canSetup && (searchParams.get('tab') === 'setup' || !canOperate);
+
+  return (
+    <div className="space-y-6">
+      {canOperate && canSetup && (
+        <nav aria-label="Storefront workspace" className="flex gap-5 border-b border-gray-200">
+          <Link
+            to="/storefront/operations"
+            aria-current={showSetup ? undefined : 'page'}
+            className={`-mb-px border-b-2 px-1 pb-3 text-sm font-medium ${
+              showSetup ? 'border-transparent text-gray-500 hover:text-gray-700' : 'border-brand-600 text-brand-700'
+            }`}
+          >
+            Operations
+          </Link>
+          <Link
+            to="/storefront/operations?tab=setup"
+            aria-current={showSetup ? 'page' : undefined}
+            className={`-mb-px border-b-2 px-1 pb-3 text-sm font-medium ${
+              showSetup ? 'border-brand-600 text-brand-700' : 'border-transparent text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            Storefront setup
+          </Link>
+        </nav>
+      )}
+      {showSetup ? <StorefrontSettingsPage /> : <StorefrontAccountsOperationsPage />}
+    </div>
+  );
+}
+
+function StorefrontAccountsOperationsPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);

@@ -23,21 +23,20 @@ namespace HospitalitySaaS.Infrastructure.Notifications;
 /// outbox processing; other consumers of the same outbox table (an
 /// analytics pipeline, e.g.) are free to exist independently.
 ///
-/// EMAIL: not implemented. SMS covers the two highest-value customer
-/// touchpoints this system currently has payloads for (order ready,
-/// table ready). A SendGrid-based IEmailSender would follow the exact
-/// same pattern as ISmsSender/TwilioSmsSender — real implementation +
-/// logging fallback — when there's an actual need for it (e.g. a
-/// receipt emailed after payment).
+/// Customer-facing notifications are delivered through email. SMS
+/// remains supported by the provider/factory layer for future opt-in,
+/// but this sender does not require an SMS integration.
 /// </summary>
 public class NotificationOutboxEventSender : IOutboxEventSender
 {
-    private readonly ISmsSender _sms;
+    private readonly IBackgroundEmailSenderResolver _emailResolver;
     private readonly ILogger<NotificationOutboxEventSender> _logger;
 
-    public NotificationOutboxEventSender(ISmsSender sms, ILogger<NotificationOutboxEventSender> logger)
+    public NotificationOutboxEventSender(
+        IBackgroundEmailSenderResolver emailResolver,
+        ILogger<NotificationOutboxEventSender> logger)
     {
-        _sms = sms;
+        _emailResolver = emailResolver;
         _logger = logger;
     }
 
@@ -49,11 +48,11 @@ public class NotificationOutboxEventSender : IOutboxEventSender
         switch (evt.EventType)
         {
             case "Order.StatusChanged":
-                await HandleOrderStatusChangedAsync(root, ct);
+                await HandleOrderStatusChangedAsync(evt.TenantId, root, ct);
                 break;
 
             case "Waitlist.Notified":
-                await HandleWaitlistNotifiedAsync(root, ct);
+                await HandleWaitlistNotifiedAsync(evt.TenantId, root, ct);
                 break;
 
             default:
@@ -65,13 +64,13 @@ public class NotificationOutboxEventSender : IOutboxEventSender
         }
     }
 
-    private async Task HandleOrderStatusChangedAsync(JsonElement root, CancellationToken ct)
+    private async Task HandleOrderStatusChangedAsync(Guid tenantId, JsonElement root, CancellationToken ct)
     {
-        if (!root.TryGetProperty("CustomerPhone", out var phoneProp) || phoneProp.ValueKind != JsonValueKind.String)
+        if (!root.TryGetProperty("CustomerEmail", out var emailProp) || emailProp.ValueKind != JsonValueKind.String)
             return; // no phone on file for this order (common for dine-in/in-person orders) — nothing to send
 
-        var phone = phoneProp.GetString();
-        if (string.IsNullOrWhiteSpace(phone))
+        var email = emailProp.GetString();
+        if (string.IsNullOrWhiteSpace(email))
             return;
 
         var newStatus = root.TryGetProperty("NewStatus", out var statusProp) ? statusProp.GetString() : null;
@@ -86,27 +85,29 @@ public class NotificationOutboxEventSender : IOutboxEventSender
         };
 
         if (message is null)
-            return; // status change not one we text customers about (e.g. internal Confirmed/Preparing transitions)
-
-        var result = await _sms.SendAsync(phone, message, ct);
-        if (!result.Success)
-            _logger.LogWarning("Failed to send order-status SMS: {Error}", result.Error);
-    }
-
-    private async Task HandleWaitlistNotifiedAsync(JsonElement root, CancellationToken ct)
-    {
-        if (!root.TryGetProperty("CustomerPhone", out var phoneProp) || phoneProp.ValueKind != JsonValueKind.String)
             return;
 
-        var phone = phoneProp.GetString();
-        if (string.IsNullOrWhiteSpace(phone))
+        var sender = await _emailResolver.GetSenderAsync(tenantId, ct);
+        var result = await sender.SendAsync(email, "Order update", message, ct);
+        if (!result.Success)
+            _logger.LogWarning("Failed to send order-status email: {Error}", result.Error);
+    }
+
+    private async Task HandleWaitlistNotifiedAsync(Guid tenantId, JsonElement root, CancellationToken ct)
+    {
+        if (!root.TryGetProperty("CustomerEmail", out var emailProp) || emailProp.ValueKind != JsonValueKind.String)
+            return;
+
+        var email = emailProp.GetString();
+        if (string.IsNullOrWhiteSpace(email))
             return;
 
         var name = root.TryGetProperty("CustomerName", out var nameProp) ? nameProp.GetString() : "there";
         var message = $"Hi {name}, your table is ready! Please head to the host stand.";
 
-        var result = await _sms.SendAsync(phone, message, ct);
+        var sender = await _emailResolver.GetSenderAsync(tenantId, ct);
+        var result = await sender.SendAsync(email, "Your table is ready", message, ct);
         if (!result.Success)
-            _logger.LogWarning("Failed to send waitlist SMS: {Error}", result.Error);
+            _logger.LogWarning("Failed to send waitlist email: {Error}", result.Error);
     }
 }

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Save, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { useApi } from '../../hooks/useApi';
-import { authApi } from '../../lib/services';
+import { authApi, userAccessApi, type OperationalRoleOptionDto } from '../../lib/services';
 import { ErrorBanner, LoadingSpinner } from '../../components/shared';
 import { api } from '../../lib/api';
 import { useMyPermissions } from '../../hooks/useMyPermissions';
@@ -15,8 +15,7 @@ type PermissionItem = {
   overrideAllowed: boolean | null;
 };
 
-type JobRoleOption = { roleKey: string; name: string; isCustom: boolean; isAssignable: boolean };
-const BUILT_IN_JOB_ROLES: JobRoleOption[] = [
+const BUILT_IN_JOB_ROLES: OperationalRoleOptionDto[] = [
   { roleKey: 'GeneralStaff', name: 'General staff', isCustom: false, isAssignable: true },
   { roleKey: 'FrontDesk', name: 'Front desk', isCustom: false, isAssignable: true },
   { roleKey: 'Housekeeping', name: 'Housekeeping', isCustom: false, isAssignable: true },
@@ -56,7 +55,7 @@ export function UserAccessPage() {
   const [permissionSaving, setPermissionSaving] = useState(false);
   const [permissionSearch, setPermissionSearch] = useState('');
   const [permissionMessage, setPermissionMessage] = useState('');
-  const [roleOptions, setRoleOptions] = useState<JobRoleOption[]>(BUILT_IN_JOB_ROLES);
+  const [roleOptions, setRoleOptions] = useState<OperationalRoleOptionDto[]>(BUILT_IN_JOB_ROLES);
   const [rolesError, setRolesError] = useState('');
   const [rolesLoading, setRolesLoading] = useState(false);
   const [newRoleName, setNewRoleName] = useState('');
@@ -81,7 +80,7 @@ export function UserAccessPage() {
     if (!canManageRoles && !(isOwner && canInviteUsers)) return;
     let cancelled = false;
     setRolesLoading(true);
-    api.get<JobRoleOption[]>('/user-access/role-permissions/roles')
+    userAccessApi.roles()
       .then(roles => {
         if (cancelled) return;
         setRoleOptions(roles);
@@ -235,7 +234,7 @@ export function UserAccessPage() {
     setRoleSaving(true);
     setPermissionMessage('');
     try {
-      const created = await api.post<JobRoleOption>('/user-access/role-permissions/roles', { name: newRoleName });
+      const created = await api.post<OperationalRoleOptionDto>('/user-access/role-permissions/roles', { name: newRoleName });
       setRoleOptions(current => [...current, created].sort((a, b) => a.name.localeCompare(b.name)));
       setPermissionRole(created.roleKey);
       setNewRoleName('');
@@ -246,7 +245,7 @@ export function UserAccessPage() {
     }
   };
 
-  const deleteRole = async (role: JobRoleOption) => {
+  const deleteRole = async (role: OperationalRoleOptionDto) => {
     if (!window.confirm(`Delete the "${role.name}" role? It must not be assigned to any user.`)) return;
     setPermissionMessage('');
     try {

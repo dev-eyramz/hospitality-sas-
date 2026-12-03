@@ -160,7 +160,7 @@ public class DeliveriesController : ControllerBase
         var result = await _riderService.ReviewTenantLinkAsync(
             _db.CurrentTenantId, linkId, reviewerId, dto.Approve, ct);
         return result.Success
-            ? Ok(new { smsSent = result.SmsSent, smsError = result.Error })
+            ? Ok(new { emailSent = result.EmailSent, emailError = result.Error })
             : Conflict(new { error = result.Error });
     }
 

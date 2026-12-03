@@ -1044,7 +1044,7 @@ export function PlatformAdminPaymentGatewaysPage() {
 
 const INTEGRATION_TYPES = ['Email', 'Sms', 'Map', 'Webhook'];
 const PROVIDERS_BY_TYPE: Record<string, string[]> = {
-  Email: ['SMTP', 'SendGrid'],
+  Email: ['SMTP', 'SendGrid', 'Lettr'],
   Sms: ['Twilio'],
   Map: ['GoogleMaps'],
   Webhook: ['Custom'],
@@ -1067,6 +1067,11 @@ const CONFIG_FIELDS_BY_PROVIDER: Record<string, { key: string; label: string; ty
   SendGrid: [
     { key: 'apiKey', label: 'API Key', type: 'password' },
     { key: 'fromAddress', label: 'From Address' },
+  ],
+  Lettr: [
+    { key: 'apiKey', label: 'Lettr API Key', type: 'password' },
+    { key: 'fromAddress', label: 'Verified From Address', type: 'email' },
+    { key: 'fromName', label: 'From Name' },
   ],
   Twilio: [
     { key: 'accountSid', label: 'Account SID' },
@@ -1116,7 +1121,11 @@ export function PlatformAdminIntegrationsPage() {
   const openEdit = (c: IntegrationConfig) => {
     const fields: Record<string, string> = {};
     if (c.configJson) {
-      Object.entries(c.configJson).forEach(([k, v]) => { fields[k] = String(v); });
+      Object.entries(c.configJson).forEach(([k, v]) => {
+        if (k !== 'apiKey' && k !== 'password' && k !== 'authToken') {
+          fields[k] = String(v);
+        }
+      });
     }
     setForm({ integrationType: c.integrationType, provider: c.provider, configFields: fields });
     setEditId(c.id); setFormError(''); setShowForm(true);
@@ -1129,6 +1138,11 @@ export function PlatformAdminIntegrationsPage() {
 
   const handleSave = async () => {
     if (!form.integrationType || !form.provider) { setFormError('Type and provider are required'); return; }
+    if (!editId && form.provider === 'Lettr' &&
+      (!form.configFields.apiKey?.trim() || !form.configFields.fromAddress?.trim())) {
+      setFormError('Lettr API Key and verified From Address are required.');
+      return;
+    }
     setSaving(true); setFormError('');
     try {
       await api.put(`/platform-admin/tenants/${selectedTenantId}/integrations`, {

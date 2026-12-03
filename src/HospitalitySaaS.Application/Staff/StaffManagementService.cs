@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace HospitalitySaaS.Application.Staff;
 
 public record CreateStaffMemberRequest(
-    Guid VenueId, Guid StaffRoleId, string FirstName, string LastName, string? Email,
+    Guid VenueId, string OperationalRoleKey, string FirstName, string LastName, string? Email,
     EmploymentType EmploymentType, DateOnly? HireDate);
 
 public record UpdateStaffMemberRequest(
@@ -42,12 +42,22 @@ public class StaffManagementService
         if (_tenantContext.TenantId is null)
             return new StaffOperationResult(false, "No tenant resolved for this request.");
 
+        var operationalRoleKey = request.OperationalRoleKey?.Trim();
+        if (string.IsNullOrWhiteSpace(operationalRoleKey) || operationalRoleKey == "Manager")
+            return new StaffOperationResult(false, "Select an assignable operational role.");
+
+        var isBuiltInRole = Enum.TryParse<TenantJobRole>(operationalRoleKey, false, out var builtInRole)
+            && Enum.IsDefined(builtInRole);
+        if (!isBuiltInRole && !await _db.TenantCustomJobRoles.AnyAsync(
+                role => role.TenantId == _tenantContext.TenantId.Value && role.RoleKey == operationalRoleKey, ct))
+            return new StaffOperationResult(false, "The selected operational role is no longer available.");
+
         var staff = new StaffMember
         {
             Id = Guid.NewGuid(),
             TenantId = _tenantContext.TenantId.Value,
             VenueId = request.VenueId,
-            StaffRoleId = request.StaffRoleId,
+            OperationalRoleKey = operationalRoleKey,
             FirstName = request.FirstName,
             LastName = request.LastName,
             Email = request.Email,

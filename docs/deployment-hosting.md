@@ -104,6 +104,11 @@ Auth__PasswordResetUrlBase=https://<app-domain>/<reset-page>
 Auth__EmailVerificationUrlBase=https://<app-domain>/<verification-page>
 ```
 
+For a tenant-specific Lettr sender, open **Platform Admin → Integrations**,
+choose the tenant, then add an **Email → Lettr** integration with its API key,
+verified from address, and optional from name. Tenant email flows use the
+active configured provider; Twilio is supported for SMS, not email.
+
 The storefront recovery emails use `Storefront__BaseDomain`. Without a working
 email sender, the app can start, but email-dependent account flows will not
 complete normally.

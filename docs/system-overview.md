@@ -67,7 +67,7 @@ Versions below are from project manifests and lockfiles, or the runtime version 
 | Logging/telemetry | Serilog / OpenTelemetry | `8.0.3` ASP.NET provider / `1.15.3`–`1.16.0` | Structured logs, traces, optional metrics |
 | Payment integrations | Stripe.net | `47.4.0` declared | Stripe provider adapter |
 | Payment integrations | Eganow, Hubtel, Paystack | In-repository adapters; no separate package | Tenant-configurable provider integrations |
-| Email/SMS | SMTP / Twilio | SMTP via .NET; Twilio `7.7.0` | Email and SMS delivery |
+| Email/SMS | SMTP / Lettr / Twilio | SMTP and Lettr API for email; Twilio `7.7.0` for SMS | Email and SMS delivery |
 | Push | Firebase Cloud Messaging adapter | In-repository implementation | Push delivery |
 | File storage | AWS S3 SDK | `4.1.2` | Configurable object storage |
 | Tests | Microsoft.NET.Test.Sdk / xUnit / runner | `17.12.0` / `2.9.2` / `2.8.2` | Unit and database-backed integration coverage |

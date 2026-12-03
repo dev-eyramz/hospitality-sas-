@@ -34,7 +34,6 @@ public sealed class MealPortalOtpService
     private readonly AccessLinkService _linkService;
     private readonly MealOrderService _orderService;
     private readonly IEmailSenderFactory _emailSenderFactory;
-    private readonly ISmsSenderFactory _smsSenderFactory;
     private readonly ILogger<MealPortalOtpService> _logger;
 
     public MealPortalOtpService(
@@ -43,7 +42,6 @@ public sealed class MealPortalOtpService
         AccessLinkService linkService,
         MealOrderService orderService,
         IEmailSenderFactory emailSenderFactory,
-        ISmsSenderFactory smsSenderFactory,
         ILogger<MealPortalOtpService> logger)
     {
         _db = db;
@@ -51,7 +49,6 @@ public sealed class MealPortalOtpService
         _linkService = linkService;
         _orderService = orderService;
         _emailSenderFactory = emailSenderFactory;
-        _smsSenderFactory = smsSenderFactory;
         _logger = logger;
     }
 
@@ -59,8 +56,8 @@ public sealed class MealPortalOtpService
         string linkToken, Guid memberId, string channel, CancellationToken ct)
     {
         channel = channel.Trim().ToLowerInvariant();
-        if (channel is not ("email" or "sms"))
-            return new(false, "Choose email or SMS verification.", null, null, null);
+        if (channel != "email")
+            channel = "email";
 
         var (valid, entityId, linkError) = await _linkService.ValidateLinkAsync(linkToken, ct);
         if (!valid || entityId is null)
@@ -103,9 +100,9 @@ public sealed class MealPortalOtpService
         if (recentRequests >= MaxRequestsPerWindow)
             return new(false, "Too many verification codes were requested. Try again later.", null, null, null);
 
-        var destination = channel == "email" ? member.Email : member.Phone;
+        var destination = member.Email;
         if (string.IsNullOrWhiteSpace(destination))
-            return new(false, $"This member has no registered {channel} address.", null, null, null);
+            return new(false, "This member has no registered email address.", null, null, null);
 
         var staleChallenges = await _db.MealPortalOtpChallenges
             .Where(challenge => challenge.AccessLinkId == link.Id
@@ -139,27 +136,13 @@ public sealed class MealPortalOtpService
         await transaction.CommitAsync(ct);
 
         var message = $"Your meal ordering verification code is {code}. It expires in 10 minutes.";
-        if (channel == "email")
+        var sender = await _emailSenderFactory.GetSenderAsync(ct);
+        var result = await sender.SendAsync(destination, "Meal ordering verification code", message, ct);
+        if (!result.Success)
         {
-            var sender = await _emailSenderFactory.GetSenderAsync(ct);
-            var result = await sender.SendAsync(destination, "Meal ordering verification code", message, ct);
-            if (!result.Success)
-            {
-                _logger.LogWarning("Could not deliver meal portal email code for tenant {TenantId}: {Error}", tenantId, result.Error);
-                await ExpireUndeliveredChallengeAsync(challenge.Id, ct);
-                return new(false, "Could not deliver the verification code. Check the tenant's email setup and try again.", null, null, null);
-            }
-        }
-        else
-        {
-            var sender = await _smsSenderFactory.GetSenderAsync(ct);
-            var result = await sender.SendAsync(destination, message, ct);
-            if (!result.Success)
-            {
-                _logger.LogWarning("Could not deliver meal portal SMS code for tenant {TenantId}: {Error}", tenantId, result.Error);
-                await ExpireUndeliveredChallengeAsync(challenge.Id, ct);
-                return new(false, "Could not deliver the verification code. Check the tenant's SMS setup and try again.", null, null, null);
-            }
+            _logger.LogWarning("Could not deliver meal portal email code for tenant {TenantId}: {Error}", tenantId, result.Error);
+            await ExpireUndeliveredChallengeAsync(challenge.Id, ct);
+            return new(false, "Could not deliver the verification code. Check the tenant's email setup and try again.", null, null, null);
         }
 
         return new(true, null, challenge.Id, channel, MaskDestination(destination, channel));

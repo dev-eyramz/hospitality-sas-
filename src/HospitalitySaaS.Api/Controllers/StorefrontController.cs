@@ -74,7 +74,8 @@ public record StorefrontTenantDto(Guid Id, string Name, string Subdomain, string
 public record StorefrontVenueDto(Guid Id, string Name, string VenueType, string? OperatingHours);
 public record StorefrontMenuItemDto(
     Guid Id, string Name, string? Description, string? Category, decimal Price,
-    string? PhotoUrl, Guid VenueId, string CurrencyCode);
+    string? PhotoUrl, Guid VenueId, string CurrencyCode,
+    double? AverageRating = null, int RatingCount = 0);
 
 /// <summary>
 /// Public, anonymous, tenant-scoped read surface for the storefront's
@@ -177,11 +178,40 @@ public class StorefrontBrowseController : ControllerBase
             })
             .ToListAsync(ct);
 
-        var items = rows.Select(item => new StorefrontMenuItemDto(
+        var menuItemIds = rows.Select(item => item.Id).ToArray();
+        var ratings = new Dictionary<Guid, (double AverageRating, int RatingCount)>();
+        if (menuItemIds.Length > 0)
+        {
+            var ratingRows = await _db.StorefrontProductReviews.AsNoTracking()
+                .Where(review => menuItemIds.Contains(review.MenuItemId))
+                .GroupBy(review => review.MenuItemId)
+                .Select(group => new
+                {
+                    MenuItemId = group.Key,
+                    AverageRating = group.Average(review => (double)review.Rating),
+                    RatingCount = group.Count()
+                })
+                .ToListAsync(ct);
+            ratings = ratingRows.ToDictionary(
+                rating => rating.MenuItemId,
+                rating => (rating.AverageRating, rating.RatingCount));
+        }
+
+        var items = rows.Select(item =>
+        {
+            double? averageRating = null;
+            var ratingCount = 0;
+            if (ratings.TryGetValue(item.Id, out var rating))
+            {
+                averageRating = rating.AverageRating;
+                ratingCount = rating.RatingCount;
+            }
+            return new StorefrontMenuItemDto(
                 item.Id, item.Name, item.Description, item.Category,
                 item.Price, item.PhotoUrl, item.VenueId,
-                string.IsNullOrWhiteSpace(item.CurrencyCode) ? tenantCurrency ?? string.Empty : item.CurrencyCode.Trim().ToUpperInvariant()))
-            .ToList();
+                string.IsNullOrWhiteSpace(item.CurrencyCode) ? tenantCurrency ?? string.Empty : item.CurrencyCode.Trim().ToUpperInvariant(),
+                averageRating, ratingCount);
+        }).ToList();
 
         var currencyCodes = items.Select(item => item.CurrencyCode).Distinct().ToArray();
         if (currencyCodes.Any(string.IsNullOrWhiteSpace))
@@ -198,6 +228,51 @@ public class StorefrontBrowseController : ControllerBase
         }
 
         return Ok(items);
+    }
+}
+
+public record SubmitStorefrontProductReviewDto(
+    [property: Range(1, 5)] int Rating,
+    [property: StringLength(2000)] string? Comment);
+
+[ApiController]
+[Route("api/v1/storefront")]
+[RequireModuleEntitlement("storefront_online_ordering")]
+public sealed class StorefrontProductReviewsController : ControllerBase
+{
+    private readonly StorefrontProductReviewService _service;
+
+    public StorefrontProductReviewsController(StorefrontProductReviewService service)
+    {
+        _service = service;
+    }
+
+    [HttpGet("menu/{menuItemId:guid}/reviews")]
+    [AllowAnonymous]
+    public async Task<IActionResult> List(Guid menuItemId, CancellationToken ct)
+    {
+        var accountId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var customerAccountId = Guid.TryParse(accountId, out var parsedAccountId) ? parsedAccountId : (Guid?)null;
+        var reviews = await _service.GetReviewsAsync(menuItemId, customerAccountId, ct);
+        return reviews is null ? NotFound() : Ok(reviews);
+    }
+
+    [HttpPut("menu/{menuItemId:guid}/reviews")]
+    [Authorize(Roles = "Customer")]
+    public async Task<IActionResult> Save(
+        Guid menuItemId, SubmitStorefrontProductReviewDto dto, CancellationToken ct)
+    {
+        var accountId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!Guid.TryParse(accountId, out var customerAccountId))
+            return Unauthorized();
+
+        var result = await _service.SaveReviewAsync(customerAccountId, menuItemId, dto.Rating, dto.Comment, ct);
+        return result.Failure switch
+        {
+            StorefrontProductReviewFailure.ProductUnavailable => NotFound(),
+            StorefrontProductReviewFailure.CustomerUnavailable => Forbid(),
+            _ => Ok(result.Reviews)
+        };
     }
 }
 

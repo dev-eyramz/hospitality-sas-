@@ -164,6 +164,7 @@ try
     }
     builder.Services.AddSingleton<DefaultEmailSenderHolder>(sp =>
         new DefaultEmailSenderHolder(sp.GetRequiredService<IEmailSender>()));
+    builder.Services.AddHttpClient("LettrEmail");
     builder.Services.AddScoped<IEmailSenderFactory, EmailSenderFactory>();
     // WebhookOutboxEventSender needs OutboxDbContext (scoped, per
     // migration 045's app_worker grant) — see
@@ -407,6 +408,7 @@ try
     builder.Services.AddScoped<AuthService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.CustomerAccountService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.CustomerOrderService>();
+    builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.StorefrontProductReviewService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.TeamInviteService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.CustomerRecoveryService>();
     builder.Services.AddScoped<HospitalitySaaS.Application.Storefront.RegistrationFileService>();

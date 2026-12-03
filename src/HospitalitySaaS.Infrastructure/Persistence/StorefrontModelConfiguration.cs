@@ -48,6 +48,18 @@ public static class StorefrontModelConfiguration
         mb.Entity<CustomerAccount>().HasOne(e => e.EntityMember).WithMany().HasForeignKey(e => e.EntityMemberId);
         mb.Entity<CustomerAccount>().HasIndex(e => new { e.TenantId, e.Email }).IsUnique();
 
+        mb.Entity<StorefrontProductReview>().ToTable("storefront_product_reviews");
+        mb.Entity<StorefrontProductReview>().HasKey(e => e.Id);
+        mb.Entity<StorefrontProductReview>().Property(e => e.Id).HasColumnName("id");
+        mb.Entity<StorefrontProductReview>().Property(e => e.TenantId).HasColumnName("tenant_id");
+        mb.Entity<StorefrontProductReview>().Property(e => e.MenuItemId).HasColumnName("menu_item_id");
+        mb.Entity<StorefrontProductReview>().Property(e => e.CustomerAccountId).HasColumnName("customer_account_id");
+        mb.Entity<StorefrontProductReview>().Property(e => e.Rating).HasColumnName("rating");
+        mb.Entity<StorefrontProductReview>().Property(e => e.Comment).HasColumnName("comment");
+        mb.Entity<StorefrontProductReview>().Property(e => e.CreatedAt).HasColumnName("created_at");
+        mb.Entity<StorefrontProductReview>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
+        mb.Entity<StorefrontProductReview>().HasIndex(e => new { e.TenantId, e.MenuItemId, e.CustomerAccountId }).IsUnique();
+
         // CustomerAccountDocument
         mb.Entity<CustomerAccountDocument>().ToTable("customer_account_documents");
         mb.Entity<CustomerAccountDocument>().Property(e => e.Id).HasColumnName("id");

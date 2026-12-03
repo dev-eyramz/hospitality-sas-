@@ -10,10 +10,15 @@ public static class TenantJobRolePermissions
         !hasExplicitDeny && allowedRoles.Contains(nameof(UserRole.Manager), StringComparer.Ordinal);
 
     public static bool IsManagerAllowed(string controller, string action, string method) =>
-        IsController(controller, "StorefrontChannels")
-        && (string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase)
-                && IsAnyAction(action, "Approve", "Reject", "Retry"));
+        IsController(controller, "StorefrontSettings")
+            && (string.Equals(method, "PUT", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(action, "Put", StringComparison.Ordinal)
+                || string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase)
+                    && IsAnyAction(action, "UploadLogo", "UploadWallpaper", "UploadBanner"))
+        || IsController(controller, "StorefrontChannels")
+            && (string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase)
+                    && IsAnyAction(action, "Approve", "Reject", "Retry"));
 
     public static bool IsAllowed(TenantJobRole role, string controller, string action, string method)
     {

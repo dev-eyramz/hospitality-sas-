@@ -4,7 +4,7 @@ import { useCustomerAuth } from '../hooks/useCustomerAuth';
 import { useStorefrontSettings, type StorefrontPageBlock } from '../hooks/useStorefrontSettings';
 import { api } from '../lib/api';
 import { useTheme } from '../hooks/useTheme';
-import { Monitor, Moon, Sun } from 'lucide-react';
+import { Heart, MessageCircle, Monitor, Moon, Share2, Star, Sun, X } from 'lucide-react';
 import { CustomerPaymentPanel } from '../components/CustomerPaymentPanel';
 
 const DeliveryTrackingMap = lazy(() => import('../components/DeliveryTrackingMap')
@@ -32,6 +32,23 @@ interface MenuItem {
   photoUrl: string | null;
   venueId: string;
   currencyCode: string;
+  averageRating: number | null;
+  ratingCount: number;
+}
+
+interface ProductReview {
+  id: string;
+  rating: number;
+  comment: string | null;
+  createdAt: string;
+  isMine: boolean;
+}
+
+interface ProductReviewSummary {
+  averageRating: number | null;
+  ratingCount: number;
+  myReview: ProductReview | null;
+  reviews: ProductReview[];
 }
 
 interface CheckoutDraft {
@@ -120,6 +137,18 @@ export function BrowsePage() {
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [favoriteItemIds, setFavoriteItemIds] = useState<Set<string>>(() => new Set());
+  const [favoritesReady, setFavoritesReady] = useState(false);
+  const [favoritesError, setFavoritesError] = useState<string | null>(null);
+  const [shareMessage, setShareMessage] = useState<string | null>(null);
+  const [reviewMenuItem, setReviewMenuItem] = useState<MenuItem | null>(null);
+  const [reviewSummary, setReviewSummary] = useState<ProductReviewSummary | null>(null);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewSaved, setReviewSaved] = useState(false);
+  const [reviewRating, setReviewRating] = useState(0);
+  const [reviewComment, setReviewComment] = useState('');
+  const [savingReview, setSavingReview] = useState(false);
 
   // menuItemId -> quantity. The checkout draft is carried in router
   // state while the customer requests an account or signs in.
@@ -162,6 +191,24 @@ export function BrowsePage() {
   }, [initialCheckoutDraft]);
 
   useEffect(() => {
+    if (!tenant) return;
+    try {
+      const saved = localStorage.getItem(`storefront:favorites:${tenant.id}`);
+      const parsed: unknown = saved ? JSON.parse(saved) : [];
+      if (!Array.isArray(parsed) || !parsed.every(id => typeof id === 'string')) {
+        throw new Error('Saved favorites are invalid.');
+      }
+      setFavoriteItemIds(new Set(parsed));
+      setFavoritesError(null);
+    } catch {
+      setFavoriteItemIds(new Set());
+      setFavoritesError('Saved favorites could not be loaded from this browser.');
+    } finally {
+      setFavoritesReady(true);
+    }
+  }, [tenant?.id]);
+
+  useEffect(() => {
     let cancelled = false;
     async function loadMenu() {
       setLoading(true);
@@ -179,6 +226,29 @@ export function BrowsePage() {
     setOrderConfirmation(null);
     return () => { cancelled = true; };
   }, [selectedVenueId]);
+
+  useEffect(() => {
+    if (!reviewMenuItem) return;
+    let cancelled = false;
+    setReviewLoading(true);
+    setReviewError(null);
+    setReviewSaved(false);
+    setReviewSummary(null);
+    api.get<ProductReviewSummary>(`/menu/${reviewMenuItem.id}/reviews`)
+      .then(summary => {
+        if (cancelled) return;
+        setReviewSummary(summary);
+        setReviewRating(summary.myReview?.rating ?? 0);
+        setReviewComment(summary.myReview?.comment ?? '');
+      })
+      .catch(reason => {
+        if (!cancelled) setReviewError(reason instanceof Error ? reason.message : 'Reviews could not be loaded.');
+      })
+      .finally(() => {
+        if (!cancelled) setReviewLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [reviewMenuItem?.id]);
 
   const grouped = menu.reduce<Record<string, MenuItem[]>>((acc, item) => {
     const key = item.category ?? 'Other';
@@ -205,6 +275,61 @@ export function BrowsePage() {
     setSelectedVenueId(venueId);
     setCart({});
     setOrderConfirmation(null);
+  }
+
+  function toggleFavorite(menuItemId: string) {
+    if (!tenant || !favoritesReady) return;
+    const next = new Set(favoriteItemIds);
+    if (next.has(menuItemId)) next.delete(menuItemId);
+    else next.add(menuItemId);
+    setFavoriteItemIds(next);
+    try {
+      localStorage.setItem(`storefront:favorites:${tenant.id}`, JSON.stringify([...next]));
+      setFavoritesError(null);
+    } catch {
+      setFavoritesError('Favorite changed for this visit, but could not be saved in this browser.');
+    }
+  }
+
+  async function shareProduct(item: MenuItem) {
+    const url = new URL(window.location.href);
+    url.hash = `product-${item.id}`;
+    const shareData = { title: item.name, text: `Take a look at ${item.name}.`, url: url.toString() };
+    try {
+      if (navigator.share) {
+        await navigator.share(shareData);
+        setShareMessage(`Shared ${item.name}.`);
+        return;
+      }
+      await navigator.clipboard.writeText(shareData.url);
+      setShareMessage(`Link to ${item.name} copied.`);
+    } catch (reason) {
+      if (reason instanceof DOMException && reason.name === 'AbortError') return;
+      setShareMessage('Could not share or copy the product link. You can copy it from the address bar.');
+    }
+  }
+
+  async function saveProductReview(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!reviewMenuItem || reviewRating < 1) return;
+    setSavingReview(true);
+    setReviewError(null);
+    setReviewSaved(false);
+    try {
+      const summary = await api.put<ProductReviewSummary>(
+        `/menu/${reviewMenuItem.id}/reviews`,
+        { rating: reviewRating, comment: reviewComment },
+      );
+      setReviewSummary(summary);
+      setMenu(items => items.map(item => item.id === reviewMenuItem.id
+        ? { ...item, averageRating: summary.averageRating, ratingCount: summary.ratingCount }
+        : item));
+      setReviewSaved(true);
+    } catch (reason) {
+      setReviewError(reason instanceof Error ? reason.message : 'Your review could not be saved.');
+    } finally {
+      setSavingReview(false);
+    }
   }
 
   function checkoutRouteState() {
@@ -327,9 +452,12 @@ export function BrowsePage() {
   function renderMenuItems(items: MenuItem[]) {
     return items.map(item => {
       const quantity = cart[item.id] ?? 0;
+      const isFavorite = favoriteItemIds.has(item.id);
+      const reviewsOpen = reviewMenuItem?.id === item.id;
       return (
         <article
           key={item.id}
+          id={`product-${item.id}`}
           className={`menu-card menu-card--${settings?.productHoverEffect ?? 'lift'} flex flex-col gap-2 rounded-xl border p-4`}
           data-hover-effect={settings?.productHoverEffect ?? 'lift'}
           data-transition={settings?.productTransition ?? 'smooth'}
@@ -340,6 +468,138 @@ export function BrowsePage() {
             <span className="whitespace-nowrap text-sm text-gray-700">{formatCurrency(item.price, item.currencyCode)}</span>
           </div>
           {item.description && <p className="menu-item-details text-sm text-gray-500">{item.description}</p>}
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-2">
+            <button
+              type="button"
+              onClick={() => setReviewMenuItem(reviewsOpen ? null : item)}
+              aria-expanded={reviewsOpen}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-sm text-amber-700 hover:bg-amber-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+              aria-label={item.ratingCount > 0
+                ? `${item.averageRating?.toFixed(1)} out of 5 stars from ${item.ratingCount} reviews. Open reviews for ${item.name}.`
+                : `Rate ${item.name} and read reviews`}
+            >
+              <Star size={17} fill={item.ratingCount ? 'currentColor' : 'none'} aria-hidden="true" />
+              <span>{item.ratingCount ? `${item.averageRating?.toFixed(1)} (${item.ratingCount})` : 'Rate'}</span>
+            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => toggleFavorite(item.id)}
+                disabled={!favoritesReady}
+                aria-pressed={isFavorite}
+                aria-label={isFavorite ? `Remove ${item.name} from favorites` : `Add ${item.name} to favorites`}
+                title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                className={`inline-flex h-10 w-10 items-center justify-center rounded-lg transition-colors hover:bg-rose-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:opacity-50 ${isFavorite ? 'text-rose-600' : 'text-gray-500 hover:text-rose-600'}`}
+              >
+                <Heart size={19} fill={isFavorite ? 'currentColor' : 'none'} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setReviewMenuItem(reviewsOpen ? null : item)}
+                aria-expanded={reviewsOpen}
+                aria-label={`Read or comment on ${item.name}${item.ratingCount ? `, ${item.ratingCount} reviews` : ''}`}
+                title="Reviews and comments"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 hover:text-brand-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+              >
+                <MessageCircle size={19} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void shareProduct(item)}
+                aria-label={`Share ${item.name}`}
+                title="Share product"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 hover:text-brand-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+              >
+                <Share2 size={19} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+          {reviewsOpen && (
+            <section aria-label={`Reviews for ${item.name}`} className="space-y-3 border-t border-gray-100 pt-3">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="font-semibold text-gray-900">Reviews</h3>
+                <button
+                  type="button"
+                  onClick={() => setReviewMenuItem(null)}
+                  aria-label={`Close reviews for ${item.name}`}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+                >
+                  <X size={17} aria-hidden="true" />
+                </button>
+              </div>
+              {reviewLoading && <p role="status" className="text-sm text-gray-500">Loading reviews…</p>}
+              {reviewError && <p role="alert" className="text-sm text-red-700">{reviewError}</p>}
+              {reviewSaved && <p role="status" className="text-sm text-green-700">Your review is saved.</p>}
+              {session ? (
+                <form onSubmit={event => void saveProductReview(event)} className="space-y-2">
+                  <fieldset>
+                    <legend className="mb-1 text-sm font-medium text-gray-700">
+                      {reviewSummary?.myReview ? 'Update your rating' : 'Your rating'}
+                    </legend>
+                    <div role="radiogroup" aria-label="Your product rating" className="flex gap-1">
+                      {[1, 2, 3, 4, 5].map(value => (
+                        <button
+                          key={value}
+                          type="button"
+                          role="radio"
+                          aria-checked={reviewRating === value}
+                          aria-label={`${value} star${value === 1 ? '' : 's'}`}
+                          onClick={() => setReviewRating(value)}
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-amber-600 hover:bg-amber-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+                        >
+                          <Star size={20} fill={reviewRating >= value ? 'currentColor' : 'none'} aria-hidden="true" />
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+                  <label className="block text-sm font-medium text-gray-700" htmlFor={`review-comment-${item.id}`}>
+                    Comment (optional)
+                  </label>
+                  <textarea
+                    id={`review-comment-${item.id}`}
+                    value={reviewComment}
+                    onChange={event => setReviewComment(event.target.value)}
+                    maxLength={2000}
+                    rows={3}
+                    placeholder="Share what you liked about this product"
+                    className="w-full rounded-lg border px-3 py-2 text-sm"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={savingReview || reviewRating < 1 || reviewLoading}
+                      className="min-h-10 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {savingReview ? 'Saving…' : reviewSummary?.myReview ? 'Update review' : 'Post review'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <p className="text-sm text-gray-600">
+                  <Link to="/login" state={checkoutRouteState()} className="font-medium text-brand-700 underline underline-offset-2">Log in</Link>
+                  {' '}to rate or comment on this product.
+                </p>
+              )}
+              {reviewSummary && (
+                <div className="space-y-3">
+                  {reviewSummary.reviews.length === 0
+                    ? <p className="text-sm text-gray-500">No reviews yet. Be the first to share your experience.</p>
+                    : reviewSummary.reviews.map(review => (
+                      <article key={review.id} className="border-t border-gray-100 pt-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-sm font-medium text-gray-800">{review.isMine ? 'Your review' : 'Storefront customer'}</span>
+                          <span className="inline-flex items-center gap-1 text-sm text-amber-700" aria-label={`${review.rating} out of 5 stars`}>
+                            <Star size={14} fill="currentColor" aria-hidden="true" /> {review.rating}/5
+                          </span>
+                        </div>
+                        <time className="text-xs text-gray-500" dateTime={review.createdAt}>{new Date(review.createdAt).toLocaleDateString()}</time>
+                        {review.comment && <p className="mt-1 whitespace-pre-wrap text-sm text-gray-700">{review.comment}</p>}
+                      </article>
+                    ))}
+                </div>
+              )}
+            </section>
+          )}
           <div className="mt-1 flex items-center justify-end gap-3">
             {quantity > 0 && (
               <>
@@ -492,6 +752,12 @@ export function BrowsePage() {
       {settingsError && (
         <div className="mx-4 sm:mx-6 mt-4 rounded-lg bg-amber-50 text-amber-800 text-sm px-4 py-3">
           Storefront settings could not be loaded: {settingsError}
+        </div>
+      )}
+      {(favoritesError || shareMessage) && (
+        <div className="mx-4 mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm sm:mx-6">
+          {favoritesError && <p role="status" className="text-amber-800">{favoritesError}</p>}
+          {shareMessage && <p role="status" className="text-gray-600">{shareMessage}</p>}
         </div>
       )}
 

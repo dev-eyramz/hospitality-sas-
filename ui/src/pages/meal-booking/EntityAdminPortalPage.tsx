@@ -86,7 +86,7 @@ export default function EntityAdminPortalPage() {
         const result = await responseJson<PortalInfo>(response, 'This dashboard link is invalid or expired.');
         if (cancelled) return;
         setInfo(result);
-        setChannel(result.hasEmail ? 'email' : 'sms');
+        setChannel('email');
       } catch (reason) {
         if (!cancelled) setError(reason instanceof Error ? reason.message : 'Could not validate this dashboard link.');
       } finally {
@@ -222,18 +222,6 @@ export default function EntityAdminPortalPage() {
                         onChange={() => setChannel('email')}
                       />
                       Registered email
-                    </label>
-                  )}
-                  {info.hasPhone && (
-                    <label className="flex cursor-pointer items-center gap-3 rounded-md border p-3 text-sm">
-                      <input
-                        type="radio"
-                        name="channel"
-                        value="sms"
-                        checked={channel === 'sms'}
-                        onChange={() => setChannel('sms')}
-                      />
-                      Registered phone by text message
                     </label>
                   )}
                 </fieldset>

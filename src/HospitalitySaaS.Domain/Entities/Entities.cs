@@ -75,7 +75,8 @@ public class StaffMember : IMustHaveTenant
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }
     public Guid VenueId { get; set; }
-    public Guid StaffRoleId { get; set; }
+    public Guid? StaffRoleId { get; set; }
+    public string? OperationalRoleKey { get; set; }
     public string FirstName { get; set; } = string.Empty;
     public string LastName { get; set; } = string.Empty;
     public string? Email { get; set; }

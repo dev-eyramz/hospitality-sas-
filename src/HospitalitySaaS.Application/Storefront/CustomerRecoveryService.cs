@@ -37,17 +37,17 @@ public class CustomerRecoveryService
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
     private readonly IConfiguration _config;
-    private readonly IEmailSender _emailSender;
+    private readonly IEmailSenderFactory _emailSenderFactory;
     private readonly ILogger<CustomerRecoveryService> _logger;
 
     public CustomerRecoveryService(
         AppDbContext db, ITenantContext tenantContext, IConfiguration config,
-        IEmailSender emailSender, ILogger<CustomerRecoveryService> logger)
+        IEmailSenderFactory emailSenderFactory, ILogger<CustomerRecoveryService> logger)
     {
         _db = db;
         _tenantContext = tenantContext;
         _config = config;
-        _emailSender = emailSender;
+        _emailSenderFactory = emailSenderFactory;
         _logger = logger;
     }
 
@@ -234,7 +234,8 @@ public class CustomerRecoveryService
     {
         try
         {
-            var result = await _emailSender.SendAsync(account.Email, subject, body, ct);
+            var emailSender = await _emailSenderFactory.GetSenderAsync(ct);
+            var result = await emailSender.SendAsync(account.Email, subject, body, ct);
             if (!result.Success)
                 _logger.LogWarning("Storefront email delivery failed for customer account {CustomerAccountId}: {Error}",
                     account.Id, result.Error);

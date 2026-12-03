@@ -86,6 +86,18 @@ public class CustomerAccount : IMustHaveTenant
     public List<CustomerAccountDocument>? Documents { get; set; }
 }
 
+public class StorefrontProductReview : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid MenuItemId { get; set; }
+    public Guid CustomerAccountId { get; set; }
+    public int Rating { get; set; }
+    public string? Comment { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
 /// <summary>
 /// A KYC/KYB document a registrant uploaded, pointing at the generic
 /// FileUpload registry (043). See migration comment for why this is a

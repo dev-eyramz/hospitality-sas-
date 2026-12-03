@@ -125,7 +125,8 @@ public class TenantResolutionMiddleware
         var isStorefrontStaffManagementPath =
             path.StartsWithSegments("/api/v1/storefront/settings") ||
             path.StartsWithSegments("/api/v1/storefront/registrations") ||
-            path.StartsWithSegments("/api/v1/storefront/admin");
+            path.StartsWithSegments("/api/v1/storefront/admin") ||
+            path.StartsWithSegments("/api/v1/storefront/channels");
 
         if ((!isStorefrontPath || isStorefrontStaffManagementPath) &&
             context.Request.Headers.TryGetValue("X-Tenant-ID", out var headerVal) &&

@@ -43,7 +43,6 @@ public sealed class EntityAdminPortalService
     private readonly ITenantContext _tenantContext;
     private readonly ContractEntityService _entityService;
     private readonly IEmailSenderFactory _emailSenderFactory;
-    private readonly ISmsSenderFactory _smsSenderFactory;
     private readonly ILogger<EntityAdminPortalService> _logger;
 
     public EntityAdminPortalService(
@@ -51,14 +50,12 @@ public sealed class EntityAdminPortalService
         ITenantContext tenantContext,
         ContractEntityService entityService,
         IEmailSenderFactory emailSenderFactory,
-        ISmsSenderFactory smsSenderFactory,
         ILogger<EntityAdminPortalService> logger)
     {
         _db = db;
         _tenantContext = tenantContext;
         _entityService = entityService;
         _emailSenderFactory = emailSenderFactory;
-        _smsSenderFactory = smsSenderFactory;
         _logger = logger;
     }
 
@@ -151,8 +148,8 @@ public sealed class EntityAdminPortalService
         string token, string channel, CancellationToken ct)
     {
         channel = channel.Trim().ToLowerInvariant();
-        if (channel is not ("email" or "sms"))
-            return new(false, "Choose email or text message verification.", null, null, null);
+        if (channel != "email")
+            channel = "email";
         if (string.IsNullOrWhiteSpace(token))
             return new(false, "This dashboard link is invalid or expired.", null, null, null);
 
@@ -184,9 +181,9 @@ public sealed class EntityAdminPortalService
             if (entity is null)
                 return new(false, "This entity dashboard is unavailable.", null, null, null);
 
-            destination = channel == "email" ? entity.AdminEmail ?? string.Empty : entity.AdminPhone ?? string.Empty;
+            destination = entity.AdminEmail ?? string.Empty;
             if (string.IsNullOrWhiteSpace(destination))
-                return new(false, $"No registered {channel} contact is available for this entity admin.", null, null, null);
+                return new(false, "No registered email address is available for this entity admin.", null, null, null);
 
             var recentRequests = await _db.EntityAdminOtpChallenges.CountAsync(existing =>
                 existing.TenantId == tenantId
@@ -224,27 +221,13 @@ public sealed class EntityAdminPortalService
         }
 
         var message = $"Your entity dashboard verification code is {code}. It expires in 10 minutes.";
-        if (channel == "email")
+        var sender = await _emailSenderFactory.GetSenderAsync(ct);
+        var result = await sender.SendAsync(destination, "Entity dashboard verification code", message, ct);
+        if (!result.Success)
         {
-            var sender = await _emailSenderFactory.GetSenderAsync(ct);
-            var result = await sender.SendAsync(destination, "Entity dashboard verification code", message, ct);
-            if (!result.Success)
-            {
-                _logger.LogWarning("Could not deliver entity admin email code for tenant {TenantId}: {Error}", tenantId, result.Error);
-                await ExpireUndeliveredChallengeAsync(challenge.Id, tenantId.Value, ct);
-                return new(false, "Could not deliver the code. Check the tenant's email setup and try again.", null, null, null);
-            }
-        }
-        else
-        {
-            var sender = await _smsSenderFactory.GetSenderAsync(ct);
-            var result = await sender.SendAsync(destination, message, ct);
-            if (!result.Success)
-            {
-                _logger.LogWarning("Could not deliver entity admin SMS code for tenant {TenantId}: {Error}", tenantId, result.Error);
-                await ExpireUndeliveredChallengeAsync(challenge.Id, tenantId.Value, ct);
-                return new(false, "Could not deliver the code. Check the tenant's SMS setup and try again.", null, null, null);
-            }
+            _logger.LogWarning("Could not deliver entity admin email code for tenant {TenantId}: {Error}", tenantId, result.Error);
+            await ExpireUndeliveredChallengeAsync(challenge.Id, tenantId.Value, ct);
+            return new(false, "Could not deliver the code. Check the tenant's email setup and try again.", null, null, null);
         }
 
         return new(true, null, challenge.Id, channel, MaskDestination(destination, channel));

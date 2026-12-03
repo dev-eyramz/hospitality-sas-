@@ -55,8 +55,7 @@ public class WaitlistService
 
     /// <summary>
     /// "We called their name / texted them." Publishes an outbox event
-    /// so a real SMS integration (see NotificationService) can
-    /// actually deliver that — this method itself doesn't send
+    /// so the configured email provider can deliver that — this method itself doesn't send
     /// anything, it records that notification should happen.
     /// </summary>
     public async Task<WaitlistOperationResult> NotifyAsync(Guid entryId, CancellationToken ct)
@@ -75,6 +74,7 @@ public class WaitlistService
         {
             WaitlistEntryId = entry.Id,
             entry.CustomerName,
+            CustomerEmail = string.Empty,
             entry.CustomerPhone
         });
 

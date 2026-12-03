@@ -86,7 +86,34 @@ public class PlatformAdminIntegrationService
             _db.TenantIntegrationConfigs.Add(config);
         }
 
-        config.ConfigJson = request.ConfigJson?.GetRawText() ?? "{}";
+        var submittedConfig = request.ConfigJson?.Deserialize<Dictionary<string, JsonElement>>()
+            ?? new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        var existingConfig = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+            config.ConfigJson ?? "{}",
+            new JsonSerializerOptions()) ?? new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+
+        foreach (var secretKey in new[] { "apiKey", "password", "authToken" })
+        {
+            if ((!submittedConfig.TryGetValue(secretKey, out var submittedSecret)
+                    || string.IsNullOrWhiteSpace(submittedSecret.GetString()))
+                && existingConfig.TryGetValue(secretKey, out var existingSecret))
+            {
+                submittedConfig[secretKey] = existingSecret;
+            }
+        }
+
+        if (request.IntegrationType.Equals("Email", StringComparison.OrdinalIgnoreCase)
+            && request.Provider.Equals("Lettr", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!submittedConfig.TryGetValue("apiKey", out var apiKey)
+                || string.IsNullOrWhiteSpace(apiKey.GetString()))
+                return (false, "Lettr API Key is required.", null);
+            if (!submittedConfig.TryGetValue("fromAddress", out var fromAddress)
+                || string.IsNullOrWhiteSpace(fromAddress.GetString()))
+                return (false, "Lettr verified From Address is required.", null);
+        }
+
+        config.ConfigJson = JsonSerializer.Serialize(submittedConfig);
         config.UpdatedAt = DateTimeOffset.UtcNow;
 
         await _db.SaveChangesAsync(ct);

@@ -30,12 +30,21 @@ public class EmailSenderFactory : IEmailSenderFactory
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
     private readonly IServiceProvider _serviceProvider;
+    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly ILoggerFactory _loggerFactory;
 
-    public EmailSenderFactory(AppDbContext db, ITenantContext tenantContext, IServiceProvider serviceProvider)
+    public EmailSenderFactory(
+        AppDbContext db,
+        ITenantContext tenantContext,
+        IServiceProvider serviceProvider,
+        IHttpClientFactory httpClientFactory,
+        ILoggerFactory loggerFactory)
     {
         _db = db;
         _tenantContext = tenantContext;
         _serviceProvider = serviceProvider;
+        _httpClientFactory = httpClientFactory;
+        _loggerFactory = loggerFactory;
     }
 
     public async Task<IEmailSender> GetSenderAsync(CancellationToken ct)
@@ -53,10 +62,13 @@ public class EmailSenderFactory : IEmailSenderFactory
         if (config is null)
             return _serviceProvider.GetRequiredService<DefaultEmailSenderHolder>().Sender;
 
-        return BuildSender(config);
+        return BuildSender(config, _httpClientFactory, _loggerFactory);
     }
 
-    private static IEmailSender BuildSender(Domain.Entities.TenantIntegrationConfig config)
+    internal static IEmailSender BuildSender(
+        Domain.Entities.TenantIntegrationConfig config,
+        IHttpClientFactory httpClientFactory,
+        ILoggerFactory loggerFactory)
     {
         var json = JsonDocument.Parse(config.ConfigJson);
         var root = json.RootElement;
@@ -69,6 +81,12 @@ public class EmailSenderFactory : IEmailSenderFactory
                 username: root.TryGetProperty("username", out var u) ? u.GetString() ?? "" : "",
                 password: root.TryGetProperty("password", out var pw) ? pw.GetString() ?? "" : "",
                 fromAddress: root.TryGetProperty("fromAddress", out var fa) ? fa.GetString() ?? "" : ""),
+            "LETTR" => new LettrEmailSender(
+                httpClientFactory.CreateClient("LettrEmail"),
+                apiKey: root.TryGetProperty("apiKey", out var apiKey) ? apiKey.GetString() ?? "" : "",
+                fromAddress: root.TryGetProperty("fromAddress", out var lettrFrom) ? lettrFrom.GetString() ?? "" : "",
+                fromName: root.TryGetProperty("fromName", out var fromName) ? fromName.GetString() : null,
+                loggerFactory.CreateLogger<LettrEmailSender>()),
             _ => new UnconfiguredEmailSender()
         };
     }

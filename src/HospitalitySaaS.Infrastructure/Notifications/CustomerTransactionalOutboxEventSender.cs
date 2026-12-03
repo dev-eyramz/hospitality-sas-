@@ -8,16 +8,13 @@ namespace HospitalitySaaS.Infrastructure.Notifications;
 public class CustomerTransactionalOutboxEventSender : IOutboxEventSender
 {
     private readonly IBackgroundEmailSenderResolver _emailResolver;
-    private readonly IBackgroundSmsSenderResolver _smsResolver;
     private readonly ILogger<CustomerTransactionalOutboxEventSender> _logger;
 
     public CustomerTransactionalOutboxEventSender(
         IBackgroundEmailSenderResolver emailResolver,
-        IBackgroundSmsSenderResolver smsResolver,
         ILogger<CustomerTransactionalOutboxEventSender> logger)
     {
         _emailResolver = emailResolver;
-        _smsResolver = smsResolver;
         _logger = logger;
     }
 
@@ -39,7 +36,6 @@ public class CustomerTransactionalOutboxEventSender : IOutboxEventSender
             return;
 
         var email = GetString(root, "CustomerEmail");
-        var phone = GetString(root, "CustomerPhone");
         if (!string.IsNullOrWhiteSpace(email))
         {
             var sender = await _emailResolver.GetSenderAsync(evt.TenantId, ct);
@@ -48,13 +44,6 @@ public class CustomerTransactionalOutboxEventSender : IOutboxEventSender
                 _logger.LogWarning("Customer transactional email failed for outbox event {EventId}: {Error}", evt.Id, result.Error);
         }
 
-        if (!string.IsNullOrWhiteSpace(phone))
-        {
-            var sender = await _smsResolver.GetSenderAsync(evt.TenantId, ct);
-            var result = await sender.SendAsync(phone, message.Value.Body, ct);
-            if (!result.Success)
-                _logger.LogWarning("Customer transactional SMS failed for outbox event {EventId}: {Error}", evt.Id, result.Error);
-        }
     }
 
     private static (string Subject, string Body)? BuildOrderPlacedMessage(JsonElement root)

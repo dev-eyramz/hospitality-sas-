@@ -41,11 +41,16 @@ public sealed class TenantJobRolePermissionTests
     [InlineData("Payroll", "FinalizeRun", "POST", false)]
     [InlineData("Orders", "UpdateStatus", "POST", false)]
     [InlineData("HotelPms", "CheckIn", "POST", false)]
+    [InlineData("StorefrontSettings", "Put", "PUT", true)]
+    [InlineData("StorefrontSettings", "UploadLogo", "POST", true)]
+    [InlineData("StorefrontSettings", "UploadWallpaper", "POST", true)]
+    [InlineData("StorefrontSettings", "UploadBanner", "POST", true)]
+    [InlineData("StorefrontSettings", "Delete", "DELETE", false)]
     [InlineData("StorefrontChannels", "GetChannels", "GET", true)]
     [InlineData("StorefrontChannels", "Approve", "POST", true)]
     [InlineData("StorefrontChannels", "ConfigureConnection", "POST", false)]
     [InlineData("", "Unknown", "GET", false)]
-    public void Manager_access_is_denied_by_default(
+    public void Manager_access_matches_explicitly_allowed_actions(
         string controller, string action, string method, bool expected)
     {
         Assert.Equal(expected, TenantJobRolePermissions.IsManagerAllowed(controller, action, method));

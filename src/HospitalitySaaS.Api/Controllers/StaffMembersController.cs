@@ -13,12 +13,12 @@ namespace HospitalitySaaS.Api.Controllers;
 
 public record StaffMemberDto(
     Guid Id, string FirstName, string LastName, string? Email,
-    string EmploymentStatus, string EmploymentType, DateOnly? HireDate);
+    string EmploymentStatus, string EmploymentType, DateOnly? HireDate, string? OperationalRoleKey);
 
 public record StaffRoleOptionDto(Guid Id, string Title, string FunctionalGroup);
 
 public record CreateStaffMemberDto(
-    Guid VenueId, Guid StaffRoleId, string FirstName, string LastName, string? Email,
+    Guid VenueId, string OperationalRoleKey, string FirstName, string LastName, string? Email,
     [property: JsonConverter(typeof(JsonStringEnumConverter))] EmploymentType EmploymentType,
     DateOnly? HireDate);
 
@@ -65,7 +65,7 @@ public class StaffMembersController : ControllerBase
         var result = await query
             .OrderBy(s => s.LastName).ThenBy(s => s.FirstName)
             .Select(s => new StaffMemberDto(s.Id, s.FirstName, s.LastName, s.Email,
-                s.EmploymentStatus.ToString(), s.EmploymentType.ToString(), s.HireDate))
+                s.EmploymentStatus.ToString(), s.EmploymentType.ToString(), s.HireDate, s.OperationalRoleKey))
             .ToPagedResultAsync(page, ct);
 
         return Ok(result);
@@ -95,7 +95,7 @@ public class StaffMembersController : ControllerBase
         return Ok(new
         {
             staff.Id, staff.VenueId, staff.StaffRoleId, staff.FirstName, staff.LastName,
-            staff.Email, staff.Phone, staff.AddressLine1, staff.AddressLine2, staff.City,
+            staff.OperationalRoleKey, staff.Email, staff.Phone, staff.AddressLine1, staff.AddressLine2, staff.City,
             staff.Region, staff.PostalCode, staff.PhotoUrl, EmploymentStatus = staff.EmploymentStatus.ToString(),
             EmploymentType = staff.EmploymentType.ToString(), staff.HireDate,
             staff.TerminationDate, staff.TerminationReason
@@ -209,7 +209,7 @@ public class StaffMembersController : ControllerBase
     public async Task<IActionResult> Create([FromBody] CreateStaffMemberDto dto, CancellationToken ct)
     {
         var result = await _service.CreateAsync(
-            new CreateStaffMemberRequest(dto.VenueId, dto.StaffRoleId, dto.FirstName, dto.LastName, dto.Email, dto.EmploymentType, dto.HireDate), ct);
+            new CreateStaffMemberRequest(dto.VenueId, dto.OperationalRoleKey, dto.FirstName, dto.LastName, dto.Email, dto.EmploymentType, dto.HireDate), ct);
 
         return result.Success ? Ok(new { id = result.StaffMemberId }) : Conflict(new { error = result.Error });
     }

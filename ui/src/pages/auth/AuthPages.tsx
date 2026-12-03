@@ -205,6 +205,14 @@ export function LoginPage() {
                   </button>
                 </div>
               </div>
+              <div className="text-right">
+                <a
+                  href={`/forgot-password?subdomain=${encodeURIComponent(subdomain)}`}
+                  className="text-sm font-medium text-brand-600 hover:text-brand-500"
+                >
+                  Forgot password?
+                </a>
+              </div>
             </div>
 
             <button type="submit" disabled={loading} className="btn-primary w-full py-3">
@@ -319,6 +327,88 @@ export function RegisterPage() {
           Already have an account?{' '}
           <a href="/login" className="font-medium text-brand-600 hover:text-brand-500">Sign in</a>
         </p>
+      </div>
+    </div>
+  );
+}
+
+export function ForgotPasswordPage() {
+  const [searchParams] = useSearchParams();
+  const [email, setEmail] = useState('');
+  const [subdomain, setSubdomain] = useState(
+    () => searchParams.get('subdomain') ?? localStorage.getItem('tenant_subdomain') ?? ''
+  );
+  const [error, setError] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      localStorage.setItem('tenant_subdomain', subdomain);
+      await api.post('/auth/forgot-password', { email, subdomain });
+      setSubmitted(true);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not request a password reset.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
+      <div className="w-full max-w-md space-y-6">
+        <div className="text-center">
+          <div className="mx-auto w-12 h-12 bg-brand-600 rounded-xl flex items-center justify-center mb-4">
+            <ClipboardList size={24} className="text-white" />
+          </div>
+          <h1 className="text-2xl font-bold text-gray-900">Forgot your password?</h1>
+          <p className="mt-2 text-sm text-gray-600">Enter your tenant and account email to request a reset link.</p>
+        </div>
+
+        {submitted ? (
+          <div className="space-y-4 text-center">
+            <p role="status" className="text-sm text-gray-700">
+              If an account exists for that email, password reset instructions will be sent.
+            </p>
+            <a href="/login" className="font-medium text-brand-600 hover:text-brand-500">Back to sign in</a>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+            <div>
+              <label htmlFor="forgot-subdomain" className="mb-1.5 block text-sm font-medium text-gray-700">Tenant</label>
+              <input
+                id="forgot-subdomain"
+                required
+                value={subdomain}
+                onChange={event => setSubdomain(event.target.value)}
+                className="input-field"
+                placeholder="e.g. acme"
+              />
+            </div>
+            <div>
+              <label htmlFor="forgot-email" className="mb-1.5 block text-sm font-medium text-gray-700">Email address</label>
+              <input
+                id="forgot-email"
+                type="email"
+                required
+                value={email}
+                onChange={event => setEmail(event.target.value)}
+                className="input-field"
+                placeholder="you@example.com"
+              />
+            </div>
+            <button type="submit" disabled={loading} className="btn-primary w-full py-3">
+              {loading ? 'Sending...' : 'Send reset link'}
+            </button>
+            <p className="text-center text-sm text-gray-600">
+              Remembered it? <a href="/login" className="font-medium text-brand-600 hover:text-brand-500">Sign in</a>
+            </p>
+          </form>
+        )}
       </div>
     </div>
   );

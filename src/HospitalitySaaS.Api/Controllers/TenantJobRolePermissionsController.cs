@@ -377,12 +377,18 @@ public sealed class TenantJobRolePermissionsController : ControllerBase
     {
         TenantJobRole.GeneralStaff => "General staff",
         TenantJobRole.FrontDesk => "Front desk",
+        TenantJobRole.Housekeeping => "Housekeeping",
+        TenantJobRole.Finance => "Finance",
         TenantJobRole.PayrollHr => "Payroll / HR",
         TenantJobRole.RestaurantOperations => "Restaurant operations",
         TenantJobRole.KitchenManager => "Kitchen manager",
         TenantJobRole.KitchenStaff => "Kitchen staff",
         TenantJobRole.InventoryPurchasing => "Inventory / purchasing",
-        _ => role.ToString()
+        TenantJobRole.Server => "Server",
+        TenantJobRole.Host => "Host",
+        TenantJobRole.Bartender => "Bartender",
+        TenantJobRole.Cashier => "Cashier",
+        _ => throw new ArgumentOutOfRangeException(nameof(role), role, "Unknown tenant job role.")
     };
 
     private static string PermissionKey(string controller, string action, string method) =>

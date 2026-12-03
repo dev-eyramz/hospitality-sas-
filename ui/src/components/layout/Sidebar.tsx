@@ -68,7 +68,7 @@ const navItems: NavItem[] = [
   { to: '/storefront/registrations', label: 'Storefront Signups', icon: <UserCheck size={20} />, permissionControllers: ['StorefrontRegistrationFiles', 'StorefrontAdmin'], moduleKey: 'storefront_online_ordering' },
   { to: '/storefront', label: 'Storefront Dashboard', icon: <Store size={20} />, permissionControllers: ['StorefrontAdmin'], moduleKey: 'storefront_online_ordering' },
   { to: '/storefront/operations', label: 'Storefront Operations', icon: <ShoppingBag size={20} />, permissionControllers: ['StorefrontAdmin', 'StorefrontOrders'], moduleKey: 'storefront_online_ordering' },
-  { to: '/storefront/settings', label: 'Storefront Settings', icon: <Store size={20} />, permissionControllers: ['StorefrontSettings'], moduleKey: 'storefront_online_ordering' },
+  { to: '/storefront/operations?tab=setup', label: 'Storefront Setup', icon: <Store size={20} />, permissionControllers: ['StorefrontSettings'], moduleKey: 'storefront_online_ordering' },
   { to: '/reports', label: 'Reports', icon: <BarChart3 size={20} />, permissionControllers: ['Reporting'], moduleKey: 'reporting_analytics' },
   { to: '/settings/integrations', label: 'Integrations', icon: <Plug size={20} />, permissionControllers: ['WebhookSubscriptions', 'StorefrontChannels'] },
   { to: '/settings/billing', label: 'Subscription & Billing', icon: <Receipt size={20} />, permissionControllers: ['TenantSubscription'] },
@@ -98,6 +98,11 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const isActive = (to: string) => {
     if (to === '/') return location.pathname === '/';
     if (to === '/meal-booking') return location.pathname.startsWith(to);
+    if (to.includes('?')) {
+      const [path, search] = to.split('?');
+      return location.pathname === path && location.search === `?${search}`;
+    }
+    if (to === '/storefront/operations' && location.search === '?tab=setup') return false;
     return location.pathname === to;
   };
 

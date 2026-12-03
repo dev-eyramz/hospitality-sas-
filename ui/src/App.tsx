@@ -9,6 +9,7 @@ import { PermissionGate } from './components/authorization/PermissionGate';
 
 const LoginPage = lazy(() => import('./pages/auth/AuthPages').then(module => ({ default: module.LoginPage })));
 const RegisterPage = lazy(() => import('./pages/auth/AuthPages').then(module => ({ default: module.RegisterPage })));
+const ForgotPasswordPage = lazy(() => import('./pages/auth/AuthPages').then(module => ({ default: module.ForgotPasswordPage })));
 const ResetPasswordPage = lazy(() => import('./pages/auth/AuthPages').then(module => ({ default: module.ResetPasswordPage })));
 const OAuthCallbackPage = lazy(() => import('./pages/auth/AuthPages').then(module => ({ default: module.OAuthCallbackPage })));
 const DashboardPage = lazy(() => import('./pages/dashboard/DashboardPage').then(module => ({ default: module.DashboardPage })));
@@ -107,6 +108,7 @@ export default function App() {
           <Route path="/rider" element={<DeliveryRiderPortalPage />} />
           <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
           <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />
+          <Route path="/forgot-password" element={<PublicRoute><ForgotPasswordPage /></PublicRoute>} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/meal-portal/admin" element={<EntityAdminPortalPage />} />
           <Route path="/meal-portal" element={<MealPortalPage />} />
@@ -178,7 +180,7 @@ export default function App() {
           <Route path="settings/notifications" element={<PermissionGate controllers="Notifications"><NotificationPreferencesPage /></PermissionGate>} />
           <Route path="storefront/registrations" element={<PermissionGate controllers={['StorefrontRegistrationFiles', 'StorefrontAdmin']}><ModuleGate moduleKey="storefront_online_ordering"><StorefrontRegistrationsPage /></ModuleGate></PermissionGate>} />
           <Route path="storefront" element={<PermissionGate controllers="StorefrontAdmin"><ModuleGate moduleKey="storefront_online_ordering"><StorefrontDashboardPage /></ModuleGate></PermissionGate>} />
-          <Route path="storefront/operations" element={<PermissionGate controllers={['StorefrontAdmin', 'StorefrontOrders']}><ModuleGate moduleKey="storefront_online_ordering"><StorefrontOperationsPage /></ModuleGate></PermissionGate>} />
+          <Route path="storefront/operations" element={<PermissionGate controllers={['StorefrontAdmin', 'StorefrontOrders', 'StorefrontSettings']}><ModuleGate moduleKey="storefront_online_ordering"><StorefrontOperationsPage /></ModuleGate></PermissionGate>} />
           <Route path="storefront/settings" element={<PermissionGate controllers="StorefrontSettings"><ModuleGate moduleKey="storefront_online_ordering"><StorefrontSettingsPage /></ModuleGate></PermissionGate>} />
         </Route>
 

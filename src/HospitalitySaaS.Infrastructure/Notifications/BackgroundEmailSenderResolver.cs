@@ -1,6 +1,7 @@
 using System.Text.Json;
 using HospitalitySaaS.Infrastructure.Outbox;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace HospitalitySaaS.Infrastructure.Notifications;
 
@@ -22,11 +23,19 @@ public class BackgroundEmailSenderResolver : IBackgroundEmailSenderResolver
 {
     private readonly OutboxDbContext _db;
     private readonly DefaultEmailSenderHolder _defaultHolder;
+    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly ILoggerFactory _loggerFactory;
 
-    public BackgroundEmailSenderResolver(OutboxDbContext db, DefaultEmailSenderHolder defaultHolder)
+    public BackgroundEmailSenderResolver(
+        OutboxDbContext db,
+        DefaultEmailSenderHolder defaultHolder,
+        IHttpClientFactory httpClientFactory,
+        ILoggerFactory loggerFactory)
     {
         _db = db;
         _defaultHolder = defaultHolder;
+        _httpClientFactory = httpClientFactory;
+        _loggerFactory = loggerFactory;
     }
 
     public async Task<IEmailSender> GetSenderAsync(Guid tenantId, CancellationToken ct)
@@ -38,6 +47,9 @@ public class BackgroundEmailSenderResolver : IBackgroundEmailSenderResolver
 
         if (config is null)
             return _defaultHolder.Sender;
+
+        if (string.Equals(config.Provider, "Lettr", StringComparison.OrdinalIgnoreCase))
+            return EmailSenderFactory.BuildSender(config, _httpClientFactory, _loggerFactory);
 
         if (!string.Equals(config.Provider, "SMTP", StringComparison.OrdinalIgnoreCase))
             return _defaultHolder.Sender; // unrecognized provider — fall back rather than fail the whole notification

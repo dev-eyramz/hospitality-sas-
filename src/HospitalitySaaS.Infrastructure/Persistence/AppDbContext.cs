@@ -208,6 +208,7 @@ public class AppDbContext : DbContext
     public DbSet<EntityInvoiceMealOrder> EntityInvoiceMealOrders => Set<EntityInvoiceMealOrder>();
     // Storefront customer accounts (058)
     public DbSet<CustomerAccount> CustomerAccounts => Set<CustomerAccount>();
+    public DbSet<StorefrontProductReview> StorefrontProductReviews => Set<StorefrontProductReview>();
     public DbSet<CustomerAccountDocument> CustomerAccountDocuments => Set<CustomerAccountDocument>();
     public DbSet<CustomerRefreshToken> CustomerRefreshTokens => Set<CustomerRefreshToken>();
     public DbSet<CustomerRecurringOrderTemplate> CustomerRecurringOrderTemplates => Set<CustomerRecurringOrderTemplate>();

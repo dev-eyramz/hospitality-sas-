@@ -37,7 +37,7 @@ public record RiderDashboardDto(
     IReadOnlyList<RiderDeliveryDto> Deliveries,
     IReadOnlyList<RiderNotificationDto> Notifications);
 public record RiderAuthResult(bool Success, string? Error, Guid? RiderId, string? Token, DateTimeOffset? ExpiresAt);
-public record RiderOperationResult(bool Success, string? Error, bool? SmsSent = null);
+public record RiderOperationResult(bool Success, string? Error, bool? EmailSent = null);
 public record RiderTenantRequestDto(Guid Id, string RiderName, string Email, string Phone, DateTimeOffset RequestedAt);
 public record ApprovedRiderDto(Guid Id, string Name, string Email, string Phone);
 
@@ -46,20 +46,20 @@ public class DeliveryRiderService
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
     private readonly IConfiguration _configuration;
-    private readonly ISmsSenderFactory _smsSenderFactory;
+    private readonly IEmailSenderFactory _emailSenderFactory;
     private readonly ILogger<DeliveryRiderService> _logger;
 
     public DeliveryRiderService(
         AppDbContext db,
         ITenantContext tenantContext,
         IConfiguration configuration,
-        ISmsSenderFactory smsSenderFactory,
+        IEmailSenderFactory emailSenderFactory,
         ILogger<DeliveryRiderService> logger)
     {
         _db = db;
         _tenantContext = tenantContext;
         _configuration = configuration;
-        _smsSenderFactory = smsSenderFactory;
+        _emailSenderFactory = emailSenderFactory;
         _logger = logger;
     }
 
@@ -348,16 +348,16 @@ public class DeliveryRiderService
         if (!approve)
             return new RiderOperationResult(true, null, false);
 
-        var sender = await _smsSenderFactory.GetSenderAsync(ct);
-        var smsResult = await sender.SendAsync(rider.Phone, body, ct);
-        if (!smsResult.Success)
+        var sender = await _emailSenderFactory.GetSenderAsync(ct);
+        var emailResult = await sender.SendAsync(rider.Email, $"Application {decision}", body, ct);
+        if (!emailResult.Success)
         {
             _logger.LogWarning(
-                "Could not send rider approval SMS for rider {RiderId} in tenant {TenantId}: {SmsError}",
-                rider.Id, tenantId, smsResult.Error);
+                "Could not send rider application email for rider {RiderId} in tenant {TenantId}: {EmailError}",
+                rider.Id, tenantId, emailResult.Error);
         }
 
-        return new RiderOperationResult(true, smsResult.Error, smsResult.Success);
+        return new RiderOperationResult(true, emailResult.Error, emailResult.Success);
     }
 
     public async Task<RiderOperationResult> AssignRiderAsync(

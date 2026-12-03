@@ -13,6 +13,11 @@ using Microsoft.EntityFrameworkCore;
 namespace HospitalitySaaS.Api.Controllers;
 
 public record InviteUserDto([property: Required, EmailAddress, StringLength(254)] string Email, Guid? StaffMemberId);
+public record CreateManualUserDto(
+    [property: Required, EmailAddress, StringLength(254)] string Email,
+    [property: Required, StringLength(128, MinimumLength = 12)] string Password,
+    Guid StaffMemberId,
+    [property: Required, StringLength(100)] string OperationalRoleKey);
 public record LoginDto(string Email, string Password, string? Subdomain);
 public record RefreshDto(string RefreshToken);
 public record LogoutDto(string RefreshToken);
@@ -110,6 +115,23 @@ public class AuthController : ControllerBase
         return result.Success
             ? StatusCode(StatusCodes.Status201Created, new { id = result.UserId, invitationSent = true })
             : Conflict(new { error = result.Error });
+    }
+
+    [HttpPost("users/manual")]
+    [Authorize(Roles = "Owner")]
+    public async Task<IActionResult> CreateManualUser([FromBody] CreateManualUserDto dto, CancellationToken ct)
+    {
+        if (dto.StaffMemberId == Guid.Empty || string.IsNullOrWhiteSpace(dto.OperationalRoleKey))
+            return BadRequest(new { error = "A staff member and operational role are required." });
+
+        var result = await _authService.CreateManualUserForStaffAsync(
+            new CreateManualUserRequest(dto.Email, dto.Password, dto.StaffMemberId, dto.OperationalRoleKey.Trim()), ct);
+        if (!result.Success)
+            return result.Conflict
+                ? Conflict(new { error = result.Error })
+                : BadRequest(new { error = result.Error });
+
+        return StatusCode(StatusCodes.Status201Created, new { id = result.UserId });
     }
 
     [HttpPost("login")]

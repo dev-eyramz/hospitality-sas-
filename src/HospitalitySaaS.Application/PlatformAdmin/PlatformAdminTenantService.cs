@@ -188,7 +188,6 @@ public class PlatformAdminTenantService
             CreatedAt = DateTimeOffset.UtcNow
         };
         _db.Venues.Add(venue);
-
         var owner = new UserAccount
         {
             Id = Guid.NewGuid(),

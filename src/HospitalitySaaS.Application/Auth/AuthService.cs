@@ -14,6 +14,8 @@ namespace HospitalitySaaS.Application.Auth;
 
 public record InviteUserRequest(string Email, Guid? StaffMemberId = null);
 public record InviteUserResult(bool Success, string? Error, Guid? UserId);
+public record CreateManualUserRequest(string Email, string Password, Guid StaffMemberId, string OperationalRoleKey);
+public record CreateManualUserResult(bool Success, string? Error, Guid? UserId, bool Conflict = false);
 
 public record LoginRequest(string Email, string Password, string? DeviceInfo, string? IpAddress);
 /// <summary>
@@ -58,7 +60,7 @@ public class AuthService
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
     private readonly IConfiguration _config;
-    private readonly IEmailSender _emailSender;
+    private readonly IEmailSenderFactory _emailSenderFactory;
     private readonly TenantSessionCommandInterceptor _interceptor;
     // MFA/2FA — see LoginAsync's post-password-check gate and
     // VerifyMfaChallengeAsync below. MfaService has no dependency back
@@ -67,12 +69,18 @@ public class AuthService
     // BCrypt password hashing — see class doc comment for why bcrypt
     // over ASP.NET Identity's PasswordHasher (user-requested switch).
 
-    public AuthService(AppDbContext db, ITenantContext tenantContext, IConfiguration config, IEmailSender emailSender, TenantSessionCommandInterceptor interceptor, MfaService mfaService)
+    public AuthService(
+        AppDbContext db,
+        ITenantContext tenantContext,
+        IConfiguration config,
+        IEmailSenderFactory emailSenderFactory,
+        TenantSessionCommandInterceptor interceptor,
+        MfaService mfaService)
     {
         _db = db;
         _tenantContext = tenantContext;
         _config = config;
-        _emailSender = emailSender;
+        _emailSenderFactory = emailSenderFactory;
         _interceptor = interceptor;
         _mfaService = mfaService;
     }
@@ -147,6 +155,73 @@ public class AuthService
         }
 
         return new InviteUserResult(true, null, user.Id);
+    }
+
+    public async Task<CreateManualUserResult> CreateManualUserForStaffAsync(
+        CreateManualUserRequest request,
+        CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return new CreateManualUserResult(false, "No tenant resolved for this request.", null, true);
+
+        if (string.IsNullOrWhiteSpace(request.Email))
+            return new CreateManualUserResult(false, "An email address is required.", null);
+        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 12)
+            return new CreateManualUserResult(false, "The initial password must be at least 12 characters.", null);
+        if (string.IsNullOrWhiteSpace(request.OperationalRoleKey))
+            return new CreateManualUserResult(false, "Select an assignable operational role.", null);
+
+        var email = request.Email.Trim();
+        if (await _db.PlatformAdmins.AsNoTracking()
+                .AnyAsync(admin => admin.Email.ToLower() == email.ToLower(), ct)
+            || await _db.Set<UserAccount>().AsNoTracking()
+                .AnyAsync(user => user.TenantId == tenantId && user.Email.ToLower() == email.ToLower(), ct))
+            return new CreateManualUserResult(false, "An account with this email already exists.", null, true);
+
+        var staff = await _db.StaffMembers.FirstOrDefaultAsync(
+            member => member.TenantId == tenantId && member.Id == request.StaffMemberId, ct);
+        if (staff is null)
+            return new CreateManualUserResult(false, "The selected staff member does not exist in this tenant.", null, true);
+        if (staff.OperationalRoleKey != request.OperationalRoleKey)
+            return new CreateManualUserResult(false, "The selected operational role does not match the staff position.", null);
+        if (await _db.Set<UserAccount>().AsNoTracking()
+                .AnyAsync(user => user.TenantId == tenantId && user.StaffMemberId == staff.Id, ct))
+            return new CreateManualUserResult(false, "The selected staff member already has a login account.", null, true);
+
+        var roleKey = request.OperationalRoleKey;
+        var isBuiltInRole = Enum.TryParse<TenantJobRole>(roleKey, false, out var builtInRole)
+            && Enum.IsDefined(builtInRole);
+        var isCustomRole = !isBuiltInRole && roleKey != "Manager"
+            && await _db.TenantCustomJobRoles.AnyAsync(
+                role => role.TenantId == tenantId && role.RoleKey == roleKey, ct);
+        if (!isBuiltInRole && !isCustomRole)
+            return new CreateManualUserResult(false, "The selected operational role is no longer available.", null);
+
+        var now = DateTimeOffset.UtcNow;
+        var user = new UserAccount
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            StaffMemberId = staff.Id,
+            Email = email,
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password),
+            Role = UserRole.Staff,
+            IsActive = true,
+            IsEmailVerified = true,
+            EmailVerifiedAt = now,
+            CreatedAt = now
+        };
+        user.JobRoleAssignments.Add(new UserAccountJobRole
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            UserAccountId = user.Id,
+            JobRole = roleKey
+        });
+
+        _db.Set<UserAccount>().Add(user);
+        await SaveChangesWithTenantSessionAsync(ct);
+        return new CreateManualUserResult(true, null, user.Id);
     }
 
     /// <summary>
@@ -549,7 +624,8 @@ public class AuthService
         var subdomain = _tenantContext.Subdomain;
         if (!string.IsNullOrWhiteSpace(subdomain))
             resetLink += $"&subdomain={Uri.EscapeDataString(subdomain)}";
-        return await _emailSender.SendAsync(
+        var emailSender = await _emailSenderFactory.GetSenderAsync(ct);
+        return await emailSender.SendAsync(
             user.Email,
             subject,
             $"{message} within {expiryMinutes} minutes:\n\n{resetLink}",
@@ -670,7 +746,8 @@ public class AuthService
         // Failure is swallowed (not returned to the caller) for the
         // same reason as ForgotPasswordAsync's send — see that
         // method's doc comment.
-        await _emailSender.SendAsync(
+        var emailSender = await _emailSenderFactory.GetSenderAsync(ct);
+        await emailSender.SendAsync(
             user.Email,
             "Verify your email",
             $"Welcome! Verify your email within {expiryHours} hours by visiting:\n\n{verifyLink}",
