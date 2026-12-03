@@ -1,0 +1,22 @@
+- generic [ref=f3e3]:
+  - complementary [ref=f3e4]:
+    - generic [ref=f3e5]:
+      - generic [ref=f3e6]: HospitalityOS
+      - button [ref=f3e12] [cursor=pointer]
+    - navigation [ref=f3e16]
+    - generic [ref=f3e18]:
+      - paragraph [ref=f3e20]: preview@example.test
+      - button "Sign out" [ref=f3e21] [cursor=pointer]
+  - generic [ref=f3e25]:
+    - banner [ref=f3e26]:
+      - generic [ref=f3e27]:
+        - button [ref=f3e28] [cursor=pointer]
+        - heading "Reservations" [level=1] [ref=f3e30]
+      - generic [ref=f3e31]:
+        - button "Switch to dark mode" [ref=f3e32] [cursor=pointer]
+        - button "Notifications" [ref=f3e36] [cursor=pointer]
+        - link "Profile settings" [ref=f3e40] [cursor=pointer]:
+          - /url: /settings/profile
+          - text: P
+    - main [ref=f3e41]:
+      - status [ref=f3e42]: Checking workspace access...
