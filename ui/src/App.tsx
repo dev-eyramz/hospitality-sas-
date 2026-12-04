@@ -174,7 +174,7 @@ export default function App() {
           <Route path="settings" element={<PermissionGate actions={[{ controller: 'TaxRates', action: 'List' }]}><SettingsPage /></PermissionGate>} />
           <Route path="settings/profile" element={<UserProfilePage />} />
           <Route path="settings/integrations" element={<PermissionGate controllers={['WebhookSubscriptions', 'StorefrontChannels']}><IntegrationsPage /></PermissionGate>} />
-          <Route path="settings/billing" element={<PermissionGate controllers="TenantSubscription"><SubscriptionPage /></PermissionGate>} />
+          <Route path="settings/billing" element={<SubscriptionPage />} />
           <Route path="settings/users" element={<PermissionGate actions={[{ controller: 'TenantJobRolePermissions', action: 'ListRoles' }, { controller: 'Auth', action: 'ListUsers' }, { controller: 'Auth', action: 'InviteUser', httpMethod: 'POST' }]}><ModuleGate moduleKey="staff_hr_access"><UserAccessPage /></ModuleGate></PermissionGate>} />
           <Route path="settings/security" element={<PermissionGate controllers={['Mfa', 'OAuth']}><SecuritySettingsPage /></PermissionGate>} />
           <Route path="settings/notifications" element={<PermissionGate controllers="Notifications"><NotificationPreferencesPage /></PermissionGate>} />

@@ -313,9 +313,32 @@ export function SubscriptionPage() {
     return <div className="card p-6 text-sm text-gray-600">Owner or Manager access is required to manage subscription billing.</div>;
   }
 
-  if (plansLoading || subscriptionLoading) return <LoadingSpinner message="Loading subscription and plans..." />;
-  if (plansError) return <ErrorBanner error={plansError} onRetry={refreshPlans} />;
-  if (subscriptionError) return <ErrorBanner error={subscriptionError} onRetry={refreshSubscription} />;
+  if (plansLoading || subscriptionLoading) {
+    return (
+      <div className="space-y-6">
+        <header>
+          <h2 className="text-2xl font-bold text-gray-900">Subscription &amp; billing</h2>
+          <p className="mt-1 text-sm text-gray-600">Choose a plan, manage renewals, and review invoices.</p>
+        </header>
+        <LoadingSpinner message="Loading subscription billing..." />
+      </div>
+    );
+  }
+  if (plansError || subscriptionError) {
+    return (
+      <div className="space-y-6">
+        <header>
+          <h2 className="text-2xl font-bold text-gray-900">Subscription &amp; billing</h2>
+          <p className="mt-1 text-sm text-gray-600">
+            Billing is available here, but a subscription cannot be started until the required billing data loads.
+          </p>
+        </header>
+        {plansError && <div><p className="mb-2 text-sm font-medium text-gray-700">Available plans</p><ErrorBanner error={plansError} onRetry={refreshPlans} /></div>}
+        {subscriptionError && <div><p className="mb-2 text-sm font-medium text-gray-700">Current subscription</p><ErrorBanner error={subscriptionError} onRetry={refreshSubscription} /></div>}
+        {invoicesError && <div><p className="mb-2 text-sm font-medium text-gray-700">Invoice history</p><ErrorBanner error={invoicesError} onRetry={refreshInvoices} /></div>}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

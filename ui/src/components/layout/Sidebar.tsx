@@ -72,7 +72,7 @@ const navItems: NavItem[] = [
   { to: '/storefront/operations?tab=setup', label: 'Storefront Setup', icon: <Store size={20} />, permissionActions: [{ controller: 'StorefrontSettings', action: 'Put', httpMethod: 'PUT' }], moduleKey: 'storefront_online_ordering' },
   { to: '/reports', label: 'Reports', icon: <BarChart3 size={20} />, permissionControllers: ['Reporting'], moduleKey: 'reporting_analytics' },
   { to: '/settings/integrations', label: 'Integrations', icon: <Plug size={20} />, permissionControllers: ['WebhookSubscriptions', 'StorefrontChannels'] },
-  { to: '/settings/billing', label: 'Subscription & Billing', icon: <Receipt size={20} />, permissionControllers: ['TenantSubscription'] },
+  { to: '/settings/billing', label: 'Subscription & Billing', icon: <Receipt size={20} /> },
   { to: '/settings', label: 'Settings', icon: <Settings size={20} />, permissionActions: [{ controller: 'TaxRates', action: 'List' }] },
   { to: '/settings/security', label: 'Security', icon: <ShieldCheck size={20} />, permissionControllers: ['Mfa', 'OAuth'] },
   { to: '/settings/notifications', label: 'Notifications', icon: <Bell size={20} />, permissionControllers: ['Notifications'] },
@@ -115,6 +115,9 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   };
 
   const filteredItems = navItems.filter(item => {
+    if (item.to === '/settings/billing') {
+      return user?.role === 'Owner' || user?.role === 'Manager';
+    }
     if (item.moduleKey && (entitlementsLoading || !hasModule(item.moduleKey))) return false;
     if (!user || permissionsLoading || permissionsError) return false;
     if (item.permissionActions) {
