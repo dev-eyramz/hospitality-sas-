@@ -1,5 +1,6 @@
 import { confirmAction } from '../../components/shared';
 import { useEffect, useState, type FormEvent } from 'react';
+import { useLocation } from 'react-router-dom';
 import { tenantSubscriptionApi } from '../../lib/services';
 import type {
   PlatformModuleDto,
@@ -28,6 +29,7 @@ const applyPlanDiscount = (price: number | null, plan: SubscriptionPlanDto) => {
 
 export function SubscriptionPage() {
   const { user } = useAuth();
+  const location = useLocation();
   const { data: plans, loading: plansLoading, error: plansError, refresh: refreshPlans } =
     useApi(() => tenantSubscriptionApi.plans());
   const { data: subscription, loading: subscriptionLoading, error: subscriptionError, refresh: refreshSubscription } =
@@ -104,6 +106,14 @@ export function SubscriptionPage() {
   ];
   const canAutoRenew = !noPaymentRequired
     && paymentMethod === 'mobile_money' && paymentOptions?.supportsAutoRenew === true;
+
+  useEffect(() => {
+    if (location.hash !== '#addons' || plansLoading || subscriptionLoading) return;
+    const addonsSection = document.getElementById('addons');
+    if (!addonsSection) return;
+    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+    addonsSection.scrollIntoView({ behavior, block: 'start' });
+  }, [location.hash, plansLoading, subscriptionLoading]);
 
   useEffect(() => {
     if (!paymentOptions) return;
@@ -749,7 +759,7 @@ export function SubscriptionPage() {
         </div>
       </section>
 
-      <section className="card p-5 space-y-4">
+      <section id="addons" className="card p-5 space-y-4 scroll-mt-24">
         <div>
           <h3 className="font-semibold">Add-on services</h3>
           <p className="text-xs text-gray-500">Self-service add-ons are scheduled for your next billing period. Other modules can be requested for platform-admin approval.</p>
