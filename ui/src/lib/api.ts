@@ -28,21 +28,13 @@ class ApiClient {
     }
   }
 
-  setPlatformAdminToken(token: string | null) {
-    if (token) {
-      localStorage.setItem('platform_admin_token', token);
-    } else {
-      localStorage.removeItem('platform_admin_token');
-    }
-  }
-
   setRiderToken(token: string | null) {
     if (token) localStorage.setItem('rider_token', token);
     else localStorage.removeItem('rider_token');
   }
 
   getToken(type: AuthTokenType = 'tenant'): string | null {
-    if (type === 'platformAdmin') return localStorage.getItem('platform_admin_token');
+    if (type === 'platformAdmin') return null;
     return localStorage.getItem(type === 'rider' ? 'rider_token' : 'auth_token');
   }
 
@@ -62,6 +54,10 @@ class ApiClient {
     }
 
     return [
+      '/platform-admin/auth/bootstrap',
+      '/platform-admin/auth/csrf',
+      '/platform-admin/auth/login',
+      '/platform-admin/auth/logout',
       '/riders/tenants',
       '/riders/register',
       '/riders/login',
@@ -85,6 +81,43 @@ class ApiClient {
       : {};
   }
 
+  private getCookie(name: string): string | null {
+    const cookie = document.cookie
+      .split(';')
+      .map(value => value.trim())
+      .find(value => value.startsWith(`${name}=`));
+    return cookie ? decodeURIComponent(cookie.slice(name.length + 1)) : null;
+  }
+
+  async fetchRaw(input: RequestInfo | URL, options: RequestInit = {}): Promise<Response> {
+    const target = typeof input === 'string' || input instanceof URL ? input.toString() : input.url;
+    const url = new URL(target, window.location.origin);
+    const isPlatformAdminRequest = url.origin === window.location.origin
+      && url.pathname.startsWith(`${API_BASE}/platform-admin/`);
+    const headers = new Headers(options.headers);
+
+    if (isPlatformAdminRequest) {
+      headers.delete('Authorization');
+      const method = (options.method ?? 'GET').toUpperCase();
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+        const csrfToken = this.getCookie('platform_admin_csrf');
+        if (csrfToken) headers.set('X-PlatformAdmin-CSRF', csrfToken);
+      }
+    }
+
+    const response = await fetch(input, {
+      ...options,
+      headers,
+      credentials: options.credentials ?? 'same-origin',
+    });
+    if (isPlatformAdminRequest && response.status === 401) {
+      const path = url.pathname.slice(API_BASE.length);
+      if (!this.isPublicAuthRequest(path))
+        this.onTokenExpired.platformAdmin?.();
+    }
+    return response;
+  }
+
   private async request<T>(
     path: string,
     options: RequestInit = {},
@@ -99,22 +132,25 @@ class ApiClient {
       ...(options.headers as Record<string, string>),
     };
 
-    const token = publicAuthRequest ? null : this.getToken(tokenType);
+    const token = publicAuthRequest || tokenType === 'platformAdmin' ? null : this.getToken(tokenType);
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    const response = await fetch(`${API_BASE}${path}`, {
+    const response = await this.fetchRaw(`${API_BASE}${path}`, {
       ...options,
       headers,
     });
 
     // Auto-logout on 401 (token expired or invalid)
     if (response.status === 401 && !publicAuthRequest) {
-      if (tokenType === 'platformAdmin') this.setPlatformAdminToken(null);
-      else if (tokenType === 'rider') this.setRiderToken(null);
-      else this.setToken(null);
-      this.onTokenExpired[tokenType]?.();
+      if (tokenType === 'rider') {
+        this.setRiderToken(null);
+        this.onTokenExpired[tokenType]?.();
+      } else if (tokenType === 'tenant') {
+        this.setToken(null);
+        this.onTokenExpired[tokenType]?.();
+      }
       throw new Error('Session expired. Please log in again.');
     }
 
@@ -144,13 +180,14 @@ class ApiClient {
   async getBlob(path: string): Promise<Blob> {
     const tokenType = this.getAuthTokenType(path);
     const headers: Record<string, string> = this.getTenantHeader(path);
-    const token = this.getToken(tokenType);
+    const token = tokenType === 'platformAdmin' ? null : this.getToken(tokenType);
     if (token) headers.Authorization = `Bearer ${token}`;
-    const response = await fetch(`${API_BASE}${path}`, { headers });
+    const response = await this.fetchRaw(`${API_BASE}${path}`, { headers });
     if (response.status === 401) {
-      if (tokenType === 'platformAdmin') this.setPlatformAdminToken(null);
-      else this.setToken(null);
-      this.onTokenExpired[tokenType]?.();
+      if (tokenType !== 'platformAdmin') {
+        this.setToken(null);
+        this.onTokenExpired[tokenType]?.();
+      }
       throw new Error('Session expired. Please log in again.');
     }
     if (!response.ok) {
@@ -176,7 +213,7 @@ class ApiClient {
 
   postUnauthenticated<T>(path: string, body?: unknown) {
     const headers = { 'Content-Type': 'application/json' };
-    return fetch(`${API_BASE}${path}`, {
+    return this.fetchRaw(`${API_BASE}${path}`, {
       method: 'POST',
       headers,
       body: body ? JSON.stringify(body) : undefined,

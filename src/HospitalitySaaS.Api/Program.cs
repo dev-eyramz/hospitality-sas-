@@ -3,6 +3,7 @@ using System.Threading.RateLimiting;
 using EFCore.NamingConventions;
 using HospitalitySaaS.Api.Authorization;
 using HospitalitySaaS.Api.BackgroundServices;
+using HospitalitySaaS.Api.Security;
 using HospitalitySaaS.Api.Storefront;
 using Microsoft.AspNetCore.RateLimiting;
 using HospitalitySaaS.Application.Auth;
@@ -40,6 +41,7 @@ using OpenTelemetry.Trace;
 using Serilog;
 using Serilog.Formatting.Compact;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Authentication;
 
 // Two-stage Serilog initialization (the documented, standard pattern):
 // a minimal "bootstrap" logger exists before the host is built, so a
@@ -273,25 +275,27 @@ try
 
     builder.Services.AddAuthentication(options =>
         {
-            // Routes each request to whichever scheme actually applies
-            // — see ApiKeyAuthenticationHandler's doc comment for why
-            // both schemes produce the same claim shape, making
-            // everything downstream (AuthContextMiddleware, every
-            // [Authorize(Roles = "...")]) scheme-agnostic. A request
-            // with neither header still needs a default to fail
-            // against — JwtBearer, so the existing "missing/invalid
-            // Bearer token" error shape is what callers see by default,
-            // not a less-familiar "no X-Api-Key header" message.
+            // Tenant requests select JWT or API-key authentication;
+            // platform-admin routes always select the server-side
+            // session scheme. Each scheme emits the claims expected by
+            // the shared authorization and audit middleware.
             options.DefaultScheme = "Selector";
             options.DefaultChallengeScheme = "Selector";
         })
-        .AddPolicyScheme("Selector", "JWT or API Key", options =>
+        .AddPolicyScheme("Selector", "Platform-admin session, JWT, or API Key", options =>
         {
             options.ForwardDefaultSelector = context =>
-                context.Request.Headers.ContainsKey("X-Api-Key")
+            {
+                if (context.Request.Path.StartsWithSegments("/api/v1/platform-admin"))
+                    return PlatformAdminSessionDefaults.AuthenticationScheme;
+
+                return context.Request.Headers.ContainsKey("X-Api-Key")
                     ? ApiKeyAuthenticationHandler.SchemeName
                     : JwtBearerDefaults.AuthenticationScheme;
+            };
         })
+        .AddScheme<AuthenticationSchemeOptions, PlatformAdminSessionAuthenticationHandler>(
+            PlatformAdminSessionDefaults.AuthenticationScheme, _ => { })
         .AddScheme<ApiKeyAuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(ApiKeyAuthenticationHandler.SchemeName, null)
         .AddJwtBearer(options =>
         {
@@ -330,13 +334,9 @@ try
             };
         });
 
-    // Secure by default: every endpoint requires a valid, tenant-matching
-    // token UNLESS explicitly marked [AllowAnonymous] (auth/login,
-    // auth/register) or .AllowAnonymous() (the /health, /metrics minimal
-    // API routes below). Retrofitting this onto an existing surface this
-    // large means most controllers now require a Bearer token that the
-    // earlier rounds' curl examples in the README don't send — see the
-    // README's auth section for the updated getting-started flow.
+    // Secure by default: tenant endpoints require a valid, tenant-matching
+    // identity unless explicitly marked [AllowAnonymous]. Platform-admin
+    // endpoints use their separate session scheme and named policies.
     builder.Services.AddScoped<IAuthorizationHandler, TenantJobRoleAuthorizationHandler>();
     builder.Services.AddSingleton<IAuthorizationHandler, HospitalitySaaS.Api.Security.PlatformAdminRoleAuthorizationHandler>();
     builder.Services.AddAuthorization(options =>
@@ -846,6 +846,7 @@ try
     app.UseStaticFiles();
     app.UseMiddleware<CorrelationMiddleware>();
     app.UseMiddleware<TenantResolutionMiddleware>();
+    app.UseMiddleware<PlatformAdminCsrfMiddleware>();
     // MUST run after TenantResolutionMiddleware, not before — the
     // global limiter (configured above, in AddRateLimiter) partitions
     // by tenant, which only exists once that middleware has populated

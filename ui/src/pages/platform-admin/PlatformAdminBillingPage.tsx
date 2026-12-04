@@ -2,12 +2,13 @@ import { confirmAction } from '../../components/shared';
 import { useState, useEffect } from 'react';
 import { Receipt, Settings, CreditCard, FileText, RefreshCw, XCircle, AlertCircle, Boxes, ArrowLeftRight } from 'lucide-react';
 import { usePlatformAdminAuth } from '../../hooks/usePlatformAdminAuth';
+import { api } from '../../lib/api';
 import type { SubscriptionPlan, TenantSubscription, SubscriptionInvoice, PlatformBillingConfig, PlatformSettlementConfig, PlatformModuleCatalogItem, PlatformBundleCatalogItem, TenantModuleSubscriptionItem, TenantEntitlementsResult, TenantUsageSummaryItem, TenantAddonRequestItem } from '../../lib/platformAdminTypes';
 
 const API_BASE = '/api/v1';
 
 export function PlatformAdminBillingPage() {
-  const { admin, token, logout } = usePlatformAdminAuth();
+  const { admin } = usePlatformAdminAuth();
   const [activeTab, setActiveTab] = useState<'subscriptions' | 'plans' | 'modules' | 'invoices' | 'transactions' | 'config'>('subscriptions');
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [subscriptions, setSubscriptions] = useState<TenantSubscription[]>([]);
@@ -21,29 +22,28 @@ export function PlatformAdminBillingPage() {
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const headers = { 'Content-Type': 'application/json' };
 
   useEffect(() => {
     loadAll();
-  }, [activeTab, logout]);
+  }, [activeTab]);
 
   async function loadAll() {
     setLoading(true);
     setError(null);
     try {
       const [plansRes, subsRes, invoicesRes, configRes, settlementRes, modulesRes, bundlesRes] = await Promise.all([
-        fetch(`${API_BASE}/platform-admin/subscriptions/plans`, { headers }),
-        fetch(`${API_BASE}/platform-admin/subscriptions`, { headers }),
-        fetch(`${API_BASE}/platform-admin/subscriptions/invoices`, { headers }),
-        fetch(`${API_BASE}/platform-admin/subscriptions/billing-config`, { headers }),
-        fetch(`${API_BASE}/platform-admin/subscriptions/billing-config/beneficiary`, { headers }),
-        fetch(`${API_BASE}/platform-admin/subscriptions/modules`, { headers }),
-        fetch(`${API_BASE}/platform-admin/subscriptions/bundles`, { headers }),
+        api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/plans`, { headers }),
+        api.fetchRaw(`${API_BASE}/platform-admin/subscriptions`, { headers }),
+        api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/invoices`, { headers }),
+        api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/billing-config`, { headers }),
+        api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/billing-config/beneficiary`, { headers }),
+        api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/modules`, { headers }),
+        api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/bundles`, { headers }),
       ]);
 
       if ([plansRes, subsRes, invoicesRes, configRes, settlementRes, modulesRes, bundlesRes].some(response => response.status === 401)) {
         setLoading(false);
-        logout();
         return;
       }
 
@@ -89,7 +89,7 @@ export function PlatformAdminBillingPage() {
     setActionMessage(null);
     setActionError(null);
     try {
-      const res = await fetch(`${API_BASE}/platform-admin/subscriptions/${subscriptionId}/cancel`, {
+      const res = await api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/${subscriptionId}/cancel`, {
         method: 'POST', headers
       });
       if (res.ok) {
@@ -108,7 +108,7 @@ export function PlatformAdminBillingPage() {
     setActionMessage(null);
     setActionError(null);
     try {
-      const res = await fetch(`${API_BASE}/platform-admin/subscriptions/${subscriptionId}/renew`, {
+      const res = await api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/${subscriptionId}/renew`, {
         method: 'POST', headers
       });
       const data = await res.json().catch(() => ({}));
@@ -128,7 +128,7 @@ export function PlatformAdminBillingPage() {
     setActionMessage(null);
     setActionError(null);
     try {
-      const res = await fetch(`${API_BASE}/platform-admin/subscriptions/invoices/${invoice.id}/reconcile`, {
+      const res = await api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/invoices/${invoice.id}/reconcile`, {
         method: 'POST',
         headers,
         body: JSON.stringify({ externalReference: externalReference.trim() || null }),
@@ -245,7 +245,7 @@ export function PlatformAdminBillingPage() {
           {activeTab === 'plans' && <PlansTab plans={plans} modules={modules} bundles={bundles} onChanged={loadAll} />}
           {activeTab === 'modules' && <ModulesTab modules={modules} bundles={bundles} plans={plans} subscriptions={subscriptions} onChanged={loadAll} />}
           {activeTab === 'invoices' && <InvoicesTab invoices={invoices} onReconcile={reconcileInvoice} />}
-          {activeTab === 'transactions' && <PlatformSettlementPanel token={token} />}
+          {activeTab === 'transactions' && <PlatformSettlementPanel />}
           {activeTab === 'config' && (
             <BillingConfigTab
               config={billingConfig}
@@ -381,7 +381,6 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
   plans: SubscriptionPlan[]; modules: PlatformModuleCatalogItem[];
   bundles: PlatformBundleCatalogItem[]; onChanged: () => void;
 }) {
-  const { token } = usePlatformAdminAuth();
   const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
   const [form, setForm] = useState({
     planKey: '',
@@ -426,9 +425,9 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
         bundleKeys: form.bundleKeys,
         isActive: form.isActive,
       };
-      const res = await fetch(`${API_BASE}/platform-admin/subscriptions/plans${editingPlanId ? `/${editingPlanId}` : ''}`, {
+      const res = await api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/plans${editingPlanId ? `/${editingPlanId}` : ''}`, {
         method: editingPlanId ? 'PUT' : 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
       if (res.ok) {
@@ -488,9 +487,8 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
     setSaving(true);
     setMessage(null);
     try {
-      const response = await fetch(`${API_BASE}/platform-admin/subscriptions/plans/${plan.id}`, {
+      const response = await api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/plans/${plan.id}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
       });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
@@ -962,8 +960,7 @@ function ModulesTab({ modules, bundles, plans, subscriptions, onChanged }: {
   plans: SubscriptionPlan[]; subscriptions: TenantSubscription[];
   onChanged: () => void;
 }) {
-  const { token } = usePlatformAdminAuth();
-  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const headers = { 'Content-Type': 'application/json' };
   const [planId, setPlanId] = useState('');
   const [planModuleKeys, setPlanModuleKeys] = useState<string[]>([]);
   const [planBundleKeys, setPlanBundleKeys] = useState<string[]>([]);
@@ -1007,13 +1004,13 @@ function ModulesTab({ modules, bundles, plans, subscriptions, onChanged }: {
   }, [planId, plans, bundles]);
   useEffect(() => { if (subscriptions[0] && !tenantId) setTenantId(subscriptions[0].tenantId); }, [subscriptions, tenantId]);
   useEffect(() => {
-    void fetch(`${API_BASE}/platform-admin/subscriptions/addon-requests`, { headers })
+    void api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/addon-requests`, { headers })
       .then(async response => {
         if (!response.ok) throw new Error(`Could not load add-on requests (${response.status}).`);
         setAddonRequests(await response.json());
       })
       .catch(error => setMsg(error instanceof Error ? error.message : 'Could not load add-on requests.'));
-  }, [token]);
+  }, []);
 
   const loadTenantDetails = async (tid: string) => {
     if (!tid) {
@@ -1023,9 +1020,9 @@ function ModulesTab({ modules, bundles, plans, subscriptions, onChanged }: {
       return;
     }
     const [eRes, uRes, mRes] = await Promise.all([
-      fetch(`${API_BASE}/platform-admin/subscriptions/tenants/${tid}/entitlements`, { headers }),
-      fetch(`${API_BASE}/platform-admin/subscriptions/tenants/${tid}/usage`, { headers }),
-      fetch(`${API_BASE}/platform-admin/subscriptions/tenants/${tid}/module-subscriptions`, { headers }),
+      api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/tenants/${tid}/entitlements`, { headers }),
+      api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/tenants/${tid}/usage`, { headers }),
+      api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/tenants/${tid}/module-subscriptions`, { headers }),
     ]);
     if (eRes.ok) setEntitlements(await eRes.json());
     if (uRes.ok) setUsage(await uRes.json());
@@ -1035,7 +1032,7 @@ function ModulesTab({ modules, bundles, plans, subscriptions, onChanged }: {
 
   const savePlanModules = async () => {
     if (!planId) return; setBusy(true); setMsg(null);
-    const res = await fetch(`${API_BASE}/platform-admin/subscriptions/plans/${planId}/entitlements`, {
+    const res = await api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/plans/${planId}/entitlements`, {
       method: 'PUT', headers, body: JSON.stringify({ moduleKeys: planModuleKeys, bundleKeys: planBundleKeys }),
     });
     setMsg(res.ok ? 'Plan entitlements updated.' : `Error: ${(await res.json().catch(() => ({}))).error || res.status}`);
@@ -1046,7 +1043,7 @@ function ModulesTab({ modules, bundles, plans, subscriptions, onChanged }: {
     setBusy(true);
     setMsg(null);
     try {
-      const response = await fetch(`${API_BASE}/platform-admin/subscriptions/bundles/${encodeURIComponent(bundleKey)}/modules`, {
+      const response = await api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/bundles/${encodeURIComponent(bundleKey)}/modules`, {
         method: 'PUT',
         headers,
         body: JSON.stringify({
@@ -1070,13 +1067,13 @@ function ModulesTab({ modules, bundles, plans, subscriptions, onChanged }: {
     setBusy(true);
     setMsg(null);
     try {
-      const response = await fetch(`${API_BASE}/platform-admin/subscriptions/addon-requests/${requestId}/review`, {
+      const response = await api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/addon-requests/${requestId}/review`, {
         method: 'POST', headers, body: JSON.stringify({ approve }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || `Could not review add-on request (${response.status}).`);
       setMsg(data.message || 'Add-on request reviewed.');
-      const requestsResponse = await fetch(`${API_BASE}/platform-admin/subscriptions/addon-requests`, { headers });
+      const requestsResponse = await api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/addon-requests`, { headers });
       if (!requestsResponse.ok) throw new Error(`Could not refresh add-on requests (${requestsResponse.status}).`);
       setAddonRequests(await requestsResponse.json());
       onChanged();
@@ -1094,7 +1091,7 @@ function ModulesTab({ modules, bundles, plans, subscriptions, onChanged }: {
       setBusy(false);
       return;
     }
-    const res = await fetch(`${API_BASE}/platform-admin/subscriptions/tenants/${tenantId}/module-subscriptions`, {
+    const res = await api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/tenants/${tenantId}/module-subscriptions`, {
       method: 'PUT',
       headers,
       body: JSON.stringify({ moduleKey, billingCycle: selectedTenantSubscription?.billingCycle ?? addonCycle, source: 'addon' }),
@@ -1134,7 +1131,7 @@ function ModulesTab({ modules, bundles, plans, subscriptions, onChanged }: {
     setBusy(true);
     setMsg(null);
     try {
-      const response = await fetch(`${API_BASE}/platform-admin/subscriptions/modules/${module.id}/pricing`, {
+      const response = await api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/modules/${module.id}/pricing`, {
         method: 'PUT',
         headers,
         body: JSON.stringify({ monthlyPrice, annualPrice, currency: draft.currency }),
@@ -1349,7 +1346,6 @@ function BillingConfigTab({
   onSaved: () => void;
   onBeneficiarySaved: (config: PlatformSettlementConfig) => void;
 }) {
-  const { token } = usePlatformAdminAuth();
   const [form, setForm] = useState({
     provider: (config?.provider || 'eganow') as 'eganow' | 'hubtel' | 'paystack',
     apiBaseUrl: config?.apiBaseUrl || '',
@@ -1417,8 +1413,7 @@ function BillingConfigTab({
       return;
     }
     let active = true;
-    fetch(`${API_BASE}/platform-admin/subscriptions/billing-config/payout-partners`, {
-      headers: { Authorization: `Bearer ${token}` },
+    api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/billing-config/payout-partners`, {
     })
       .then(async response => {
         const data = await response.json().catch(() => ({}));
@@ -1428,7 +1423,7 @@ function BillingConfigTab({
       .then(items => { if (active) setPayoutPartners(items); })
       .catch(err => { if (active) setPayoutPartnersError(err instanceof Error ? err.message : 'Could not load payout partners.'); });
     return () => { active = false; };
-  }, [config?.hasApiPassword, config?.provider, form.provider, selectedProviderConfigured, token]);
+  }, [config?.hasApiPassword, config?.provider, form.provider, selectedProviderConfigured]);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -1436,8 +1431,8 @@ function BillingConfigTab({
     setMessage(null);
 
     try {
-      const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-      const res = await fetch(`${API_BASE}/platform-admin/subscriptions/billing-config`, {
+      const headers = { 'Content-Type': 'application/json' };
+      const res = await api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/billing-config`, {
         method: 'PUT',
         headers,
         body: JSON.stringify(form),
@@ -1465,9 +1460,9 @@ function BillingConfigTab({
     setSavingBeneficiary(true);
     setBeneficiaryMessage(null);
     try {
-      const response = await fetch(`${API_BASE}/platform-admin/subscriptions/billing-config/beneficiary`, {
+      const response = await api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/billing-config/beneficiary`, {
         method: 'PUT',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(beneficiaryForm),
       });
       const data = await response.json().catch(() => ({}));
@@ -1797,11 +1792,10 @@ interface PlatformSettlementTransfer {
 }
 
 export function PlatformAdminTransactionsPage() {
-  const { token } = usePlatformAdminAuth();
-  return <PlatformSettlementPanel token={token} />;
+  return <PlatformSettlementPanel />;
 }
 
-function PlatformSettlementPanel({ token }: { token: string | null }) {
+function PlatformSettlementPanel() {
   const [config, setConfig] = useState<PlatformBillingConfig | null>(null);
   const [balances, setBalances] = useState<PlatformSettlementBalances | null>(null);
   const [payouts, setPayouts] = useState<PlatformSettlementPayout[]>([]);
@@ -1816,16 +1810,15 @@ function PlatformSettlementPanel({ token }: { token: string | null }) {
   const [message, setMessage] = useState('');
 
   const getJson = async <T,>(path: string): Promise<T> => {
-    const response = await fetch(`${API_BASE}${path}`, { headers: { Authorization: `Bearer ${token}` } });
+    const response = await api.fetchRaw(`${API_BASE}${path}`);
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || data.message || `Request failed (${response.status})`);
     return data as T;
   };
 
   const postJson = async <T,>(path: string): Promise<T> => {
-    const response = await fetch(`${API_BASE}${path}`, {
+    const response = await api.fetchRaw(`${API_BASE}${path}`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || data.message || `Request failed (${response.status})`);
@@ -1857,7 +1850,7 @@ function PlatformSettlementPanel({ token }: { token: string | null }) {
     void refresh();
     const timer = window.setInterval(() => { void refresh(); }, 25_000);
     return () => window.clearInterval(timer);
-  }, [token]);
+  }, []);
 
   const transfer = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -1868,9 +1861,9 @@ function PlatformSettlementPanel({ token }: { token: string | null }) {
     setError('');
     setMessage('');
     try {
-      const response = await fetch(`${API_BASE}/platform-admin/subscriptions/billing-config/transfer`, {
+      const response = await api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/billing-config/transfer`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ amount }),
       });
       const result = await response.json().catch(() => ({}));
@@ -1901,9 +1894,9 @@ function PlatformSettlementPanel({ token }: { token: string | null }) {
     setError('');
     setMessage('');
     try {
-      const response = await fetch(`${API_BASE}/platform-admin/subscriptions/billing-config/payouts`, {
+      const response = await api.fetchRaw(`${API_BASE}/platform-admin/subscriptions/billing-config/payouts`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ idempotencyKey: crypto.randomUUID(), amount, narration: narration.trim() || null, sourceInvoiceId: invoice.id }),
       });
       const result = await response.json().catch(() => ({}));

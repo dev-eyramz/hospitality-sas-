@@ -78,6 +78,7 @@ export interface PaymentGatewayConfig {
 }
 
 export interface PlatformAdminUser {
+  id: string;
   email: string;
   tokenType: string;
   role?: PlatformAdminRole;

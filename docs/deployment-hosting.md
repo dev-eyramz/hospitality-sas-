@@ -125,6 +125,18 @@ complete normally.
 platform-admin setup. Use a one-time random value, then remove it after
 bootstrap.
 
+Platform-admin browser authentication uses a server-validated opaque session
+cookie (`Secure`, `HttpOnly`, and `SameSite=Strict`) rather than a browser-held
+JWT. Sessions expire after eight hours and require signing in again.
+State-changing platform-admin API requests require a matching CSRF cookie
+and header; the same-origin UI manages these automatically. The opaque session
+cookie remains visible in browser developer tools, but JavaScript cannot read
+it. Do not share cookie values or browser network exports.
+For bootstrap requests sent with an API client, first GET
+`/api/v1/platform-admin/auth/csrf`, retain its `platform_admin_csrf` cookie, and
+send that cookie value in the `X-PlatformAdmin-CSRF` header on the bootstrap
+POST. The same CSRF requirement applies to every other platform-admin write.
+
 ## Database roles and migrations
 
 The database must have the application roles before the app starts:
