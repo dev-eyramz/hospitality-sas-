@@ -108,9 +108,9 @@ public class StorefrontBrowseController : ControllerBase
     /// <summary>
     /// Storefront header/branding info — what the UI calls itself
     /// before anything else loads. TenantResolutionMiddleware already
-    /// resolved TenantId from the Host header; this just returns the
-    /// display fields for it. 404 (not "no tenant") when the subdomain
-    /// doesn't map to anything, so the frontend can distinguish "you
+    /// resolved TenantId from the host or tenant query; this just returns
+    /// the display fields for it. 404 when the lookup key doesn't map to
+    /// a tenant, so the frontend can distinguish "you
     /// mistyped the URL" from "this tenant has no menu yet."
     /// </summary>
     [HttpGet("tenant")]
@@ -299,9 +299,10 @@ public sealed class StorefrontProductReviewsController : ControllerBase
 /// AuthController). This controller wants the OPPOSITE: the tenant
 /// MUST come from the Host header's subdomain, because "you can only
 /// register or log in if you're on your tenant's storefront URL" is
-/// the whole point (per product spec). So /api/v1/storefront/* is left
-/// off the exempt list on purpose and rides the normal subdomain
-/// resolution path.
+/// the whole point (per product spec). Tenant URLs may use a subdomain
+/// or an explicit tenant query on a shared host. So
+/// /api/v1/storefront/* is left off the exempt list on purpose and
+/// rides tenant resolution on every request.
 ///
 /// [EnableRateLimiting("auth")] on the same set of endpoints
 /// AuthController rate-limits (register/login/refresh) — same

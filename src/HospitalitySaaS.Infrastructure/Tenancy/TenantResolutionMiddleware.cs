@@ -9,8 +9,9 @@ using Serilog.Context;
 namespace HospitalitySaaS.Infrastructure.Tenancy;
 
 /// <summary>
-/// Resolves the tenant from the request (subdomain, custom-domain
-/// lookup, or X-Tenant-ID header for service-to-service calls),
+/// Resolves the tenant from the request (subdomain, storefront tenant
+/// query on shared hosts, custom-domain lookup, or X-Tenant-ID header
+/// for service-to-service calls),
 /// enforces lifecycle status, and populates ITenantContext.
 ///
 /// Does NOT set any DB session state itself anymore — that's handled
@@ -57,7 +58,7 @@ public class TenantResolutionMiddleware
         if (lookupKey is null)
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
-            await context.Response.WriteAsync("Request must identify a tenant (subdomain, custom domain, or X-Tenant-ID).");
+            await context.Response.WriteAsync("Request must identify a tenant (subdomain, storefront tenant query, custom domain, or X-Tenant-ID).");
             return;
         }
 
@@ -100,27 +101,20 @@ public class TenantResolutionMiddleware
         }
     }
 
-    private static string? ResolveLookupKey(HttpContext context)
+    internal static string? ResolveLookupKey(HttpContext context)
     {
         // The global marketplace is not scoped to the request host or
         // X-Tenant-ID. Its endpoint only returns public storefront listings.
         if (context.Request.Path.StartsWithSegments("/api/v1/marketplace"))
             return null;
 
-        // Priority: explicit header (service-to-service) > custom domain > subdomain —
-        // EXCEPT for /api/v1/storefront/*, where the header is never
-        // honored at all. That path's entire security model is "you
-        // can only register/log in as a tenant's customer if you're
-        // actually on that tenant's URL" (per product spec); an
-        // externally-settable header would let anyone bypass that by
-        // calling the API directly instead of through a tenant's
-        // subdomain. X-Tenant-ID stays available for other
-        // service-to-service paths, which don't carry that guarantee.
-        //
-        // Staff-management storefront endpoints (/settings, /registrations, /admin) are
-        // called from the tenant admin UI and require authenticated Owner/Manager
-        // access, so honoring X-Tenant-ID for them does not weaken the
-        // customer-facing register/login URL guarantee.
+        // Public customer storefront routes can identify a tenant by
+        // an explicit slug on shared-host deployments. The slug is
+        // still resolved against the tenant table below, and customer
+        // JWTs are cross-checked against the resolved tenant by
+        // AuthContextMiddleware. Never accept X-Tenant-ID on these
+        // routes; staff-management storefront endpoints are separate
+        // and require authenticated Owner/Manager access.
         var path = context.Request.Path;
         var isStorefrontPath = path.StartsWithSegments("/api/v1/storefront");
         var isStorefrontStaffManagementPath =
@@ -128,6 +122,16 @@ public class TenantResolutionMiddleware
             path.StartsWithSegments("/api/v1/storefront/registrations") ||
             path.StartsWithSegments("/api/v1/storefront/admin") ||
             path.StartsWithSegments("/api/v1/storefront/channels");
+        var isPublicStorefrontSettingsRead =
+            path.Equals("/api/v1/storefront/settings", StringComparison.OrdinalIgnoreCase) &&
+            HttpMethods.IsGet(context.Request.Method);
+
+        if (isStorefrontPath && (!isStorefrontStaffManagementPath || isPublicStorefrontSettingsRead) &&
+            context.Request.Query.TryGetValue("tenant", out var storefrontTenant) &&
+            !string.IsNullOrWhiteSpace(storefrontTenant))
+        {
+            return storefrontTenant.ToString();
+        }
 
         if ((!isStorefrontPath || isStorefrontStaffManagementPath) &&
             context.Request.Headers.TryGetValue("X-Tenant-ID", out var headerVal) &&

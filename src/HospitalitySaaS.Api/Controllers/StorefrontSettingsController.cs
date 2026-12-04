@@ -12,7 +12,7 @@ namespace HospitalitySaaS.Api.Controllers;
 
 /// <summary>
 /// Storefront branding/ordering switches. GET is public (tenant resolved
-/// from the Host header, like every /api/v1/storefront route); PUT is for
+/// from the Host header or a shared-host tenant query); writes are for
 /// tenant staff with Owner/Manager role.
 /// </summary>
 [ApiController]

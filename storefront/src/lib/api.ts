@@ -1,3 +1,5 @@
+import { resolveSubdomainForDisplay, usesQueryTenantRouting } from './tenant';
+
 const API_BASE = '/api/v1/storefront';
 
 // Deliberately separate localStorage keys from the staff ui/ app
@@ -11,28 +13,51 @@ type TokenExpiredCallback = () => void;
 
 class StorefrontApiClient {
   private token: string | null = null;
+  private tokenStorageKey: string | null = null;
   private onTokenExpired: TokenExpiredCallback | null = null;
   // Single-flight refresh so concurrent 401s don't race/rotate-refresh incorrectly.
   private refreshPromise: Promise<boolean> | null = null;
 
+  private storageKey(key: string): string {
+    if (!usesQueryTenantRouting()) return key;
+    const tenant = resolveSubdomainForDisplay();
+    return tenant ? `${key}:${tenant.toLowerCase()}` : key;
+  }
+
+  private requestUrl(path: string): string {
+    const url = new URL(`${API_BASE}${path}`, window.location.origin);
+    if (usesQueryTenantRouting()) {
+      const tenant = resolveSubdomainForDisplay();
+      if (tenant) url.searchParams.set('tenant', tenant);
+    }
+    return `${url.pathname}${url.search}${url.hash}`;
+  }
+
   setToken(token: string | null) {
     this.token = token;
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
+    this.tokenStorageKey = this.storageKey(TOKEN_KEY);
+    if (token) localStorage.setItem(this.tokenStorageKey, token);
+    else localStorage.removeItem(this.tokenStorageKey);
   }
 
   getToken(): string | null {
-    if (!this.token) this.token = localStorage.getItem(TOKEN_KEY);
+    const key = this.storageKey(TOKEN_KEY);
+    if (this.tokenStorageKey !== key) {
+      this.token = null;
+      this.tokenStorageKey = key;
+    }
+    if (!this.token) this.token = localStorage.getItem(key);
     return this.token;
   }
 
   setRefreshToken(token: string | null) {
-    if (token) localStorage.setItem(REFRESH_KEY, token);
-    else localStorage.removeItem(REFRESH_KEY);
+    const key = this.storageKey(REFRESH_KEY);
+    if (token) localStorage.setItem(key, token);
+    else localStorage.removeItem(key);
   }
 
   getRefreshToken(): string | null {
-    return localStorage.getItem(REFRESH_KEY);
+    return localStorage.getItem(this.storageKey(REFRESH_KEY));
   }
 
   setOnTokenExpired(cb: TokenExpiredCallback | null) {
@@ -68,7 +93,7 @@ class StorefrontApiClient {
       const refreshToken = this.getRefreshToken();
       if (!refreshToken) return false;
       try {
-        const response = await fetch(`${API_BASE}/auth/refresh`, {
+        const response = await fetch(this.requestUrl('/auth/refresh'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ refreshToken }),
@@ -103,7 +128,7 @@ class StorefrontApiClient {
     const token = publicAuthRequest ? null : this.getToken();
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
+    const response = await fetch(this.requestUrl(path), { ...options, headers });
 
     if (response.status === 401 && !publicAuthRequest) {
       // Access token may be expired: try a single transparent refresh+retry.

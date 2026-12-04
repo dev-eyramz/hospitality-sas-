@@ -1,4 +1,5 @@
-import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom';
+import { useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useParams, useLocation, useNavigate } from 'react-router-dom';
 import { StorefrontSettingsProvider, useStorefrontSettings } from './hooks/useStorefrontSettings';
 import { CustomerAuthProvider } from './hooks/useCustomerAuth';
 import { BrowsePage } from './pages/BrowsePage';
@@ -20,11 +21,13 @@ import { MarketplacePage } from './pages/MarketplacePage';
 import { resolveSubdomainForDisplay } from './lib/tenant';
 
 export function App() {
-  const isTenantStorefront = resolveSubdomainForDisplay() !== null;
+  const tenantSubdomain = resolveSubdomainForDisplay();
+  const isTenantStorefront = tenantSubdomain !== null;
 
   return (
     <ThemeProvider>
         <BrowserRouter basename="/shop">
+          <TenantQuerySync tenantSubdomain={tenantSubdomain} />
           {isTenantStorefront ? (
             <StorefrontSettingsProvider>
               <CustomerAuthProvider>
@@ -41,6 +44,22 @@ export function App() {
         </BrowserRouter>
     </ThemeProvider>
   );
+}
+
+function TenantQuerySync({ tenantSubdomain }: { tenantSubdomain: string | null }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!tenantSubdomain) return;
+    const params = new URLSearchParams(location.search);
+    if (params.get('tenant') === tenantSubdomain) return;
+    params.set('tenant', tenantSubdomain);
+    const search = params.toString();
+    navigate({ pathname: location.pathname, search: search ? `?${search}` : '' }, { replace: true });
+  }, [location.pathname, location.search, navigate, tenantSubdomain]);
+
+  return null;
 }
 
 function TenantStorefrontRoutes() {

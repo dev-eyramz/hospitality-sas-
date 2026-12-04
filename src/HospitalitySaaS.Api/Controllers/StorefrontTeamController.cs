@@ -27,9 +27,9 @@ public record RedeemTeamInviteDto(
 /// <summary>
 /// Team administration + member self-registration on the tenant-scoped
 /// storefront. Separate file from StorefrontController so it merges into
-/// the root project as a pure addition. Tenant comes from the Host
-/// header only — TenantResolutionMiddleware treats everything under
-/// /api/v1/storefront as host-only (the X-Tenant-ID header is ignored).
+/// the root project as a pure addition. Tenant comes from the tenant
+/// subdomain or explicit tenant query on a shared host;
+/// TenantResolutionMiddleware ignores X-Tenant-ID on customer routes.
 /// </summary>
 [ApiController]
 [Route("api/v1/storefront/team")]

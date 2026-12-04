@@ -4,7 +4,6 @@ export interface MarketplaceStorefront {
   venueType: string | null;
   countryCode: string | null;
   currencyCode: string;
-  storefrontHost?: string | null;
 }
 
 export interface MarketplaceProduct {
@@ -31,22 +30,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function storefrontOrigin(store: MarketplaceStorefront): string {
-  if (store.storefrontHost)
-    return `${window.location.protocol}//${store.storefrontHost}`;
-
-  const hostname = window.location.hostname.toLowerCase();
-  const isLocal = hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost');
-  if (!isLocal && hostname.endsWith('.up.railway.app'))
-    throw new Error('The storefront domain is not configured. Ask your platform administrator to configure the storefront base domain and wildcard DNS.');
-
-  const apex = isLocal ? 'localhost' : hostname.split('.').slice(-2).join('.');
-  const port = window.location.port ? `:${window.location.port}` : '';
-  return `${window.location.protocol}//${store.subdomain}.${apex}${port}`;
-}
-
 export function getStorefrontUrl(store: MarketplaceStorefront): string {
-  return `${storefrontOrigin(store)}/shop/`;
+  const url = new URL('/shop/', window.location.origin);
+  url.searchParams.set('tenant', store.subdomain);
+  return url.toString();
 }
 
 function responseError(body: string, statusText: string, status: number): string {
@@ -86,7 +73,11 @@ export async function listMarketplaceProducts(
   store: MarketplaceStorefront,
   page = 1,
 ): Promise<PagedResponse<MarketplaceProduct>> {
-  const response = await fetch(`${storefrontOrigin(store)}/api/v1/storefront/menu?page=${page}&pageSize=24`, {
+  const url = new URL('/api/v1/storefront/menu', window.location.origin);
+  url.searchParams.set('page', String(page));
+  url.searchParams.set('pageSize', '24');
+  url.searchParams.set('tenant', store.subdomain);
+  const response = await fetch(url.toString(), {
     headers: { Accept: 'application/json' },
   });
   const body = await response.text();

@@ -14,9 +14,10 @@ public record StorefrontVerifyEmailDto([property: Required, StringLength(200, Mi
 
 /// <summary>
 /// Anonymous account-recovery endpoints for the tenant storefront. Tenant
-/// comes from the Host header only (same rule as every /api/v1/storefront
-/// route). The "forgot" and "resend" endpoints deliberately return the
-/// same 200 for unknown and known emails.
+/// comes from the tenant subdomain or explicit tenant query on a shared
+/// host (same rule as every /api/v1/storefront route). The "forgot" and
+/// "resend" endpoints deliberately return the same 200 for unknown and
+/// known emails.
 /// </summary>
 [ApiController]
 [AllowAnonymous]

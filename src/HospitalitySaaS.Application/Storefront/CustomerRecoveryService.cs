@@ -20,9 +20,9 @@ namespace HospitalitySaaS.Application.Storefront;
 ///  - Tokens are random, single-use, short-lived and stored only as a
 ///    SHA-256 hash. Consumption is one guarded UPDATE ... RETURNING, so
 ///    two simultaneous clicks cannot both succeed.
-///  - Links point at the tenant's own subdomain, and every lookup is
-///    filtered by the request's resolved tenant: a token minted for one
-///    tenant is useless on another.
+///  - Links identify the tenant's storefront, either by subdomain or
+///    an explicit tenant query on a configured shared host. Every lookup
+///    is filtered by the request's resolved tenant.
 ///  - A successful reset revokes every refresh token for the account.
 /// </summary>
 public class CustomerRecoveryService
@@ -59,9 +59,24 @@ public class CustomerRecoveryService
         get
         {
             if (_tenantContext.Subdomain is null) return null;
+            var sharedBaseUrl = _config["Storefront:SharedBaseUrl"];
+            if (!string.IsNullOrWhiteSpace(sharedBaseUrl)) return sharedBaseUrl.TrimEnd('/');
             var domain = _config["Storefront:BaseDomain"] ?? "hospitality-sas.com";
             return $"https://{_tenantContext.Subdomain}.{domain}";
         }
+    }
+
+    private string RecoveryUrl(string page, string rawToken)
+    {
+        var token = Uri.EscapeDataString(rawToken);
+        var sharedBaseUrl = _config["Storefront:SharedBaseUrl"];
+        if (!string.IsNullOrWhiteSpace(sharedBaseUrl))
+        {
+            return $"{sharedBaseUrl.TrimEnd('/')}/shop/{page}" +
+                $"?tenant={Uri.EscapeDataString(_tenantContext.Subdomain!)}&token={token}";
+        }
+
+        return $"{BaseUrl}/{page}?token={token}";
     }
 
     // ---- Password reset -------------------------------------------------
@@ -76,7 +91,7 @@ public class CustomerRecoveryService
 
         var body = $"Hi {account.FirstName ?? account.AdminName ?? "there"},\n\n" +
             "We received a request to reset your password. Use this link within 1 hour:\n\n" +
-            $"{BaseUrl}/reset-password?token={Uri.EscapeDataString(raw)}\n\n" +
+            $"{RecoveryUrl("reset-password", raw)}\n\n" +
             "If you didn't ask for this, you can ignore this email — your password hasn't changed.";
         await SendEmailAsync(account, "Reset your password", body, ct);
     }
@@ -136,7 +151,7 @@ public class CustomerRecoveryService
 
         var body = $"Hi {account.FirstName ?? "there"},\n\n" +
             "Please confirm your email address to finish setting up your account:\n\n" +
-            $"{BaseUrl}/verify-email?token={Uri.EscapeDataString(raw)}\n\n" +
+            $"{RecoveryUrl("verify-email", raw)}\n\n" +
             "This link is valid for 3 days.";
         await SendEmailAsync(account, "Confirm your email", body, ct);
     }

@@ -11,8 +11,7 @@ public record MarketplaceStorefrontDto(
     string Subdomain,
     string? VenueType,
     string? CountryCode,
-    string CurrencyCode,
-    string? StorefrontHost);
+    string CurrencyCode);
 
 [ApiController]
 [Route("api/v1/marketplace/storefronts")]
@@ -20,19 +19,7 @@ public record MarketplaceStorefrontDto(
 public sealed class StorefrontMarketplaceController : ControllerBase
 {
     private readonly AppDbContext _db;
-    private readonly string? _storefrontBaseDomain;
-
-    public StorefrontMarketplaceController(
-        AppDbContext db,
-        IConfiguration configuration,
-        IWebHostEnvironment environment)
-    {
-        _db = db;
-        _storefrontBaseDomain = NormalizeBaseDomain(configuration["Storefront:BaseDomain"])
-            ?? (!environment.IsDevelopment()
-                ? NormalizeBaseDomain(configuration.GetSection("Cors:StorefrontApexDomains").Get<string[]>()?.FirstOrDefault())
-                : null);
-    }
+    public StorefrontMarketplaceController(AppDbContext db) => _db = db;
 
     [HttpGet]
     public async Task<ActionResult<PagedResult<MarketplaceStorefrontDto>>> List(
@@ -80,23 +67,9 @@ public sealed class StorefrontMarketplaceController : ControllerBase
                 tenant.Subdomain,
                 tenant.VenueTypeDefault,
                 tenant.CountryCode,
-                tenant.CurrencyCode,
-                _storefrontBaseDomain == null
-                    ? null
-                    : tenant.Subdomain + "." + _storefrontBaseDomain))
+                tenant.CurrencyCode))
             .ToPagedResultAsync(page, ct);
 
         return Ok(storefronts);
-    }
-
-    private static string? NormalizeBaseDomain(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return null;
-        var domain = value.Trim().TrimEnd('.');
-        if (domain.Contains("://", StringComparison.Ordinal) ||
-            domain.Contains('/') ||
-            Uri.CheckHostName(domain) == UriHostNameType.Unknown)
-            return null;
-        return domain;
     }
 }

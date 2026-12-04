@@ -94,11 +94,20 @@ Storefront__BaseDomain=example.com
 Cors__StorefrontApexDomains__0=example.com
 ```
 
-The marketplace builds each tenant URL from `Storefront__BaseDomain`; use a
-domain with wildcard DNS and a wildcard domain routed to the API service.
-Railway-generated service hostnames are not tenant wildcard domains. If the
-marketplace is served from a different origin, allow that exact origin with
-`Cors__AllowedOrigins__0`.
+Tenant subdomains require a domain with wildcard DNS and a wildcard domain
+routed to the API service. Railway-generated service hostnames are not tenant
+wildcard domains.
+
+For testing on a generated Railway hostname, no custom domain or wildcard DNS
+is needed. The marketplace opens tenant stores on the same host with an
+explicit tenant slug, for example
+`https://<service>.up.railway.app/shop/?tenant=<tenant-subdomain>`. Storefront
+API requests carry that same tenant slug, which the API resolves against the
+tenant records. This avoids cross-origin requests and keeps customer sessions
+separate per tenant.
+
+If the marketplace is served from a different origin, allow that exact origin
+with `Cors__AllowedOrigins__0`.
 
 Configure wildcard DNS and the corresponding wildcard/custom domain at the
 hosting provider. The generated `onrender.com` or `railway.app` hostname is
@@ -123,9 +132,17 @@ choose the tenant, then add an **Email → Lettr** integration with its API key,
 verified from address, and optional from name. Tenant email flows use the
 active configured provider; Twilio is supported for SMS, not email.
 
-The storefront recovery emails use `Storefront__BaseDomain`. Without a working
-email sender, the app can start, but email-dependent account flows will not
-complete normally.
+For recovery and verification emails on a generated Railway host, configure
+the app's public base URL:
+
+```text
+Storefront__SharedBaseUrl=https://<service>.up.railway.app
+```
+
+Those email links include the tenant slug and open the correct shared-host
+storefront. For tenant-subdomain deployments, use `Storefront__BaseDomain`
+instead. Without a working email sender, the app can start, but email-dependent
+account flows will not complete normally.
 
 `PlatformAdmin__BootstrapToken` is optional and only needed for initial
 platform-admin setup. Use a one-time random value, then remove it after

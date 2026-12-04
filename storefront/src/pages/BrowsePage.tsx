@@ -6,6 +6,7 @@ import { api } from '../lib/api';
 import { useTheme } from '../hooks/useTheme';
 import { Heart, MessageCircle, Monitor, Moon, Search, Share2, Star, Sun, X } from 'lucide-react';
 import { CustomerPaymentPanel } from '../components/CustomerPaymentPanel';
+import { usesQueryTenantRouting } from '../lib/tenant';
 
 const DeliveryTrackingMap = lazy(() => import('../components/DeliveryTrackingMap')
   .then(module => ({ default: module.DeliveryTrackingMap })));
@@ -109,6 +110,12 @@ function readCheckoutDraft(state: unknown): CheckoutDraft | null {
 }
 
 function marketplaceUrl(): string {
+  if (usesQueryTenantRouting()) {
+    const url = new URL('/shop/', window.location.origin);
+    url.searchParams.set('view', 'marketplace');
+    return url.toString();
+  }
+
   const hostname = window.location.hostname.toLowerCase();
   const apex = hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost')
     ? 'localhost'

@@ -118,7 +118,10 @@ export function StorefrontSettingsPage() {
     ? `${subdomain}.localhost`
     : hostname;
   const storefrontPath = form.storefrontSlug ? `/shop/${form.storefrontSlug}` : '/shop/';
-  const storefrontUrl = `${window.location.protocol}//${storefrontHostname}${window.location.port ? `:${window.location.port}` : ''}${storefrontPath}`;
+  const tenantQuery = hostname.endsWith('.up.railway.app') && subdomain
+    ? `?tenant=${encodeURIComponent(subdomain)}`
+    : '';
+  const storefrontUrl = `${window.location.protocol}//${storefrontHostname}${window.location.port ? `:${window.location.port}` : ''}${storefrontPath}${tenantQuery}`;
 
   return (
     <form onSubmit={save} className="max-w-2xl space-y-6">

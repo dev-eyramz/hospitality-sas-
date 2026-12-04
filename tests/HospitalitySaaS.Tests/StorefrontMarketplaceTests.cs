@@ -61,6 +61,53 @@ public sealed class StorefrontMarketplaceTests
     }
 
     [Fact]
+    public void CustomerStorefrontTenantQueryTakesPrecedenceOverHostAndHeader()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/api/v1/storefront/menu";
+        context.Request.Host = new HostString("intimr.up.railway.app");
+        context.Request.QueryString = new QueryString("?tenant=cbm");
+        context.Request.Headers["X-Tenant-ID"] = Guid.NewGuid().ToString();
+
+        Assert.Equal("cbm", TenantResolutionMiddleware.ResolveLookupKey(context));
+    }
+
+    [Fact]
+    public void CustomerStorefrontDoesNotAcceptTenantHeaderWithoutTenantQuery()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/api/v1/storefront/menu";
+        context.Request.Host = new HostString("localhost");
+        context.Request.Headers["X-Tenant-ID"] = Guid.NewGuid().ToString();
+
+        Assert.Null(TenantResolutionMiddleware.ResolveLookupKey(context));
+    }
+
+    [Fact]
+    public void PublicStorefrontSettingsReadAcceptsTenantQuery()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/api/v1/storefront/settings";
+        context.Request.Method = HttpMethods.Get;
+        context.Request.QueryString = new QueryString("?tenant=cbm");
+
+        Assert.Equal("cbm", TenantResolutionMiddleware.ResolveLookupKey(context));
+    }
+
+    [Fact]
+    public void StaffStorefrontRouteStillUsesTenantHeader()
+    {
+        var tenantId = Guid.NewGuid().ToString();
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/api/v1/storefront/settings";
+        context.Request.Method = HttpMethods.Put;
+        context.Request.QueryString = new QueryString("?tenant=customer-tenant");
+        context.Request.Headers["X-Tenant-ID"] = tenantId;
+
+        Assert.Equal(tenantId, TenantResolutionMiddleware.ResolveLookupKey(context));
+    }
+
+    [Fact]
     public async Task PlatformAdminAuthBypassesTenantLookupOnRailwayHost()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()

@@ -36,4 +36,7 @@
   <ItemGroup>
     <ProjectReference Include="..\HospitalitySaaS.Domain\HospitalitySaaS.Domain.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="HospitalitySaaS.Tests" />
+  </ItemGroup>
 </Project>
