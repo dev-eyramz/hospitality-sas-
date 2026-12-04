@@ -148,8 +148,8 @@ public class TenantIntegrationConfig
 }
 
 /// <summary>
-/// Platform subscription plans — what plans are available and how much
-/// they cost. Managed by platform admin, selected by tenants.
+/// Platform subscription plans — pricing, free access, and trial settings
+/// managed by platform admin and selected by tenants.
 /// Backs platform_subscription_plans from 053.
 /// </summary>
 public class PlatformSubscriptionPlan
@@ -160,6 +160,8 @@ public class PlatformSubscriptionPlan
     public string? Description { get; set; }
     public decimal? MonthlyPrice { get; set; }
     public decimal? AnnualPrice { get; set; }
+    public string PlanType { get; set; } = "paid";
+    public int? TrialDays { get; set; }
     public string DiscountType { get; set; } = "none";
     public decimal? DiscountValue { get; set; }
     public string Currency { get; set; } = string.Empty;
@@ -181,7 +183,7 @@ public class TenantSubscription
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }
     public Guid PlanId { get; set; }
-    /// <summary>pending, active, payment_failed, past_due, cancelled, expired</summary>
+    /// <summary>pending, active, trialing, payment_failed, past_due, cancelled, expired</summary>
     public string Status { get; set; } = "pending";
     /// <summary>monthly, annual</summary>
     public string BillingCycle { get; set; } = "monthly";
@@ -190,8 +192,12 @@ public class TenantSubscription
     public DateTimeOffset CurrentPeriodStart { get; set; }
     public DateTimeOffset CurrentPeriodEnd { get; set; }
     public DateTimeOffset? CancelledAt { get; set; }
+    public bool CancelAtPeriodEnd { get; set; }
+    public Guid? PendingPlanId { get; set; }
+    public string? PendingBillingCycle { get; set; }
     public DateTimeOffset? LastPaymentAt { get; set; }
     public string? LastPaymentReference { get; set; }
+    public DateTimeOffset? TrialStartedAt { get; set; }
     public DateTimeOffset? NextPaymentAttempt { get; set; }
     public bool AutoRenew { get; set; }
     /// <summary>Tenant's payment method: mobile_money, card, etc.</summary>
@@ -210,8 +216,33 @@ public class TenantSubscription
         && CurrentPeriodStart <= instant
         && CurrentPeriodEnd > instant;
 
+    public bool HasFreePlanAccessAt(DateTimeOffset instant) =>
+        string.Equals(Status, "active", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(Plan?.PlanType, "free", StringComparison.OrdinalIgnoreCase)
+        && Amount == 0
+        && CurrentPeriodStart <= instant;
+
+    public bool HasZeroCostActivePeriodAt(DateTimeOffset instant) =>
+        string.Equals(Status, "active", StringComparison.OrdinalIgnoreCase)
+        && Amount == 0
+        && CurrentPeriodStart <= instant
+        && CurrentPeriodEnd > instant;
+
+    public bool HasTrialAccessAt(DateTimeOffset instant) =>
+        string.Equals(Status, "trialing", StringComparison.OrdinalIgnoreCase)
+        && TrialStartedAt.HasValue
+        && CurrentPeriodStart <= instant
+        && CurrentPeriodEnd > instant;
+
+    public bool HasEntitledPeriodAt(DateTimeOffset instant) =>
+        HasPaidActivePeriodAt(instant)
+        || HasFreePlanAccessAt(instant)
+        || HasZeroCostActivePeriodAt(instant)
+        || HasTrialAccessAt(instant);
+
     // Navigation
     public PlatformSubscriptionPlan? Plan { get; set; }
+    public PlatformSubscriptionPlan? PendingPlan { get; set; }
 }
 
 /// <summary>

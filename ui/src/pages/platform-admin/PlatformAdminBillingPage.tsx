@@ -386,6 +386,8 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
     planKey: '',
     displayName: '',
     description: '',
+    planType: 'paid' as 'paid' | 'free',
+    trialDays: '14',
     monthlyPrice: '',
     annualPrice: '',
     discountType: 'none' as 'none' | 'percentage' | 'fixed',
@@ -413,6 +415,8 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
         planKey: form.planKey.trim(),
         displayName: form.displayName.trim(),
         description: form.description.trim() || null,
+        planType: form.planType,
+        trialDays: form.trialDays.trim() === '' ? null : Number(form.trialDays),
         monthlyPrice: form.monthlyPrice.trim() === '' ? null : Number(form.monthlyPrice),
         annualPrice: form.annualPrice.trim() === '' ? null : Number(form.annualPrice),
         discountType: form.discountType,
@@ -437,6 +441,8 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
           planKey: '',
           displayName: '',
           description: '',
+          planType: 'paid',
+          trialDays: '14',
           monthlyPrice: '',
           annualPrice: '',
           discountType: 'none',
@@ -467,6 +473,8 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
       planKey: plan.planKey,
       displayName: plan.displayName,
       description: plan.description || '',
+      planType: plan.planType,
+      trialDays: plan.trialDays == null ? '' : String(plan.trialDays),
       monthlyPrice: plan.monthlyPrice == null ? '' : String(plan.monthlyPrice),
       annualPrice: plan.annualPrice == null ? '' : String(plan.annualPrice),
       discountType: plan.discountType,
@@ -507,6 +515,15 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
     const freePlan = plans.find(plan => plan.planKey.toLowerCase() === 'free');
     if (freePlan) {
       editPlan(freePlan);
+      setForm(current => ({
+        ...current,
+        planType: 'free',
+        trialDays: '',
+        monthlyPrice: '0',
+        annualPrice: '0',
+        discountType: 'none',
+        discountValue: '',
+      }));
       return;
     }
     setEditingPlanId(null);
@@ -515,6 +532,8 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
       planKey: 'free',
       displayName: 'Free',
       description: '',
+      planType: 'free',
+      trialDays: '',
       monthlyPrice: '0',
       annualPrice: '0',
       discountType: 'none',
@@ -583,15 +602,54 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
             />
           </div>
           <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Plan access type</label>
+            <select
+              value={form.planType}
+              onChange={event => {
+                const planType = event.target.value as typeof form.planType;
+                setForm(current => ({
+                  ...current,
+                  planType,
+                  monthlyPrice: planType === 'free' ? '0' : current.monthlyPrice,
+                  annualPrice: planType === 'free' ? '0' : current.annualPrice,
+                  discountType: planType === 'free' ? 'none' : current.discountType,
+                  discountValue: planType === 'free' ? '' : current.discountValue,
+                  trialDays: planType === 'free' ? '' : current.trialDays || '14',
+                }));
+              }}
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+            >
+              <option value="paid">Paid package</option>
+              <option value="free">Free plan</option>
+            </select>
+            <p className="mt-1 text-xs text-slate-500">Free plans stay active until changed or canceled. Paid access requires confirmed payment unless a trial is started.</p>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Trial duration (days)</label>
+            <input
+              type="number"
+              min="1"
+              max="365"
+              step="1"
+              disabled={form.planType === 'free'}
+              value={form.trialDays}
+              onChange={event => setForm(current => ({ ...current, trialDays: event.target.value }))}
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm disabled:bg-slate-50 disabled:text-slate-400"
+              placeholder="No trial"
+            />
+            <p className="mt-1 text-xs text-slate-500">Optional, one trial per tenant for this package. New paid packages default to 14 days.</p>
+          </div>
+          <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Monthly price</label>
             <input
               type="number"
               min="0"
               step="0.01"
+              disabled={form.planType === 'free'}
               value={form.monthlyPrice}
               onChange={e => setForm(f => ({ ...f, monthlyPrice: e.target.value }))}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-              placeholder="Set price later"
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-slate-50 disabled:text-slate-400"
+              placeholder={form.planType === 'free' ? '0' : 'Set price later'}
             />
           </div>
           <div>
@@ -600,22 +658,24 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
               type="number"
               min="0"
               step="0.01"
+              disabled={form.planType === 'free'}
               value={form.annualPrice}
               onChange={e => setForm(f => ({ ...f, annualPrice: e.target.value }))}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-              placeholder="Optional"
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-slate-50 disabled:text-slate-400"
+              placeholder={form.planType === 'free' ? '0' : 'Optional'}
             />
           </div>
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Discount type</label>
             <select
               value={form.discountType}
+              disabled={form.planType === 'free'}
               onChange={event => setForm(current => ({
                 ...current,
                 discountType: event.target.value as typeof current.discountType,
                 discountValue: event.target.value === 'none' ? '' : current.discountValue,
               }))}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm disabled:bg-slate-50 disabled:text-slate-400"
             >
               <option value="none">No discount</option>
               <option value="percentage">Percentage</option>
@@ -754,7 +814,7 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
                   setEditingPlanId(null);
                   setMessage(null);
                   setForm({
-                    planKey: '', displayName: '', description: '', monthlyPrice: '', annualPrice: '',
+                    planKey: '', displayName: '', description: '', planType: 'paid', trialDays: '14', monthlyPrice: '', annualPrice: '',
                     discountType: 'none', discountValue: '', currency: '', maxVenues: '', maxStaff: '',
                     sortOrder: '', moduleKeys: [], bundleKeys: [], isActive: true,
                   });
@@ -797,6 +857,10 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
                     <td className="px-4 py-3">
                       <div className="font-medium text-sm text-slate-800">{plan.displayName}</div>
                       <code className="text-xs text-slate-500">{plan.planKey}</code>
+                      <div className="mt-1 text-xs text-slate-600">
+                        {plan.planType === 'free' ? 'Free · no expiration' : 'Paid package'}
+                        {plan.trialDays != null && plan.trialDays > 0 ? ` · ${plan.trialDays}-day trial` : ''}
+                      </div>
                       <div className="mt-1 text-xs text-slate-500">
                         Bases: {(plan.bundleKeys ?? []).map(key => bundles.find(bundle => bundle.bundleKey === key)?.displayName || key).join(', ') || 'None'}
                         {' · '}{(plan.moduleKeys ?? []).length} included modules

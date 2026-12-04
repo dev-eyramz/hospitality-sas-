@@ -99,9 +99,9 @@ public class TenantSubscriptionController : ControllerBase
 
         var response = new
         {
-            message = result.Status == "pending"
-                ? result.Error ?? "Payment is awaiting platform provider confirmation."
-                : "Subscription created successfully.",
+            message = result.Error ?? (result.Status == "pending"
+                ? "Payment is awaiting platform provider confirmation."
+                : "Subscription created successfully."),
             subscriptionId = result.SubscriptionId,
             status = result.Status,
             paymentUrl = result.PaymentUrl
@@ -122,6 +122,55 @@ public class TenantSubscriptionController : ControllerBase
         var result = await service.SetAutoRenewAsync(tenantContext.TenantId.Value, request.AutoRenew, ct);
         return result.Success
             ? Ok(new { message = request.AutoRenew ? "Automatic renewal enabled." : "Automatic renewal disabled." })
+            : BadRequest(new { error = result.Error });
+    }
+
+    [HttpPut("plan-change")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> SchedulePlanChange(
+        [FromBody] ScheduleSubscriptionPlanChangeRequest request,
+        [FromServices] PlatformSubscriptionService service,
+        [FromServices] ITenantContext tenantContext,
+        CancellationToken ct)
+    {
+        if (tenantContext.TenantId is null)
+            return Unauthorized(new { error = "Tenant context required" });
+        var result = await service.SchedulePlanChangeAsync(
+            tenantContext.TenantId.Value, request.PlanId, request.BillingCycle, ct);
+        return result.Success
+            ? Ok(new { message = result.Error })
+            : BadRequest(new { error = result.Error });
+    }
+
+    [HttpDelete("plan-change")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> CancelPlanChange(
+        [FromServices] PlatformSubscriptionService service,
+        [FromServices] ITenantContext tenantContext,
+        CancellationToken ct)
+    {
+        if (tenantContext.TenantId is null)
+            return Unauthorized(new { error = "Tenant context required" });
+        var result = await service.CancelPlanChangeAsync(tenantContext.TenantId.Value, ct);
+        return result.Success
+            ? Ok(new { message = result.Error })
+            : BadRequest(new { error = result.Error });
+    }
+
+    [HttpPut("cancellation")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> SetCancellation(
+        [FromBody] SetSubscriptionCancellationRequest request,
+        [FromServices] PlatformSubscriptionService service,
+        [FromServices] ITenantContext tenantContext,
+        CancellationToken ct)
+    {
+        if (tenantContext.TenantId is null)
+            return Unauthorized(new { error = "Tenant context required" });
+        var result = await service.SetCancellationAtPeriodEndAsync(
+            tenantContext.TenantId.Value, request.CancelAtPeriodEnd, ct);
+        return result.Success
+            ? Ok(new { message = result.Error })
             : BadRequest(new { error = result.Error });
     }
 
@@ -291,6 +340,8 @@ public class TenantSubscriptionController : ControllerBase
 
 public record CreateTenantAddonRequest(string ModuleKey, string? Reason);
 public record SetSubscriptionAutoRenewRequest(bool AutoRenew);
+public record ScheduleSubscriptionPlanChangeRequest(Guid PlanId, string BillingCycle);
+public record SetSubscriptionCancellationRequest(bool CancelAtPeriodEnd);
 
 /// <summary>
 /// Webhook endpoint for Eganow payment callbacks. This is called by

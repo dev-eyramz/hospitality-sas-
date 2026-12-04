@@ -809,6 +809,8 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.Description).HasColumnName("description");
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.MonthlyPrice).HasColumnName("monthly_price");
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.AnnualPrice).HasColumnName("annual_price");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.PlanType).HasColumnName("plan_type");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.TrialDays).HasColumnName("trial_days");
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.DiscountType).HasColumnName("discount_type");
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.DiscountValue).HasColumnName("discount_value");
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.Currency).HasColumnName("currency");
@@ -830,8 +832,12 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TenantSubscription>().Property(e => e.CurrentPeriodStart).HasColumnName("current_period_start");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.CurrentPeriodEnd).HasColumnName("current_period_end");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.CancelledAt).HasColumnName("cancelled_at");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.CancelAtPeriodEnd).HasColumnName("cancel_at_period_end");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.PendingPlanId).HasColumnName("pending_plan_id");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.PendingBillingCycle).HasColumnName("pending_billing_cycle");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.LastPaymentAt).HasColumnName("last_payment_at");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.LastPaymentReference).HasColumnName("last_payment_reference");
+        modelBuilder.Entity<TenantSubscription>().Property(e => e.TrialStartedAt).HasColumnName("trial_started_at");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.NextPaymentAttempt).HasColumnName("next_payment_attempt");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.AutoRenew).HasColumnName("auto_renew");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.TenantPaymentMethod).HasColumnName("tenant_payment_method");
@@ -843,6 +849,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TenantSubscription>().Property(e => e.CreatedAt).HasColumnName("created_at");
         modelBuilder.Entity<TenantSubscription>().Property(e => e.UpdatedAt).HasColumnName("updated_at");
         modelBuilder.Entity<TenantSubscription>().HasOne(e => e.Plan).WithMany().HasForeignKey(e => e.PlanId);
+        modelBuilder.Entity<TenantSubscription>().HasOne(e => e.PendingPlan).WithMany().HasForeignKey(e => e.PendingPlanId).OnDelete(DeleteBehavior.Restrict);
 
         modelBuilder.Entity<PlatformSubscriptionInvoice>().ToTable("platform_subscription_invoices");
         modelBuilder.Entity<PlatformSubscriptionInvoice>().Property(e => e.Id).HasColumnName("id");

@@ -98,10 +98,71 @@ public class PaymentStatusPoller : BackgroundService
 
         if (remaining > 0)
         {
+            var dueFreePlanChanges = await db.TenantSubscriptions.AsNoTracking()
+                .Where(subscription => subscription.Status == "active"
+                    && subscription.PendingPlanId != null
+                    && subscription.PendingPlan != null
+                    && subscription.PendingPlan.PlanType == "free"
+                    && subscription.CurrentPeriodEnd <= DateTimeOffset.UtcNow)
+                .OrderBy(subscription => subscription.CurrentPeriodEnd)
+                .ThenBy(subscription => subscription.Id)
+                .Take(Math.Min(5, remaining))
+                .Select(subscription => new { subscription.Id, subscription.TenantId })
+                .ToListAsync(ct);
+
+            foreach (var subscription in dueFreePlanChanges)
+            {
+                tenantContext.Set(subscription.TenantId, "subscription-plan-change-poller");
+                db.ChangeTracker.Clear();
+                await RunStatusCheckAsync(
+                    "free subscription plan change",
+                    subscription.Id,
+                    async () =>
+                    {
+                        var result = await platformSubscriptionService.ApplyDueFreePlanChangeAsync(subscription.Id, ct);
+                        return (result.Success, result.Error, result.Error);
+                    });
+                remaining--;
+            }
+        }
+
+        if (remaining > 0)
+        {
+            var dueCancellations = await db.TenantSubscriptions.AsNoTracking()
+                .Where(subscription => (subscription.Status == "active" || subscription.Status == "trialing")
+                    && subscription.CurrentPeriodEnd <= DateTimeOffset.UtcNow
+                    && (subscription.CancelAtPeriodEnd || subscription.Status == "trialing")
+                    && subscription.PendingPlanId == null)
+                .OrderBy(subscription => subscription.CurrentPeriodEnd)
+                .ThenBy(subscription => subscription.Id)
+                .Take(Math.Min(5, remaining))
+                .Select(subscription => new { subscription.Id, subscription.TenantId })
+                .ToListAsync(ct);
+
+            foreach (var subscription in dueCancellations)
+            {
+                tenantContext.Set(subscription.TenantId, "subscription-cancellation-poller");
+                db.ChangeTracker.Clear();
+                await RunStatusCheckAsync(
+                    "subscription cancellation",
+                    subscription.Id,
+                    async () =>
+                    {
+                        var result = await platformSubscriptionService.ExpireDueCancellationAsync(subscription.Id, ct);
+                        return (result.Success, result.Error, result.Error);
+                    });
+                remaining--;
+            }
+        }
+
+        if (remaining > 0)
+        {
             var dueSubscriptionQuery = db.TenantSubscriptions.AsNoTracking()
                 .Where(subscription => subscription.AutoRenew
                     && subscription.TenantPaymentMethod == "mobile_money"
                     && subscription.Status == "active"
+                    && (!subscription.CancelAtPeriodEnd || subscription.PendingPlanId != null)
+                    && (subscription.PendingPlan == null || subscription.PendingPlan.PlanType != "free")
                     && subscription.NextPaymentAttempt <= DateTimeOffset.UtcNow);
             var dueSubscriptionCount = await dueSubscriptionQuery.CountAsync(ct);
             var renewalOffset = dueSubscriptionCount == 0 ? 0 : _subscriptionRenewalOffset % dueSubscriptionCount;

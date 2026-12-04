@@ -1858,6 +1858,8 @@ export interface SubscriptionPlanDto {
   description: string | null;
   monthlyPrice: number | null;
   annualPrice: number | null;
+  planType: 'paid' | 'free';
+  trialDays: number | null;
   discountType: 'none' | 'percentage' | 'fixed';
   discountValue: number | null;
   currency: string;
@@ -1888,6 +1890,11 @@ export interface TenantSubscriptionDto {
   createdAt: string;
   autoRenew: boolean;
   supportsAutoRenew?: boolean;
+  planType: 'paid' | 'free';
+  cancelAtPeriodEnd: boolean;
+  pendingPlanName: string | null;
+  pendingBillingCycle: string | null;
+  pendingPlanType: 'paid' | 'free' | null;
 }
 
 export interface SubscriptionInvoiceDto {
@@ -1974,9 +1981,15 @@ export const tenantSubscriptionApi = {
     paymentNetwork: string | null;
     autoRenew: boolean;
     paymentEmail?: string | null;
+    startTrial?: boolean;
   }) => api.post<{ message: string; subscriptionId: string; status: string; paymentUrl?: string | null }>('/subscription', data),
   setAutoRenew: (autoRenew: boolean) =>
     api.put<{ message: string }>('/subscription/auto-renew', { autoRenew }),
+  schedulePlanChange: (data: { planId: string; billingCycle: 'monthly' | 'annual' }) =>
+    api.put<{ message: string }>('/subscription/plan-change', data),
+  cancelPlanChange: () => api.delete<{ message: string }>('/subscription/plan-change'),
+  setCancellation: (cancelAtPeriodEnd: boolean) =>
+    api.put<{ message: string }>('/subscription/cancellation', { cancelAtPeriodEnd }),
   renew: (data: {
     paymentMethod: string;
     paymentPhone: string | null;

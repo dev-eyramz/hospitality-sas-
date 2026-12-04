@@ -103,6 +103,8 @@ export interface SubscriptionPlan {
   description: string | null;
   monthlyPrice: number | null;
   annualPrice: number | null;
+  planType: 'paid' | 'free';
+  trialDays: number | null;
   discountType: 'none' | 'percentage' | 'fixed';
   discountValue: number | null;
   currency: string;

@@ -45,6 +45,7 @@ export function SubscriptionPage() {
     useApi(() => tenantSubscriptionApi.addons() as Promise<TenantAddonCatalogDto>);
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
+  const [startTrial, setStartTrial] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('');
   const [paymentPhone, setPaymentPhone] = useState('');
   const [paymentNetwork, setPaymentNetwork] = useState('');
@@ -61,21 +62,48 @@ export function SubscriptionPage() {
   const [addonBusyKey, setAddonBusyKey] = useState('');
 
   const selectedPlan = plans?.find(plan => plan.id === selectedPlanId) ?? null;
-  const activeSubscription = subscription?.status.toLowerCase() === 'active';
-  const renewableSubscription = ['active', 'past_due', 'payment_failed'].includes(subscription?.status.toLowerCase() ?? '');
+  const subscriptionStatus = subscription?.status.toLowerCase() ?? '';
+  const subscriptionPeriodIsCurrent = !!subscription
+    && new Date(subscription.currentPeriodEnd).getTime() > Date.now();
+  const freePlanIsActive = subscriptionStatus === 'active'
+    && subscription?.planType === 'free' && subscription.amount === 0;
+  const activeSubscription = freePlanIsActive
+    || subscriptionStatus === 'trialing' && subscriptionPeriodIsCurrent
+    || subscriptionStatus === 'active' && subscriptionPeriodIsCurrent
+      && (subscription?.lastPaymentAt != null || subscription?.amount === 0);
+  const renewableSubscription = ['active', 'past_due', 'payment_failed'].includes(subscriptionStatus)
+    && subscription?.planType !== 'free'
+    && (subscriptionStatus !== 'active' || subscription?.lastPaymentAt != null)
+    && subscription?.pendingPlanType !== 'free'
+    && (!subscription?.pendingPlanName || !subscriptionPeriodIsCurrent);
   const hasPendingInvoice = invoices?.some(invoice =>
     invoice.subscriptionId === subscription?.id && invoice.status === 'pending') ?? false;
-  const canStartSubscription = !subscription || subscription.status.toLowerCase() === 'cancelled';
+  const canStartSubscription = (!subscription
+    || subscriptionStatus === 'cancelled' || subscriptionStatus === 'expired'
+    || (['active', 'trialing'].includes(subscriptionStatus) && !activeSubscription))
+    && !subscription?.pendingPlanName;
+  const canSchedulePlanChange = subscriptionStatus === 'active'
+    && subscription?.planType === 'paid'
+    && subscription.lastPaymentAt != null
+    && subscriptionPeriodIsCurrent
+    && !subscription.cancelAtPeriodEnd;
+  const canChoosePlan = canStartSubscription || canSchedulePlanChange;
+  const canCancelCurrentPlan = activeSubscription
+    && (subscriptionStatus === 'active' || subscriptionStatus === 'trialing');
   const selectedPrice = selectedPlan
     ? applyPlanDiscount(billingCycle === 'annual' ? selectedPlan.annualPrice : selectedPlan.monthlyPrice, selectedPlan)
     : null;
+  const trialAvailable = selectedPlan?.planType === 'paid' && (selectedPlan.trialDays ?? 0) > 0;
+  const trialSelected = startTrial && trialAvailable;
+  const noPaymentRequired = selectedPlan?.planType === 'free' || trialSelected;
   const mobileMoneyPartners = paymentOptions?.partners.filter(partner =>
     partner.accountType.toLowerCase() === 'momo') ?? [];
   const supportedPaymentMethods = [
     ...(paymentOptions?.supportsMobileMoney ? ['mobile_money'] : []),
     ...(paymentOptions?.supportsHostedCardCheckout ? ['card'] : []),
   ];
-  const canAutoRenew = paymentMethod === 'mobile_money' && paymentOptions?.supportsAutoRenew === true;
+  const canAutoRenew = !noPaymentRequired
+    && paymentMethod === 'mobile_money' && paymentOptions?.supportsAutoRenew === true;
 
   useEffect(() => {
     if (!paymentOptions) return;
@@ -89,13 +117,22 @@ export function SubscriptionPage() {
   }, [paymentOptions]);
 
   useEffect(() => {
+    setStartTrial(false);
+  }, [selectedPlanId, billingCycle]);
+
+  useEffect(() => {
     if (user?.email) setPaymentEmail(current => current || user.email);
   }, [user?.email]);
 
   const subscribe = async (event: FormEvent) => {
     event.preventDefault();
     if (!user || !selectedPlan || selectedPrice === null) return;
-    if (!await confirmAction(`Start ${selectedPlan.displayName} (${billingCycle}) using the platform ${paymentOptions?.provider ?? ''} payment gateway and your ${paymentMethod === 'mobile_money' ? 'external mobile-money account' : 'secure hosted card checkout'}? Access activates automatically after the provider confirms successful payment.${autoRenew ? ' Automatic renewal will also be enabled.' : ''}`)) return;
+    const confirmation = trialSelected
+      ? `Start your ${selectedPlan.trialDays}-day ${selectedPlan.displayName} trial? No payment is required now. You can subscribe after the trial ends.`
+      : selectedPlan.planType === 'free'
+        ? `Activate the free ${selectedPlan.displayName} plan? It remains active until you change or cancel it.`
+        : `Start ${selectedPlan.displayName} (${billingCycle}) using the platform ${paymentOptions?.provider ?? ''} payment gateway and your ${paymentMethod === 'mobile_money' ? 'external mobile-money account' : 'secure hosted card checkout'}? Access activates automatically after the provider confirms successful payment.${autoRenew ? ' Automatic renewal will also be enabled.' : ''}`;
+    if (!await confirmAction(confirmation)) return;
 
     setBusy(true);
     setActionError('');
@@ -106,11 +143,12 @@ export function SubscriptionPage() {
         tenantId: user.tenantId,
         planId: selectedPlan.id,
         billingCycle,
-        paymentMethod,
-        paymentPhone: paymentMethod === 'mobile_money' ? paymentPhone : null,
-        paymentNetwork: paymentMethod === 'mobile_money' ? paymentNetwork : null,
-        paymentEmail: paymentOptions?.provider === 'paystack' || paymentMethod === 'card' ? paymentEmail : null,
-        autoRenew: autoRenew && canAutoRenew,
+        paymentMethod: noPaymentRequired ? '' : paymentMethod,
+        paymentPhone: !noPaymentRequired && paymentMethod === 'mobile_money' ? paymentPhone : null,
+        paymentNetwork: !noPaymentRequired && paymentMethod === 'mobile_money' ? paymentNetwork : null,
+        paymentEmail: !noPaymentRequired && (paymentOptions?.provider === 'paystack' || paymentMethod === 'card') ? paymentEmail : null,
+        autoRenew: !noPaymentRequired && autoRenew && canAutoRenew,
+        startTrial: trialSelected,
       });
       setMessage(result.message);
       setPaymentUrl(result.paymentUrl ?? '');
@@ -159,6 +197,78 @@ export function SubscriptionPage() {
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Could not renew the subscription.');
       await Promise.all([refreshSubscription(), refreshInvoices()]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const schedulePlanChange = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedPlan || !subscription || !canSchedulePlanChange) return;
+    if (selectedPlan.planType !== 'free' && selectedPrice === null) return;
+    const effectiveDate = formatDate(subscription.currentPeriodEnd);
+    const target = selectedPlan.planType === 'free'
+      ? `the free ${selectedPlan.displayName} plan`
+      : `${selectedPlan.displayName} (${billingCycle})`;
+    const confirmation = selectedPlan.planType === 'free'
+      ? `Schedule a change to ${target} for ${effectiveDate}? Your paid package remains available until then; the free plan will start without a charge.`
+      : `Schedule a change to ${target} for ${effectiveDate}? Your current package stays active until then. Payment for the new package will be requested at renewal, and access changes only after payment is confirmed.`;
+    if (!await confirmAction(confirmation)) return;
+
+    setBusy(true);
+    setActionError('');
+    setMessage('');
+    try {
+      const result = await tenantSubscriptionApi.schedulePlanChange({
+        planId: selectedPlan.id,
+        billingCycle,
+      });
+      setMessage(result.message);
+      await Promise.all([refreshSubscription(), refreshInvoices()]);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not schedule the package change.');
+      await refreshSubscription();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancelPlanChange = async () => {
+    if (!await confirmAction('Cancel the scheduled package change? Your current package will continue.')) return;
+    setBusy(true);
+    setActionError('');
+    setMessage('');
+    try {
+      const result = await tenantSubscriptionApi.cancelPlanChange();
+      setMessage(result.message);
+      await refreshSubscription();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not cancel the scheduled package change.');
+      await refreshSubscription();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setCancellation = async (cancelAtPeriodEnd: boolean) => {
+    if (!subscription) return;
+    const confirmation = cancelAtPeriodEnd
+      ? subscription.planType === 'free'
+        ? 'Cancel this free plan now? Access will end immediately.'
+        : `Cancel this ${subscriptionStatus === 'trialing' ? 'trial' : 'paid plan'} at ${formatDate(subscription.currentPeriodEnd)}? Access continues until then.`
+      : 'Undo the scheduled cancellation? Access continues, but automatic renewal will remain off unless you enable it separately.';
+    if (!await confirmAction(confirmation)) return;
+
+    setBusy(true);
+    setActionError('');
+    setMessage('');
+    try {
+      const result = await tenantSubscriptionApi.setCancellation(cancelAtPeriodEnd);
+      setMessage(result.message);
+      await Promise.all([refreshSubscription(), refreshEntitlements()]);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not update the cancellation.');
+      await Promise.all([refreshSubscription(), refreshEntitlements()]);
     } finally {
       setBusy(false);
     }
@@ -224,15 +334,37 @@ export function SubscriptionPage() {
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Current subscription</p>
               <h3 className="mt-1 text-xl font-semibold text-gray-900">{subscription.planName}</h3>
-              <p className="mt-1 text-sm text-gray-600">{subscription.billingCycle} · {formatAmount(subscription.amount, subscription.currency)} · renews {formatDate(subscription.currentPeriodEnd)}</p>
+              <p className="mt-1 text-sm text-gray-600">
+                {subscriptionStatus === 'trialing'
+                  ? `Trial ends ${formatDate(subscription.currentPeriodEnd)}`
+                  : freePlanIsActive
+                    ? 'Free plan · no expiration'
+                    : `${subscription.billingCycle} · ${formatAmount(subscription.amount, subscription.currency)} · ${subscription.cancelAtPeriodEnd ? 'ends' : 'renews'} ${formatDate(subscription.currentPeriodEnd)}`}
+              </p>
+              {subscription.pendingPlanName && (
+                <p className="mt-2 text-sm text-brand-700">
+                  Change to {subscription.pendingPlanName} ({subscription.pendingBillingCycle}) scheduled for {formatDate(subscription.currentPeriodEnd)}.
+                </p>
+              )}
+              {subscription.cancelAtPeriodEnd && (
+                <p className="mt-2 text-sm text-amber-700">
+                  Cancellation is scheduled. Access continues through {formatDate(subscription.currentPeriodEnd)}.
+                </p>
+              )}
             </div>
-            <span className={`rounded-full px-3 py-1 text-sm font-medium ${activeSubscription ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}>{subscription.status}</span>
+            <span className={`rounded-full px-3 py-1 text-sm font-medium ${activeSubscription ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}>
+              {subscription.cancelAtPeriodEnd
+                ? 'Cancellation scheduled'
+                : subscriptionStatus === 'trialing' ? 'Free trial' : subscription.status}
+            </span>
           </div>
           <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-3">
             <div><dt className="text-gray-500">Period started</dt><dd className="font-medium">{formatDate(subscription.currentPeriodStart)}</dd></div>
             <div><dt className="text-gray-500">Last payment</dt><dd className="font-medium">{formatDate(subscription.lastPaymentAt)}</dd></div>
             <div><dt className="text-gray-500">Payment method</dt><dd className="font-medium">
-              {subscription.tenantPaymentMethod === 'mobile_money'
+              {freePlanIsActive || subscriptionStatus === 'trialing'
+                ? 'No payment required'
+                : subscription.tenantPaymentMethod === 'mobile_money'
                 ? `External mobile money via ${paymentOptions?.provider ?? 'platform provider'}`
                 : subscription.tenantPaymentMethod === 'card'
                   ? `Card via ${paymentOptions?.provider ?? 'platform provider'}`
@@ -243,20 +375,28 @@ export function SubscriptionPage() {
             </dd></div>
           </dl>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-4">
-            <label className="flex items-start gap-2 text-sm text-gray-700">
-              <input
-                type="checkbox"
-                checked={subscription.autoRenew}
-                disabled={autoRenewBusy || (!subscription.supportsAutoRenew && !subscription.autoRenew)}
-                onChange={event => void updateAutoRenew(event.target.checked)}
-                className="mt-1"
-              />
-              <span>
-                Automatically request renewal from the saved external mobile-money account.
-                {!subscription.supportsAutoRenew && !subscription.autoRenew && ' Available only with Eganow configured as the platform payment provider.'}
-                {subscription.autoRenew && !subscription.supportsAutoRenew && ' Automatic renewal is unavailable with the current platform payment configuration; turn it off before continuing.'}
-              </span>
-            </label>
+            {subscriptionStatus !== 'trialing'
+              && ((subscriptionStatus === 'active'
+                  && subscription.planType !== 'free'
+                  && subscription.lastPaymentAt != null)
+                || subscription.autoRenew)
+              && subscription.pendingPlanType !== 'free' && (
+              <label className="flex items-start gap-2 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={subscription.autoRenew}
+                  disabled={autoRenewBusy || (subscription.planType === 'free' && !subscription.autoRenew)
+                    || (!subscription.supportsAutoRenew && !subscription.autoRenew)}
+                  onChange={event => void updateAutoRenew(event.target.checked)}
+                  className="mt-1"
+                />
+                <span>
+                  Automatically request renewal from the saved external mobile-money account.
+                  {!subscription.supportsAutoRenew && !subscription.autoRenew && ' Available only with Eganow configured as the platform payment provider.'}
+                  {subscription.autoRenew && !subscription.supportsAutoRenew && ' Automatic renewal is unavailable with the current platform payment configuration; turn it off before continuing.'}
+                </span>
+              </label>
+            )}
             {!subscription.autoRenew && renewableSubscription && (
               <button
                 type="button"
@@ -265,6 +405,36 @@ export function SubscriptionPage() {
                 onClick={() => setShowRenewalForm(current => !current)}
               >
                 {showRenewalForm ? 'Cancel renewal' : hasPendingInvoice ? 'Payment pending' : 'Pay next period now'}
+              </button>
+            )}
+            {subscription.cancelAtPeriodEnd && (
+              <button
+                type="button"
+                className="btn-secondary disabled:opacity-50"
+                disabled={busy}
+                onClick={() => void setCancellation(false)}
+              >
+                Undo scheduled cancellation
+              </button>
+            )}
+            {subscription.pendingPlanName && (
+              <button
+                type="button"
+                className="btn-secondary disabled:opacity-50"
+                disabled={busy || hasPendingInvoice}
+                onClick={() => void cancelPlanChange()}
+              >
+                Cancel scheduled change
+              </button>
+            )}
+            {!subscription.cancelAtPeriodEnd && canCancelCurrentPlan && (
+              <button
+                type="button"
+                className="btn-secondary disabled:opacity-50"
+                disabled={busy || hasPendingInvoice}
+                onClick={() => void setCancellation(true)}
+              >
+                {subscription.planType === 'free' ? 'Cancel free plan' : 'Cancel subscription'}
               </button>
             )}
           </div>
@@ -333,10 +503,16 @@ export function SubscriptionPage() {
             <h3 className="text-lg font-semibold text-gray-900">Available plans</h3>
             <p className="text-sm text-gray-600">
               {activeSubscription
-                ? 'Compare available plans and pricing. Contact the platform administrator to change your subscription.'
+                ? canSchedulePlanChange
+                  ? `Schedule a package or billing-cycle change for ${formatDate(subscription.currentPeriodEnd)}. Your current package stays active until then.`
+                  : subscription.cancelAtPeriodEnd
+                    ? 'Your subscription is scheduled to end. Undo the cancellation before scheduling a package change.'
+                    : 'Free plans and trials cannot be changed mid-period. Cancel a free plan now, or wait until the trial ends.'
                 : subscription
-                  ? 'Resolve or renew your current subscription before starting another package.'
-                  : 'Choose a package and pay through the platform-configured payment API using your external debit account. Access activates after the provider confirms payment.'}
+                  ? canStartSubscription
+                    ? 'Your previous plan period has ended. Choose a free plan, start an available trial, or subscribe to another package.'
+                    : 'Resolve or renew your current subscription before starting another package.'
+                  : 'Choose a free plan, start an available trial, or pay through the platform-configured payment API. Paid access starts after payment is confirmed.'}
             </p>
           </div>
           {!plans?.length ? <div className="card p-5 text-sm text-gray-500">No subscription plans are currently available. Contact the platform administrator.</div> : (
@@ -349,9 +525,15 @@ export function SubscriptionPage() {
                   <button
                     type="button"
                     key={plan.id}
-                    onClick={() => { if (canStartSubscription) setSelectedPlanId(plan.id); }}
-                    disabled={!canStartSubscription}
-                    className={`card p-5 text-left transition-shadow ${canStartSubscription ? 'hover:shadow-md' : 'cursor-default'} ${isCurrentPlan || selectedPlanId === plan.id ? 'border-2 border-brand-500 ring-2 ring-brand-100' : ''}`}
+                    onClick={() => {
+                      if (canChoosePlan) {
+                        setSelectedPlanId(plan.id);
+                        setStartTrial(false);
+                        if (plan.planType === 'free') setBillingCycle('monthly');
+                      }
+                    }}
+                    disabled={!canChoosePlan}
+                    className={`card p-5 text-left transition-shadow ${canChoosePlan ? 'hover:shadow-md' : 'cursor-default'} ${isCurrentPlan || selectedPlanId === plan.id ? 'border-2 border-brand-500 ring-2 ring-brand-100' : ''}`}
                   >
                     <span className="flex items-start justify-between gap-2">
                       <span className="text-lg font-semibold text-gray-900">{plan.displayName}</span>
@@ -363,7 +545,9 @@ export function SubscriptionPage() {
                     {plan.description && <span className="mt-2 block text-sm text-gray-600">{plan.description}</span>}
                     {!!plan.bundleKeys?.length && <span className="mt-3 block text-xs font-medium uppercase tracking-wide text-brand-700">Includes {plan.bundleKeys.map(key => key.toUpperCase()).join(' + ')}</span>}
                     <span className="mt-4 block text-2xl font-bold text-gray-900">
-                      {price === null
+                      {plan.planType === 'free'
+                        ? 'Free'
+                        : price === null
                         ? billingCycle === 'annual' ? 'Annual unavailable' : 'Price not configured'
                         : formatAmount(price, plan.currency)}
                     </span>
@@ -373,7 +557,12 @@ export function SubscriptionPage() {
                         {' · '}{plan.discountType === 'percentage' ? `${plan.discountValue}% off` : `${formatAmount(plan.discountValue ?? 0, plan.currency)} off`}
                       </span>
                     )}
-                    <span className="block text-xs text-gray-500">{billingCycle === 'annual' ? 'per year' : 'per month'}</span>
+                    <span className="block text-xs text-gray-500">
+                      {plan.planType === 'free' ? 'No payment required' : billingCycle === 'annual' ? 'per year' : 'per month'}
+                    </span>
+                    {plan.planType === 'paid' && plan.trialDays != null && plan.trialDays > 0 && (
+                      <span className="mt-2 block text-xs font-medium text-emerald-700">{plan.trialDays}-day trial available</span>
+                    )}
                     <span className="mt-4 block text-xs text-gray-500">{plan.maxVenues ?? 'Unlimited'} venues · {plan.maxStaff ?? 'Unlimited'} staff</span>
                     {!!plan.moduleKeys?.length && (
                       <span className="mt-3 block text-xs text-gray-600">
@@ -387,8 +576,8 @@ export function SubscriptionPage() {
             </div>
           )}
 
-          {!!plans?.length && canStartSubscription && (
-            <form onSubmit={subscribe} className="card grid gap-4 p-5 md:grid-cols-3 md:items-end">
+          {!!plans?.length && canChoosePlan && (
+            <form onSubmit={canSchedulePlanChange ? schedulePlanChange : subscribe} className="card grid gap-4 p-5 md:grid-cols-3 md:items-end">
               <label className="text-sm font-medium text-gray-700">
                 Billing cycle
                 <select className="input-field mt-1" value={billingCycle} onChange={event => setBillingCycle(event.target.value as BillingCycle)}>
@@ -396,72 +585,113 @@ export function SubscriptionPage() {
                   <option value="annual" disabled={!selectedPlan?.annualPrice}>Annual</option>
                 </select>
               </label>
-              <label className="text-sm font-medium text-gray-700">
-                Payment method
-                <select
-                  className="input-field mt-1"
-                  value={paymentMethod}
-                  required
-                  onChange={event => {
-                    const selected = event.target.value;
-                    setPaymentMethod(selected);
-                    setPaymentUrl('');
-                    if (selected !== 'mobile_money' || !canAutoRenew) setAutoRenew(false);
-                  }}
-                  disabled={!supportedPaymentMethods.length}
-                >
-                  {paymentOptions?.supportsMobileMoney && <option value="mobile_money">External mobile money</option>}
-                  {paymentOptions?.supportsHostedCardCheckout && <option value="card">Card · secure hosted checkout</option>}
-                </select>
-              </label>
-              {paymentMethod === 'mobile_money' && (
-                <>
-                  <label className="text-sm font-medium text-gray-700">
-                    Mobile-money partner
-                    <select className="input-field mt-1" value={paymentNetwork} onChange={event => setPaymentNetwork(event.target.value)} required>
-                      <option value="">Select partner</option>
-                      {mobileMoneyPartners.map(partner => <option key={partner.code} value={partner.code}>{partner.name || partner.code}</option>)}
-                    </select>
-                  </label>
-                  <label className="text-sm font-medium text-gray-700">
-                    External debit phone
-                    <input className="input-field mt-1" type="tel" autoComplete="tel" value={paymentPhone} onChange={event => setPaymentPhone(event.target.value)} required />
-                  </label>
-                </>
-              )}
-              {(paymentMethod === 'card' || paymentOptions?.provider === 'paystack') && (
-                <label className="text-sm font-medium text-gray-700">
-                  Checkout email
-                  <input className="input-field mt-1" type="email" autoComplete="email" value={paymentEmail} onChange={event => setPaymentEmail(event.target.value)} required />
+              {!canSchedulePlanChange && trialAvailable && (
+                <label className="flex items-start gap-2 text-sm font-medium text-gray-700 md:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={trialSelected}
+                    onChange={event => {
+                      setStartTrial(event.target.checked);
+                      if (event.target.checked) setAutoRenew(false);
+                    }}
+                    className="mt-1"
+                  />
+                  <span>Start the {selectedPlan?.trialDays}-day free trial. No payment is needed now; this trial can be used once for this package.</span>
                 </label>
               )}
-              {paymentMethod === 'card' && (
-                <p className="text-sm text-gray-600 md:col-span-2">Card details are entered only on Paystack’s secure checkout. This app never stores card numbers or security codes.</p>
+              {!canSchedulePlanChange && !noPaymentRequired && (
+                <>
+                  <label className="text-sm font-medium text-gray-700">
+                    Payment method
+                    <select
+                      className="input-field mt-1"
+                      value={paymentMethod}
+                      required
+                      onChange={event => {
+                        const selected = event.target.value;
+                        setPaymentMethod(selected);
+                        setPaymentUrl('');
+                        if (selected !== 'mobile_money' || !canAutoRenew) setAutoRenew(false);
+                      }}
+                      disabled={!supportedPaymentMethods.length}
+                    >
+                      {paymentOptions?.supportsMobileMoney && <option value="mobile_money">External mobile money</option>}
+                      {paymentOptions?.supportsHostedCardCheckout && <option value="card">Card · secure hosted checkout</option>}
+                    </select>
+                  </label>
+                  {paymentMethod === 'mobile_money' && (
+                    <>
+                      <label className="text-sm font-medium text-gray-700">
+                        Mobile-money partner
+                        <select className="input-field mt-1" value={paymentNetwork} onChange={event => setPaymentNetwork(event.target.value)} required>
+                          <option value="">Select partner</option>
+                          {mobileMoneyPartners.map(partner => <option key={partner.code} value={partner.code}>{partner.name || partner.code}</option>)}
+                        </select>
+                      </label>
+                      <label className="text-sm font-medium text-gray-700">
+                        External debit phone
+                        <input className="input-field mt-1" type="tel" autoComplete="tel" value={paymentPhone} onChange={event => setPaymentPhone(event.target.value)} required />
+                      </label>
+                    </>
+                  )}
+                  {(paymentMethod === 'card' || paymentOptions?.provider === 'paystack') && (
+                    <label className="text-sm font-medium text-gray-700">
+                      Checkout email
+                      <input className="input-field mt-1" type="email" autoComplete="email" value={paymentEmail} onChange={event => setPaymentEmail(event.target.value)} required />
+                    </label>
+                  )}
+                  {paymentMethod === 'card' && (
+                    <p className="text-sm text-gray-600 md:col-span-2">Card details are entered only on Paystack’s secure checkout. This app never stores card numbers or security codes.</p>
+                  )}
+                  {paymentOptionsError && <p role="alert" className="text-sm text-red-700 md:col-span-3">{paymentOptionsError}</p>}
+                  {!paymentOptionsError && paymentOptions && !supportedPaymentMethods.length && (
+                    <p role="alert" className="text-sm text-amber-700 md:col-span-3">The platform payment provider does not currently offer a supported subscription payment method.</p>
+                  )}
+                </>
               )}
-              {paymentOptionsError && <p role="alert" className="text-sm text-red-700 md:col-span-3">{paymentOptionsError}</p>}
-              {!paymentOptionsError && paymentOptions && !supportedPaymentMethods.length && (
-                <p role="alert" className="text-sm text-amber-700 md:col-span-3">The platform payment provider does not currently offer a supported subscription payment method.</p>
+              {!canSchedulePlanChange && !noPaymentRequired && (
+                <label className="flex items-start gap-2 text-sm font-medium text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={autoRenew}
+                    disabled={!canAutoRenew}
+                    onChange={event => setAutoRenew(event.target.checked)}
+                    className="mt-1"
+                  />
+                  <span>
+                    Automatically request renewal from this external mobile-money account.
+                    {!canAutoRenew && ' Available only for mobile money when Eganow is the platform payment provider.'}
+                  </span>
+                </label>
               )}
-              <label className="flex items-start gap-2 text-sm font-medium text-gray-700">
-                <input
-                  type="checkbox"
-                  checked={autoRenew}
-                  disabled={!canAutoRenew}
-                  onChange={event => setAutoRenew(event.target.checked)}
-                  className="mt-1"
-                />
-                <span>
-                  Automatically request renewal from this external mobile-money account.
-                  {!canAutoRenew && ' Available only for mobile money when Eganow is the platform payment provider.'}
-                </span>
-              </label>
               <button
                 className="btn-primary disabled:opacity-50"
-                disabled={busy || !paymentOptions || !supportedPaymentMethods.length || !selectedPlan || selectedPrice === null || !paymentMethod
-                  || paymentMethod === 'mobile_money' && (!paymentPhone.trim() || !paymentNetwork)
-                  || (paymentMethod === 'card' || paymentOptions?.provider === 'paystack') && !paymentEmail.trim()}
+                disabled={busy || !selectedPlan
+                  || (canSchedulePlanChange
+                    ? selectedPlan.planType !== 'free' && selectedPrice === null
+                      || selectedPlan.planKey === subscription?.planKey
+                        && billingCycle === subscription?.billingCycle
+                        && !subscription?.pendingPlanName
+                    : selectedPrice === null
+                      || !noPaymentRequired && (!paymentOptions || !supportedPaymentMethods.length || !paymentMethod
+                        || paymentMethod === 'mobile_money' && (!paymentPhone.trim() || !paymentNetwork)
+                        || (paymentMethod === 'card' || paymentOptions?.provider === 'paystack') && !paymentEmail.trim()))}
               >
-                {busy ? 'Processing…' : selectedPrice === null ? 'Select an available plan' : `Subscribe · ${formatAmount(selectedPrice, selectedPlan!.currency)}`}
+                {busy ? 'Processing…' : canSchedulePlanChange
+                  ? selectedPlan?.planKey === subscription?.planKey
+                    && billingCycle === subscription?.billingCycle
+                    && subscription?.pendingPlanName
+                    ? 'Keep current package'
+                    : selectedPlan?.planType === 'free'
+                      ? `Schedule free plan for ${formatDate(subscription?.currentPeriodEnd ?? null)}`
+                      : `Schedule change for ${formatDate(subscription?.currentPeriodEnd ?? null)}`
+                  : selectedPrice === null
+                    ? 'Select an available plan'
+                    : trialSelected
+                      ? `Start ${selectedPlan?.trialDays}-day trial`
+                      : selectedPlan?.planType === 'free'
+                        ? 'Start free plan'
+                        : `Subscribe · ${formatAmount(selectedPrice, selectedPlan!.currency)}`}
               </button>
             </form>
           )}

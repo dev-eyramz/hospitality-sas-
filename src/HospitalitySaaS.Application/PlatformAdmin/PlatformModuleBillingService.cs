@@ -468,6 +468,8 @@ public class PlatformModuleBillingService
             .OrderByDescending(item => item.CreatedAt)
             .FirstOrDefaultAsync(ct);
         if (subscription is null) return (false, "An active subscription is required to add an add-on.");
+        if (subscription.PendingPlanId.HasValue)
+            return (false, "Add-ons cannot be changed while a package change is scheduled.");
 
         var included = await _db.PlatformPlanModuleEntitlements.AnyAsync(
             item => item.PlanId == subscription.PlanId && item.ModuleId == module.Id, ct);
@@ -498,6 +500,8 @@ public class PlatformModuleBillingService
             .OrderByDescending(item => item.CreatedAt)
             .FirstOrDefaultAsync(ct);
         if (subscription is null) return (false, "An active subscription is required to request an add-on.");
+        if (subscription.PendingPlanId.HasValue)
+            return (false, "Add-on requests are unavailable while a package change is scheduled.");
 
         var included = await _db.PlatformPlanModuleEntitlements.AnyAsync(
             item => item.PlanId == subscription.PlanId && item.ModuleId == module.Id, ct);
@@ -620,18 +624,21 @@ public class PlatformModuleBillingService
         var paidActiveSubscription = sub is not null && sub.HasPaidActivePeriodAt(entitlementTime)
             ? sub
             : null;
+        var entitledSubscription = sub is not null && sub.HasEntitledPeriodAt(entitlementTime)
+            ? sub
+            : null;
 
-        if (paidActiveSubscription is not null)
+        if (entitledSubscription is not null)
         {
             var planModuleKeys = await _db.PlatformPlanModuleEntitlements.AsNoTracking()
-                .Where(e => e.PlanId == paidActiveSubscription.PlanId)
+                .Where(e => e.PlanId == entitledSubscription.PlanId)
                 .Join(_db.PlatformModules, e => e.ModuleId, m => m.Id, (e, m) => new { m.ModuleKey, m.DisplayName, m.Category, m.IsAddon, e.EntitlementSource })
                 .ToListAsync(ct);
 
             if (planModuleKeys.Count == 0)
             {
                 // Legacy plan with no explicit mappings: allow unless strict enforcement is configured.
-                legacyAllowAll = !strict;
+                legacyAllowAll = paidActiveSubscription is not null && !strict;
             }
             else
             {
@@ -655,9 +662,14 @@ public class PlatformModuleBillingService
         }
 
         var evaluation = new TenantEntitlementEvaluation(tenantId, sub?.Plan?.PlanKey, sub?.Status, legacyAllowAll, uiMode, strict, usageMode, publicBypass, entitlements);
+        var cacheExpiresAt = entitlementTime.Add(EntitlementCacheTtl);
+        if (entitledSubscription is not null
+            && !entitledSubscription.HasFreePlanAccessAt(entitlementTime)
+            && entitledSubscription.CurrentPeriodEnd < cacheExpiresAt)
+            cacheExpiresAt = entitledSubscription.CurrentPeriodEnd;
         _cache.Set(cacheKey, evaluation, new MemoryCacheEntryOptions
         {
-            AbsoluteExpirationRelativeToNow = EntitlementCacheTtl,
+            AbsoluteExpiration = cacheExpiresAt,
             ExpirationTokens = { new Microsoft.Extensions.Primitives.CancellationChangeToken(_entitlementCacheReset.Token) }
         });
         return evaluation;
@@ -756,22 +768,29 @@ public class PlatformModuleBillingService
         return result;
     }
 
-    public async Task<List<PlatformSubscriptionInvoiceLine>> BuildInvoiceLinesAsync(PlatformSubscriptionInvoice invoice, TenantSubscription subscription, CancellationToken ct)
+    public async Task<List<PlatformSubscriptionInvoiceLine>> BuildInvoiceLinesAsync(
+        PlatformSubscriptionInvoice invoice,
+        TenantSubscription subscription,
+        CancellationToken ct,
+        PlatformSubscriptionPlan? planOverride = null,
+        string? billingCycleOverride = null,
+        DateTimeOffset? periodStartOverride = null)
     {
         var now = DateTimeOffset.UtcNow;
+        var billingCycle = billingCycleOverride ?? subscription.BillingCycle;
         var periodStart = invoice.Purpose == "renewal"
-            ? subscription.CurrentPeriodEnd
+            ? periodStartOverride ?? subscription.CurrentPeriodEnd
             : subscription.CurrentPeriodStart;
         var periodEnd = invoice.Purpose == "renewal"
-            ? subscription.BillingCycle == "annual"
+            ? billingCycle == "annual"
                 ? periodStart.AddYears(1)
                 : periodStart.AddMonths(1)
             : subscription.CurrentPeriodEnd;
-        var plan = await _db.PlatformSubscriptionPlans.AsNoTracking()
+        var plan = planOverride ?? await _db.PlatformSubscriptionPlans.AsNoTracking()
             .FirstOrDefaultAsync(item => item.Id == subscription.PlanId, ct);
         var listedBaseAmount = plan is null
             ? subscription.Amount
-            : subscription.BillingCycle == "annual"
+            : billingCycle == "annual"
                 ? plan.AnnualPrice ?? throw new InvalidOperationException("The subscription plan has no configured annual price.")
                 : plan.MonthlyPrice ?? throw new InvalidOperationException("The subscription plan has no configured monthly price.");
         var baseAmount = plan is null
@@ -783,7 +802,7 @@ public class PlatformModuleBillingService
             {
                 InvoiceId = invoice.Id,
                 LineType = "base_plan",
-                Description = $"{plan?.DisplayName ?? "Base package"} ({subscription.BillingCycle})"
+                Description = $"{plan?.DisplayName ?? "Base package"} ({billingCycle})"
                     + (plan?.DiscountType is "percentage" or "fixed" ? $" · {plan.DiscountValue} {plan.DiscountType} discount" : string.Empty),
                 Quantity = 1,
                 UnitAmount = baseAmount,
