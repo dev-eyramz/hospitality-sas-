@@ -45,16 +45,16 @@ public class TenantResolutionMiddleware
         AppDbContext db,
         IMemoryCache cache)
     {
+        if (IsTenantExemptPath(context.Request.Path))
+        {
+            await _next(context);
+            return;
+        }
+
         var lookupKey = ResolveLookupKey(context);
 
         if (lookupKey is null)
         {
-            if (IsTenantExemptPath(context.Request.Path))
-            {
-                await _next(context);
-                return;
-            }
-
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
             await context.Response.WriteAsync("Request must identify a tenant (subdomain, custom domain, or X-Tenant-ID).");
             return;
