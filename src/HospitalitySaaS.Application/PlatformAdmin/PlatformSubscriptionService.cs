@@ -1257,19 +1257,21 @@ public class PlatformSubscriptionService
         await _db.Entry(subscription).Reference(item => item.Plan).LoadAsync(ct);
         await _db.Entry(subscription).Reference(item => item.PendingPlan).LoadAsync(ct);
 
+        if (subscription.Status == "active"
+            && string.Equals(subscription.Plan?.PlanType, "free", StringComparison.OrdinalIgnoreCase))
+            return (true, "Your free plan does not require a renewal payment.", false, null);
+
         var isInitialPayment = subscription.LastPaymentAt is null;
         if (subscription.Status is not ("active" or "past_due" or "payment_failed")
             || (subscription.Status == "active" && isInitialPayment)
             || (subscription.Status == "payment_failed" && !isInitialPayment))
             return (false, "Subscription is not eligible for a payment retry", false, null);
-        if (string.Equals(subscription.Plan?.PlanType, "free", StringComparison.OrdinalIgnoreCase))
-            return (false, "Free plans do not require renewal payments.", false, null);
         if (subscription.CancelAtPeriodEnd)
             return (false, "This subscription is scheduled to end; undo the cancellation before renewing.", false, null);
         if (subscription.PendingPlanId.HasValue && subscription.CurrentPeriodEnd > DateTimeOffset.UtcNow)
             return (false, "A scheduled package change can only be paid at the end of the current period.", false, null);
         if (subscription.PendingPlan?.PlanType == "free")
-            return (false, "The scheduled free plan will activate at the end of the current period without payment.", false, null);
+            return (true, "The scheduled free plan will activate at the end of the current period without payment.", false, null);
         if (subscription.PendingPlanId.HasValue && subscription.PendingPlan is null)
             return (false, "The scheduled package is no longer available. Contact the platform administrator.", false, null);
         var renewalPlan = subscription.PendingPlan ?? subscription.Plan;
@@ -1284,6 +1286,57 @@ public class PlatformSubscriptionService
                 && invoice.Purpose == "renewal"
                 && invoice.Status == "pending", ct))
             return (true, "A renewal payment is already pending confirmation.", true, null);
+
+        var now = DateTimeOffset.UtcNow;
+        var renewalPeriodStart = subscription.CurrentPeriodEnd > now
+            ? subscription.CurrentPeriodEnd
+            : now;
+        var listedBaseAmount = renewalCycle == "annual"
+            ? renewalPlan.AnnualPrice
+            : renewalPlan.MonthlyPrice;
+        if (listedBaseAmount is null)
+            return (false, "The subscription package does not have a price for its billing cycle.", false, null);
+        var baseAmount = ApplyPlanDiscount(renewalPlan, listedBaseAmount.Value);
+        var nextPeriodEnd = renewalCycle == "annual"
+            ? renewalPeriodStart.AddYears(1)
+            : renewalPeriodStart.AddMonths(1);
+        var addonAmount = _moduleBillingService is null
+            ? 0
+            : await _moduleBillingService.GetBillableAddonTotalAsync(
+                subscription.TenantId, renewalPeriodStart, nextPeriodEnd, renewalPlan.Currency, ct);
+        var renewalAmount = baseAmount + addonAmount;
+        if (renewalAmount <= 0)
+        {
+            if (subscription.CurrentPeriodEnd > now)
+            {
+                subscription.Status = "active";
+                if (subscription.AutoRenew)
+                    subscription.NextPaymentAttempt = subscription.CurrentPeriodEnd;
+                subscription.UpdatedAt = now;
+                await _db.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+                PlatformModuleBillingService.InvalidateEntitlementCache();
+                return (true, "No payment is required before the current period ends; access continues through that date.", false, null);
+            }
+
+            subscription.PlanId = renewalPlan.Id;
+            subscription.Plan = renewalPlan;
+            subscription.BillingCycle = renewalCycle;
+            subscription.Amount = 0;
+            subscription.Currency = renewalPlan.Currency;
+            subscription.CurrentPeriodStart = renewalPeriodStart;
+            subscription.CurrentPeriodEnd = nextPeriodEnd;
+            subscription.PendingPlanId = null;
+            subscription.PendingPlan = null;
+            subscription.PendingBillingCycle = null;
+            subscription.Status = "active";
+            subscription.NextPaymentAttempt = subscription.AutoRenew ? nextPeriodEnd : null;
+            subscription.UpdatedAt = now;
+            await _db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            PlatformModuleBillingService.InvalidateEntitlementCache();
+            return (true, "No payment was required; your subscription has been renewed.", false, null);
+        }
 
         var platformConfig = await GetActivePlatformBillingConfigAsync(ct);
         if (platformConfig is null || string.IsNullOrWhiteSpace(platformConfig.WebhookUrl))
@@ -1357,24 +1410,6 @@ public class PlatformSubscriptionService
             subscription.NextPaymentAttempt = null;
         }
 
-        var now = DateTimeOffset.UtcNow;
-        var renewalPeriodStart = subscription.CurrentPeriodEnd > now
-            ? subscription.CurrentPeriodEnd
-            : now;
-        var listedBaseAmount = renewalCycle == "annual"
-            ? renewalPlan.AnnualPrice
-            : renewalPlan.MonthlyPrice;
-        if (listedBaseAmount is null)
-            return (false, "The subscription package does not have a price for its billing cycle.", false, null);
-        var baseAmount = ApplyPlanDiscount(renewalPlan, listedBaseAmount.Value);
-        var nextPeriodEnd = renewalCycle == "annual"
-            ? renewalPeriodStart.AddYears(1)
-            : renewalPeriodStart.AddMonths(1);
-        var addonAmount = _moduleBillingService is null
-            ? 0
-            : await _moduleBillingService.GetBillableAddonTotalAsync(
-                subscription.TenantId, renewalPeriodStart, nextPeriodEnd, renewalPlan.Currency, ct);
-        var renewalAmount = baseAmount + addonAmount;
         subscription.NextPaymentAttempt = null;
         var renewalPurpose = isInitialPayment ? "initial" : "renewal";
         var transactionReference = await GenerateSubscriptionReferenceAsync(
