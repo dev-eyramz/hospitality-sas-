@@ -9,7 +9,7 @@ namespace HospitalitySaaS.Api.Controllers;
 public record BootstrapPlatformAdminDto(
     string Email,
     string Password,
-    [property: Required, StringLength(256, MinimumLength = 32)] string BootstrapToken);
+    [param: Required, StringLength(256, MinimumLength = 32)] string BootstrapToken);
 public record PlatformAdminLoginDto(string Email, string Password);
 public sealed class PlatformAdminRefreshDto
 {
