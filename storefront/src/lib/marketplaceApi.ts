@@ -4,6 +4,7 @@ export interface MarketplaceStorefront {
   venueType: string | null;
   countryCode: string | null;
   currencyCode: string;
+  storefrontHost?: string | null;
 }
 
 export interface MarketplaceProduct {
@@ -31,10 +32,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function storefrontOrigin(store: MarketplaceStorefront): string {
+  if (store.storefrontHost)
+    return `${window.location.protocol}//${store.storefrontHost}`;
+
   const hostname = window.location.hostname.toLowerCase();
-  const apex = hostname === 'localhost' || hostname === '127.0.0.1'
-    ? 'localhost'
-    : hostname.split('.').slice(-2).join('.');
+  const isLocal = hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost');
+  if (!isLocal && hostname.endsWith('.up.railway.app'))
+    throw new Error('The storefront domain is not configured. Ask your platform administrator to configure the storefront base domain and wildcard DNS.');
+
+  const apex = isLocal ? 'localhost' : hostname.split('.').slice(-2).join('.');
   const port = window.location.port ? `:${window.location.port}` : '';
   return `${window.location.protocol}//${store.subdomain}.${apex}${port}`;
 }

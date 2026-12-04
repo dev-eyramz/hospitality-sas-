@@ -94,6 +94,12 @@ Storefront__BaseDomain=example.com
 Cors__StorefrontApexDomains__0=example.com
 ```
 
+The marketplace builds each tenant URL from `Storefront__BaseDomain`; use a
+domain with wildcard DNS and a wildcard domain routed to the API service.
+Railway-generated service hostnames are not tenant wildcard domains. If the
+marketplace is served from a different origin, allow that exact origin with
+`Cors__AllowedOrigins__0`.
+
 Configure wildcard DNS and the corresponding wildcard/custom domain at the
 hosting provider. The generated `onrender.com` or `railway.app` hostname is
 useful for an initial service check, but is not a substitute for tenant
