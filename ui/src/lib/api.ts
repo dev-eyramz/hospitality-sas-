@@ -153,8 +153,16 @@ class ApiClient {
     }
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: response.statusText }));
-      throw new Error(error.error || error.message || `HTTP ${response.status}`);
+      const error: unknown = await response.json().catch(() => ({ message: response.statusText }));
+      if (error && typeof error === 'object') {
+        const payload = error as Record<string, unknown>;
+        if (payload.code === 'module_entitlement_required' && typeof payload.moduleKey === 'string') {
+          throw new Error(`Module not included in your subscription [${payload.moduleKey}]`);
+        }
+        if (typeof payload.error === 'string') throw new Error(payload.error);
+        if (typeof payload.message === 'string') throw new Error(payload.message);
+      }
+      throw new Error(`HTTP ${response.status}`);
     }
 
     if (response.status === 204) return undefined as T;

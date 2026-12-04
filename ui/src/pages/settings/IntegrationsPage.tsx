@@ -18,7 +18,7 @@ import type {
 import { useApi } from '../../hooks/useApi';
 import { useAuth } from '../../hooks/useAuth';
 import { ErrorBanner, LoadingSpinner } from '../../components/shared';
-import { ModuleGate } from '../../components/entitlements/ModuleGate';
+import { ModuleAccessNotice, ModuleGate } from '../../components/entitlements/ModuleGate';
 import { StorefrontChannelsPanel } from './StorefrontChannelsPanel';
 
 type IntegrationTab = 'api-keys' | 'webhooks' | 'templates' | 'sales-channels';
@@ -29,6 +29,14 @@ const formatDate = (value: string | null) => value ? new Date(value).toLocaleStr
 const inputClass = 'input-field';
 const buttonClass = 'btn-primary disabled:opacity-50';
 const secondaryButtonClass = 'btn-secondary disabled:opacity-50';
+
+function IntegrationError({ error, onRetry }: { error: string; onRetry?: () => void }) {
+  const moduleAccessMatch = error.match(/^Module not included in your subscription(?: \[([^\]]+)\])?$/);
+  if (moduleAccessMatch)
+    return <ModuleAccessNotice moduleKey={moduleAccessMatch[1] ?? 'integrations_api_webhooks'} />;
+  if (onRetry) return <ErrorBanner error={error} onRetry={onRetry} />;
+  return <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>;
+}
 
 export function IntegrationsPage() {
   const { user } = useAuth();
@@ -146,12 +154,12 @@ function ApiKeysPanel() {
 
   return (
     <section className="space-y-5">
-      {error && <ErrorBanner error={error} onRetry={refresh} />}
+      {error && <IntegrationError error={error} onRetry={refresh} />}
       <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
         API keys authenticate with the role selected below. Owner keys grant full tenant access. Store keys in a secure secret manager and never paste them into source code.
       </div>
       {message && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">{message}</p>}
-      {actionError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{actionError}</p>}
+      {actionError && <IntegrationError error={actionError} />}
       {createdKey && (
         <div className="card space-y-3 border-2 border-green-300 p-4">
           <div className="flex items-start justify-between gap-4">
@@ -283,10 +291,10 @@ function WebhooksPanel() {
 
   return (
     <section className="space-y-5">
-      {error && <ErrorBanner error={error} onRetry={refresh} />}
+      {error && <IntegrationError error={error} onRetry={refresh} />}
       <p className="text-sm text-gray-600">Register an HTTPS endpoint to receive hospitality events. Use <code>*</code> for all events or provide comma-separated event names. Delivery attempts are visible below.</p>
       {message && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">{message}</p>}
-      {actionError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{actionError}</p>}
+      {actionError && <IntegrationError error={actionError} />}
       {createdSecret && (
         <div className="card space-y-3 border-2 border-green-300 p-4">
           <div className="flex items-start justify-between gap-4">
@@ -333,7 +341,7 @@ function WebhooksPanel() {
       {selectedId && (
         <div className="card overflow-hidden">
           <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4"><h3 className="font-semibold">Recent delivery attempts</h3><button type="button" className="text-sm text-brand-700 hover:underline" onClick={refreshDeliveries}>Refresh</button></div>
-          {deliveriesLoading ? <LoadingSpinner message="Loading delivery history..." /> : deliveriesError ? <ErrorBanner error={deliveriesError} onRetry={refreshDeliveries} /> : !deliveryPage?.items.length ? <p className="p-5 text-sm text-gray-500">No delivery attempts recorded.</p> : (
+          {deliveriesLoading ? <LoadingSpinner message="Loading delivery history..." /> : deliveriesError ? <IntegrationError error={deliveriesError} onRetry={refreshDeliveries} /> : !deliveryPage?.items.length ? <p className="p-5 text-sm text-gray-500">No delivery attempts recorded.</p> : (
             <>
               <p className="px-5 pt-4 text-xs text-gray-500">Inspection-only: request/response snapshots are redacted and truncated. Signatures are never stored. Replay is not enabled.</p>
               <div className="overflow-x-auto">

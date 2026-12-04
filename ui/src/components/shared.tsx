@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { AlertCircle, Inbox, Loader2, RefreshCw, X } from 'lucide-react';
 import { venuesApi, type VenueDto } from '../lib/services';
+import { ModuleAccessNotice } from './entitlements/ModuleGate';
 
 type DialogRequest = {
   id: number;
@@ -238,6 +239,9 @@ export function LoadingSpinner({ message }: { message?: string }) {
 
 /** Error banner with optional retry. Surfaces API/server messages clearly. */
 export function ErrorBanner({ error, onRetry, className }: { error: string; onRetry?: () => void; className?: string }) {
+  const moduleAccessMatch = error.match(/^Module not included in your subscription(?: \[([^\]]+)\])?$/);
+  if (moduleAccessMatch) return <ModuleAccessNotice moduleKey={moduleAccessMatch[1]} />;
+
   return (
     <div role="alert" aria-live="polite" className={`bg-red-50 border border-red-200 rounded-lg p-4 flex items-start gap-3 ${className || ''}`}>
       <AlertCircle size={18} className="text-red-500 mt-0.5 shrink-0" aria-hidden="true" />
