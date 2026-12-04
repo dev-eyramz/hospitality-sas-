@@ -1497,7 +1497,7 @@ function BillingConfigTab({
         <div>
           <h3 className="text-lg font-semibold text-slate-800">Platform Beneficiary &amp; Settlement</h3>
           <p className="mt-1 text-sm text-slate-500">
-            Configure the platform destination independently from collection credentials. Tenant subscription bills are paid from each tenant’s active third-party provider to this beneficiary.
+            Subscription charges use the active platform payment API and each tenant’s external debit account. This beneficiary is separate: it is the destination for platform payouts and settlement after funds reach the platform Collection account.
           </p>
         </div>
         <div className="grid gap-4 md:grid-cols-2">
@@ -1968,7 +1968,7 @@ function PlatformSettlementPanel({ token }: { token: string | null }) {
   return (
     <section className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <div><h3 className="font-semibold text-slate-800">Platform transactions</h3><p className="text-xs text-slate-500">These balances belong to the platform billing provider. Tenant third-party subscription payments are reconciled manually from the Invoices tab. Platform GL mapping is not enabled.</p></div>
+        <div><h3 className="font-semibold text-slate-800">Platform transactions</h3><p className="text-xs text-slate-500">These balances belong to the platform billing provider. Subscription payments are collected through this provider and their status is verified by callbacks and status checks. Platform GL mapping is not enabled.</p></div>
         <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" disabled={busy} onClick={() => void refresh()}>Refresh balances</button>
       </div>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}

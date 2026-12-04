@@ -45,10 +45,11 @@ export function SubscriptionPage() {
     useApi(() => tenantSubscriptionApi.addons() as Promise<TenantAddonCatalogDto>);
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
-  const [paymentMethod, setPaymentMethod] = useState('eganow');
+  const [paymentMethod, setPaymentMethod] = useState('');
   const [paymentPhone, setPaymentPhone] = useState('');
   const [paymentNetwork, setPaymentNetwork] = useState('');
   const [paymentEmail, setPaymentEmail] = useState('');
+  const [showRenewalForm, setShowRenewalForm] = useState(false);
   const [autoRenew, setAutoRenew] = useState(false);
   const [busy, setBusy] = useState(false);
   const [autoRenewBusy, setAutoRenewBusy] = useState(false);
@@ -61,22 +62,24 @@ export function SubscriptionPage() {
 
   const selectedPlan = plans?.find(plan => plan.id === selectedPlanId) ?? null;
   const activeSubscription = subscription?.status.toLowerCase() === 'active';
+  const renewableSubscription = ['active', 'past_due', 'payment_failed'].includes(subscription?.status.toLowerCase() ?? '');
+  const hasPendingInvoice = invoices?.some(invoice =>
+    invoice.subscriptionId === subscription?.id && invoice.status === 'pending') ?? false;
+  const canStartSubscription = !subscription || subscription.status.toLowerCase() === 'cancelled';
   const selectedPrice = selectedPlan
     ? applyPlanDiscount(billingCycle === 'annual' ? selectedPlan.annualPrice : selectedPlan.monthlyPrice, selectedPlan)
     : null;
   const mobileMoneyPartners = paymentOptions?.partners.filter(partner =>
     partner.accountType.toLowerCase() === 'momo') ?? [];
   const supportedPaymentMethods = [
-    ...(paymentOptions?.supportsEganowPayout ? ['eganow'] : []),
     ...(paymentOptions?.supportsMobileMoney ? ['mobile_money'] : []),
     ...(paymentOptions?.supportsHostedCardCheckout ? ['card'] : []),
   ];
-  const canAutoRenew = paymentMethod === 'eganow' && paymentOptions?.supportsAutoRenew === true;
+  const canAutoRenew = paymentMethod === 'mobile_money' && paymentOptions?.supportsAutoRenew === true;
 
   useEffect(() => {
     if (!paymentOptions) return;
     const methods = [
-      ...(paymentOptions.supportsEganowPayout ? ['eganow'] : []),
       ...(paymentOptions.supportsMobileMoney ? ['mobile_money'] : []),
       ...(paymentOptions.supportsHostedCardCheckout ? ['card'] : []),
     ];
@@ -92,7 +95,7 @@ export function SubscriptionPage() {
   const subscribe = async (event: FormEvent) => {
     event.preventDefault();
     if (!user || !selectedPlan || selectedPrice === null) return;
-    if (!await confirmAction(`Start ${selectedPlan.displayName} (${billingCycle}) using ${paymentMethod === 'eganow' ? 'the tenant’s Eganow payout account' : paymentMethod === 'mobile_money' ? 'the selected mobile-money account' : 'secure hosted card checkout'}? Platform Admin will reconcile the payment before activating the subscription.${autoRenew ? ' Automatic renewal will also be enabled.' : ''}`)) return;
+    if (!await confirmAction(`Start ${selectedPlan.displayName} (${billingCycle}) using the platform ${paymentOptions?.provider ?? ''} payment gateway and your ${paymentMethod === 'mobile_money' ? 'external mobile-money account' : 'secure hosted card checkout'}? Access activates automatically after the provider confirms successful payment.${autoRenew ? ' Automatic renewal will also be enabled.' : ''}`)) return;
 
     setBusy(true);
     setActionError('');
@@ -136,15 +139,22 @@ export function SubscriptionPage() {
     }
   };
 
-  const renewNow = async () => {
-    if (!await confirmAction('Pay the next subscription period now using your active third-party provider?')) return;
+  const renewNow = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!await confirmAction(`Pay the next subscription period through the platform ${paymentOptions?.provider ?? ''} payment gateway? Access updates after the provider confirms success.`)) return;
     setBusy(true);
     setActionError('');
     setMessage('');
     try {
-      const result = await tenantSubscriptionApi.renew();
+      const result = await tenantSubscriptionApi.renew({
+        paymentMethod,
+        paymentPhone: paymentMethod === 'mobile_money' ? paymentPhone : null,
+        paymentNetwork: paymentMethod === 'mobile_money' ? paymentNetwork : null,
+        paymentEmail: paymentOptions?.provider === 'paystack' || paymentMethod === 'card' ? paymentEmail : null,
+      });
       setMessage(result.message);
       setPaymentUrl(result.paymentUrl ?? '');
+      setShowRenewalForm(false);
       await Promise.all([refreshSubscription(), refreshInvoices()]);
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Could not renew the subscription.');
@@ -221,7 +231,16 @@ export function SubscriptionPage() {
           <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-3">
             <div><dt className="text-gray-500">Period started</dt><dd className="font-medium">{formatDate(subscription.currentPeriodStart)}</dd></div>
             <div><dt className="text-gray-500">Last payment</dt><dd className="font-medium">{formatDate(subscription.lastPaymentAt)}</dd></div>
-            <div><dt className="text-gray-500">Payment method</dt><dd className="font-medium">{subscription.tenantPaymentMethod || 'Tenant third-party provider'}{subscription.tenantPaymentNetwork ? ` · ${subscription.tenantPaymentNetwork}` : ''}</dd></div>
+            <div><dt className="text-gray-500">Payment method</dt><dd className="font-medium">
+              {subscription.tenantPaymentMethod === 'mobile_money'
+                ? `External mobile money via ${paymentOptions?.provider ?? 'platform provider'}`
+                : subscription.tenantPaymentMethod === 'card'
+                  ? `Card via ${paymentOptions?.provider ?? 'platform provider'}`
+                  : subscription.tenantPaymentMethod === 'eganow'
+                    ? 'Legacy Eganow payout'
+                    : subscription.tenantPaymentMethod || 'Not set'}
+              {subscription.tenantPaymentNetwork ? ` · ${subscription.tenantPaymentNetwork}` : ''}
+            </dd></div>
           </dl>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-4">
             <label className="flex items-start gap-2 text-sm text-gray-700">
@@ -233,16 +252,79 @@ export function SubscriptionPage() {
                 className="mt-1"
               />
               <span>
-                Automatically pay from the tenant’s Eganow payout account before renewal.
-                {!subscription.supportsAutoRenew && !subscription.autoRenew && ' Eganow is required; MoMo and card renewals require the tenant to complete each payment.'}
+                Automatically request renewal from the saved external mobile-money account.
+                {!subscription.supportsAutoRenew && !subscription.autoRenew && ' Available only with Eganow configured as the platform payment provider.'}
+                {subscription.autoRenew && !subscription.supportsAutoRenew && ' Automatic renewal is unavailable with the current platform payment configuration; turn it off before continuing.'}
               </span>
             </label>
-            {!subscription.autoRenew && (
-              <button type="button" className="btn-secondary disabled:opacity-50" disabled={busy} onClick={() => void renewNow()}>
-                {busy ? 'Processing…' : 'Pay next period now'}
+            {!subscription.autoRenew && renewableSubscription && (
+              <button
+                type="button"
+                className="btn-secondary disabled:opacity-50"
+                disabled={busy || hasPendingInvoice}
+                onClick={() => setShowRenewalForm(current => !current)}
+              >
+                {showRenewalForm ? 'Cancel renewal' : hasPendingInvoice ? 'Payment pending' : 'Pay next period now'}
               </button>
             )}
           </div>
+          {showRenewalForm && renewableSubscription && (
+            <form onSubmit={renewNow} className="mt-4 grid gap-4 border-t border-gray-200 pt-4 md:grid-cols-3 md:items-end">
+              <label className="text-sm font-medium text-gray-700">
+                Debit method
+                <select
+                  className="input-field mt-1"
+                  value={paymentMethod}
+                  onChange={event => {
+                    setPaymentMethod(event.target.value);
+                    setPaymentUrl('');
+                    if (event.target.value !== 'mobile_money') setAutoRenew(false);
+                  }}
+                  required
+                  disabled={!supportedPaymentMethods.length}
+                >
+                  {paymentOptions?.supportsMobileMoney && <option value="mobile_money">External mobile money</option>}
+                  {paymentOptions?.supportsHostedCardCheckout && <option value="card">Card · secure hosted checkout</option>}
+                </select>
+              </label>
+              {paymentMethod === 'mobile_money' && (
+                <>
+                  <label className="text-sm font-medium text-gray-700">
+                    Mobile-money partner
+                    <select className="input-field mt-1" value={paymentNetwork} onChange={event => setPaymentNetwork(event.target.value)} required>
+                      <option value="">Select partner</option>
+                      {mobileMoneyPartners.map(partner => <option key={partner.code} value={partner.code}>{partner.name || partner.code}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-sm font-medium text-gray-700">
+                    External debit phone
+                    <input className="input-field mt-1" type="tel" autoComplete="tel" value={paymentPhone} onChange={event => setPaymentPhone(event.target.value)} required />
+                  </label>
+                </>
+              )}
+              {(paymentMethod === 'card' || paymentOptions?.provider === 'paystack') && (
+                <label className="text-sm font-medium text-gray-700">
+                  Checkout email
+                  <input className="input-field mt-1" type="email" autoComplete="email" value={paymentEmail} onChange={event => setPaymentEmail(event.target.value)} required />
+                </label>
+              )}
+              {paymentMethod === 'card' && (
+                <p className="text-sm text-gray-600 md:col-span-2">Card details are entered only on Paystack’s secure checkout. This app never stores card numbers or security codes.</p>
+              )}
+              {paymentOptionsError && <p role="alert" className="text-sm text-red-700 md:col-span-3">{paymentOptionsError}</p>}
+              {!paymentOptionsError && paymentOptions && !supportedPaymentMethods.length && (
+                <p role="alert" className="text-sm text-amber-700 md:col-span-3">The platform payment provider does not currently offer a supported subscription payment method.</p>
+              )}
+              <button
+                className="btn-primary disabled:opacity-50"
+                disabled={busy || !paymentOptions || !supportedPaymentMethods.length || !paymentMethod
+                  || paymentMethod === 'mobile_money' && (!paymentPhone.trim() || !paymentNetwork)
+                  || (paymentMethod === 'card' || paymentOptions?.provider === 'paystack') && !paymentEmail.trim()}
+              >
+                {busy ? 'Processing…' : 'Continue to payment'}
+              </button>
+            </form>
+          )}
         </section>
       )}
 
@@ -252,7 +334,9 @@ export function SubscriptionPage() {
             <p className="text-sm text-gray-600">
               {activeSubscription
                 ? 'Compare available plans and pricing. Contact the platform administrator to change your subscription.'
-                : 'Choose a payment method supported by the tenant’s active third-party provider. Platform Admin manually reconciles receipt before activating the subscription.'}
+                : subscription
+                  ? 'Resolve or renew your current subscription before starting another package.'
+                  : 'Choose a package and pay through the platform-configured payment API using your external debit account. Access activates after the provider confirms payment.'}
             </p>
           </div>
           {!plans?.length ? <div className="card p-5 text-sm text-gray-500">No subscription plans are currently available. Contact the platform administrator.</div> : (
@@ -265,9 +349,9 @@ export function SubscriptionPage() {
                   <button
                     type="button"
                     key={plan.id}
-                    onClick={() => { if (!activeSubscription) setSelectedPlanId(plan.id); }}
-                    disabled={activeSubscription}
-                    className={`card p-5 text-left transition-shadow ${activeSubscription ? 'cursor-default' : 'hover:shadow-md'} ${isCurrentPlan || selectedPlanId === plan.id ? 'border-2 border-brand-500 ring-2 ring-brand-100' : ''}`}
+                    onClick={() => { if (canStartSubscription) setSelectedPlanId(plan.id); }}
+                    disabled={!canStartSubscription}
+                    className={`card p-5 text-left transition-shadow ${canStartSubscription ? 'hover:shadow-md' : 'cursor-default'} ${isCurrentPlan || selectedPlanId === plan.id ? 'border-2 border-brand-500 ring-2 ring-brand-100' : ''}`}
                   >
                     <span className="flex items-start justify-between gap-2">
                       <span className="text-lg font-semibold text-gray-900">{plan.displayName}</span>
@@ -303,7 +387,7 @@ export function SubscriptionPage() {
             </div>
           )}
 
-          {!!plans?.length && (
+          {!!plans?.length && canStartSubscription && (
             <form onSubmit={subscribe} className="card grid gap-4 p-5 md:grid-cols-3 md:items-end">
               <label className="text-sm font-medium text-gray-700">
                 Billing cycle
@@ -322,12 +406,11 @@ export function SubscriptionPage() {
                     const selected = event.target.value;
                     setPaymentMethod(selected);
                     setPaymentUrl('');
-                    if (selected !== 'eganow') setAutoRenew(false);
+                    if (selected !== 'mobile_money' || !canAutoRenew) setAutoRenew(false);
                   }}
                   disabled={!supportedPaymentMethods.length}
                 >
-                  {paymentOptions?.supportsEganowPayout && <option value="eganow">Eganow · tenant payout account</option>}
-                  {paymentOptions?.supportsMobileMoney && <option value="mobile_money">Mobile money</option>}
+                  {paymentOptions?.supportsMobileMoney && <option value="mobile_money">External mobile money</option>}
                   {paymentOptions?.supportsHostedCardCheckout && <option value="card">Card · secure hosted checkout</option>}
                 </select>
               </label>
@@ -341,7 +424,7 @@ export function SubscriptionPage() {
                     </select>
                   </label>
                   <label className="text-sm font-medium text-gray-700">
-                    Payer phone number
+                    External debit phone
                     <input className="input-field mt-1" type="tel" autoComplete="tel" value={paymentPhone} onChange={event => setPaymentPhone(event.target.value)} required />
                   </label>
                 </>
@@ -357,7 +440,7 @@ export function SubscriptionPage() {
               )}
               {paymentOptionsError && <p role="alert" className="text-sm text-red-700 md:col-span-3">{paymentOptionsError}</p>}
               {!paymentOptionsError && paymentOptions && !supportedPaymentMethods.length && (
-                <p role="alert" className="text-sm text-amber-700 md:col-span-3">The active third-party provider does not currently offer a supported subscription payment method.</p>
+                <p role="alert" className="text-sm text-amber-700 md:col-span-3">The platform payment provider does not currently offer a supported subscription payment method.</p>
               )}
               <label className="flex items-start gap-2 text-sm font-medium text-gray-700">
                 <input
@@ -368,8 +451,8 @@ export function SubscriptionPage() {
                   className="mt-1"
                 />
                 <span>
-                  Automatically renew using the tenant’s Eganow payout account.
-                  {!canAutoRenew && ' Automatic renewal is available only for Eganow; MoMo and card require the tenant to complete each renewal.'}
+                  Automatically request renewal from this external mobile-money account.
+                  {!canAutoRenew && ' Available only for mobile money when Eganow is the platform payment provider.'}
                 </span>
               </label>
               <button

@@ -100,7 +100,7 @@ public class PaymentStatusPoller : BackgroundService
         {
             var dueSubscriptionQuery = db.TenantSubscriptions.AsNoTracking()
                 .Where(subscription => subscription.AutoRenew
-                    && subscription.TenantPaymentMethod == "eganow"
+                    && subscription.TenantPaymentMethod == "mobile_money"
                     && subscription.Status == "active"
                     && subscription.NextPaymentAttempt <= DateTimeOffset.UtcNow);
             var dueSubscriptionCount = await dueSubscriptionQuery.CountAsync(ct);

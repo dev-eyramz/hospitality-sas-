@@ -1977,7 +1977,12 @@ export const tenantSubscriptionApi = {
   }) => api.post<{ message: string; subscriptionId: string; status: string; paymentUrl?: string | null }>('/subscription', data),
   setAutoRenew: (autoRenew: boolean) =>
     api.put<{ message: string }>('/subscription/auto-renew', { autoRenew }),
-  renew: () => api.post<{ message: string; status?: string; paymentUrl?: string | null }>('/subscription/renew', {}),
+  renew: (data: {
+    paymentMethod: string;
+    paymentPhone: string | null;
+    paymentNetwork: string | null;
+    paymentEmail: string | null;
+  }) => api.post<{ message: string; status?: string; paymentUrl?: string | null }>('/subscription/renew', data),
 };
 
 // ─── Finance ──────────────────────────────────────────────────────

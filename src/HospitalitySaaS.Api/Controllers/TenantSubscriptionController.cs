@@ -14,8 +14,8 @@ namespace HospitalitySaaS.Api.Controllers;
 
 /// <summary>
 /// Tenant-facing endpoints for subscription management. Tenants use
-/// these to view their subscription, subscribe to a plan, and see
-/// their invoice history.
+/// these to view their subscription, pay through the platform gateway,
+/// and see their invoice history.
 /// </summary>
 [ApiController]
 [Route("api/v1/subscription")]
@@ -61,7 +61,7 @@ public class TenantSubscriptionController : ControllerBase
         return Ok(subscription);
     }
 
-    /// <summary>Subscribe to a plan using the tenant's active third-party payout provider.</summary>
+    /// <summary>Subscribe to a plan using the platform payment provider.</summary>
     [HttpPost]
     [Authorize(Roles = "Owner,Manager")]
     public async Task<ActionResult> Subscribe(
@@ -100,7 +100,7 @@ public class TenantSubscriptionController : ControllerBase
         var response = new
         {
             message = result.Status == "pending"
-                ? result.Error ?? "Payment is awaiting Platform Admin reconciliation."
+                ? result.Error ?? "Payment is awaiting platform provider confirmation."
                 : "Subscription created successfully.",
             subscriptionId = result.SubscriptionId,
             status = result.Status,
@@ -128,17 +128,30 @@ public class TenantSubscriptionController : ControllerBase
     [HttpPost("renew")]
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> Renew(
+        [FromBody] RenewSubscriptionPaymentRequest request,
         [FromServices] PlatformSubscriptionService service,
         [FromServices] ITenantContext tenantContext,
+        [FromServices] IConfiguration configuration,
+        [FromServices] IWebHostEnvironment environment,
         CancellationToken ct)
     {
         if (tenantContext.TenantId is null)
             return Unauthorized(new { error = "Tenant context required" });
-        var result = await service.ProcessTenantRenewalAsync(tenantContext.TenantId.Value, ct);
+
+        string? paymentReturnUrl = null;
+        if (string.Equals(request.PaymentMethod, "card", StringComparison.OrdinalIgnoreCase))
+        {
+            var origin = Request.Headers.Origin.ToString();
+            if (!TryBuildTrustedSubscriptionReturnUrl(origin, configuration, environment, out paymentReturnUrl))
+                return BadRequest(new { error = "Card checkout requires a trusted application origin. Reload the subscription page and try again." });
+        }
+
+        var result = await service.ProcessTenantRenewalAsync(
+            tenantContext.TenantId.Value, request with { PaymentReturnUrl = paymentReturnUrl }, ct);
         if (!result.Success)
             return BadRequest(new { error = result.Error });
         return result.Pending
-            ? Accepted(new { message = result.Error ?? "Subscription payment is awaiting Platform Admin reconciliation.", status = "pending", paymentUrl = result.PaymentUrl })
+            ? Accepted(new { message = result.Error ?? "Subscription payment is awaiting platform provider confirmation.", status = "pending", paymentUrl = result.PaymentUrl })
             : Ok(new { message = result.Error ?? "Subscription renewed.", paymentUrl = result.PaymentUrl });
     }
 
