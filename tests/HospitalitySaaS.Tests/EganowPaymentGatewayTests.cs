@@ -9,8 +9,8 @@ namespace HospitalitySaaS.Tests;
 public class EganowPaymentGatewayTests
 {
     [Theory]
-    [InlineData("CARD", "CARD")]
-    [InlineData("MOMO", "MOMO")]
+    [InlineData("CARD", "CARDGATEWAY")]
+    [InlineData("MOMO", "MTNGH")]
     public async Task CollectionAcceptsCardAndMomoPartners(string partnerType, string partnerCode)
     {
         var requests = new List<(string Path, string Body, string? Authorization, string? XAuth)>();
@@ -26,7 +26,6 @@ public class EganowPaymentGatewayTests
             return request.RequestUri.AbsolutePath switch
             {
                 "/api/auth/token" => JsonResponse("""{"developerJwtToken":"test-token","isSuccess":true}"""),
-                "/api/partners/search" => JsonResponse($"[{{\"paypartnerCode\":\"{partnerCode}\",\"transType\":\"{partnerType}\"}}]"),
                 "/api/transactions/collection" => JsonResponse("""{"Status":false,"Message":"Successfully Accepted Request","TransactionId":null}"""),
                 _ => throw new InvalidOperationException($"Unexpected request path: {request.RequestUri.AbsolutePath}")
             };
@@ -59,15 +58,13 @@ public class EganowPaymentGatewayTests
         var submittedCollection = false;
         var gateway = CreateGateway(request => request.RequestUri!.AbsolutePath switch
         {
-            "/api/auth/token" => JsonResponse("""{"developerJwtToken":"test-token"}"""),
-            "/api/partners/search" => JsonResponse("""[{"paypartnerCode":"MOMO","transType":"MOMO"}]"""),
             "/api/transactions/collection" => MarkCollectionSubmitted(),
             _ => throw new InvalidOperationException($"Unexpected request path: {request.RequestUri.AbsolutePath}")
         });
 
         var result = await gateway.CreatePaymentIntentAsync(
             10m, "GHS", Guid.NewGuid(), Guid.NewGuid(),
-            new EganowCollectionDetails("MOMO", "12345", null, null, TransactionId: "test-transaction"),
+            new EganowCollectionDetails("MTNGH", "12345", null, null, TransactionId: "test-transaction"),
             CancellationToken.None);
 
         Assert.False(result.Success);
@@ -87,15 +84,13 @@ public class EganowPaymentGatewayTests
         var submittedCollection = false;
         var gateway = CreateGateway(request => request.RequestUri!.AbsolutePath switch
         {
-            "/api/auth/token" => JsonResponse("""{"developerJwtToken":"test-token"}"""),
-            "/api/partners/search" => JsonResponse("""[{"paypartnerCode":"BANK-GH","transType":"BANK"}]"""),
             "/api/transactions/collection" => MarkCollectionSubmitted(),
             _ => throw new InvalidOperationException($"Unexpected request path: {request.RequestUri.AbsolutePath}")
         });
 
         var result = await gateway.CreatePaymentIntentAsync(
             10m, "GHS", Guid.NewGuid(), Guid.NewGuid(),
-            new EganowCollectionDetails("BANK-GH", "1234567890", "Test User", null, TransactionId: "test-transaction"),
+            new EganowCollectionDetails("GCBGH", "1234567890", "Test User", null, TransactionId: "test-transaction"),
             CancellationToken.None);
 
         Assert.False(result.Success);
@@ -116,11 +111,29 @@ public class EganowPaymentGatewayTests
 
         var result = await gateway.CreatePaymentIntentAsync(
             10m, "GHS", Guid.NewGuid(), Guid.NewGuid(),
-            new EganowCollectionDetails("MOMO", "0240000000", "Test User", null),
+            new EganowCollectionDetails("MTNGH", "0240000000", "Test User", null),
             CancellationToken.None);
 
         Assert.False(result.Success);
         Assert.Contains("transaction ID is required", result.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task PartnerListsUseDocumentedGhanaCodesWithoutProviderRequests()
+    {
+        IPaymentGateway gateway = CreateGateway(
+            _ => throw new InvalidOperationException("Partner listing should not call the provider."));
+
+        var collectionPartners = await gateway.GetPartnersAsync("GH0233", false, CancellationToken.None);
+        Assert.Contains(collectionPartners, item => item.Code == "CARDGATEWAY" && item.AccountType == "card");
+        Assert.Contains(collectionPartners, item => item.Code == "MTNGH" && item.AccountType == "momo");
+        Assert.DoesNotContain(collectionPartners, item => item.AccountType == "bank");
+
+        var payoutPartners = await gateway.GetPartnersAsync("GH0233", true, CancellationToken.None);
+        Assert.Contains(payoutPartners, item => item.Code == "GCBGH" && item.AccountType == "bank");
+        Assert.Contains(payoutPartners, item => item.Code == "TCELGH" && item.AccountType == "momo");
+        Assert.DoesNotContain(payoutPartners, item => item.AccountType == "card");
+        Assert.Empty(await gateway.GetPartnersAsync("US0001", true, CancellationToken.None));
     }
 
     [Fact]
@@ -136,7 +149,6 @@ public class EganowPaymentGatewayTests
             return request.RequestUri.AbsolutePath switch
             {
                 "/api/auth/token" => JsonResponse("""{"developerJwtToken":"test-token","isSuccess":true}"""),
-                "/api/partners/search" => JsonResponse("""[{"paypartnerCode":"TCELGH","transType":"MOMO"}]"""),
                 "/api/vas/kyc" => JsonResponse("""{"isSuccess":true,"accountName":"Ama Mensah"}"""),
                 "/api/transactions/collection" => JsonResponse("""{"transactionStatus":"PENDING","transactionId":"provider-transaction"}"""),
                 _ => throw new InvalidOperationException($"Unexpected request path: {request.RequestUri.AbsolutePath}")
@@ -178,7 +190,6 @@ public class EganowPaymentGatewayTests
         var gateway = CreateGateway(request => request.RequestUri!.AbsolutePath switch
         {
             "/api/auth/token" => JsonResponse("""{"developerJwtToken":"test-token"}"""),
-            "/api/partners/search" => JsonResponse("""[{"paypartnerCode":"TCELGH","transType":"MOMO"}]"""),
             "/api/vas/kyc" => JsonResponse("""{"isSuccess":false,"message":"Number not found"}"""),
             "/api/transactions/collection" => MarkCollectionSubmitted(request),
             _ => throw new InvalidOperationException($"Unexpected request path: {request.RequestUri.AbsolutePath}")
@@ -206,37 +217,28 @@ public class EganowPaymentGatewayTests
     }
 
     [Fact]
-    public async Task PayoutUsesSharedCredentialsAndRejectsCardPartnerWithoutSubmittingTransaction()
+    public async Task PayoutRejectsCardPartnerBeforeSubmittingTransaction()
     {
         var submittedPayout = false;
-        string? tokenAuthorization = null;
-        string? tokenXAuth = null;
         var gateway = CreateGateway(request =>
         {
             if (request.RequestUri!.AbsolutePath == "/api/auth/token")
-            {
-                tokenAuthorization = request.Headers.Authorization?.ToString();
-                tokenXAuth = request.Headers.TryGetValues("x-Auth", out var values) ? values.Single() : null;
                 return JsonResponse("""{"developerJwtToken":"test-token"}""");
-            }
             return request.RequestUri.AbsolutePath switch
             {
-                "/api/partners/search" => JsonResponse("""[{"paypartnerCode":"CARD","transType":"CARD"}]"""),
                 "/api/transactions/payout" => MarkPayoutSubmitted(),
                 _ => throw new InvalidOperationException($"Unexpected request path: {request.RequestUri.AbsolutePath}")
             };
         });
 
         var result = await gateway.InitiatePayoutAsync(new EganowPayoutRequest(
-            "transaction-1", "CARD", "4111111111111111", "Test User",
+            "transaction-1", "CARDGATEWAY", "4111111111111111", "Test User",
             20m, "GHS", null, "https://callback.example.test/eganow"), CancellationToken.None);
 
         Assert.False(result.Success);
         Assert.Equal("failed", result.Status);
         Assert.Contains("bank or mobile-money", result.Error, StringComparison.OrdinalIgnoreCase);
         Assert.False(submittedPayout);
-        Assert.Equal("Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("collection-user:collection-password")), tokenAuthorization);
-        Assert.Equal("collection-secret", tokenXAuth);
 
         HttpResponseMessage MarkPayoutSubmitted()
         {
@@ -254,7 +256,6 @@ public class EganowPaymentGatewayTests
         var gateway = CreateGateway(request => request.RequestUri!.AbsolutePath switch
         {
             "/api/auth/token" => RecordRequest("/api/auth/token", JsonResponse("""{"developerJwtToken":"test-token"}""")),
-            "/api/partners/search" => RecordRequest("/api/partners/search", JsonResponse("""[{"paypartnerCode":"MTNGH","transType":"MOMO"}]""")),
             "/api/vas/kyc" => RecordRequest("/api/vas/kyc", JsonResponse("""{"isSuccess":true,"accountName":"Test User"}""")),
             "/api/transactions/payout" => MarkPayoutSubmitted(request),
             _ => throw new InvalidOperationException($"Unexpected request path: {request.RequestUri.AbsolutePath}")
@@ -296,7 +297,6 @@ public class EganowPaymentGatewayTests
         var gateway = CreateGateway(request => request.RequestUri!.AbsolutePath switch
         {
             "/api/auth/token" => JsonResponse("""{"developerJwtToken":"test-token"}"""),
-            "/api/partners/search" => JsonResponse("""[{"paypartnerCode":"MTNGH","transType":"MOMO"}]"""),
             "/api/vas/kyc" => JsonResponse("""{"isSuccess":false,"message":"Number not found"}"""),
             "/api/transactions/payout" => MarkPayoutSubmitted(request),
             _ => throw new InvalidOperationException($"Unexpected request path: {request.RequestUri.AbsolutePath}")

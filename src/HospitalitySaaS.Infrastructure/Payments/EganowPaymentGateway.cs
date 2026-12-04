@@ -20,6 +20,39 @@ public sealed class EganowPaymentGateway : IPaymentGateway
 
     private sealed record Credentials(string? Username, string? Password, string? XAuth);
 
+    // The Eganow reference publishes Ghana partner codes as a fixed list, not a search endpoint.
+    private static readonly IReadOnlyList<EganowPartner> GhanaPartners = Array.AsReadOnly(new EganowPartner[]
+    {
+        new("MTNGH", "MOMO", "MTN Ghana"),
+        new("TCELGH", "MOMO", "Telecel Ghana"),
+        new("ATGH", "MOMO", "Airtel Tigo Ghana"),
+        new("CARDGATEWAY", "CARD", "Mastercard/Visa"),
+        new("GCBGH", "BANK", "GCB Bank Limited"),
+        new("SOCIETE", "BANK", "Societe Generale Ghana"),
+        new("ARBAPEX", "BANK", "ARB Apex Bank Limited"),
+        new("OMNIBSIC", "BANK", "Omnibsic Bank"),
+        new("FIRSTATGH", "BANK", "First Atlantic Bank"),
+        new("FBNGH", "BANK", "First Bank of Nigeria"),
+        new("BANKOFAFRICA", "BANK", "Bank of Africa"),
+        new("FIDELITY", "BANK", "Fidelity Bank Limited"),
+        new("FNBGH", "BANK", "First National Bank"),
+        new("CBG", "BANK", "Consolidated Bank Ghana"),
+        new("ACCESSGH", "BANK", "Access Bank Ltd"),
+        new("UNAFBKGH", "BANK", "United Bank of Africa"),
+        new("GTBANKGH", "BANK", "Guaranty Trust Bank"),
+        new("PBL", "BANK", "Prudential Bank Ltd"),
+        new("CAL", "BANK", "Cal Bank Limited"),
+        new("ECOBANKGH", "BANK", "Ecobank Ghana Limited"),
+        new("ZENITHGH", "BANK", "Zenith Bank Ghana Ltd"),
+        new("REPUBLIC", "BANK", "Republic Bank Limited"),
+        new("UMB", "BANK", "Universal Merchant Bank"),
+        new("ADB", "BANK", "Agricultural Development Bank"),
+        new("NIB", "BANK", "National Investment Bank"),
+        new("ABSA", "BANK", "Absa Bank Ghana Limited"),
+        new("STANCHART", "BANK", "Standard Chartered Bank"),
+        new("STANBICGH", "BANK", "Stanbic Bank")
+    });
+
     public EganowPaymentGateway(
         PluggableGatewayConfig config,
         HttpClient http,
@@ -67,8 +100,7 @@ public sealed class EganowPaymentGateway : IPaymentGateway
         var collectionRequestStarted = false;
         try
         {
-            var partners = await SearchPartnersAsync(
-                new Credentials(_config.ApiUsername, _config.ApiPassword, _config.XAuth), "GH0233", ct);
+            var partners = await SearchEganowPartnersAsync("GH0233", false, ct);
             var partner = partners.FirstOrDefault(item =>
                 string.Equals(item.PaypartnerCode, details.PaypartnerCode, StringComparison.OrdinalIgnoreCase));
             if (partner is null || partner.TransType is not ("CARD" or "MOMO"))
@@ -184,29 +216,7 @@ public sealed class EganowPaymentGateway : IPaymentGateway
             return new(false, "failed", "Payout reference, beneficiary, account, and callback are required.", null);
 
         var credentials = SharedCredentials();
-        IReadOnlyList<EganowPartner> partners;
-        try
-        {
-            partners = await SearchPartnersAsync(credentials, "GH0233", ct);
-        }
-
-        catch (HttpRequestException ex)
-        {
-            return new(false, "failed", $"Could not validate the Eganow payout partner: {ex.Message}", null);
-        }
-        catch (JsonException)
-        {
-            return new(false, "failed", "Eganow returned an invalid payout-partner response.", null);
-        }
-        catch (InvalidOperationException ex)
-        {
-            return new(false, "failed", $"Eganow payout credentials are invalid: {ex.Message}", null);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return new(false, "failed", "Eganow payout partner validation timed out.", null);
-        }
-
+        var partners = await SearchEganowPartnersAsync("GH0233", true, ct);
         var partner = partners.FirstOrDefault(p =>
             string.Equals(p.PaypartnerCode, request.PaypartnerCode, StringComparison.OrdinalIgnoreCase));
         if (partner is null || partner.TransType is not ("BANK" or "MOMO"))
@@ -329,10 +339,19 @@ public sealed class EganowPaymentGateway : IPaymentGateway
         return new GatewayPayoutResult(result.Success, result.Status, result.Error, result.EganowReferenceNo);
     }
 
-    public async Task<IReadOnlyList<EganowPartner>> SearchEganowPartnersAsync(
+    public Task<IReadOnlyList<EganowPartner>> SearchEganowPartnersAsync(
         string countryCode, bool forPayout, CancellationToken ct)
     {
-        return await SearchPartnersAsync(SharedCredentials(), countryCode, ct);
+        ct.ThrowIfCancellationRequested();
+        if (!string.Equals(countryCode, "GH0233", StringComparison.OrdinalIgnoreCase))
+            return Task.FromResult<IReadOnlyList<EganowPartner>>([]);
+
+        IReadOnlyList<EganowPartner> partners = GhanaPartners
+            .Where(item => forPayout
+                ? item.TransType is "BANK" or "MOMO"
+                : item.TransType is "CARD" or "MOMO")
+            .ToList();
+        return Task.FromResult(partners);
     }
 
     public Task<RefundResult> RefundAsync(string providerPaymentIntentId, decimal? amount, CancellationToken ct) =>
@@ -503,31 +522,6 @@ public sealed class EganowPaymentGateway : IPaymentGateway
         {
             return InternalTransferResult.Failed("Eganow returned an invalid internal-transfer response.");
         }
-    }
-
-    private async Task<IReadOnlyList<EganowPartner>> SearchPartnersAsync(
-        Credentials credentials, string countryCode, CancellationToken ct)
-    {
-        using var response = await SendAuthenticatedAsync(
-            HttpMethod.Post,
-            "api/partners/search",
-            credentials,
-            new { countryCode, languageId = "en" },
-            ct);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"Eganow partner search failed ({(int)response.StatusCode}).");
-
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
-        if (body.ValueKind != JsonValueKind.Array)
-            throw new JsonException("Eganow partner search response was not an array.");
-
-        return body.EnumerateArray()
-            .Select(item => new EganowPartner(
-                GetString(item, "paypartnerCode") ?? string.Empty,
-                (GetString(item, "transType") ?? string.Empty).ToUpperInvariant(),
-                GetString(item, "paypartnerName", "partnerName", "name")))
-            .Where(item => !string.IsNullOrWhiteSpace(item.PaypartnerCode))
-            .ToList();
     }
 
     private async Task<string?> TryEnquireMobileMoneyAccountNameAsync(

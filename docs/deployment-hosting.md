@@ -49,6 +49,14 @@ Use the SSL option recommended by the database provider if it is required.
 worker role. The app does **not** currently read `DATABASE_URL` directly, so
 setting only that variable is insufficient.
 
+For Neon, `neon env pull` writes `DATABASE_URL` and
+`DATABASE_URL_UNPOOLED` to a local `.env`; use the unpooled URL for migrations.
+The API still needs separate `ConnectionStrings__DefaultConnection` and
+`ConnectionStrings__OutboxWorkerConnection` values for `app_user` and
+`app_worker`, with `SSL Mode=Require`. Pulling Neon variables locally does not
+set Railway service variables; add the runtime connection strings to the
+Railway app service separately.
+
 ### Persistent uploads
 
 For a single-instance test with a mounted volume:
