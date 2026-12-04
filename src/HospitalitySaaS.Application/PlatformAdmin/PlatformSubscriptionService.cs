@@ -712,6 +712,7 @@ public class PlatformSubscriptionService
             _logger.LogInformation("Concurrent subscription attempt rejected for tenant {TenantId}", request.TenantId);
             return new(false, "Another subscription or payment attempt is already in progress.", null, null, true);
         }
+        PlatformModuleBillingService.InvalidateEntitlementCache();
 
         // Create invoice
         var invoice = new PlatformSubscriptionInvoice
@@ -931,6 +932,7 @@ public class PlatformSubscriptionService
                 subscription.Status = "pending";
             subscription.UpdatedAt = now;
             await _db.SaveChangesAsync(ct);
+            PlatformModuleBillingService.InvalidateEntitlementCache();
             return (true, charge.Error ?? "Subscription payment is awaiting platform provider confirmation.", true, charge.PaymentUrl);
         }
         else
@@ -944,6 +946,7 @@ public class PlatformSubscriptionService
             invoice.UpdatedAt = now;
 
             await _db.SaveChangesAsync(ct);
+            PlatformModuleBillingService.InvalidateEntitlementCache();
             return (false, charge.Error, false, null);
         }
     }
@@ -966,6 +969,7 @@ public class PlatformSubscriptionService
         subscription.UpdatedAt = now;
 
         await _db.SaveChangesAsync(ct);
+        PlatformModuleBillingService.InvalidateEntitlementCache();
         return (true, null);
     }
 
@@ -1839,6 +1843,7 @@ public class PlatformSubscriptionService
 
         await _db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
+        PlatformModuleBillingService.InvalidateEntitlementCache();
         return (true, null);
     }
 
@@ -2058,6 +2063,7 @@ public class PlatformSubscriptionService
             _logger.LogInformation("Concurrent subscription update rejected for tenant {TenantId}", subscription.TenantId);
             return (false, "Another active or pending subscription exists for this tenant.");
         }
+        PlatformModuleBillingService.InvalidateEntitlementCache();
         return (true, null);
     }
 

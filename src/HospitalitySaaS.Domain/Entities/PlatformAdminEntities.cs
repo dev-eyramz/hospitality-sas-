@@ -204,6 +204,12 @@ public class TenantSubscription
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 
+    public bool HasPaidActivePeriodAt(DateTimeOffset instant) =>
+        string.Equals(Status, "active", StringComparison.OrdinalIgnoreCase)
+        && LastPaymentAt.HasValue
+        && CurrentPeriodStart <= instant
+        && CurrentPeriodEnd > instant;
+
     // Navigation
     public PlatformSubscriptionPlan? Plan { get; set; }
 }

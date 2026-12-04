@@ -616,11 +616,15 @@ public class PlatformModuleBillingService
 
         var entitlements = new Dictionary<string, TenantEntitlementDto>(StringComparer.OrdinalIgnoreCase);
         bool legacyAllowAll = false;
+        var entitlementTime = DateTimeOffset.UtcNow;
+        var paidActiveSubscription = sub is not null && sub.HasPaidActivePeriodAt(entitlementTime)
+            ? sub
+            : null;
 
-        if (sub?.PlanId != null)
+        if (paidActiveSubscription is not null)
         {
             var planModuleKeys = await _db.PlatformPlanModuleEntitlements.AsNoTracking()
-                .Where(e => e.PlanId == sub.PlanId)
+                .Where(e => e.PlanId == paidActiveSubscription.PlanId)
                 .Join(_db.PlatformModules, e => e.ModuleId, m => m.Id, (e, m) => new { m.ModuleKey, m.DisplayName, m.Category, m.IsAddon, e.EntitlementSource })
                 .ToListAsync(ct);
 
@@ -635,22 +639,19 @@ public class PlatformModuleBillingService
                     entitlements[m.ModuleKey] = new TenantEntitlementDto(m.ModuleKey, m.DisplayName, m.Category, m.IsAddon, m.EntitlementSource, "included");
             }
         }
-        else
-        {
-            // No subscription record: legacy/ungated until explicit subscription is configured, unless strict.
-            legacyAllowAll = !strict;
-        }
 
-        var entitlementTime = DateTimeOffset.UtcNow;
-        var tenantModules = await _db.TenantModuleSubscriptions.AsNoTracking()
-            .Where(s => s.TenantId == tenantId && s.Status == "active"
-                && s.StartsAt <= entitlementTime && (s.EndsAt == null || s.EndsAt > entitlementTime))
-            .Include(s => s.Module)
-            .ToListAsync(ct);
-        foreach (var tm in tenantModules)
+        if (paidActiveSubscription is not null)
         {
-            if (tm.Module == null || !tm.Module.IsActive) continue;
-            entitlements[tm.Module.ModuleKey] = new TenantEntitlementDto(tm.Module.ModuleKey, tm.Module.DisplayName, tm.Module.Category, tm.Module.IsAddon, tm.Source, tm.Status);
+            var tenantModules = await _db.TenantModuleSubscriptions.AsNoTracking()
+                .Where(s => s.TenantId == tenantId && s.Status == "active"
+                    && s.StartsAt <= entitlementTime && (s.EndsAt == null || s.EndsAt > entitlementTime))
+                .Include(s => s.Module)
+                .ToListAsync(ct);
+            foreach (var tm in tenantModules)
+            {
+                if (tm.Module == null || !tm.Module.IsActive) continue;
+                entitlements[tm.Module.ModuleKey] = new TenantEntitlementDto(tm.Module.ModuleKey, tm.Module.DisplayName, tm.Module.Category, tm.Module.IsAddon, tm.Source, tm.Status);
+            }
         }
 
         var evaluation = new TenantEntitlementEvaluation(tenantId, sub?.Plan?.PlanKey, sub?.Status, legacyAllowAll, uiMode, strict, usageMode, publicBypass, entitlements);
