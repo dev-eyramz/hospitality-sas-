@@ -24,7 +24,10 @@ public record SubscriptionPlanDto(
     DateTimeOffset CreatedAt = default, DateTimeOffset UpdatedAt = default,
     string DiscountType = "none", decimal? DiscountValue = null,
     int ActiveSubscribers = 0, int TotalSubscribers = 0,
-    IReadOnlyList<string>? ManualModuleKeys = null);
+    IReadOnlyList<string>? ManualModuleKeys = null,
+    string? PayoutPartnerCode = null, string? PayoutPartnerName = null,
+    string? PayoutAccountType = null, string? PayoutAccountName = null,
+    bool HasPayoutAccountNumber = false);
 
 public record TenantSubscriptionDto(
     Guid Id, Guid TenantId, string TenantName, string Subdomain,
@@ -51,7 +54,8 @@ public record SubscriptionInvoiceDto(
 public record TenantSubscriptionPaymentOptions(
     string Provider, bool SupportsEganowPayout, bool SupportsMobileMoney,
     bool SupportsHostedCardCheckout, bool SupportsAutoRenew,
-    IReadOnlyList<PaymentPartner> Partners);
+    IReadOnlyList<PaymentPartner> Partners,
+    bool SupportsTenantPayout = false, bool SupportsExternalPayment = true);
 
 public record PlatformBillingConfigDto(
     Guid Id, string Provider, string? ApiBaseUrl, string ApiUsername, bool HasApiPassword, string MerchantCode,
@@ -117,13 +121,19 @@ public record SaveSubscriptionPlanRequest(
     IReadOnlyList<string>? ModuleKeys = null,
     string? DiscountType = null,
     decimal? DiscountValue = null,
-    bool? IsActive = null);
+    bool? IsActive = null,
+    string? PayoutPartnerCode = null,
+    string? PayoutPartnerName = null,
+    string? PayoutAccountType = null,
+    string? PayoutAccountName = null,
+    string? PayoutAccountNumber = null,
+    bool ClearPayoutDestination = false);
 
 /// <summary>
 /// Service for managing platform subscription billing. Handles plan
 /// listing, tenant subscription creation/management, and the platform's
-/// own collection and settlement configuration. Tenant-initiated
-/// subscription bill payments use the tenant's third-party payout gateway.
+/// own collection and settlement configuration. Subscription payments use
+/// package receiving accounts and require manual reconciliation.
 /// </summary>
 public class PlatformSubscriptionService
 {
@@ -218,7 +228,12 @@ public class PlatformSubscriptionService
             subscriberCounts.TryGetValue(p.Id, out counts) ? counts.Total : 0,
             includeInactive && manualKeysByPlan.TryGetValue(p.Id, out var manualKeys)
                 ? manualKeys
-                : Array.Empty<string>())).ToList();
+                : Array.Empty<string>(),
+            PayoutPartnerCode: includeInactive ? p.PayoutPartnerCode : null,
+            PayoutPartnerName: includeInactive ? p.PayoutPartnerName : null,
+            PayoutAccountType: includeInactive ? p.PayoutAccountType : null,
+            PayoutAccountName: includeInactive ? p.PayoutAccountName : null,
+            HasPayoutAccountNumber: includeInactive && !string.IsNullOrEmpty(p.PayoutAccountNumberProtected))).ToList();
     }
 
     public async Task<(bool Success, string? Error, SubscriptionPlanDto? Plan)> CreatePlanAsync(
@@ -304,6 +319,8 @@ public class PlatformSubscriptionService
             CreatedAt = now,
             UpdatedAt = now
         };
+        if (!TrySetPlanPayoutDestination(plan, request, out var payoutDestinationError))
+            return (false, payoutDestinationError, null);
         await using var transaction = await _db.Database.BeginTransactionAsync(ct);
         _db.PlatformSubscriptionPlans.Add(plan);
         await _db.SaveChangesAsync(ct);
@@ -340,7 +357,12 @@ public class PlatformSubscriptionService
             bundleKeys.OrderBy(key => key).ToList(),
             plan.SortOrder, plan.IsActive, plan.CreatedAt, plan.UpdatedAt,
             plan.DiscountType, plan.DiscountValue,
-            ManualModuleKeys: moduleKeys.OrderBy(key => key).ToList()));
+            ManualModuleKeys: moduleKeys.OrderBy(key => key).ToList(),
+            PayoutPartnerCode: plan.PayoutPartnerCode,
+            PayoutPartnerName: plan.PayoutPartnerName,
+            PayoutAccountType: plan.PayoutAccountType,
+            PayoutAccountName: plan.PayoutAccountName,
+            HasPayoutAccountNumber: !string.IsNullOrEmpty(plan.PayoutAccountNumberProtected)));
     }
 
     public async Task<(bool Success, string? Error, SubscriptionPlanDto? Plan)> UpdatePlanAsync(
@@ -410,6 +432,8 @@ public class PlatformSubscriptionService
         var manualModuleIds = modules.Select(module => module.Id).ToHashSet();
         var includedModuleIds = manualModuleIds.Union(defaultModuleIds).Distinct().ToList();
         var now = DateTimeOffset.UtcNow;
+        if (!TrySetPlanPayoutDestination(plan, request, out var payoutDestinationError))
+            return (false, payoutDestinationError, null);
 
         await using var transaction = await _db.Database.BeginTransactionAsync(ct);
         plan.PlanKey = planKey;
@@ -456,6 +480,66 @@ public class PlatformSubscriptionService
         PlatformModuleBillingService.InvalidateEntitlementCache();
         var updatedPlan = (await ListPlansAsync(ct, includeInactive: true)).First(item => item.Id == planId);
         return (true, null, updatedPlan);
+    }
+
+    private bool TrySetPlanPayoutDestination(
+        PlatformSubscriptionPlan plan,
+        SaveSubscriptionPlanRequest request,
+        out string? error)
+    {
+        error = null;
+        if (request.ClearPayoutDestination)
+        {
+            plan.PayoutPartnerCode = null;
+            plan.PayoutPartnerName = null;
+            plan.PayoutAccountType = null;
+            plan.PayoutAccountName = null;
+            plan.PayoutAccountNumberProtected = null;
+            return true;
+        }
+
+        var partnerCode = request.PayoutPartnerCode?.Trim();
+        var partnerName = request.PayoutPartnerName?.Trim();
+        var accountType = request.PayoutAccountType?.Trim().ToLowerInvariant();
+        var accountName = request.PayoutAccountName?.Trim();
+        var accountNumber = request.PayoutAccountNumber?.Trim();
+        var hasAnyDetails = new[] { partnerCode, partnerName, accountName, accountNumber }
+            .Any(value => !string.IsNullOrWhiteSpace(value));
+        if (!hasAnyDetails)
+            return true;
+
+        if (string.IsNullOrWhiteSpace(partnerCode)
+            || string.IsNullOrWhiteSpace(partnerName)
+            || accountType is not ("bank" or "momo")
+            || string.IsNullOrWhiteSpace(accountName))
+        {
+            error = "Complete the package receiving account provider, type, and account holder.";
+            return false;
+        }
+        if (partnerCode.Length > 100 || partnerName.Length > 120 || accountName.Length > 120)
+        {
+            error = "Package receiving account details exceed the allowed length.";
+            return false;
+        }
+        if (accountNumber is { Length: > 256 })
+        {
+            error = "Package receiving account number must be 256 characters or fewer.";
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(accountNumber)
+            && string.IsNullOrWhiteSpace(plan.PayoutAccountNumberProtected))
+        {
+            error = "Package receiving account number is required.";
+            return false;
+        }
+
+        plan.PayoutPartnerCode = partnerCode;
+        plan.PayoutPartnerName = partnerName;
+        plan.PayoutAccountType = accountType;
+        plan.PayoutAccountName = accountName;
+        if (!string.IsNullOrWhiteSpace(accountNumber))
+            plan.PayoutAccountNumberProtected = _payoutAccountProtector.Protect(accountNumber);
+        return true;
     }
 
     public async Task<(bool Success, string? Error)> ArchivePlanAsync(Guid planId, CancellationToken ct)
@@ -534,7 +618,7 @@ public class PlatformSubscriptionService
                 x.s.CancelledAt, x.s.LastPaymentAt,
                 x.s.TenantPaymentMethod, x.s.TenantPaymentPhone,
                 x.s.CreatedAt, x.s.AutoRenew, x.s.TenantPaymentNetwork,
-                x.s.TenantPaymentMethod == "eganow"))
+                false))
             .ToListAsync(ct);
     }
 
@@ -555,30 +639,23 @@ public class PlatformSubscriptionService
                 x.s.CancelledAt, x.s.LastPaymentAt,
                 x.s.TenantPaymentMethod, x.s.TenantPaymentPhone,
                 x.s.CreatedAt, x.s.AutoRenew, x.s.TenantPaymentNetwork,
-                x.s.TenantPaymentMethod == "eganow"))
+                false))
             .FirstOrDefaultAsync(ct);
     }
 
     public async Task<(bool Success, string? Error)> SetAutoRenewAsync(
         Guid tenantId, bool autoRenew, CancellationToken ct)
     {
+        if (autoRenew)
+            return (false, "Automatic subscription payments are disabled. Renewals require payment and Platform Admin confirmation.");
+
         var subscription = await _db.TenantSubscriptions
             .FirstOrDefaultAsync(item => item.TenantId == tenantId && item.Status == "active", ct);
         if (subscription is null)
             return (false, "An active subscription is required to change auto-renewal.");
 
-        if (autoRenew)
-        {
-            var thirdPartyConfig = await GetActiveThirdPartyGatewayConfigAsync(tenantId, ct);
-            if (subscription.TenantPaymentMethod != "eganow"
-                || thirdPartyConfig?.Provider != PaymentGatewayProvider.Eganow)
-                return (false, "Automatic renewal is currently supported only for Eganow payout subscriptions. MoMo and card renewals require the tenant to complete each payment.");
-        }
-
         subscription.AutoRenew = autoRenew;
-        subscription.NextPaymentAttempt = autoRenew
-            ? subscription.CurrentPeriodEnd.AddDays(-3)
-            : null;
+        subscription.NextPaymentAttempt = null;
         subscription.UpdatedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);
         return (true, null);
@@ -598,20 +675,15 @@ public class PlatformSubscriptionService
         return await ProcessRenewalAsync(subscriptionId.Value, ct);
     }
 
-    /// <summary>
-    /// Create a new subscription for a tenant using the tenant's active
-    /// third-party payment gateway. Eganow uses a payout to the platform
-    /// beneficiary; mobile-money and card attempts remain pending for manual
-    /// Platform Admin reconciliation.
-    /// </summary>
+    /// <summary>Create a pending subscription payment using a tenant payout API or an external route.</summary>
     public async Task<CreateSubscriptionResult> CreateSubscriptionAsync(
         CreateSubscriptionRequest request, CancellationToken ct)
     {
         if (request.BillingCycle is not ("monthly" or "annual"))
             return new(false, "Billing cycle must be monthly or annual.", null, null, false);
         var paymentMethod = request.PaymentMethod?.Trim().ToLowerInvariant();
-        if (paymentMethod is not ("eganow" or "mobile_money" or "card"))
-            return new(false, "Select Eganow, mobile money, or card as the subscription payment method.", null, null, false);
+        if (paymentMethod is not ("tenant_payout" or "external"))
+            return new(false, "Select a tenant payout account or an external payment route.", null, null, false);
         var existingStatus = await _db.TenantSubscriptions
             .Where(s => s.TenantId == request.TenantId
                 && (s.Status == "active" || s.Status == "pending"))
@@ -636,47 +708,15 @@ public class PlatformSubscriptionService
                 null, null, false);
         var baseAmount = ApplyPlanDiscount(plan, listedBaseAmount.Value);
 
-        var thirdPartyConfig = await GetActiveThirdPartyGatewayConfigAsync(request.TenantId, ct);
-        if (thirdPartyConfig is null)
-            return new(false, "Configure an active third-party payment provider before paying platform subscription bills.", null, null, false);
-        if (string.IsNullOrWhiteSpace(thirdPartyConfig.WebhookUrl))
-            return new(false, "The active third-party provider needs a payment callback URL before subscription payments can be made.", null, null, false);
-        if (paymentMethod == "eganow" && thirdPartyConfig.Provider != PaymentGatewayProvider.Eganow)
-            return new(false, "The Eganow payment method requires Eganow to be the tenant's active third-party provider.", null, null, false);
-        if (paymentMethod == "card" && thirdPartyConfig.Provider != PaymentGatewayProvider.Paystack)
-            return new(false, "Hosted card checkout is currently available when Paystack is the tenant's active third-party provider.", null, null, false);
-        if (paymentMethod == "mobile_money"
-            && (string.IsNullOrWhiteSpace(request.PaymentPhone) || string.IsNullOrWhiteSpace(request.PaymentNetwork)))
-            return new(false, "Select a mobile-money partner and enter the payer's phone number.", null, null, false);
-        if (thirdPartyConfig.Provider == PaymentGatewayProvider.Paystack
-            && (paymentMethod is "mobile_money" or "card")
-            && string.IsNullOrWhiteSpace(request.PaymentEmail))
-            return new(false, "Enter an email address for Paystack checkout.", null, null, false);
-        if (request.AutoRenew && paymentMethod != "eganow")
-            return new(false, "Automatic renewal is currently supported only for Eganow payout subscriptions.", null, null, false);
-
-        var gateway = _paymentGatewayFactory?.CreateGateway(thirdPartyConfig.Provider, new PluggableGatewayConfig(
-            thirdPartyConfig.TenantId, thirdPartyConfig.ApiUsername, thirdPartyConfig.ApiPassword,
-            thirdPartyConfig.XAuth, thirdPartyConfig.WebhookUrl, thirdPartyConfig.ApiBaseUrl,
-            thirdPartyConfig.PayoutApiUsername, thirdPartyConfig.PayoutApiPassword, thirdPartyConfig.PayoutXAuth));
-        if (gateway is null)
-            return new(false, "The tenant third-party payment gateway is unavailable.", null, null, false);
-        if (paymentMethod == "mobile_money")
-        {
-            var partners = await gateway.GetPartnersAsync("GH0233", false, ct);
-            if (!partners.Any(item => string.Equals(item.Code, request.PaymentNetwork, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(item.AccountType, "momo", StringComparison.OrdinalIgnoreCase)))
-                return new(false, "Select a supported mobile-money partner from the tenant's active third-party provider.", null, null, false);
-        }
-
-        PlatformSettlementConfig? settlementConfig = null;
-        if (paymentMethod == "eganow")
-        {
-            settlementConfig = await _db.PlatformSettlementConfigs.AsNoTracking()
-                .FirstOrDefaultAsync(item => item.ConfigKey == "default", ct);
-            if (!HasPlatformBeneficiary(settlementConfig))
-                return new(false, "Platform Admin must configure the platform subscription receiving beneficiary first.", null, null, false);
-        }
+        var payoutGatewayConfig = paymentMethod == "tenant_payout"
+            ? await GetActiveBusinessPaymentGatewayConfigAsync(request.TenantId, ct)
+            : null;
+        if (paymentMethod == "tenant_payout" && payoutGatewayConfig is null)
+            return new(false, "No active tenant payout API is configured for this tenant.", null, null, false);
+        if (paymentMethod == "tenant_payout" && string.IsNullOrWhiteSpace(payoutGatewayConfig!.WebhookUrl))
+            return new(false, "The selected tenant payout API needs a payment callback URL before payments can be made.", null, null, false);
+        if (paymentMethod == "tenant_payout" && _paymentGatewayFactory is null)
+            return new(false, "The tenant payout API is unavailable.", null, null, false);
 
         // Calculate billing period
         var now = DateTimeOffset.UtcNow;
@@ -701,11 +741,11 @@ public class PlatformSubscriptionService
             CurrentPeriodStart = now,
             CurrentPeriodEnd = periodEnd,
             TenantPaymentMethod = paymentMethod,
-            TenantPaymentPhone = paymentMethod == "mobile_money" ? request.PaymentPhone?.Trim() : null,
-            TenantPaymentNetwork = paymentMethod == "mobile_money" ? request.PaymentNetwork?.Trim() : null,
-            TenantPaymentEmail = request.PaymentEmail?.Trim(),
-            TenantPaymentReturnUrl = paymentMethod == "card" ? request.PaymentReturnUrl : null,
-            AutoRenew = request.AutoRenew,
+            TenantPaymentPhone = null,
+            TenantPaymentNetwork = null,
+            TenantPaymentEmail = null,
+            TenantPaymentReturnUrl = null,
+            AutoRenew = false,
             CreatedAt = now,
             UpdatedAt = now
         };
@@ -730,14 +770,14 @@ public class PlatformSubscriptionService
             Amount = amount,
             Currency = plan.Currency,
             Status = "pending",
-            Provider = thirdPartyConfig.Provider.ToString().ToLowerInvariant(),
-            GatewayConfigId = thirdPartyConfig.Id,
-            PaymentReference = await GenerateSubscriptionReferenceAsync(
-                request.PlanId, "initial", thirdPartyConfig.Provider,
-                paymentMethod == "eganow" ? EganowTransactionDirection.Payout : EganowTransactionDirection.Collection, ct),
+            Provider = payoutGatewayConfig?.Provider.ToString().ToLowerInvariant() ?? "external",
+            GatewayConfigId = payoutGatewayConfig?.Id,
+            PaymentReference = payoutGatewayConfig is null
+                ? $"EXT-{Guid.NewGuid():N}"
+                : await GenerateSubscriptionReferenceAsync(
+                    request.PlanId, "initial", payoutGatewayConfig.Provider,
+                    EganowTransactionDirection.Payout, ct),
             PaymentMethod = paymentMethod,
-            PaymentPhone = paymentMethod == "mobile_money" ? request.PaymentPhone?.Trim() : null,
-            PaymentNetwork = paymentMethod == "mobile_money" ? request.PaymentNetwork?.Trim() : null,
             DueDate = now.AddHours(24),
             CreatedAt = now,
             UpdatedAt = now
@@ -746,7 +786,10 @@ public class PlatformSubscriptionService
         await _db.SaveChangesAsync(ct);
         await TryAddInvoiceLinesAsync(invoice, subscription, ct);
 
-        var charge = await ChargeSubscriptionAsync(settlementConfig, thirdPartyConfig, subscription, invoice, ct);
+        var charge = paymentMethod == "tenant_payout"
+            ? await ChargePackageSubscriptionPayoutAsync(payoutGatewayConfig!, plan, subscription, invoice, ct)
+            : new ChargeResult(ChargeStatus.Pending, invoice.PaymentReference,
+                "Complete payment through your external payment route. Platform Admin will confirm receipt before activating access.");
         invoice.PaymentReference = charge.Reference ?? invoice.PaymentReference;
         invoice.ProviderReference = charge.ProviderReference;
 
@@ -803,40 +846,14 @@ public class PlatformSubscriptionService
                 && invoice.Status == "pending", ct))
             return (true, "A renewal payment is already pending confirmation.", true, null);
 
-        var paymentMethod = subscription.TenantPaymentMethod == "third_party_payout"
-            ? "eganow"
-            : subscription.TenantPaymentMethod;
-        var thirdPartyConfig = await GetActiveThirdPartyGatewayConfigAsync(subscription.TenantId, ct);
-        if (thirdPartyConfig is null || string.IsNullOrWhiteSpace(thirdPartyConfig.WebhookUrl))
-            return (false, "Configure an active third-party payment provider and callback URL before renewing.", false, null);
-        if (paymentMethod == "eganow" && thirdPartyConfig.Provider != PaymentGatewayProvider.Eganow
-            && subscription.TenantPaymentMethod != "third_party_payout")
-            return (false, "The saved Eganow renewal method requires Eganow to remain the active third-party provider.", false, null);
-        if (paymentMethod == "card" && thirdPartyConfig.Provider != PaymentGatewayProvider.Paystack)
-            return (false, "Hosted card checkout requires Paystack to remain the active third-party provider.", false, null);
-        if (paymentMethod is not ("eganow" or "mobile_money" or "card"))
-            return (false, "The saved subscription payment method is not supported. Contact Platform Admin.", false, null);
-        if (paymentMethod == "mobile_money"
-            && (string.IsNullOrWhiteSpace(subscription.TenantPaymentPhone)
-                || string.IsNullOrWhiteSpace(subscription.TenantPaymentNetwork)))
-            return (false, "The saved mobile-money account is incomplete. Update the payment method before renewing.", false, null);
-        if (paymentMethod == "card" && string.IsNullOrWhiteSpace(subscription.TenantPaymentEmail))
-            return (false, "The saved card checkout email is missing. Update the payment method before renewing.", false, null);
-        if (thirdPartyConfig.Provider == PaymentGatewayProvider.Paystack
-            && (paymentMethod is "mobile_money" or "card")
-            && string.IsNullOrWhiteSpace(subscription.TenantPaymentEmail))
-            return (false, "The saved Paystack checkout email is missing. Update the payment method before renewing.", false, null);
-        if (paymentMethod == "eganow" && subscription.AutoRenew
-            && thirdPartyConfig.Provider != PaymentGatewayProvider.Eganow)
-            return (false, "Automatic renewal requires the active Eganow third-party provider.", false, null);
-
-        PlatformSettlementConfig? settlementConfig = null;
-        if (paymentMethod == "eganow" || subscription.TenantPaymentMethod == "third_party_payout")
+        var paymentMethod = NormalizeRenewalPaymentMethod(subscription.TenantPaymentMethod);
+        subscription.TenantPaymentMethod = paymentMethod;
+        TenantPaymentGatewayConfig? tenantPayoutConfig = null;
+        if (paymentMethod == "tenant_payout")
         {
-            settlementConfig = await _db.PlatformSettlementConfigs.AsNoTracking()
-                .FirstOrDefaultAsync(item => item.ConfigKey == "default", ct);
-            if (!HasPlatformBeneficiary(settlementConfig))
-                return (false, "Platform Admin must configure the platform subscription receiving beneficiary first.", false, null);
+            tenantPayoutConfig = await GetActiveBusinessPaymentGatewayConfigAsync(subscription.TenantId, ct);
+            if (tenantPayoutConfig is null || string.IsNullOrWhiteSpace(tenantPayoutConfig.WebhookUrl))
+                return (false, "Configure an active tenant payout API and callback URL before renewing.", false, null);
         }
 
         var listedBaseAmount = subscription.BillingCycle == "annual"
@@ -858,9 +875,11 @@ public class PlatformSubscriptionService
         subscription.Amount = renewalAmount;
         subscription.NextPaymentAttempt = null;
         var renewalPurpose = isInitialPayment ? "initial" : "renewal";
-        var transactionReference = await GenerateSubscriptionReferenceAsync(
-            subscription.PlanId, renewalPurpose, thirdPartyConfig.Provider,
-            paymentMethod == "eganow" ? EganowTransactionDirection.Payout : EganowTransactionDirection.Collection, ct);
+        var transactionReference = tenantPayoutConfig is null
+            ? $"EXT-{Guid.NewGuid():N}"
+            : await GenerateSubscriptionReferenceAsync(
+                subscription.PlanId, renewalPurpose, tenantPayoutConfig.Provider,
+                EganowTransactionDirection.Payout, ct);
 
         // Create renewal invoice
         var now = DateTimeOffset.UtcNow;
@@ -872,12 +891,10 @@ public class PlatformSubscriptionService
             Amount = renewalAmount,
             Currency = subscription.Currency,
             Status = "pending",
-            Provider = thirdPartyConfig.Provider.ToString().ToLowerInvariant(),
-            GatewayConfigId = thirdPartyConfig.Id,
+            Provider = tenantPayoutConfig?.Provider.ToString().ToLowerInvariant() ?? "external",
+            GatewayConfigId = tenantPayoutConfig?.Id,
             PaymentReference = transactionReference,
             PaymentMethod = paymentMethod,
-            PaymentPhone = subscription.TenantPaymentPhone,
-            PaymentNetwork = subscription.TenantPaymentNetwork,
             DueDate = now.AddHours(24),
             CreatedAt = now,
             UpdatedAt = now
@@ -887,7 +904,14 @@ public class PlatformSubscriptionService
         await transaction.CommitAsync(ct);
         await TryAddInvoiceLinesAsync(invoice, subscription, ct);
 
-        var charge = await ChargeSubscriptionAsync(settlementConfig, thirdPartyConfig, subscription, invoice, ct);
+        var charge = paymentMethod switch
+        {
+            "tenant_payout" => await ChargePackageSubscriptionPayoutAsync(
+                tenantPayoutConfig!, subscription.Plan!, subscription, invoice, ct),
+            "external" => new ChargeResult(ChargeStatus.Pending, invoice.PaymentReference,
+                "Complete payment through your external payment route. Platform Admin will confirm receipt before renewing access."),
+            _ => throw new InvalidOperationException($"Unsupported subscription payment method '{paymentMethod}'.")
+        };
         invoice.PaymentReference = charge.Reference ?? invoice.PaymentReference;
         invoice.ProviderReference = charge.ProviderReference;
 
@@ -917,6 +941,15 @@ public class PlatformSubscriptionService
             return (false, charge.Error, false, null);
         }
     }
+
+    internal static string NormalizeRenewalPaymentMethod(string? paymentMethod) =>
+        paymentMethod?.Trim().ToLowerInvariant() switch
+        {
+            "tenant_payout" => "tenant_payout",
+            "external" => "external",
+            "third_party_payout" or "eganow" => "tenant_payout",
+            _ => "external"
+        };
 
     /// <summary>
     /// Cancel a tenant's subscription.
@@ -1067,6 +1100,8 @@ public class PlatformSubscriptionService
             return (false, "Subscription invoice not found.", null);
         if (invoice.GatewayConfigId is not null)
             return (true, "This tenant-provider invoice requires manual Platform Admin reconciliation.", invoice.Status);
+        if (invoice.PaymentMethod == "external")
+            return (true, "This external-payment invoice requires manual Platform Admin reconciliation.", invoice.Status);
         var timedOut = invoice.Status == "failed"
             && PaymentReconciliationPolicy.IsTimedOut(invoice.FailureReason);
         if (invoice.Status != "pending" && !timedOut)
@@ -1521,26 +1556,30 @@ public class PlatformSubscriptionService
     public async Task<(bool Success, string? Error, TenantSubscriptionPaymentOptions? Options)> GetSubscriptionPaymentOptionsAsync(
         Guid tenantId, CancellationToken ct)
     {
-        var config = await GetActiveThirdPartyGatewayConfigAsync(tenantId, ct);
-        if (config is null)
-            return (false, "Configure an active third-party payment provider before paying platform subscription bills.", null);
-        if (_paymentGatewayFactory is null)
-            return (false, "The tenant third-party payment gateway is unavailable.", null);
-
-        var gateway = _paymentGatewayFactory.CreateGateway(config.Provider, new PluggableGatewayConfig(
-            config.TenantId, config.ApiUsername, config.ApiPassword, config.XAuth, config.WebhookUrl,
-            config.ApiBaseUrl, config.PayoutApiUsername, config.PayoutApiPassword, config.PayoutXAuth));
-        var partners = await gateway.GetPartnersAsync("GH0233", false, ct);
+        var config = await GetActiveBusinessPaymentGatewayConfigAsync(tenantId, ct);
+        var gateway = config is not null && _paymentGatewayFactory is not null
+            ? _paymentGatewayFactory.CreateGateway(config.Provider, new PluggableGatewayConfig(
+                config.TenantId, config.ApiUsername, config.ApiPassword, config.XAuth, config.WebhookUrl,
+                config.ApiBaseUrl, config.PayoutApiUsername, config.PayoutApiPassword, config.PayoutXAuth))
+            : null;
+        IReadOnlyList<PaymentPartner> partners = gateway is null
+            ? Array.Empty<PaymentPartner>()
+            : await gateway.GetPartnersAsync("GH0233", false, ct);
         var momoPartners = partners
             .Where(item => string.Equals(item.AccountType, "momo", StringComparison.OrdinalIgnoreCase))
             .ToList();
+        var payoutPartners = gateway is null
+            ? Array.Empty<PaymentPartner>()
+            : await gateway.GetPartnersAsync("GH0233", true, ct);
         return (true, null, new TenantSubscriptionPaymentOptions(
-            config.Provider.ToString().ToLowerInvariant(),
-            config.Provider == PaymentGatewayProvider.Eganow,
+            config?.Provider.ToString().ToLowerInvariant() ?? "external",
+            config is not null && payoutPartners.Count > 0,
             momoPartners.Count > 0,
-            config.Provider == PaymentGatewayProvider.Paystack,
-            config.Provider == PaymentGatewayProvider.Eganow,
-            momoPartners));
+            config?.Provider == PaymentGatewayProvider.Paystack,
+            false,
+            momoPartners,
+            config is not null && payoutPartners.Count > 0,
+            true));
     }
 
     public async Task<(bool Success, string? Error)> UpsertBillingConfigAsync(
@@ -1741,8 +1780,8 @@ public class PlatformSubscriptionService
             .FirstOrDefaultAsync(ct);
         if (invoice is null)
             return (false, "Subscription invoice not found.");
-        if (invoice.GatewayConfigId is null)
-            return (false, "Only tenant third-party subscription invoices can be manually reconciled here.");
+        if (invoice.GatewayConfigId is null && invoice.PaymentMethod != "external")
+            return (false, "Only tenant-provider or external subscription invoices can be manually reconciled here.");
         if (invoice.Status != "pending")
             return (false, $"Only pending invoices can be reconciled; current status is '{invoice.Status}'.");
         if (string.IsNullOrWhiteSpace(invoice.PaymentReference))
@@ -2087,6 +2126,134 @@ public class PlatformSubscriptionService
         }
     }
 
+    private async Task<ChargeResult> ChargePackageSubscriptionPayoutAsync(
+        TenantPaymentGatewayConfig gatewayConfig,
+        PlatformSubscriptionPlan plan,
+        TenantSubscription subscription,
+        PlatformSubscriptionInvoice invoice,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(plan.PayoutPartnerCode)
+            || string.IsNullOrWhiteSpace(plan.PayoutPartnerName)
+            || plan.PayoutAccountType is not ("bank" or "momo")
+            || string.IsNullOrWhiteSpace(plan.PayoutAccountName)
+            || string.IsNullOrWhiteSpace(plan.PayoutAccountNumberProtected))
+            return new(ChargeStatus.Failed, invoice.PaymentReference,
+                "Platform Admin must configure a receiving account on this package before payment.");
+        if (_paymentGatewayFactory is null)
+            return new(ChargeStatus.Failed, invoice.PaymentReference, "The tenant payout API is unavailable.");
+
+        var gateway = _paymentGatewayFactory.CreateGateway(gatewayConfig.Provider, new PluggableGatewayConfig(
+            gatewayConfig.TenantId,
+            gatewayConfig.ApiUsername,
+            gatewayConfig.ApiPassword,
+            gatewayConfig.XAuth,
+            gatewayConfig.WebhookUrl,
+            gatewayConfig.ApiBaseUrl,
+            gatewayConfig.PayoutApiUsername,
+            gatewayConfig.PayoutApiPassword,
+            gatewayConfig.PayoutXAuth));
+        var balances = await gateway.GetAccountBalancesAsync(ct);
+        if (balances is null)
+            return new(ChargeStatus.Failed, invoice.PaymentReference,
+                $"Could not verify the tenant's {gatewayConfig.Provider} payout balance.");
+        var availableBalance = balances.PayoutAvailableBalance ?? balances.PayoutBalance;
+        if (!string.Equals(balances.PayoutCurrency, invoice.Currency, StringComparison.OrdinalIgnoreCase))
+            return new(ChargeStatus.Failed, invoice.PaymentReference,
+                $"Package currency {invoice.Currency} does not match the {gatewayConfig.Provider} payout currency {balances.PayoutCurrency}.");
+        if (availableBalance < invoice.Amount)
+            return new(ChargeStatus.Failed, invoice.PaymentReference,
+                $"Insufficient {gatewayConfig.Provider} payout balance. Available: {availableBalance:0.00} {balances.PayoutCurrency}.");
+
+        var partners = await gateway.GetPartnersAsync("GH0233", true, ct);
+        var matchingPartners = partners.Where(partner =>
+                string.Equals(partner.AccountType, plan.PayoutAccountType, StringComparison.OrdinalIgnoreCase)
+                && (string.Equals(partner.Name?.Trim(), plan.PayoutPartnerName.Trim(), StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(partner.Code, plan.PayoutPartnerCode, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        if (matchingPartners.Count != 1)
+            return new(ChargeStatus.Failed, invoice.PaymentReference,
+                matchingPartners.Count == 0
+                    ? $"The package receiving provider '{plan.PayoutPartnerName}' is not supported by the tenant's {gatewayConfig.Provider} payout API."
+                    : $"The package receiving provider '{plan.PayoutPartnerName}' is ambiguous for the tenant's {gatewayConfig.Provider} payout API.");
+
+        string accountNumber;
+        try
+        {
+            accountNumber = _payoutAccountProtector.Unprotect(plan.PayoutAccountNumberProtected);
+        }
+        catch (CryptographicException ex)
+        {
+            _logger.LogError(ex, "Could not decrypt receiving account for subscription plan {PlanId}", plan.Id);
+            return new(ChargeStatus.Failed, invoice.PaymentReference,
+                "The package receiving account cannot be decrypted. Re-enter it in package settings.");
+        }
+
+        var transactionReference = invoice.PaymentReference
+            ?? await GenerateSubscriptionPayoutReferenceAsync(plan.Id, invoice.Purpose, gatewayConfig.Provider, ct);
+        invoice.PaymentReference = transactionReference;
+        invoice.GatewayConfigId = gatewayConfig.Id;
+        invoice.Provider = gatewayConfig.Provider.ToString().ToLowerInvariant();
+        invoice.PaymentMethod = "tenant_payout";
+        invoice.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        try
+        {
+            var payout = await gateway.InitiatePayoutAsync(new GatewayPayoutRequest(
+                transactionReference,
+                matchingPartners[0].Code,
+                plan.PayoutAccountType.ToUpperInvariant(),
+                accountNumber,
+                plan.PayoutAccountName,
+                invoice.Amount,
+                invoice.Currency,
+                $"Subscription invoice {invoice.Id:N}",
+                gatewayConfig.WebhookUrl!), ct);
+            invoice.ProviderReference = payout.ProviderReference;
+            invoice.UpdatedAt = DateTimeOffset.UtcNow;
+
+            var status = payout.Status?.Trim().ToLowerInvariant();
+            if (!payout.Success && status == "successful")
+            {
+                await _db.SaveChangesAsync(ct);
+                return new(ChargeStatus.Pending, transactionReference,
+                    "The provider response was inconsistent; payment is pending Platform Admin confirmation.",
+                    payout.ProviderReference);
+            }
+            if (status is "successful" or "pending" or "authentication_in_progress")
+            {
+                await _db.SaveChangesAsync(ct);
+                return new(ChargeStatus.Pending, transactionReference,
+                    "Payout submitted. Platform Admin will confirm receipt before activating access.",
+                    payout.ProviderReference);
+            }
+
+            await _db.SaveChangesAsync(ct);
+            return new(ChargeStatus.Failed, transactionReference,
+                payout.Error ?? "The payout was rejected by the provider.",
+                payout.ProviderReference);
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogError(ex, "Error initiating package payout for subscription invoice {InvoiceId}", invoice.Id);
+            return new(ChargeStatus.Pending, transactionReference,
+                "The provider could not confirm the payout request. Platform Admin confirmation is required.");
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "Package payout timed out for subscription invoice {InvoiceId}", invoice.Id);
+            return new(ChargeStatus.Pending, transactionReference,
+                "The provider did not confirm the payout request in time. Platform Admin confirmation is required.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.LogError(ex, "Invalid tenant payout configuration for subscription invoice {InvoiceId}", invoice.Id);
+            return new(ChargeStatus.Failed, transactionReference,
+                "The tenant payout API configuration is invalid.");
+        }
+    }
+
     private async Task<ChargeResult> ChargeSubscriptionAsync(
         PlatformSettlementConfig? settlementConfig,
         TenantPaymentGatewayConfig thirdPartyConfig,
@@ -2372,6 +2539,23 @@ public class PlatformSubscriptionService
             .OrderBy(config => config.ServiceLabel == "" ? 0 : 1)
             .ThenBy(config => config.ServiceLabel)
             .FirstOrDefaultAsync(ct);
+
+    private async Task<TenantPaymentGatewayConfig?> GetActiveBusinessPaymentGatewayConfigAsync(
+        Guid tenantId, CancellationToken ct)
+    {
+        var routingMode = await _db.Tenants.AsNoTracking()
+            .Where(tenant => tenant.Id == tenantId)
+            .Select(tenant => tenant.PaymentRoutingMode)
+            .FirstOrDefaultAsync(ct);
+        return routingMode == "third_party"
+            ? await GetActiveThirdPartyGatewayConfigAsync(tenantId, ct)
+            : await _db.TenantPaymentGatewayConfigs.AsNoTracking()
+                .Where(config => config.TenantId == tenantId
+                    && config.ConfigurationPurpose == "collection" && config.IsActive)
+                .OrderBy(config => config.ServiceLabel == "" ? 0 : 1)
+                .ThenBy(config => config.ServiceLabel)
+                .FirstOrDefaultAsync(ct);
+    }
 
     private static bool IsCurrentSubscriptionConflict(DbUpdateException exception) =>
         exception.InnerException is PostgresException

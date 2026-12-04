@@ -8,7 +8,7 @@ namespace HospitalitySaaS.Api.Controllers;
 
 /// <summary>
 /// Platform admin endpoints for managing subscription plans, tenant
-/// subscriptions, and the platform's Eganow billing configuration.
+/// subscriptions, and the platform's own payment configuration.
 /// These are used by the platform owner to manage the SaaS billing.
 /// </summary>
 [ApiController]
@@ -167,7 +167,7 @@ public class PlatformAdminSubscriptionsController : ControllerBase
 
     // ── Platform Billing Config ────────────────────────────────────
 
-    /// <summary>Get the platform's Eganow billing configuration.</summary>
+    /// <summary>Get the platform's payment configuration.</summary>
     [HttpGet("billing-config")]
     public async Task<ActionResult<PlatformBillingConfigDto>> GetBillingConfig(
         [FromServices] PlatformSubscriptionService service,
@@ -179,7 +179,7 @@ public class PlatformAdminSubscriptionsController : ControllerBase
         return Ok(config);
     }
 
-    /// <summary>Create or update the platform's Eganow billing configuration.</summary>
+    /// <summary>Create or update the platform's payment configuration.</summary>
     [HttpPut("billing-config")]
     [Authorize(Policy = "PlatformAdminWrite")]
     public async Task<ActionResult> UpsertBillingConfig(

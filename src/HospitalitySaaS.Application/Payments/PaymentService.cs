@@ -450,11 +450,10 @@ public class PaymentService
         if (subscriptionInvoice is not null)
         {
             var verifiedGateway = subscriptionInvoice.GatewayConfigId is Guid gatewayConfigId
-                ? verifiedGateways.FirstOrDefault(item =>
-                    item.ConfigId == gatewayConfigId && item.Purpose == "third_party")
+                ? verifiedGateways.FirstOrDefault(item => item.ConfigId == gatewayConfigId)
                 : null;
             if (verifiedGateway is null)
-                return new WebhookProcessResult(false, "Subscription payout webhook was signed with an unrelated gateway configuration.");
+                return new WebhookProcessResult(false, "Subscription payout webhook was signed with an unrelated tenant payment configuration.");
             if (_platformSubscriptionService is null)
                 return new WebhookProcessResult(false, "Subscription payment reconciliation is unavailable.");
             if (webhookEvent.Type == WebhookEventType.Unknown)

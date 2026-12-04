@@ -71,7 +71,9 @@ public class PaymentStatusPoller : BackgroundService
         var remaining = BatchSize;
 
         var pendingInvoiceQuery = db.PlatformSubscriptionInvoices.AsNoTracking()
-            .Where(invoice => invoice.Status == "pending" && invoice.GatewayConfigId == null);
+            .Where(invoice => invoice.Status == "pending"
+                && invoice.GatewayConfigId == null
+                && invoice.PaymentMethod != "external");
         var pendingInvoiceCount = await pendingInvoiceQuery.CountAsync(ct);
         var invoiceOffset = pendingInvoiceCount == 0 ? 0 : _platformInvoiceOffset % pendingInvoiceCount;
         List<Guid> pendingInvoices = [];

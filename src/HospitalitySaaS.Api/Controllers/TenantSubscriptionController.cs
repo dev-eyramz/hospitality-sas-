@@ -61,7 +61,7 @@ public class TenantSubscriptionController : ControllerBase
         return Ok(subscription);
     }
 
-    /// <summary>Subscribe to a plan using the tenant's active third-party payout provider.</summary>
+    /// <summary>Start a subscription payment using the selected tenant or external route.</summary>
     [HttpPost]
     [Authorize(Roles = "Owner,Manager")]
     public async Task<ActionResult> Subscribe(

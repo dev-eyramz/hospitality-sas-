@@ -104,6 +104,11 @@ export interface SubscriptionPlan {
   annualPrice: number | null;
   discountType: 'none' | 'percentage' | 'fixed';
   discountValue: number | null;
+  payoutPartnerCode: string | null;
+  payoutPartnerName: string | null;
+  payoutAccountType: 'bank' | 'momo' | null;
+  payoutAccountName: string | null;
+  hasPayoutAccountNumber: boolean;
   currency: string;
   maxVenues: number | null;
   maxStaff: number | null;

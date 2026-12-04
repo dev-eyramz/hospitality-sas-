@@ -160,6 +160,11 @@ public class PlatformSubscriptionPlan
     public string? Description { get; set; }
     public decimal? MonthlyPrice { get; set; }
     public decimal? AnnualPrice { get; set; }
+    public string? PayoutPartnerCode { get; set; }
+    public string? PayoutPartnerName { get; set; }
+    public string? PayoutAccountType { get; set; }
+    public string? PayoutAccountName { get; set; }
+    public string? PayoutAccountNumberProtected { get; set; }
     public string DiscountType { get; set; } = "none";
     public decimal? DiscountValue { get; set; }
     public string Currency { get; set; } = string.Empty;

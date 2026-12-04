@@ -276,6 +276,7 @@ public class AppDbContext : DbContext
 
         modelBuilder.Entity<Tenant>().ToTable("tenants");
         modelBuilder.Entity<Tenant>().Property(tenant => tenant.TimeZone).HasColumnName("timezone");
+        modelBuilder.Entity<Tenant>().Property(tenant => tenant.PaymentRoutingMode).HasColumnName("payment_routing_mode");
         modelBuilder.Entity<Venue>().ToTable("venues");
         modelBuilder.Entity<Venue>().Property(v => v.OperatingHours).HasColumnType("jsonb");
         modelBuilder.Entity<Venue>().Property(v => v.TimeZone).HasColumnName("timezone");
@@ -809,6 +810,11 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.Description).HasColumnName("description");
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.MonthlyPrice).HasColumnName("monthly_price");
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.AnnualPrice).HasColumnName("annual_price");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.PayoutPartnerCode).HasColumnName("payout_partner_code");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.PayoutPartnerName).HasColumnName("payout_partner_name");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.PayoutAccountType).HasColumnName("payout_account_type");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.PayoutAccountName).HasColumnName("payout_account_name");
+        modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.PayoutAccountNumberProtected).HasColumnName("payout_account_number_protected");
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.DiscountType).HasColumnName("discount_type");
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.DiscountValue).HasColumnName("discount_value");
         modelBuilder.Entity<PlatformSubscriptionPlan>().Property(e => e.Currency).HasColumnName("currency");

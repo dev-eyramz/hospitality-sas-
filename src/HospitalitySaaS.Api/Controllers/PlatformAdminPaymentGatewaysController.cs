@@ -10,6 +10,7 @@ public record UpsertPaymentGatewayConfigDto(
     string? XAuth, string? WebhookUrl, string? PayoutApiUsername, string? PayoutApiPassword, string? PayoutXAuth,
     string Purpose = "collection");
 public record SetPaymentGatewayActiveDto(bool IsActive);
+public record SetTenantPaymentRoutingDto(string Mode);
 
 /// <summary>
 /// Platform-admin-only: configure which payment gateway (Eganow,
@@ -39,6 +40,22 @@ public class PlatformAdminPaymentGatewaysController : ControllerBase
     [HttpGet]
     public async Task<ActionResult<IEnumerable<PaymentGatewayConfigDto>>> List(Guid tenantId, CancellationToken ct)
         => Ok(await _service.ListAsync(tenantId, ct));
+
+    [HttpGet("routing")]
+    public async Task<IActionResult> GetRouting(Guid tenantId, CancellationToken ct)
+    {
+        var routing = await _service.GetRoutingAsync(tenantId, ct);
+        return routing is null ? NotFound() : Ok(routing);
+    }
+
+    [HttpPut("routing")]
+    [Authorize(Policy = "PlatformAdminWrite")]
+    public async Task<IActionResult> SetRouting(
+        Guid tenantId, [FromBody] SetTenantPaymentRoutingDto dto, CancellationToken ct)
+    {
+        var result = await _service.SetRoutingAsync(CurrentAdminId, tenantId, dto.Mode, ct);
+        return result.Success ? Ok(result.Routing) : BadRequest(new { error = result.Error });
+    }
 
     /// <summary>
     /// Creates or updates the tenant's config for the given provider.

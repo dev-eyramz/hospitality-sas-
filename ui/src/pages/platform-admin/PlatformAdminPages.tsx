@@ -584,6 +584,9 @@ export function PlatformAdminPaymentGatewaysPage() {
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
   const [selectedTenantId, setSelectedTenantId] = useState<string>('');
   const [activePurpose, setActivePurpose] = useState<GatewayForm['purpose']>('collection');
+  const [paymentRoutingMode, setPaymentRoutingMode] = useState<'tenant' | 'third_party'>('tenant');
+  const [routingSaving, setRoutingSaving] = useState(false);
+  const [routingMessage, setRoutingMessage] = useState('');
   const [configs, setConfigs] = useState<PaymentGatewayConfig[]>([]);
   const [loading, setLoading] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -618,6 +621,22 @@ export function PlatformAdminPaymentGatewaysPage() {
 
   useEffect(() => { loadConfigs(); }, [selectedTenantId]);
   useEffect(() => { setActivePurpose('collection'); }, [selectedTenantId]);
+  useEffect(() => {
+    if (!selectedTenantId) {
+      setPaymentRoutingMode('tenant');
+      setRoutingMessage('');
+      return;
+    }
+    let active = true;
+    api.get<{ mode: 'tenant' | 'third_party' }>(
+      `/platform-admin/tenants/${selectedTenantId}/payment-gateways/routing`,
+    ).then(result => {
+      if (active) setPaymentRoutingMode(result.mode);
+    }).catch(error => {
+      if (active) showError(error instanceof Error ? error.message : 'Could not load tenant payment routing.');
+    });
+    return () => { active = false; };
+  }, [selectedTenantId]);
   useEffect(() => {
     if (!selectedTenantId) {
       setSettlementDestination(null);
@@ -756,6 +775,22 @@ export function PlatformAdminPaymentGatewaysPage() {
     }
   };
 
+  const savePaymentRoutingMode = async (mode: 'tenant' | 'third_party') => {
+    setRoutingSaving(true);
+    setRoutingMessage('');
+    try {
+      await api.put(`/platform-admin/tenants/${selectedTenantId}/payment-gateways/routing`, { mode });
+      setPaymentRoutingMode(mode);
+      setRoutingMessage(mode === 'tenant'
+        ? 'Business payments will use the tenant payment API.'
+        : 'Business payments will use the separate third-party payment integration.');
+    } catch (error) {
+      showError(error instanceof Error ? error.message : 'Could not update tenant payment routing.');
+    } finally {
+      setRoutingSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div>
@@ -769,6 +804,31 @@ export function PlatformAdminPaymentGatewaysPage() {
           {tenants.map(t => <option key={t.id} value={t.id}>{t.name} ({t.subdomain})</option>)}
         </select>
       </div>
+
+      {selectedTenantId && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <label className="block text-sm font-semibold text-slate-800" htmlFor="tenant-payment-routing">
+            Business payment routing
+          </label>
+          <p className="mt-1 text-sm text-slate-500">
+            Select which API sends supplier, employee salary, and other tenant payouts. Customer collections remain on the collection gateway.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <select
+              id="tenant-payment-routing"
+              value={paymentRoutingMode}
+              onChange={event => void savePaymentRoutingMode(event.target.value as 'tenant' | 'third_party')}
+              disabled={routingSaving}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="tenant">Tenant payment API / wallet</option>
+              <option value="third_party">Separate third-party payment integration</option>
+            </select>
+            {routingSaving && <span className="text-sm text-slate-500">Saving…</span>}
+            {routingMessage && <span role="status" className="text-sm text-emerald-700">{routingMessage}</span>}
+          </div>
+        </section>
+      )}
 
       {selectedTenantId && (
         <div className="workspace-tabs" role="tablist" aria-label="Tenant payment gateway configuration">

@@ -191,8 +191,8 @@ public class StorefrontBrowseController : ControllerBase
             .ToPagedResultAsync(page, ct);
 
         var ratings = new Dictionary<Guid, (double AverageRating, int RatingCount)>();
-        var menuItemIds = rows.Items.Select(item => item.Id).ToArray();
-        if (menuItemIds.Length > 0)
+        var menuItemIds = rows.Items.Select(item => item.Id).ToList();
+        if (menuItemIds.Count > 0)
         {
             var ratingRows = await (
                 from review in _db.StorefrontProductReviews.AsNoTracking()

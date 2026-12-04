@@ -398,6 +398,12 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
     moduleKeys: [] as string[],
     bundleKeys: [] as string[],
     isActive: true,
+    payoutPartnerCode: '',
+    payoutPartnerName: '',
+    payoutAccountType: 'momo' as 'bank' | 'momo',
+    payoutAccountName: '',
+    payoutAccountNumber: '',
+    clearPayoutDestination: false,
   });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -425,6 +431,12 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
         moduleKeys: form.moduleKeys,
         bundleKeys: form.bundleKeys,
         isActive: form.isActive,
+        payoutPartnerCode: form.payoutPartnerCode.trim() || null,
+        payoutPartnerName: form.payoutPartnerName.trim() || null,
+        payoutAccountType: form.payoutAccountType || null,
+        payoutAccountName: form.payoutAccountName.trim() || null,
+        payoutAccountNumber: form.payoutAccountNumber.trim() || null,
+        clearPayoutDestination: form.clearPayoutDestination,
       };
       const res = await fetch(`${API_BASE}/platform-admin/subscriptions/plans${editingPlanId ? `/${editingPlanId}` : ''}`, {
         method: editingPlanId ? 'PUT' : 'POST',
@@ -449,6 +461,12 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
           moduleKeys: [],
           bundleKeys: [],
           isActive: true,
+          payoutPartnerCode: '',
+          payoutPartnerName: '',
+          payoutAccountType: 'momo',
+          payoutAccountName: '',
+          payoutAccountNumber: '',
+          clearPayoutDestination: false,
         });
         onChanged();
       } else {
@@ -479,6 +497,12 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
       moduleKeys: plan.manualModuleKeys ?? [],
       bundleKeys: plan.bundleKeys ?? [],
       isActive: plan.isActive,
+      payoutPartnerCode: plan.payoutPartnerCode ?? '',
+      payoutPartnerName: plan.payoutPartnerName ?? '',
+      payoutAccountType: plan.payoutAccountType ?? 'momo',
+      payoutAccountName: plan.payoutAccountName ?? '',
+      payoutAccountNumber: '',
+      clearPayoutDestination: false,
     });
     document.getElementById('billing-plan-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -528,6 +552,12 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
       moduleKeys: [],
       bundleKeys: [],
       isActive: true,
+      payoutPartnerCode: '',
+      payoutPartnerName: '',
+      payoutAccountType: 'momo',
+      payoutAccountName: '',
+      payoutAccountNumber: '',
+      clearPayoutDestination: false,
     });
     document.getElementById('billing-plan-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -607,6 +637,79 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
               className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
               placeholder="Optional"
             />
+          </div>
+          <div className="md:col-span-2 rounded-lg border border-slate-200 p-4">
+            <h4 className="text-sm font-semibold text-slate-800">Package receiving account</h4>
+            <p className="mt-1 text-xs text-slate-500">
+              Subscription payouts go directly to this account using the tenant’s selected payment API. The receiving account number is never shown in tenant package information.
+            </p>
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
+              <label className="block text-sm font-medium text-slate-700">
+                Bank / mobile-money provider
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={form.payoutPartnerName}
+                  onChange={event => setForm(current => ({ ...current, payoutPartnerName: event.target.value, clearPayoutDestination: false }))}
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  placeholder="e.g. MTN Mobile Money or bank"
+                />
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Provider partner code
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={form.payoutPartnerCode}
+                  onChange={event => setForm(current => ({ ...current, payoutPartnerCode: event.target.value, clearPayoutDestination: false }))}
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  placeholder="Payout partner code"
+                />
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Account type
+                <select
+                  value={form.payoutAccountType}
+                  onChange={event => setForm(current => ({ ...current, payoutAccountType: event.target.value as 'bank' | 'momo', clearPayoutDestination: false }))}
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                >
+                  <option value="momo">Mobile money</option>
+                  <option value="bank">Bank</option>
+                </select>
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Account holder
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={form.payoutAccountName}
+                  onChange={event => setForm(current => ({ ...current, payoutAccountName: event.target.value, clearPayoutDestination: false }))}
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                />
+              </label>
+              <label className="block text-sm font-medium text-slate-700 md:col-span-2">
+                Account number
+                <input
+                  type="password"
+                  maxLength={256}
+                  autoComplete="new-password"
+                  value={form.payoutAccountNumber}
+                  onChange={event => setForm(current => ({ ...current, payoutAccountNumber: event.target.value, clearPayoutDestination: false }))}
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  placeholder={editingPlanId && plans.find(plan => plan.id === editingPlanId)?.hasPayoutAccountNumber ? 'Saved securely — leave blank to keep' : 'Account number'}
+                />
+              </label>
+              {editingPlanId && plans.find(plan => plan.id === editingPlanId)?.hasPayoutAccountNumber && (
+                <label className="flex items-center gap-2 text-sm text-red-700 md:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={form.clearPayoutDestination}
+                    onChange={event => setForm(current => ({ ...current, clearPayoutDestination: event.target.checked }))}
+                  />
+                  Remove this package receiving account
+                </label>
+              )}
+            </div>
           </div>
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">Discount type</label>
@@ -759,6 +862,8 @@ function PlansTab({ plans, modules, bundles, onChanged }: {
                     planKey: '', displayName: '', description: '', monthlyPrice: '', annualPrice: '',
                     discountType: 'none', discountValue: '', currency: '', maxVenues: '', maxStaff: '',
                     sortOrder: '', moduleKeys: [], bundleKeys: [], isActive: true,
+                    payoutPartnerCode: '', payoutPartnerName: '', payoutAccountType: 'momo',
+                    payoutAccountName: '', payoutAccountNumber: '', clearPayoutDestination: false,
                   });
                 }}
                 className="ml-2 px-4 py-2 border border-slate-200 text-slate-700 text-sm rounded-lg disabled:opacity-50"
@@ -1497,7 +1602,7 @@ function BillingConfigTab({
         <div>
           <h3 className="text-lg font-semibold text-slate-800">Platform Beneficiary &amp; Settlement</h3>
           <p className="mt-1 text-sm text-slate-500">
-            Configure the platform destination independently from collection credentials. Tenant subscription bills are paid from each tenant’s active third-party provider to this beneficiary.
+            Configure the platform settlement destination independently from payment credentials. Subscription receiving accounts are configured separately on each package.
           </p>
         </div>
         <div className="grid gap-4 md:grid-cols-2">
@@ -1751,7 +1856,7 @@ function BillingConfigTab({
         <div className="flex items-start gap-2">
           <AlertCircle size={16} className="text-amber-600 mt-0.5" />
           <div className="text-xs text-amber-700">
-            <strong>Security Note:</strong> Credentials are used to charge tenant subscriptions. Entitlement policy changes affect tenant access behavior; strict enforcement can block legacy tenants without explicit plan mappings.
+            <strong>Security Note:</strong> These credentials are for platform payment processing and remain separate from tenant subscription payments. Subscription receiving accounts are configured per package, with access granted after manual confirmation.
           </div>
         </div>
       </div>

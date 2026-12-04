@@ -1920,6 +1920,8 @@ export interface TenantSubscriptionPaymentOptionsDto {
   supportsHostedCardCheckout: boolean;
   supportsAutoRenew: boolean;
   partners: { code: string; accountType: string; name: string | null }[];
+  supportsTenantPayout: boolean;
+  supportsExternalPayment: boolean;
 }
 
 export interface PlatformModuleDto {

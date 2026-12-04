@@ -305,17 +305,17 @@ public class PayrollSalaryPaymentService
 
         if (payoutCandidates.Count > 0)
         {
-            var payoutBalance = await _paymentAccounts.GetThirdPartyPayoutBalanceAsync(tenantId, ct);
+            var payoutBalance = await _paymentAccounts.GetBusinessPayoutBalanceAsync(tenantId, ct);
             if (payoutBalance is null)
                 return new SalaryPayoutOperationResult(false,
-                    "The third-party payment gateway could not verify its payout balance. Configure it and check the provider account before paying salaries.", null);
+                    "The selected payment gateway could not verify its payout balance. Configure it and check the provider account before paying salaries.", null);
             if (!string.Equals(payoutBalance.Currency, run.CurrencyCode, StringComparison.OrdinalIgnoreCase))
                 return new SalaryPayoutOperationResult(false,
                     $"Payroll currency {run.CurrencyCode} does not match third-party payout currency {payoutBalance.Currency}.", null);
             if (payoutCandidates.Any(candidate =>
                     !string.Equals(candidate.Beneficiary.Provider, payoutBalance.Provider, StringComparison.OrdinalIgnoreCase)))
                 return new SalaryPayoutOperationResult(false,
-                    "Every salary beneficiary must use the active third-party payment provider.", null);
+                    "Every salary beneficiary must use the active payment provider.", null);
             var required = payoutCandidates.Sum(candidate => candidate.Slip.NetPay);
             var available = payoutBalance.AvailableBalance ?? payoutBalance.Balance;
             if (available < required)

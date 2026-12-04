@@ -14,6 +14,8 @@ public record UpsertPaymentGatewayConfigRequest(
     string? XAuth, string? WebhookUrl, string? PayoutApiUsername, string? PayoutApiPassword, string? PayoutXAuth,
     string Purpose = "collection");
 
+public record TenantPaymentRoutingDto(string Mode);
+
 /// <summary>
 /// The platform admin's "wire tenant X to Eganow/Hubtel/Paystack"
 /// screen — CRUD over tenant_payment_gateway_configs
@@ -51,6 +53,33 @@ public class PlatformAdminPaymentGatewayService
             .OrderBy(c => c.Provider)
             .Select(c => ToDto(c))
             .ToListAsync(ct);
+    }
+
+    public async Task<TenantPaymentRoutingDto?> GetRoutingAsync(Guid tenantId, CancellationToken ct)
+    {
+        var mode = await _db.Tenants.AsNoTracking()
+            .Where(tenant => tenant.Id == tenantId)
+            .Select(tenant => tenant.PaymentRoutingMode)
+            .FirstOrDefaultAsync(ct);
+        return mode is null ? null : new TenantPaymentRoutingDto(mode);
+    }
+
+    public async Task<(bool Success, string? Error, TenantPaymentRoutingDto? Routing)> SetRoutingAsync(
+        Guid actorAdminId, Guid tenantId, string? mode, CancellationToken ct)
+    {
+        var normalizedMode = mode?.Trim().ToLowerInvariant();
+        if (normalizedMode is not ("tenant" or "third_party"))
+            return (false, "Payment routing mode must be tenant or third_party.", null);
+
+        var tenant = await _db.Tenants.FirstOrDefaultAsync(item => item.Id == tenantId, ct);
+        if (tenant is null)
+            return (false, "Tenant not found.", null);
+
+        tenant.PaymentRoutingMode = normalizedMode;
+        await _db.SaveChangesAsync(ct);
+        await _auditLogger.LogAsync(actorAdminId, "tenants", tenantId, "UPDATE", tenantId,
+            newData: new { PaymentRoutingMode = normalizedMode }, ct);
+        return (true, null, new TenantPaymentRoutingDto(normalizedMode));
     }
 
     /// <summary>
