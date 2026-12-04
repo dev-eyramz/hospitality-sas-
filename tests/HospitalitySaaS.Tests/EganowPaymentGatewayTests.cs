@@ -53,6 +53,47 @@ public class EganowPaymentGatewayTests
     }
 
     [Fact]
+    public async Task GenericPaymentCollectionDetailsAreMappedForSubscriptionCollections()
+    {
+        var requests = new List<(string Path, string Body)>();
+        IPaymentGateway gateway = CreateGateway(request =>
+        {
+            var body = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? string.Empty;
+            requests.Add((request.RequestUri!.AbsolutePath, body));
+            return request.RequestUri.AbsolutePath switch
+            {
+                "/api/auth/token" => JsonResponse("""{"developerJwtToken":"test-token","isSuccess":true}"""),
+                "/api/transactions/collection" => JsonResponse("""{"transactionStatus":"PENDING","transactionId":"subscription-reference"}"""),
+                _ => throw new InvalidOperationException($"Unexpected request path: {request.RequestUri.AbsolutePath}")
+            };
+        });
+
+        var result = await gateway.CreatePaymentIntentAsync(
+            12.50m,
+            "GHS",
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            new PaymentCollectionDetails(
+                "MTNGH",
+                "0200664631",
+                "Test User",
+                Email: "test@example.test",
+                Narration: "Subscription payment",
+                TransactionId: "subscription-reference",
+                Channel: "mobile_money"),
+            CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal("pending", result.Status);
+        Assert.Equal("subscription-reference", result.ProviderPaymentIntentId);
+        var collectionRequest = Assert.Single(requests, request => request.Path == "/api/transactions/collection");
+        Assert.Contains("\"paypartnerCode\":\"MTNGH\"", collectionRequest.Body);
+        Assert.Contains("\"accountNoOrCardNoOrMSISDN\":\"233200664631\"", collectionRequest.Body);
+        Assert.Contains("\"accountName\":\"Test User\"", collectionRequest.Body);
+        Assert.Contains("\"transactionId\":\"subscription-reference\"", collectionRequest.Body);
+    }
+
+    [Fact]
     public async Task CollectionRejectsInvalidGhanaMobileNumberBeforeSubmittingTransaction()
     {
         var submittedCollection = false;

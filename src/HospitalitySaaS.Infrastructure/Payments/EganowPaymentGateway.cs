@@ -83,6 +83,31 @@ public sealed class EganowPaymentGateway : IPaymentGateway
         Task.FromResult(new PaymentIntentResult(false,
             "Eganow collection requires a card or mobile-money payment method and payer details.", null, null));
 
+    public Task<PaymentIntentResult> CreatePaymentIntentAsync(
+        decimal amount, string currency, Guid tenantId, Guid orderId,
+        PaymentCollectionDetails? details, CancellationToken ct)
+    {
+        if (details is null)
+            return CreatePaymentIntentAsync(amount, currency, tenantId, orderId, ct);
+
+        return CreatePaymentIntentAsync(
+            amount,
+            currency,
+            tenantId,
+            orderId,
+            new EganowCollectionDetails(
+                details.PartnerCode,
+                details.AccountNumber,
+                details.AccountName,
+                details.Narration,
+                details.ExpiryDateMonth,
+                details.ExpiryDateYear,
+                details.Cvv,
+                details.TransactionId,
+                Email: details.Email),
+            ct);
+    }
+
     public async Task<PaymentIntentResult> CreatePaymentIntentAsync(
         decimal amount, string currency, Guid tenantId, Guid orderId,
         EganowCollectionDetails? details, CancellationToken ct)
