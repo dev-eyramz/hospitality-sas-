@@ -74,20 +74,20 @@ public class TenantPaymentAccountsService
         bool UsesDedicatedThirdPartyGateway = false);
 
     public record PayoutDestinationRequest(
-        [property: Required, StringLength(100)] string PartnerCode,
-        [property: Required, StringLength(10)] string AccountType,
-        [property: Required, StringLength(120)] string AccountName,
-        [property: StringLength(100)] string? AccountNumber,
-        [property: Required, StringLength(20)] string SettlementMode = "accumulate");
+        [param: Required, StringLength(100)] string PartnerCode,
+        [param: Required, StringLength(10)] string AccountType,
+        [param: Required, StringLength(120)] string AccountName,
+        [param: StringLength(100)] string? AccountNumber,
+        [param: Required, StringLength(20)] string SettlementMode = "accumulate");
 
     public record BeneficiaryRequest(
-        [property: Required, StringLength(40)] string Category,
-        [property: Required, StringLength(120)] string Label,
-        [property: Required, StringLength(100)] string PartnerCode,
-        [property: Required, StringLength(10)] string AccountType,
-        [property: Required, StringLength(120)] string AccountName,
-        [property: StringLength(100)] string? AccountNumber,
-        [property: StringLength(3, MinimumLength = 3)] string Currency = "GHS",
+        [param: Required, StringLength(40)] string Category,
+        [param: Required, StringLength(120)] string Label,
+        [param: Required, StringLength(100)] string PartnerCode,
+        [param: Required, StringLength(10)] string AccountType,
+        [param: Required, StringLength(120)] string AccountName,
+        [param: StringLength(100)] string? AccountNumber,
+        [param: StringLength(3, MinimumLength = 3)] string Currency = "GHS",
         Guid? StaffMemberId = null);
 
     public record BeneficiaryDto(
