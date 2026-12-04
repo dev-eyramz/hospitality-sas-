@@ -1,4 +1,5 @@
 using HospitalitySaaS.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -45,7 +46,7 @@ public class TenantResolutionMiddleware
         AppDbContext db,
         IMemoryCache cache)
     {
-        if (IsTenantExemptPath(context.Request.Path))
+        if (IsTenantExemptPath(context))
         {
             await _next(context);
             return;
@@ -150,27 +151,28 @@ public class TenantResolutionMiddleware
         return subdomain;
     }
 
-    private static bool IsTenantExemptPath(PathString path) =>
-        path.StartsWithSegments("/health") ||
-        path.StartsWithSegments("/favicon.ico") ||
-        path.StartsWithSegments("/api/signup") ||
-        path.StartsWithSegments("/api/v1/payments/webhook") ||
-        path.StartsWithSegments("/api/v1/webhooks/storefront-channels") ||
-        // Auth endpoints resolve tenant from the request body (subdomain field)
-        // rather than from the URL, so they're tenant-exempt at the middleware level.
-        path.StartsWithSegments("/api/v1/auth") ||
-        path.StartsWithSegments("/api/v1/riders") ||
-        path.StartsWithSegments("/rider") ||
-        path.StartsWithSegments("/uploads") ||
-        // The platform-owner back office is deliberately cross-tenant —
-        // there's no subdomain to resolve, and its controllers are
-        // gated by the PlatformAdminOnly claim-based policy instead
-        // (see AuthContextMiddleware's platform_admin carve-out and
-        // Program.cs's authorization policy registration).
-        path.StartsWithSegments("/api/v1/platform-admin") ||
-        path.StartsWithSegments("/api/v1/marketplace") ||
-        path.StartsWithSegments("/swagger") ||
-        path.StartsWithSegments("/metrics");
+    private static bool IsTenantExemptPath(HttpContext context)
+    {
+        var path = context.Request.Path;
+        if (path.StartsWithSegments("/api/v1/auth"))
+            return context.GetEndpoint()?.Metadata.GetMetadata<IAllowAnonymous>() is not null;
+
+        return path.StartsWithSegments("/health") ||
+            path.StartsWithSegments("/favicon.ico") ||
+            path.StartsWithSegments("/api/signup") ||
+            path.StartsWithSegments("/api/v1/payments/webhook") ||
+            path.StartsWithSegments("/api/v1/webhooks/storefront-channels") ||
+            path.StartsWithSegments("/api/v1/riders") ||
+            path.StartsWithSegments("/rider") ||
+            path.StartsWithSegments("/uploads") ||
+            // The platform-owner back office is deliberately cross-tenant —
+            // there's no subdomain to resolve, and its controllers are
+            // gated by platform-admin session policies.
+            path.StartsWithSegments("/api/v1/platform-admin") ||
+            path.StartsWithSegments("/api/v1/marketplace") ||
+            path.StartsWithSegments("/swagger") ||
+            path.StartsWithSegments("/metrics");
+    }
 
     private record TenantLookupResult(Guid Id, string Status);
 

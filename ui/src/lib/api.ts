@@ -73,9 +73,7 @@ class ApiClient {
   }
 
   private getTenantHeader(path: string): Record<string, string> {
-    const hostname = window.location.hostname;
-    const isLocalhost = hostname === 'localhost' || hostname === '127.0.0.1';
-    const subdomain = isLocalhost ? localStorage.getItem('tenant_subdomain') : null;
+    const subdomain = localStorage.getItem('tenant_subdomain');
     return subdomain && !path.startsWith('/platform-admin/') && !path.startsWith('/riders/')
       ? { 'X-Tenant-ID': subdomain }
       : {};
