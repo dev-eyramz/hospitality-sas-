@@ -970,7 +970,7 @@ export function PlatformAdminPaymentGatewaysPage() {
           <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between gap-4">
             <div>
               <h2 className="text-base font-semibold text-slate-800">Third-Party Payments</h2>
-              <p className="text-xs text-slate-400 mt-0.5">Dedicated tenant payment API for salaries, suppliers, and other beneficiary payouts. This does not change the default gateway used for customer orders or collections.</p>
+              <p className="text-xs text-slate-400 mt-0.5">Beneficiary payouts use the tenant's business-wide payment API by default. Enable a dedicated API below to route salaries, suppliers, and other payouts separately; customer collections stay on the business-wide API.</p>
             </div>
             <button onClick={() => openAdd('third_party')} className="flex shrink-0 items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 text-sm font-semibold shadow-xs shadow-indigo-200 transition">
               <Plus size={16} /> Add Payment Provider
@@ -979,7 +979,7 @@ export function PlatformAdminPaymentGatewaysPage() {
           {loading ? (
             <p className="px-6 py-8 text-center text-slate-400 text-sm">Loading...</p>
           ) : thirdPartyConfigs.length === 0 ? (
-            <p className="px-6 py-8 text-center text-slate-400 text-sm">No dedicated third-party payment gateway is configured.</p>
+            <p className="px-6 py-8 text-center text-slate-400 text-sm">No dedicated payout API is configured. Beneficiary payouts use the business-wide payment API when it is configured.</p>
           ) : (
             <div className="divide-y divide-slate-100">
               {thirdPartyConfigs.map(config => (
@@ -989,17 +989,22 @@ export function PlatformAdminPaymentGatewaysPage() {
                       <span className="font-semibold text-slate-800">{config.provider}</span>
                       {config.serviceLabel && <span className="text-xs text-slate-500">{config.serviceLabel}</span>}
                       <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${config.isThirdPartyPaymentActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
-                        {config.isThirdPartyPaymentActive ? 'Active for third-party payments' : 'Inactive'}
+                        {config.isThirdPartyPaymentActive
+                          ? 'Dedicated payout API enabled'
+                          : thirdPartyConfigs.some(item => item.isThirdPartyPaymentActive)
+                            ? 'Not selected'
+                            : 'Business-wide route selected'}
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-slate-500">
                       Credentials: {config.hasApiPassword ? 'API key set' : 'API key missing'}
                       {config.provider === 'Hubtel' && ` · Disbursement account ${config.hasPayoutXAuth ? 'set' : 'missing'}`}
                     </p>
+                    <p className="mt-1 text-xs text-slate-500">Beneficiary payout details may need updating when you switch providers.</p>
                   </div>
                   <div className="flex items-center gap-3">
                     <button onClick={() => handleToggleThirdPartyActive(config.id, config.isThirdPartyPaymentActive)} className="text-xs font-semibold text-indigo-600 hover:text-indigo-800">
-                      {config.isThirdPartyPaymentActive ? 'Disable' : 'Use for third-party payments'}
+                      {config.isThirdPartyPaymentActive ? 'Use business-wide API' : 'Use this API for payouts'}
                     </button>
                     <button onClick={() => openEdit(config)} className="text-xs font-semibold text-indigo-600 hover:text-indigo-800">Edit</button>
                     <button onClick={() => handleDelete(config.id)} className="text-xs font-semibold text-red-500 hover:text-red-700">Delete</button>

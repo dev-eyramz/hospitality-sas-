@@ -189,15 +189,18 @@ public class PayrollSalaryPaymentService
         Guid tenantId,
         CancellationToken ct)
     {
-        var account = await _paymentAccounts.GetAccountAsync(tenantId, ct);
-        if (account is null)
+        var payoutBalance = await _paymentAccounts.GetThirdPartyPayoutBalanceAsync(tenantId, ct);
+        if (payoutBalance is null)
             return null;
+        var account = payoutBalance.UsesDedicatedThirdPartyGateway
+            ? null
+            : await _paymentAccounts.GetAccountAsync(tenantId, ct);
         return new SalaryPayoutAccountSummary(
-            !string.IsNullOrWhiteSpace(account.Provider),
-            account.Provider,
-            account.PayoutCurrency,
-            account.PayoutAvailableBalance ?? account.PayoutBalance,
-            account.PayoutAccountNumberMasked);
+            true,
+            payoutBalance.Provider,
+            payoutBalance.Currency,
+            payoutBalance.AvailableBalance ?? payoutBalance.Balance,
+            account?.PayoutAccountNumberMasked);
     }
 
     public async Task<SalaryPayoutBatch?> GetRunPayoutsAsync(
@@ -308,14 +311,14 @@ public class PayrollSalaryPaymentService
             var payoutBalance = await _paymentAccounts.GetThirdPartyPayoutBalanceAsync(tenantId, ct);
             if (payoutBalance is null)
                 return new SalaryPayoutOperationResult(false,
-                    "The third-party payment gateway could not verify its payout balance. Configure it and check the provider account before paying salaries.", null);
+                    "The selected payout payment API could not verify its balance. Configure the business-wide payment API or enable a dedicated third-party API, then check the provider account before paying salaries.", null);
             if (!string.Equals(payoutBalance.Currency, run.CurrencyCode, StringComparison.OrdinalIgnoreCase))
                 return new SalaryPayoutOperationResult(false,
-                    $"Payroll currency {run.CurrencyCode} does not match third-party payout currency {payoutBalance.Currency}.", null);
+                    $"Payroll currency {run.CurrencyCode} does not match payout currency {payoutBalance.Currency}.", null);
             if (payoutCandidates.Any(candidate =>
                     !string.Equals(candidate.Beneficiary.Provider, payoutBalance.Provider, StringComparison.OrdinalIgnoreCase)))
                 return new SalaryPayoutOperationResult(false,
-                    "Every salary beneficiary must use the active third-party payment provider.", null);
+                    "Every salary beneficiary must use the selected payout provider. Update beneficiaries if the payout API was switched.", null);
             var required = payoutCandidates.Sum(candidate => candidate.Slip.NetPay);
             var available = payoutBalance.AvailableBalance ?? payoutBalance.Balance;
             if (available < required)

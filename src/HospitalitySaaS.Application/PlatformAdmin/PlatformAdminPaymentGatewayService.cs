@@ -118,15 +118,17 @@ public class PlatformAdminPaymentGatewayService
         if (!string.IsNullOrWhiteSpace(request.PayoutXAuth)) config.PayoutXAuth = request.PayoutXAuth;
         if (purpose == "third_party")
         {
-            config.IsThirdPartyPaymentActive = true;
-            var otherThirdPartyConfigs = await _db.TenantPaymentGatewayConfigs
-                .Where(item => item.TenantId == tenantId && item.Id != config.Id
-                    && item.ConfigurationPurpose == "third_party" && item.IsThirdPartyPaymentActive)
-                .ToListAsync(ct);
-            foreach (var other in otherThirdPartyConfigs)
+            if (config.IsThirdPartyPaymentActive)
             {
-                other.IsThirdPartyPaymentActive = false;
-                other.UpdatedAt = DateTimeOffset.UtcNow;
+                var otherThirdPartyConfigs = await _db.TenantPaymentGatewayConfigs
+                    .Where(item => item.TenantId == tenantId && item.Id != config.Id
+                        && item.ConfigurationPurpose == "third_party" && item.IsThirdPartyPaymentActive)
+                    .ToListAsync(ct);
+                foreach (var other in otherThirdPartyConfigs)
+                {
+                    other.IsThirdPartyPaymentActive = false;
+                    other.UpdatedAt = DateTimeOffset.UtcNow;
+                }
             }
         }
         else if (config.IsActive)

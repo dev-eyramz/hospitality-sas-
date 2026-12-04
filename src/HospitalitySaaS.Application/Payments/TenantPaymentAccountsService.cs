@@ -70,7 +70,8 @@ public class TenantPaymentAccountsService
     );
 
     public record ThirdPartyPayoutBalanceDto(
-        string Provider, string Currency, decimal Balance, decimal? AvailableBalance);
+        string Provider, string Currency, decimal Balance, decimal? AvailableBalance,
+        bool UsesDedicatedThirdPartyGateway = false);
 
     public record PayoutDestinationRequest(
         [property: Required, StringLength(100)] string PartnerCode,
@@ -144,9 +145,9 @@ public class TenantPaymentAccountsService
             return (false, validationError, null);
 
         var now = DateTimeOffset.UtcNow;
-        var provider = await GetActiveThirdPartyProviderAsync(tenantId, ct);
+        var provider = await GetActivePayoutProviderAsync(tenantId, ct);
         if (provider is null)
-            return (false, "Configure an active third-party payout gateway before adding beneficiaries.", null);
+            return (false, "Configure an active business-wide payment gateway or enable a dedicated third-party gateway before adding beneficiaries.", null);
         var beneficiary = new TenantPaymentBeneficiary
         {
             Id = Guid.NewGuid(),
@@ -185,12 +186,12 @@ public class TenantPaymentAccountsService
         if (validationError is not null)
             return (false, validationError, ToBeneficiaryDto(beneficiary));
 
+        var provider = await GetActivePayoutProviderAsync(tenantId, ct);
+        if (provider is null)
+            return (false, "Configure an active business-wide payment gateway or enable a dedicated third-party gateway before updating beneficiaries.", ToBeneficiaryDto(beneficiary));
         beneficiary.Category = request.Category.Trim().ToLowerInvariant();
         beneficiary.StaffMemberId = request.StaffMemberId;
         beneficiary.Label = request.Label.Trim();
-        var provider = await GetActiveThirdPartyProviderAsync(tenantId, ct);
-        if (provider is null)
-            return (false, "Configure an active third-party payout gateway before updating beneficiaries.", ToBeneficiaryDto(beneficiary));
         beneficiary.Provider = provider.Value.ToString().ToLowerInvariant();
         beneficiary.PaypartnerCode = request.PartnerCode.Trim();
         beneficiary.AccountType = request.AccountType.Trim().ToLowerInvariant();
@@ -263,6 +264,8 @@ public class TenantPaymentAccountsService
             return "Salary beneficiaries must be linked to a staff member.";
         }
 
+        if (await GetActivePayoutProviderAsync(tenantId, ct) is null)
+            return "Configure an active business-wide payment gateway or enable a dedicated third-party gateway before managing beneficiaries.";
         var partners = await GetPayoutPartnersAsync(tenantId, ct);
         var partner = partners.FirstOrDefault(item =>
             string.Equals(item.PaypartnerCode, partnerCode, StringComparison.OrdinalIgnoreCase));
@@ -344,7 +347,7 @@ public class TenantPaymentAccountsService
 
     public async Task<IReadOnlyList<EganowPartner>> GetPayoutPartnersAsync(Guid tenantId, CancellationToken ct)
     {
-        var gateway = await GetActiveThirdPartyGatewayAsync(tenantId, ct);
+        var gateway = await GetActivePayoutGatewayAsync(tenantId, ct);
         if (gateway is null)
             return [];
         return (await gateway.GetPartnersAsync("GH0233", true, ct))
@@ -372,7 +375,7 @@ public class TenantPaymentAccountsService
         Guid tenantId, PayoutRequest request, string initiatedBy, CancellationToken ct,
         bool createAccountingDraft = true,
         bool isPayrollSalary = false,
-        bool useThirdPartyGateway = true)
+        bool useSavedBeneficiary = true)
     {
         if (request.IdempotencyKey == Guid.Empty)
             return (false, "A unique idempotency key is required.", null);
@@ -403,18 +406,18 @@ public class TenantPaymentAccountsService
             return (true, null, ToPayoutDto(existing));
         }
 
-        var gatewayConfig = useThirdPartyGateway
-            ? await GetActiveThirdPartyGatewayConfigAsync(tenantId, ct)
+        var gatewayConfig = useSavedBeneficiary
+            ? await GetActivePayoutGatewayConfigAsync(tenantId, ct)
             : await GetActiveGatewayConfigAsync(tenantId, ct);
         if (gatewayConfig is null || string.IsNullOrWhiteSpace(gatewayConfig.WebhookUrl))
-            return (false, useThirdPartyGateway
-                ? "Configure an active third-party payment gateway and callback URL before paying beneficiaries."
-                : "Active collection gateway credentials and a callback URL are required for automatic settlement.", null);
+            return (false, useSavedBeneficiary
+                ? "Configure an active business-wide payment gateway or enable a dedicated third-party gateway, and configure its callback URL before paying beneficiaries."
+                : "Active business-wide gateway credentials and a callback URL are required for automatic settlement.", null);
         var provider = gatewayConfig.Provider.ToString().ToLowerInvariant();
-        var account = useThirdPartyGateway
-            ? null
-            : await _db.TenantPaymentAccounts
-                .FirstOrDefaultAsync(item => item.TenantId == tenantId && item.Provider == provider, ct);
+        var account = gatewayConfig.ConfigurationPurpose == "collection"
+            ? await _db.TenantPaymentAccounts
+                .FirstOrDefaultAsync(item => item.TenantId == tenantId && item.Provider == provider, ct)
+            : null;
         var beneficiary = request.BeneficiaryId.HasValue
             ? await _db.TenantPaymentBeneficiaries.FirstOrDefaultAsync(
                 item => item.TenantId == tenantId && item.Id == request.BeneficiaryId.Value && item.IsActive, ct)
@@ -426,12 +429,12 @@ public class TenantPaymentAccountsService
                 || isPayrollSalary && !beneficiary.StaffMemberId.HasValue))
             return (false, "Salary beneficiaries can only be paid through the Payroll bulk payout workflow.", null);
         if (beneficiary is not null && !string.Equals(beneficiary.Provider, provider, StringComparison.OrdinalIgnoreCase))
-            return (false, $"This beneficiary is configured for {beneficiary.Provider}, not the active third-party {provider} gateway.", null);
-        if (useThirdPartyGateway && beneficiary is null)
+            return (false, $"This beneficiary is configured for {beneficiary.Provider}, not the selected payout provider {provider}. Update the beneficiary's payout partner for the selected provider.", null);
+        if (useSavedBeneficiary && beneficiary is null)
             return (false, "Select a saved third-party beneficiary for this payment.", null);
-        if (!useThirdPartyGateway && account is null)
+        if (!useSavedBeneficiary && account is null)
             return (false, "Sync the collection gateway balances before requesting an automatic settlement.", null);
-        if (!useThirdPartyGateway && beneficiary is null && account is not null
+        if (!useSavedBeneficiary && beneficiary is null && account is not null
             && (string.IsNullOrWhiteSpace(account.PayoutPartnerCode)
                 || string.IsNullOrWhiteSpace(account.PayoutAccountType)
                 || string.IsNullOrWhiteSpace(account.PayoutAccountName)
@@ -474,15 +477,15 @@ public class TenantPaymentAccountsService
             return (false, $"Could not verify the current {provider} balances. Sync balances and try again.", null);
         var availablePayoutBalance = balances.PayoutAvailableBalance ?? balances.PayoutBalance;
         if (availablePayoutBalance < request.Amount)
-            return (false, gateway.SupportsInternalTransfers && !useThirdPartyGateway
+            return (false, gateway.SupportsInternalTransfers && gatewayConfig.ConfigurationPurpose == "collection"
                 ? $"Insufficient payout balance. Available: {availablePayoutBalance:0.00} {balances.PayoutCurrency}. Transfer funds from Collection to Payout first."
                 : $"Insufficient {provider} payout balance. Available: {availablePayoutBalance:0.00} {balances.PayoutCurrency}.", null);
         if (!string.Equals(destinationCurrency, balances.PayoutCurrency, StringComparison.OrdinalIgnoreCase))
             return (false, $"Beneficiary currency {destinationCurrency} does not match the {provider} payout balance currency {balances.PayoutCurrency}.", null);
 
-        if (!useThirdPartyGateway)
+        if (gatewayConfig.ConfigurationPurpose == "collection" && account is not null)
         {
-            UpdateAccountBalances(account!, balances);
+            UpdateAccountBalances(account, balances);
         }
 
         var transactionId = gatewayConfig.Provider == PaymentGatewayProvider.Eganow
@@ -535,8 +538,8 @@ public class TenantPaymentAccountsService
         if (result.Status is "successful" or "failed" or "expired" or "cancelled")
             payout.CompletedAt = payout.UpdatedAt;
         var balancesAfterPayout = await gateway.GetAccountBalancesAsync(ct);
-        if (!useThirdPartyGateway && balancesAfterPayout is not null)
-            UpdateAccountBalances(account!, balancesAfterPayout);
+        if (gatewayConfig.ConfigurationPurpose == "collection" && account is not null && balancesAfterPayout is not null)
+            UpdateAccountBalances(account, balancesAfterPayout);
         await _db.SaveChangesAsync(ct);
         var isSalaryPayout = payout.BeneficiaryId.HasValue
             && await _db.TenantPaymentBeneficiaries.AsNoTracking().AnyAsync(
@@ -735,7 +738,7 @@ public class TenantPaymentAccountsService
 
         var payout = await InitiatePayoutAsync(tenantId,
             new PayoutRequest(payment.Id, payment.Amount, $"Automatic settlement for payment {payment.Id:N}", order.VenueId),
-            "automatic", ct, useThirdPartyGateway: false);
+            "automatic", ct, useSavedBeneficiary: false);
         settlement.PayoutId = payout.Payout?.Id;
         settlement.Status = payout.Success
             ? payout.Payout?.Status == "successful" ? "completed" : "payout_pending"
@@ -973,15 +976,15 @@ public class TenantPaymentAccountsService
     /// account for an external payout. Returns an error message if not.
     /// </summary>
     public async Task<string?> ValidatePayoutBalanceAsync(
-        Guid tenantId, decimal amount, CancellationToken ct, bool useThirdPartyGateway = false)
+        Guid tenantId, decimal amount, CancellationToken ct, bool useSelectedPayoutGateway = false)
     {
-        var config = useThirdPartyGateway
-            ? await GetActiveThirdPartyGatewayConfigAsync(tenantId, ct)
+        var config = useSelectedPayoutGateway
+            ? await GetActivePayoutGatewayConfigAsync(tenantId, ct)
             : await GetActiveGatewayConfigAsync(tenantId, ct);
         if (config is null)
-            return useThirdPartyGateway
-                ? "No active third-party payment gateway is configured."
-                : "No active collection payment gateway is configured.";
+            return useSelectedPayoutGateway
+                ? "No active business-wide or enabled dedicated third-party payment gateway is configured."
+                : "No active business-wide payment gateway is configured.";
         var gateway = _gatewayFactory.CreateGateway(config.Provider, ToPluggableConfig(config));
         var balances = await gateway.GetAccountBalancesAsync(ct);
         if (balances is null)
@@ -996,7 +999,7 @@ public class TenantPaymentAccountsService
     public async Task<ThirdPartyPayoutBalanceDto?> GetThirdPartyPayoutBalanceAsync(
         Guid tenantId, CancellationToken ct)
     {
-        var config = await GetActiveThirdPartyGatewayConfigAsync(tenantId, ct);
+        var config = await GetActivePayoutGatewayConfigAsync(tenantId, ct);
         if (config is null)
             return null;
         var gateway = _gatewayFactory.CreateGateway(config.Provider, ToPluggableConfig(config));
@@ -1007,7 +1010,8 @@ public class TenantPaymentAccountsService
                 config.Provider.ToString().ToLowerInvariant(),
                 balances.PayoutCurrency,
                 balances.PayoutBalance,
-                balances.PayoutAvailableBalance);
+                balances.PayoutAvailableBalance,
+                config.ConfigurationPurpose == "third_party");
     }
 
     private async Task<IPaymentGateway?> GetActiveGatewayAsync(Guid tenantId, CancellationToken ct)
@@ -1035,14 +1039,27 @@ public class TenantPaymentAccountsService
             .ThenBy(item => item.ServiceLabel)
             .FirstOrDefaultAsync(ct);
 
-    private async Task<IPaymentGateway?> GetActiveThirdPartyGatewayAsync(Guid tenantId, CancellationToken ct)
+    private async Task<TenantPaymentGatewayConfig?> GetActivePayoutGatewayConfigAsync(
+        Guid tenantId, CancellationToken ct)
     {
-        var config = await GetActiveThirdPartyGatewayConfigAsync(tenantId, ct);
+        var businessWideConfig = await GetActiveGatewayConfigAsync(tenantId, ct);
+        var dedicatedConfig = await GetActiveThirdPartyGatewayConfigAsync(tenantId, ct);
+        return ResolvePayoutGatewayConfig(businessWideConfig, dedicatedConfig);
+    }
+
+    internal static TenantPaymentGatewayConfig? ResolvePayoutGatewayConfig(
+        TenantPaymentGatewayConfig? businessWideConfig,
+        TenantPaymentGatewayConfig? dedicatedConfig) =>
+        dedicatedConfig?.IsThirdPartyPaymentActive == true ? dedicatedConfig : businessWideConfig;
+
+    private async Task<IPaymentGateway?> GetActivePayoutGatewayAsync(Guid tenantId, CancellationToken ct)
+    {
+        var config = await GetActivePayoutGatewayConfigAsync(tenantId, ct);
         return config is null ? null : _gatewayFactory.CreateGateway(config.Provider, ToPluggableConfig(config));
     }
 
-    private async Task<PaymentGatewayProvider?> GetActiveThirdPartyProviderAsync(Guid tenantId, CancellationToken ct) =>
-        (await GetActiveThirdPartyGatewayConfigAsync(tenantId, ct))?.Provider;
+    private async Task<PaymentGatewayProvider?> GetActivePayoutProviderAsync(Guid tenantId, CancellationToken ct) =>
+        (await GetActivePayoutGatewayConfigAsync(tenantId, ct))?.Provider;
 
     private static PluggableGatewayConfig ToPluggableConfig(TenantPaymentGatewayConfig config) =>
         new(config.TenantId, config.ApiUsername, config.ApiPassword, config.XAuth, config.WebhookUrl,

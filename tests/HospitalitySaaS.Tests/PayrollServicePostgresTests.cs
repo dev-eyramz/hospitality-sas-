@@ -285,10 +285,9 @@ public sealed class PayrollServicePostgresTests
             CreatedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow
         });
-        var thirdPartyGatewayConfigId = Guid.NewGuid();
-        db.TenantPaymentGatewayConfigs.Add(new TenantPaymentGatewayConfig
+        var thirdPartyGatewayConfig = new TenantPaymentGatewayConfig
         {
-            Id = thirdPartyGatewayConfigId,
+            Id = Guid.NewGuid(),
             TenantId = tenantId,
             Provider = PaymentGatewayProvider.Paystack,
             ConfigurationPurpose = "third_party",
@@ -297,15 +296,27 @@ public sealed class PayrollServicePostgresTests
             ApiPassword = "test-password",
             WebhookUrl = "https://test.invalid/paystack-callback",
             IsActive = false,
-            IsThirdPartyPaymentActive = true,
+            IsThirdPartyPaymentActive = false,
             CreatedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow
-        });
+        };
+        db.TenantPaymentGatewayConfigs.Add(thirdPartyGatewayConfig);
         await db.SaveChangesAsync();
 
         var paymentAccounts = new TenantPaymentAccountsService(
             db, gatewayFactory, new TestDataProtectionProvider());
         var salaryPayments = new PayrollSalaryPaymentService(db, paymentAccounts, service);
+        var defaultRouteBeneficiary = await paymentAccounts.CreateBeneficiaryAsync(
+            tenantId,
+            new TenantPaymentAccountsService.BeneficiaryRequest(
+                "supplier", "Default route test", "test-bank", "bank", "Default route test",
+                "5550101", "GHS"),
+            CancellationToken.None);
+        Assert.True(defaultRouteBeneficiary.Success, defaultRouteBeneficiary.Error);
+        Assert.Equal("eganow", defaultRouteBeneficiary.Beneficiary!.Provider);
+
+        thirdPartyGatewayConfig.IsThirdPartyPaymentActive = true;
+        await db.SaveChangesAsync();
         var missingBeneficiary = await salaryPayments.PayRunAsync(
             tenantId, recalculated.PayrollRunId.Value, new DateOnly(2026, 10, 31),
             retryFailed: false, "test-accountant", CancellationToken.None);
@@ -359,7 +370,7 @@ public sealed class PayrollServicePostgresTests
             .OrderBy(item => item.CreatedAt)
             .ToListAsync();
         Assert.Equal(2, payoutRecords.Count);
-        Assert.All(payoutRecords, item => Assert.Equal(thirdPartyGatewayConfigId, item.GatewayConfigId));
+        Assert.All(payoutRecords, item => Assert.Equal(thirdPartyGatewayConfig.Id, item.GatewayConfigId));
         Assert.NotEqual(payoutRecords[0].IdempotencyKey, payoutRecords[1].IdempotencyKey);
         Assert.Contains(payoutRecords, item => item.Status == "failed");
         Assert.Contains(payoutRecords, item => item.Status == "successful");

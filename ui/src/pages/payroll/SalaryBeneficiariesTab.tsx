@@ -114,7 +114,7 @@ export function SalaryBeneficiariesTab() {
           <span className="text-sm text-gray-500">Checking payout account...</span>
         ) : payoutAccount?.configured ? (
           <div className="rounded-lg border border-gray-200 px-4 py-3 text-sm">
-            <p className="font-medium text-gray-800">Active provider: {payoutAccount.provider}</p>
+            <p className="font-medium text-gray-800">Payout API: {payoutAccount.provider}</p>
             <p className="mt-1 text-gray-500">
               Available: {payoutAccount.availableBalance == null || !payoutAccount.currency
                 ? 'Not synced'
@@ -127,7 +127,7 @@ export function SalaryBeneficiariesTab() {
           </div>
         ) : (
           <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            No tenant payout account is configured. Configure the tenant's active payment gateway before paying salaries.
+            No payout API is available. Configure the tenant's business-wide payment API or ask a Platform Admin to enable the dedicated payout API before paying salaries.
           </p>
         )}
       </div>

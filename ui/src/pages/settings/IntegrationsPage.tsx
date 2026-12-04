@@ -950,7 +950,8 @@ function PaymentAccountsPanel() {
   return (
     <section className="space-y-5">
       <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-        Customer collections charge card or mobile money and credit the Eganow Collection account. Internal transfers move funds from Collection to Payout; external payouts debit Payout and send to the saved bank or mobile-money destination. Confirm each live money movement before submitting it.
+        Customer collections use the tenant's configured business-wide payment API. Where supported, internal transfers move funds from Collection to Payout; external payouts debit Payout and send to the saved bank or mobile-money destination. Confirm each live money movement before submitting it.
+        Supplier, salary, and other beneficiary payouts use the tenant's business-wide payment API by default. A Platform Admin can enable a dedicated payout API for a tenant.
         Provider/gateway credentials and platform payment configuration are managed by Platform Admins only.
       </div>
       {message && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">{message}</p>}
