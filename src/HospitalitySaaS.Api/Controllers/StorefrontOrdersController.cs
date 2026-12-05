@@ -31,7 +31,10 @@ public record StorefrontPlaceOrderDto(
     [param: Required] Guid VenueId,
     [property: JsonConverter(typeof(JsonStringEnumConverter))] FulfillmentType FulfillmentType,
     [param: Required, MinLength(1), MaxLength(50)] List<StorefrontOrderLineDto> Lines,
-    StorefrontDeliveryAddressDto? DeliveryAddress);
+    StorefrontDeliveryAddressDto? DeliveryAddress,
+    [param: Required, StringLength(120, MinimumLength = 1)] string CustomerName,
+    [param: Required, Phone, StringLength(40, MinimumLength = 1)] string CustomerPhone,
+    [param: Required, StringLength(20)] string PaymentMethod);
 
 public record StorefrontCollectionPaymentDto(
     [param: Required, StringLength(100)] string PartnerCode,
@@ -135,7 +138,8 @@ public sealed class StorefrontOrdersController : ControllerBase
     }
 
     private static PlaceStorefrontOrderRequest ToRequest(StorefrontPlaceOrderDto dto) =>
-        new(dto.VenueId, dto.FulfillmentType, ToLines(dto.Lines), ToAddress(dto.DeliveryAddress));
+        new(dto.VenueId, dto.FulfillmentType, ToLines(dto.Lines), ToAddress(dto.DeliveryAddress),
+            dto.CustomerName, dto.CustomerPhone, dto.PaymentMethod);
 
     private static List<StorefrontOrderLineRequest> ToLines(IEnumerable<StorefrontOrderLineDto> lines) =>
         lines.Select(line => new StorefrontOrderLineRequest(line.MenuItemId, line.Quantity, line.Notes)).ToList();

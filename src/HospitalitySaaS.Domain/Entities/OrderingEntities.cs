@@ -271,6 +271,7 @@ public class Order : IMustHaveTenant
     public decimal Total { get; set; }
     public Guid? ServedByStaffMemberId { get; set; }
     public PaymentStatus PaymentStatus { get; set; } = PaymentStatus.Unpaid;
+    public string? PaymentMethod { get; set; }
     public string? ExternalChannel { get; set; }
     public string? ExternalOrderId { get; set; }
 

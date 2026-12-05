@@ -142,7 +142,7 @@ export function KitchenPage() {
   const [venueId, setVenueId] = useState('');
   const [stationFilter, setStationFilter] = useState('');
   const [productionDate, setProductionDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const { data: tickets, loading, error: ticketsError, refresh: refreshTickets } = useApi(
+  const { data: tickets, loading, error: ticketsError, refreshInBackground: refreshTicketsInBackground } = useApi(
     () => kitchenApi.listTickets({
       venueId: venueId || undefined,
       stationId: stationFilter && stationFilter !== 'unrouted' ? stationFilter : undefined,
@@ -152,17 +152,17 @@ export function KitchenPage() {
     [venueId, stationFilter],
     !!venueId
   );
-  const { data: productionTickets, loading: productionLoading, error: productionError, refresh: refreshProduction } = useApi(
+  const { data: productionTickets, loading: productionLoading, error: productionError, refresh: refreshProduction, refreshInBackground: refreshProductionInBackground } = useApi(
     () => kitchenApi.listTickets({ venueId, date: productionDate, activeOnly: false }),
     [venueId, productionDate],
     !!venueId
   );
-  const { data: stations, error: stationsError, refresh: refreshStations } = useApi(
+  const { data: stations, error: stationsError, refresh: refreshStations, refreshInBackground: refreshStationsInBackground } = useApi(
     () => kitchenApi.listStations(venueId),
     [venueId],
     !!venueId
   );
-  const { data: venueTimingSettings, error: timingSettingsError, refresh: refreshVenueTimingSettings } = useApi(
+  const { data: venueTimingSettings, error: timingSettingsError, refresh: refreshVenueTimingSettings, refreshInBackground: refreshVenueTimingSettingsInBackground } = useApi(
     () => kitchenApi.getTimingSettings(venueId),
     [venueId],
     !!venueId
@@ -172,30 +172,32 @@ export function KitchenPage() {
     [venueId],
     !!venueId,
   );
-  const { data: inventoryPage, refresh: refreshInventory } = useApi(
+  const { data: inventoryPage, refresh: refreshInventory, refreshInBackground: refreshInventoryInBackground } = useApi(
     () => inventoryApi.list({ venueId, page: 1, pageSize: 200 }),
     [venueId],
     !!venueId,
   );
-  const { data: productionEntries, refresh: refreshProductionEntries } = useApi(
+  const { data: productionEntries, refresh: refreshProductionEntries, refreshInBackground: refreshProductionEntriesInBackground } = useApi(
     () => kitchenApi.listProduction(venueId, productionDate),
     [venueId, productionDate],
     !!venueId,
   );
-  const { data: manualTickets, refresh: refreshManualTickets } = useApi(
+  const { data: manualTickets, refresh: refreshManualTickets, refreshInBackground: refreshManualTicketsInBackground } = useApi(
     () => kitchenApi.listManualTickets(venueId),
     [venueId],
     !!venueId,
   );
-  const { data: teamMessages, refresh: refreshTeamMessages } = useApi(
+  const { data: teamMessages, refresh: refreshTeamMessages, refreshInBackground: refreshTeamMessagesInBackground } = useApi(
     () => kitchenApi.listTeamMessages(venueId),
     [venueId],
     !!venueId,
   );
   const error = ticketsError || stationsError || timingSettingsError;
   const refresh = () => Promise.all([
-    refreshTickets(), refreshProduction(), refreshStations(), refreshVenueTimingSettings(), refreshProductionEntries(),
-    refreshManualTickets(), refreshTeamMessages(), refreshInventory(),
+    refreshTicketsInBackground(), refreshProductionInBackground(),
+    refreshStationsInBackground(), refreshVenueTimingSettingsInBackground(),
+    refreshProductionEntriesInBackground(), refreshManualTicketsInBackground(),
+    refreshTeamMessagesInBackground(), refreshInventoryInBackground(),
   ]);
   const productionSummary = useMemo(
     () => summarizeProduction(productionTickets ?? []),
@@ -203,16 +205,25 @@ export function KitchenPage() {
   );
   useEffect(() => {
     if (!venueId) return;
-    const timer = window.setInterval(() => {
-      void refreshTickets();
-      void refreshProduction();
-      void refreshProductionEntries();
-      void refreshManualTickets();
-      void refreshTeamMessages();
-      void refreshInventory();
-    }, 10000);
-    return () => window.clearInterval(timer);
-  }, [venueId, refreshTickets, refreshProduction, refreshProductionEntries, refreshManualTickets, refreshTeamMessages, refreshInventory]);
+    let active = true;
+    let timer: number;
+    const poll = async () => {
+      await Promise.all([
+        refreshTicketsInBackground(),
+        refreshProductionInBackground(),
+        refreshProductionEntriesInBackground(),
+        refreshManualTicketsInBackground(),
+        refreshTeamMessagesInBackground(),
+        refreshInventoryInBackground(),
+      ]);
+      if (active) timer = window.setTimeout(() => void poll(), 10000);
+    };
+    timer = window.setTimeout(() => void poll(), 10000);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [venueId, refreshTicketsInBackground, refreshProductionInBackground, refreshProductionEntriesInBackground, refreshManualTicketsInBackground, refreshTeamMessagesInBackground, refreshInventoryInBackground]);
   const venueSelector = (
     <div className="flex items-center gap-4">
       <label className="text-sm font-medium text-gray-700">Venue:</label>
@@ -274,7 +285,7 @@ export function KitchenPage() {
     try {
       await kitchenApi.updateTimingSettings(venueId, { warningThresholdMinutes, lateThresholdMinutes });
       await refreshVenueTimingSettings();
-      await refreshTickets();
+      await refreshTicketsInBackground();
       setSuccessMsg('Unrouted ticket thresholds saved.');
       setTimeout(() => setSuccessMsg(null), 3000);
     } catch (err) {
@@ -589,8 +600,8 @@ export function KitchenPage() {
   };
 
   if (!venueId) return <div className="space-y-6">{venueSelector}</div>;
-  if (loading) return <div className="space-y-6">{venueSelector}<LoadingSpinner message="Loading kitchen display..." /></div>;
-  if (error) return <div className="space-y-6">{venueSelector}<ErrorBanner error={error} onRetry={refresh} /></div>;
+  if (loading && tickets === null) return <div className="space-y-6">{venueSelector}<LoadingSpinner message="Loading kitchen display..." /></div>;
+  if (error && tickets === null) return <div className="space-y-6">{venueSelector}<ErrorBanner error={error} onRetry={refresh} /></div>;
 
   const activeTickets = (tickets ?? []).filter(t => t.status !== 'Bumped' && t.status !== 'Voided');
   const allStations = stations ?? [];
@@ -599,6 +610,7 @@ export function KitchenPage() {
     <div className="space-y-6">
       {venueSelector}
 
+      {error && <ErrorBanner error={error} onRetry={refresh} />}
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
       {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 

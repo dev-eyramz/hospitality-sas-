@@ -64,6 +64,9 @@ interface CheckoutDraft {
   cart: Record<string, number>;
   selectedVenueId: string | null;
   fulfillmentType: 'Pickup' | 'Delivery';
+  customerName: string;
+  customerPhone: string;
+  paymentMethod: 'cash' | 'mobile_money' | 'card';
   deliveryAddress: {
     street: string; city: string; region: string; postalCode: string; country: string; notes: string;
     latitude: number | null; longitude: number | null;
@@ -95,6 +98,11 @@ function readCheckoutDraft(state: unknown): CheckoutDraft | null {
     cart,
     selectedVenueId: typeof raw.selectedVenueId === 'string' ? raw.selectedVenueId : null,
     fulfillmentType: raw.fulfillmentType === 'Delivery' ? 'Delivery' : 'Pickup',
+    customerName: typeof raw.customerName === 'string' ? raw.customerName : '',
+    customerPhone: typeof raw.customerPhone === 'string' ? raw.customerPhone : '',
+    paymentMethod: raw.paymentMethod === 'cash' || raw.paymentMethod === 'card'
+      ? raw.paymentMethod
+      : 'mobile_money',
     deliveryAddress: {
       street: addressValue('street'),
       city: addressValue('city'),
@@ -172,6 +180,9 @@ export function BrowsePage() {
   // state while the customer requests an account or signs in.
   const [cart, setCart] = useState<Record<string, number>>(initialCheckoutDraft?.cart ?? {});
   const [fulfillmentType, setFulfillmentType] = useState<'Pickup' | 'Delivery'>(initialCheckoutDraft?.fulfillmentType ?? 'Pickup');
+  const [customerName, setCustomerName] = useState(initialCheckoutDraft?.customerName ?? '');
+  const [customerPhone, setCustomerPhone] = useState(initialCheckoutDraft?.customerPhone ?? '');
+  const [paymentMethod, setPaymentMethod] = useState<CheckoutDraft['paymentMethod']>(initialCheckoutDraft?.paymentMethod ?? 'mobile_money');
   const [deliveryAddress, setDeliveryAddress] = useState(initialCheckoutDraft?.deliveryAddress ?? {
     street: '', city: '', region: '', postalCode: '', country: '', notes: '', latitude: null, longitude: null,
   });
@@ -368,6 +379,9 @@ export function BrowsePage() {
         cart,
         selectedVenueId,
         fulfillmentType,
+        customerName,
+        customerPhone,
+        paymentMethod,
         deliveryAddress,
         saveAsRecurring,
       } satisfies CheckoutDraft,
@@ -384,6 +398,14 @@ export function BrowsePage() {
       return;
     }
     if (!selectedVenueId || cartLines.length === 0) return;
+    if (!customerName.trim()) {
+      setOrderError('Enter the name for this order.');
+      return;
+    }
+    if (!customerPhone.trim()) {
+      setOrderError('Enter a phone number for order updates.');
+      return;
+    }
     if (fulfillmentType === 'Delivery' && !deliveryAddress.street.trim()) {
       setOrderError('Street address is required for delivery orders.');
       return;
@@ -410,6 +432,9 @@ export function BrowsePage() {
         venueId: selectedVenueId,
         fulfillmentType,
         lines,
+        customerName: customerName.trim(),
+        customerPhone: customerPhone.trim(),
+        paymentMethod,
         deliveryAddress: address,
       });
 
@@ -433,9 +458,15 @@ export function BrowsePage() {
 
       setCart({});
       setSaveAsRecurring(false);
-      setPaymentOrderId(order.orderId);
-      setOrderConfirmation(templateWarning ??
-        `Order placed (#${order.orderId.slice(0, 8)}). Complete payment to finish checkout.`);
+      if (paymentMethod === 'cash') {
+        setPaymentOrderId(null);
+        setOrderConfirmation(templateWarning ??
+          `Order placed (#${order.orderId.slice(0, 8)}). Pay cash ${fulfillmentType === 'Delivery' ? 'when your order arrives' : 'when you pick it up'}.`);
+      } else {
+        setPaymentOrderId(order.orderId);
+        setOrderConfirmation(templateWarning ??
+          `Order placed (#${order.orderId.slice(0, 8)}). Continue with ${paymentMethod === 'card' ? 'card' : 'mobile money'} payment.`);
+      }
     } catch (err) {
       setOrderError(err instanceof Error ? err.message : 'Could not place the order.');
     } finally {
@@ -808,6 +839,7 @@ export function BrowsePage() {
       {paymentOrderId && (
         <CustomerPaymentPanel
           orderId={paymentOrderId}
+          initialPaymentType={paymentMethod === 'card' ? 'CARD' : 'MOMO'}
           onClose={() => setPaymentOrderId(null)}
           onPaymentUpdate={payment => setOrderConfirmation(
             ['successful', 'succeeded'].includes(payment.status.toLowerCase())
@@ -892,6 +924,45 @@ export function BrowsePage() {
                 <option value="Pickup">Pickup</option>
                 <option value="Delivery">Delivery</option>
               </select>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="text-sm text-gray-700">
+                Name
+                <input
+                  required
+                  autoComplete="name"
+                  maxLength={120}
+                  className="mt-1 w-full rounded-lg border px-3 py-2 text-sm"
+                  value={customerName}
+                  onChange={event => setCustomerName(event.target.value)}
+                  placeholder="Name for this order"
+                />
+              </label>
+              <label className="text-sm text-gray-700">
+                Phone number
+                <input
+                  required
+                  type="tel"
+                  autoComplete="tel"
+                  maxLength={40}
+                  className="mt-1 w-full rounded-lg border px-3 py-2 text-sm"
+                  value={customerPhone}
+                  onChange={event => setCustomerPhone(event.target.value)}
+                  placeholder="For order updates"
+                />
+              </label>
+              <label className="text-sm text-gray-700 sm:col-span-2">
+                Payment method
+                <select
+                  value={paymentMethod}
+                  onChange={event => setPaymentMethod(event.target.value as CheckoutDraft['paymentMethod'])}
+                  className="mt-1 w-full rounded-lg border px-3 py-2 text-sm"
+                >
+                  <option value="mobile_money">Mobile Money</option>
+                  <option value="card">Card</option>
+                  <option value="cash">Cash on {fulfillmentType === 'Delivery' ? 'delivery' : 'pickup'}</option>
+                </select>
+              </label>
             </div>
             {fulfillmentType === 'Delivery' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

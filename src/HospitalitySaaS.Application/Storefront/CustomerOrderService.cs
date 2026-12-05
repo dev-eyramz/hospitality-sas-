@@ -22,7 +22,10 @@ public record PlaceStorefrontOrderRequest(
     Guid VenueId,
     FulfillmentType FulfillmentType,
     List<StorefrontOrderLineRequest> Lines,
-    StorefrontDeliveryAddressRequest? DeliveryAddress = null);
+    StorefrontDeliveryAddressRequest? DeliveryAddress = null,
+    string? CustomerName = null,
+    string? CustomerPhone = null,
+    string? PaymentMethod = null);
 
 public record CreateRecurringTemplateRequest(
     Guid VenueId,
@@ -140,13 +143,14 @@ public class CustomerOrderService
             FulfillmentType: request.FulfillmentType,
             Channel: OrderChannel.Online,
             Lines: request.Lines.Select(l => new OrderLineRequest(l.MenuItemId, l.Quantity, l.Notes)).ToList(),
-            CustomerName: $"{account.FirstName} {account.LastName}".Trim(),
-            CustomerPhone: account.Phone,
+            CustomerName: request.CustomerName?.Trim(),
+            CustomerPhone: request.CustomerPhone?.Trim(),
             DeliveryAddress: request.DeliveryAddress is null ? null : new DeliveryAddressRequest(
                 request.DeliveryAddress.Street, request.DeliveryAddress.City, request.DeliveryAddress.Region,
                 request.DeliveryAddress.PostalCode, request.DeliveryAddress.Country, request.DeliveryAddress.Notes,
                 request.DeliveryAddress.Latitude, request.DeliveryAddress.Longitude),
-            CustomerAccountId: account.Id);
+            CustomerAccountId: account.Id,
+            PaymentMethod: request.PaymentMethod);
 
         return await _orderService.PlaceOrderAsync(orderRequest, ct);
     }
@@ -165,7 +169,11 @@ public class CustomerOrderService
             .ThenByDescending(o => o.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Select(o => new { o.Id, o.OrderNumber, o.VenueId, o.Status, o.FulfillmentType, o.PlacedAt, o.ReadyAt, o.CompletedAt, o.Total, o.PaymentStatus })
+            .Select(o => new
+            {
+                o.Id, o.OrderNumber, o.VenueId, o.Status, o.FulfillmentType, o.PlacedAt, o.ReadyAt,
+                o.CompletedAt, o.Total, o.PaymentStatus, o.PaymentMethod, o.CustomerName, o.CustomerPhone
+            })
             .ToListAsync(ct);
 
         var orderIds = rows.Select(order => order.Id).ToList();
@@ -194,7 +202,9 @@ public class CustomerOrderService
             Status = o.Status.ToString(),
             FulfillmentType = o.FulfillmentType.ToString(),
             o.PlacedAt, o.ReadyAt, o.CompletedAt, o.Total,
+            o.CustomerName, o.CustomerPhone,
             PaymentStatus = o.PaymentStatus.ToString(),
+            o.PaymentMethod,
             DeliveryStatus = latestDeliveries.TryGetValue(o.Id, out var delivery)
                 ? delivery.Status.ToString()
                 : null,

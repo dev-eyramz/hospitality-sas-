@@ -138,8 +138,8 @@ export function ShiftsPage() {
                 const staffMember = activeStaff.find(s => s.id === a.staffMemberId);
                 return (
                   <tr key={a.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4 text-sm font-medium">{a.label || a.shiftId.slice(0, 8)}</td>
-                    <td className="px-6 py-4 text-sm">{staffMember ? `${staffMember.firstName} ${staffMember.lastName}` : a.staffMemberId.slice(0, 8)}</td>
+                    <td className="px-6 py-4 text-sm font-medium">{a.label || 'Shift unavailable'}</td>
+                    <td className="px-6 py-4 text-sm">{staffMember ? `${staffMember.firstName} ${staffMember.lastName}` : 'Staff profile unavailable'}</td>
                     <td className="px-6 py-4 text-sm text-gray-600">{new Date(a.startsAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
                     <td className="px-6 py-4"><span className={`badge ${assignmentStatusBadge[a.status] ?? 'bg-gray-100 text-gray-700'}`}>{a.status}</span></td>
                     <td className="px-6 py-4 text-right">
@@ -222,8 +222,13 @@ export function ShiftsPage() {
 export function ShiftSwapsPage() {
   const { user } = useAuth();
   const [venueId, setVenueId] = useState('');
-  const { data: staff, loading, error, refresh } = useApi(
+  const { data: staff, loading: staffLoading, error: staffError, refresh: refreshStaff } = useApi(
     () => staffApi.list({ venueId }),
+    [venueId],
+    !!venueId
+  );
+  const { data: assignments, loading: assignmentsLoading, error: assignmentsError, refresh: refreshAssignments } = useApi(
+    () => shiftAssignmentsApi.list({ venueId, pageSize: 100 }),
     [venueId],
     !!venueId
   );
@@ -231,6 +236,9 @@ export function ShiftSwapsPage() {
     () => shiftSwapsApi.list(),
     []
   );
+  const loading = staffLoading || assignmentsLoading;
+  const error = staffError || assignmentsError;
+  const refresh = () => Promise.all([refreshStaff(), refreshAssignments()]);
 
   const [showModal, setShowModal] = useState(false);
   const [form, setForm] = useState({ shiftAssignmentId: '', requestingStaffId: '', targetStaffId: '' });
@@ -346,7 +354,11 @@ export function ShiftSwapsPage() {
   if (error) return <div className="space-y-6">{venueSelector}<ErrorBanner error={error} onRetry={refresh} /></div>;
 
   const activeStaff = (staff ?? []).filter(s => s.employmentStatus === 'Active');
+  const eligibleAssignments = (assignments ?? []).filter(assignment =>
+    assignment.status === 'Scheduled' && activeStaff.some(member => member.id === assignment.staffMemberId)
+  );
   const allSwaps = swaps ?? [];
+  const selectedRequester = activeStaff.find(member => member.id === form.requestingStaffId);
 
   return (
     <div className="space-y-6">
@@ -373,6 +385,7 @@ export function ShiftSwapsPage() {
             <thead><tr className="border-b border-gray-200 bg-gray-50">
               <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Requester</th>
               <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Target</th>
+              <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Shift</th>
               <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Status</th>
               <th className="text-left text-xs font-medium text-gray-500 uppercase px-6 py-3">Created</th>
               <th className="px-6 py-3"></th>
@@ -381,13 +394,18 @@ export function ShiftSwapsPage() {
               {allSwaps.map(swap => {
                 const requester = activeStaff.find(s => s.id === swap.requestingStaffId);
                 const target = activeStaff.find(s => s.id === swap.targetStaffId);
+                const assignment = (assignments ?? []).find(item => item.id === swap.shiftAssignmentId);
                 return (
                   <tr key={swap.id} className="hover:bg-gray-50">
                     <td className="px-6 py-4 text-sm">
-                      <div className="font-medium">{requester ? `${requester.firstName} ${requester.lastName}` : swap.requestingStaffId.slice(0, 8)}</div>
-                      <div className="font-mono text-xs text-gray-400">{swap.id.slice(0, 8)}…</div>
+                      <div className="font-medium">{requester ? `${requester.firstName} ${requester.lastName}` : 'Staff profile unavailable'}</div>
                     </td>
-                    <td className="px-6 py-4 text-sm">{target ? `${target.firstName} ${target.lastName}` : 'Any staff'}</td>
+                    <td className="px-6 py-4 text-sm">{swap.targetStaffId === null ? 'Any staff' : target ? `${target.firstName} ${target.lastName}` : 'Staff profile unavailable'}</td>
+                    <td className="px-6 py-4 text-sm">
+                      {assignment
+                        ? `${assignment.label || 'Shift'} · ${new Date(assignment.startsAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`
+                        : 'Shift details unavailable'}
+                    </td>
                     <td className="px-6 py-4"><span className={`badge ${swapStatusBadge[swap.status] ?? 'bg-gray-100 text-gray-700'}`}>{swap.status}</span></td>
                     <td className="px-6 py-4 text-sm text-gray-500">{new Date(swap.createdAt).toLocaleDateString()}</td>
                     <td className="px-6 py-4">
@@ -443,15 +461,37 @@ export function ShiftSwapsPage() {
           <div className="space-y-4">
             {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Shift Assignment ID</label>
-              <input value={form.shiftAssignmentId} onChange={e => setForm({ ...form, shiftAssignmentId: e.target.value })} className="input-field" placeholder="The shift assignment to swap" />
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">Scheduled Shift</label>
+              <select
+                value={form.shiftAssignmentId}
+                onChange={event => {
+                  const assignment = eligibleAssignments.find(item => item.id === event.target.value);
+                  setForm(current => ({
+                    ...current,
+                    shiftAssignmentId: assignment?.id ?? '',
+                    requestingStaffId: assignment?.staffMemberId ?? '',
+                    targetStaffId: assignment?.staffMemberId === current.targetStaffId ? '' : current.targetStaffId,
+                  }));
+                }}
+                className="input-field"
+                disabled={eligibleAssignments.length === 0}
+              >
+                <option value="">Select a scheduled shift...</option>
+                {eligibleAssignments.map(assignment => {
+                  const member = activeStaff.find(item => item.id === assignment.staffMemberId);
+                  const date = new Date(assignment.startsAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+                  return (
+                    <option key={assignment.id} value={assignment.id}>
+                      {assignment.label || 'Shift'} — {member ? `${member.firstName} ${member.lastName}` : 'Staff'} · {date}
+                    </option>
+                  );
+                })}
+              </select>
+              {eligibleAssignments.length === 0 && <p className="mt-1 text-sm text-gray-500">No scheduled shifts are available to swap.</p>}
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Requesting Staff</label>
-              <select value={form.requestingStaffId} onChange={e => setForm({ ...form, requestingStaffId: e.target.value })} className="input-field">
-                <option value="">Select staff member...</option>
-                {activeStaff.map(s => (<option key={s.id} value={s.id}>{s.firstName} {s.lastName}</option>))}
-              </select>
+              <span className="block text-sm font-medium text-gray-700 mb-1.5">Requesting Staff</span>
+              <p className="text-sm text-gray-700">{selectedRequester ? `${selectedRequester.firstName} ${selectedRequester.lastName}` : 'Choose a scheduled shift first.'}</p>
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Target Staff (optional)</label>

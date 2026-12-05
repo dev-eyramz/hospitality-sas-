@@ -22,10 +22,12 @@ interface CustomerPaymentStatus {
 
 export function CustomerPaymentPanel({
   orderId,
+  initialPaymentType = 'MOMO',
   onClose,
   onPaymentUpdate,
 }: {
   orderId: string;
+  initialPaymentType?: 'MOMO' | 'CARD';
   onClose: () => void;
   onPaymentUpdate: (result: PaymentResult) => void;
 }) {
@@ -34,7 +36,7 @@ export function CustomerPaymentPanel({
   const [partners, setPartners] = useState<CollectionPartner[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingError, setLoadingError] = useState('');
-  const [paymentType, setPaymentType] = useState<'MOMO' | 'CARD'>('MOMO');
+  const [paymentType, setPaymentType] = useState<'MOMO' | 'CARD'>(initialPaymentType);
   const [partnerCode, setPartnerCode] = useState('');
   const [phone, setPhone] = useState('');
   const [cardNumber, setCardNumber] = useState('');

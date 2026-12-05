@@ -17,6 +17,9 @@ interface OrderSummary {
   completedAt: string | null;
   total: number;
   paymentStatus: string;
+  customerName: string | null;
+  customerPhone: string | null;
+  paymentMethod: string | null;
   deliveryStatus?: string | null;
   riderLatitude?: number | null;
   riderLongitude?: number | null;
@@ -230,11 +233,15 @@ export function OrdersPage() {
                     <p className="text-xs text-gray-500">
                       {new Date(o.placedAt).toLocaleString()} · {o.fulfillmentType} · {o.total.toFixed(2)}
                     </p>
+                    <p className="text-xs text-gray-500">
+                      {o.paymentMethod ? `Payment: ${o.paymentMethod.replace('_', ' ')}` : 'Payment method not recorded'}
+                      {o.customerPhone ? ` · Contact: ${o.customerPhone}` : ''}
+                    </p>
                   </div>
                   <span className="text-sm text-gray-600">{statusLabel(o)}</span>
                 </div>
                 <Tracker order={o} />
-                {o.paymentStatus.toLowerCase() === 'unpaid' && o.status !== 'Cancelled' && (
+                {o.paymentStatus.toLowerCase() === 'unpaid' && o.status !== 'Cancelled' && o.paymentMethod !== 'cash' && (
                   <button
                     type="button"
                     onClick={() => setPaymentOrderId(o.id)}
@@ -242,6 +249,11 @@ export function OrdersPage() {
                   >
                     Pay now
                   </button>
+                )}
+                {o.paymentStatus.toLowerCase() === 'unpaid' && o.status !== 'Cancelled' && o.paymentMethod === 'cash' && (
+                  <p className="mt-3 text-sm text-gray-600">
+                    Pay cash {o.fulfillmentType === 'Delivery' ? 'when your order arrives' : 'when you pick it up'}.
+                  </p>
                 )}
                 {o.status === 'Ready' && !['Assigned', 'InTransit', 'Delivered'].includes(o.deliveryStatus ?? '') && (
                   <p className="text-sm text-green-700 mt-2">
@@ -304,6 +316,7 @@ export function OrdersPage() {
       {paymentOrderId && (
         <CustomerPaymentPanel
           orderId={paymentOrderId}
+          initialPaymentType={orders.find(order => order.id === paymentOrderId)?.paymentMethod === 'card' ? 'CARD' : 'MOMO'}
           onClose={() => setPaymentOrderId(null)}
           onPaymentUpdate={payment => {
             setActionMessage(

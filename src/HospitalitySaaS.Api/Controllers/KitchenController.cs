@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Security.Claims;
+using HospitalitySaaS.Application.Deliveries;
 using HospitalitySaaS.Application.Kitchen;
 using HospitalitySaaS.Application.Inventory;
 using HospitalitySaaS.Application.Ordering;
@@ -77,16 +78,18 @@ public class KitchenController : ControllerBase
     private readonly ITenantContext _tenantContext;
     private readonly KitchenTicketService _ticketService;
     private readonly OrderService _orderService;
+    private readonly DeliveryService _deliveryService;
     private readonly InventoryService _inventoryService;
 
     public KitchenController(
         AppDbContext db, ITenantContext tenantContext, KitchenTicketService ticketService,
-        OrderService orderService, InventoryService inventoryService)
+        OrderService orderService, DeliveryService deliveryService, InventoryService inventoryService)
     {
         _db = db;
         _tenantContext = tenantContext;
         _ticketService = ticketService;
         _orderService = orderService;
+        _deliveryService = deliveryService;
         _inventoryService = inventoryService;
     }
 
@@ -812,6 +815,24 @@ public class KitchenController : ControllerBase
             {
                 await transaction.RollbackAsync(ct);
                 return Conflict(new { error = $"Ready ticket update failed to advance its order: {orderUpdate.Error}" });
+            }
+
+            if (order.FulfillmentType == FulfillmentType.Delivery
+                && !await _db.Deliveries.AnyAsync(delivery => delivery.OrderId == order.Id, ct))
+            {
+                var deliveryResult = await _deliveryService.CreateAsync(
+                    new CreateDeliveryRequest(
+                        order.Id,
+                        order.VenueId,
+                        DeliveryService.FormatDeliveryAddress(order),
+                        order.DeliveryLatitude,
+                        order.DeliveryLongitude),
+                    ct);
+                if (!deliveryResult.Success)
+                {
+                    await transaction.RollbackAsync(ct);
+                    return Conflict(new { error = $"Order is ready, but its delivery could not be queued: {deliveryResult.Error}" });
+                }
             }
         }
 

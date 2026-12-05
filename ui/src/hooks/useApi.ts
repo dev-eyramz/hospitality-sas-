@@ -21,13 +21,22 @@ export function useApi<T>(fetcher: () => Promise<T>, deps: unknown[] = [], enabl
     error: null,
   });
 
-  const execute = useCallback(async () => {
-    setState(prev => ({ ...prev, loading: true, error: null }));
+  const execute = useCallback(async (options?: { background?: boolean }) => {
+    const background = options?.background === true;
+    setState(prev => ({
+      ...prev,
+      loading: background && prev.data !== null ? prev.loading : true,
+      error: null,
+    }));
     try {
       const data = await fetcher();
       setState({ data, loading: false, error: null });
     } catch (err) {
-      setState({ data: null, loading: false, error: err instanceof Error ? err.message : 'Unknown error' });
+      setState(prev => ({
+        data: background ? prev.data : null,
+        loading: false,
+        error: err instanceof Error ? err.message : 'Unknown error',
+      }));
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
@@ -40,7 +49,10 @@ export function useApi<T>(fetcher: () => Promise<T>, deps: unknown[] = [], enabl
     }
   }, [execute, enabled]);
 
-  return { ...state, refresh: execute };
+  const refresh = useCallback(() => execute(), [execute]);
+  const refreshInBackground = useCallback(() => execute({ background: true }), [execute]);
+
+  return { ...state, refresh, refreshInBackground };
 }
 
 /**

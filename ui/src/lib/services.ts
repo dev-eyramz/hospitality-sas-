@@ -230,7 +230,7 @@ export interface CreateAssignmentRequest {
 }
 
 export const shiftAssignmentsApi = {
-  list: (params?: { venueId?: string; staffMemberId?: string; status?: string }) =>
+  list: (params?: { venueId?: string; staffMemberId?: string; status?: string; page?: number; pageSize?: number }) =>
     api.get<{ id: string; shiftId: string; staffMemberId: string; status: string; startsAt: string; endsAt: string; label: string; createdAt: string }[]>('/shift-assignments', stripUndefined(params)),
 
   get: (id: string) =>
@@ -628,6 +628,8 @@ export const kitchenApi = {
 export interface OrderSummary {
   id: string; orderNumber: string; fulfillmentType: string;
   status: string; total: number; placedAt: string;
+  customerName: string | null; customerPhone: string | null;
+  paymentMethod: string | null; paymentStatus: string;
 }
 export interface OrderWorkflowOptionsDto {
   statuses: string[];
@@ -641,7 +643,8 @@ export interface OrderDetail {
   id: string; orderNumber: string; fulfillmentType: string; channel: string;
   status: string; subtotal: number; tax: number; tipAmount: number;
   discountAmount: number; discountReason: string | null;
-  total: number; paymentStatus: string; placedAt: string;
+  total: number; paymentStatus: string; paymentMethod: string | null;
+  customerName: string | null; customerPhone: string | null; placedAt: string;
   lines: {
     id: string; menuItemNameSnapshot: string; quantity: number; unitPrice: number;
     lineTotal: number; taxAmount: number; isVoided: boolean; voidReason: string | null; notes: string | null;
@@ -660,7 +663,7 @@ export interface OrderSplitDto {
 export interface PlaceOrderRequest {
   venueId: string; fulfillmentType: string; channel: string;
   lines: { menuItemId: string; quantity: number; notes?: string }[];
-  diningTableId?: string; customerName?: string; customerPhone?: string;
+  diningTableId?: string; customerName: string; customerPhone: string; paymentMethod: string;
   deliveryAddress?: { street: string; city?: string; region?: string; postalCode?: string; country?: string; notes?: string };
   servedByStaffMemberId?: string;
 }
@@ -703,7 +706,13 @@ export const ordersApi = {
     api.post<void>(`/orders/${id}/comp`, { compedByStaffId, reason }),
 
   getReceipt: (id: string) =>
-    api.get<{ id: string; orderNumber: string; orderDate?: string; placedAt: string; customerName: string | null; lines: { menuItemNameSnapshot: string; quantity: number; unitPrice: number; lineTotal: number }[]; subtotal: number; tax: number; discountAmount: number; tipAmount: number; total: number; paymentStatus: string }>(`/orders/${id}/receipt`),
+    api.get<{
+      id: string; orderNumber: string; orderDate?: string; placedAt: string;
+      customerName: string | null; customerPhone: string | null; paymentMethod: string | null;
+      lines: { menuItemNameSnapshot: string; quantity: number; unitPrice: number; lineTotal: number }[];
+      subtotal: number; tax: number; discountAmount: number; tipAmount: number;
+      total: number; paymentStatus: string;
+    }>(`/orders/${id}/receipt`),
 
   listSplits: (orderId: string) =>
     api.get<OrderSplitDto[]>(`/orders/${orderId}/splits`),

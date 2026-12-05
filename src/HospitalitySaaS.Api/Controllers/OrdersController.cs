@@ -30,10 +30,11 @@ public record PlaceOrderDto(
     [property: JsonConverter(typeof(JsonStringEnumConverter))] OrderChannel Channel,
     List<OrderLineDto> Lines,
     Guid? DiningTableId,
-    string? CustomerName,
-    string? CustomerPhone,
+    [param: Required, StringLength(120)] string CustomerName,
+    [param: Required, Phone, StringLength(40)] string CustomerPhone,
     DeliveryAddressDto? DeliveryAddress,
-    Guid? ServedByStaffMemberId = null);
+    Guid? ServedByStaffMemberId = null,
+    [param: Required, StringLength(20)] string PaymentMethod = "cash");
 
 public record UpdateOrderStatusDto([property: JsonConverter(typeof(JsonStringEnumConverter))] OrderStatus NewStatus);
 public record CancelOrderDto(string Reason);
@@ -113,7 +114,8 @@ public class OrdersController : ControllerBase
                 dto.DeliveryAddress.Street, dto.DeliveryAddress.City, dto.DeliveryAddress.Region,
                 dto.DeliveryAddress.PostalCode, dto.DeliveryAddress.Country, dto.DeliveryAddress.Notes,
                 dto.DeliveryAddress.Latitude, dto.DeliveryAddress.Longitude),
-            dto.ServedByStaffMemberId);
+            dto.ServedByStaffMemberId,
+            PaymentMethod: dto.PaymentMethod);
 
         var result = await _orderService.PlaceOrderAsync(request, ct);
         return result.Success ? Ok(new { id = result.OrderId }) : Conflict(new { error = result.Error });
@@ -143,7 +145,10 @@ public class OrdersController : ControllerBase
             order.DiscountReason,
             order.Notes,
             order.Total,
+            order.CustomerName,
+            order.CustomerPhone,
             PaymentStatus = order.PaymentStatus.ToString(),
+            order.PaymentMethod,
             order.PlacedAt,
             Lines = order.LineItems.Select(l => new
             {
@@ -167,7 +172,7 @@ public class OrdersController : ControllerBase
                 o.Id, o.OrderNumber,
                 o.FulfillmentType,
                 o.Status,
-                o.Total, o.PlacedAt
+                o.Total, o.PlacedAt, o.CustomerName, o.CustomerPhone, o.PaymentMethod, o.PaymentStatus
             })
             .ToPagedResultAsync(page, ct);
 
@@ -177,7 +182,8 @@ public class OrdersController : ControllerBase
                 o.Id, o.OrderNumber,
                 FulfillmentType = o.FulfillmentType.ToString(),
                 Status = o.Status.ToString(),
-                o.Total, o.PlacedAt
+                o.Total, o.PlacedAt, o.CustomerName, o.CustomerPhone, o.PaymentMethod,
+                PaymentStatus = o.PaymentStatus.ToString()
             }).ToList(),
             pageResult.Page, pageResult.PageSize, pageResult.TotalCount);
 
@@ -358,6 +364,7 @@ public class OrdersController : ControllerBase
             order.OrderDate,
             order.PlacedAt,
             order.CustomerName,
+            order.CustomerPhone,
             Lines = order.LineItems.Where(l => !l.IsVoided)
                 .Select(l => new { l.MenuItemNameSnapshot, l.Quantity, l.UnitPrice, l.LineTotal }),
             order.Subtotal,
@@ -365,7 +372,8 @@ public class OrdersController : ControllerBase
             order.DiscountAmount,
             order.TipAmount,
             order.Total,
-            PaymentStatus = order.PaymentStatus.ToString()
+            PaymentStatus = order.PaymentStatus.ToString(),
+            order.PaymentMethod
         });
     }
 

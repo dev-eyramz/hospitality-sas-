@@ -167,12 +167,12 @@ public class DeliveryRiderService
         return new RiderAuthResult(true, null, rider.Id, token, expiresAt);
     }
 
-    public async Task<RiderDashboardDto> GetDashboardAsync(Guid riderId, CancellationToken ct)
+    public async Task<RiderDashboardDto?> GetDashboardAsync(Guid riderId, CancellationToken ct)
     {
         var rider = await _db.DeliveryRiderAccounts.AsNoTracking()
             .FirstOrDefaultAsync(account => account.Id == riderId && account.IsActive, ct);
         if (rider is null)
-            throw new InvalidOperationException("Rider account is unavailable.");
+            return null;
 
         var links = await _db.DeliveryRiderTenantLinks.AsNoTracking()
             .Where(link => link.RiderAccountId == riderId)

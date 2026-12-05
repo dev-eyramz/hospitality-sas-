@@ -1642,6 +1642,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<Order>().Property(o => o.FulfillmentType).HasConversion<string>();
         modelBuilder.Entity<Order>().Property(o => o.Status).HasConversion<string>();
         modelBuilder.Entity<Order>().Property(o => o.PaymentStatus).HasConversion<string>();
+        modelBuilder.Entity<Order>().Property(o => o.PaymentMethod).HasMaxLength(20);
         // phase4's original AppDbContext omitted this HasConversion<string>() for
         // OrderSplit.PaymentStatus even though 041_order_splits.sql defines the
         // column as TEXT with a CHECK constraint (same pattern as every other

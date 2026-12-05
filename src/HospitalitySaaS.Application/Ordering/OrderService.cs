@@ -34,7 +34,8 @@ public record PlaceOrderRequest(
     Guid? ServedByStaffMemberId = null,
     Guid? CustomerAccountId = null,
     string? ExternalChannel = null,
-    string? ExternalOrderId = null);
+    string? ExternalOrderId = null,
+    string? PaymentMethod = null);
 
 public record OrderOperationResult(bool Success, string? Error, Guid? OrderId = null);
 public record OrderWorkflowOptionsDto(
@@ -96,6 +97,10 @@ public class OrderService
 
         if (request.Lines.Count == 0)
             return new OrderOperationResult(false, "Order must have at least one line item.");
+
+        var paymentMethod = request.PaymentMethod?.Trim().ToLowerInvariant();
+        if (paymentMethod is not null && paymentMethod is not ("cash" or "mobile_money" or "card"))
+            return new OrderOperationResult(false, "Payment method must be cash, mobile_money, or card.");
 
         if (request.FulfillmentType == FulfillmentType.DineIn && request.DiningTableId is null)
             return new OrderOperationResult(false, "Dine-in orders require a table.");
@@ -254,6 +259,7 @@ public class OrderService
             CustomerName = request.CustomerName,
             CustomerPhone = request.CustomerPhone,
             ServedByStaffMemberId = request.ServedByStaffMemberId,
+            PaymentMethod = paymentMethod,
             ExternalChannel = request.ExternalChannel,
             ExternalOrderId = request.ExternalOrderId,
             DeliveryStreet = request.DeliveryAddress?.Street,

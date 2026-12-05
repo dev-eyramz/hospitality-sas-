@@ -81,7 +81,8 @@ public class DeliveryRidersController : ControllerBase
     public async Task<IActionResult> Dashboard(CancellationToken ct)
     {
         if (!TryGetRiderId(out var riderId)) return Unauthorized();
-        return Ok(await _service.GetDashboardAsync(riderId, ct));
+        var dashboard = await _service.GetDashboardAsync(riderId, ct);
+        return dashboard is null ? Unauthorized() : Ok(dashboard);
     }
 
     [HttpPost("deliveries/{deliveryId:guid}/claim")]

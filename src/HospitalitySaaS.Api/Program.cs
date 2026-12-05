@@ -31,7 +31,9 @@ using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Npgsql.EntityFrameworkCore;
@@ -843,6 +845,26 @@ try
 
         await next();
     });
+    if (!string.Equals(fileStorageProvider, "S3", StringComparison.OrdinalIgnoreCase))
+    {
+        var localUploadsPath = Path.GetFullPath(
+            builder.Configuration["FileStorage:LocalRootPath"]
+            ?? Path.Combine(AppContext.BaseDirectory, "wwwroot", "uploads"));
+        Directory.CreateDirectory(localUploadsPath);
+        var imageContentTypes = new FileExtensionContentTypeProvider();
+        imageContentTypes.Mappings.Clear();
+        imageContentTypes.Mappings[".jpg"] = "image/jpeg";
+        imageContentTypes.Mappings[".jpeg"] = "image/jpeg";
+        imageContentTypes.Mappings[".png"] = "image/png";
+        imageContentTypes.Mappings[".webp"] = "image/webp";
+        imageContentTypes.Mappings[".gif"] = "image/gif";
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = new PhysicalFileProvider(localUploadsPath),
+            RequestPath = "/uploads",
+            ContentTypeProvider = imageContentTypes
+        });
+    }
     app.UseStaticFiles();
     app.UseMiddleware<CorrelationMiddleware>();
     app.UseMiddleware<TenantResolutionMiddleware>();

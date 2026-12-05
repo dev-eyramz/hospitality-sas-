@@ -59,7 +59,8 @@ export function OrdersPage() {
 
   // Order form state
   const [orderForm, setOrderForm] = useState({
-    fulfillmentType: '', channel: '', customerName: '', diningTableId: '',
+    fulfillmentType: '', channel: '', customerName: '', customerPhone: '', paymentMethod: '',
+    diningTableId: '',
   });
   const fulfillmentType = orderForm.fulfillmentType || workflowOptions?.fulfillmentTypes[0] || '';
   const channel = orderForm.channel || workflowOptions?.channels[0] || '';
@@ -89,6 +90,10 @@ export function OrdersPage() {
     }
     const validLines = orderLines.filter(l => l.menuItemId && l.quantity > 0);
     if (validLines.length === 0) { setFormError('Add at least one item'); return; }
+    if (!orderForm.customerName.trim() || !orderForm.customerPhone.trim() || !orderForm.paymentMethod) {
+      setFormError('Enter the customer name and phone number, then choose a payment method.');
+      return;
+    }
     if (fulfillmentType === 'DineIn' && !orderForm.diningTableId) {
       setFormError('Choose an available table for a dine-in order.');
       return;
@@ -106,7 +111,9 @@ export function OrdersPage() {
         channel,
         diningTableId: fulfillmentType === 'DineIn' ? orderForm.diningTableId : undefined,
         lines: validLines.map(l => ({ menuItemId: l.menuItemId, quantity: l.quantity, notes: l.notes || undefined })),
-        customerName: orderForm.customerName || undefined,
+        customerName: orderForm.customerName.trim(),
+        customerPhone: orderForm.customerPhone.trim(),
+        paymentMethod: orderForm.paymentMethod,
         deliveryAddress: fulfillmentType === 'Delivery'
           ? {
               street: deliveryAddress.street.trim(),
@@ -119,7 +126,7 @@ export function OrdersPage() {
           : undefined,
       });
       setShowCreate(false);
-      setOrderForm({ fulfillmentType: '', channel: '', customerName: '', diningTableId: '' });
+      setOrderForm({ fulfillmentType: '', channel: '', customerName: '', customerPhone: '', paymentMethod: '', diningTableId: '' });
       setDeliveryAddress({ street: '', city: '', region: '', postalCode: '', country: '', notes: '' });
       setOrderLines([{ menuItemId: '', quantity: 1, notes: '' }]);
       setSuccessMsg('Order placed successfully');
@@ -350,7 +357,12 @@ export function OrdersPage() {
             <tbody className="divide-y divide-gray-100">
               {filtered.map(o => (
                 <tr key={o.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => loadOrderDetail(o.id)}>
-                  <td className="px-6 py-4 font-medium text-gray-900">#{o.orderNumber}</td>
+                  <td className="px-6 py-4 font-medium text-gray-900">
+                    <div>#{o.orderNumber}</div>
+                    <div className="mt-1 text-xs font-normal text-gray-500">
+                      {o.customerName || 'Customer'}{o.customerPhone ? ` · ${o.customerPhone}` : ''}
+                    </div>
+                  </td>
                   <td className="px-6 py-4"><span className={`badge ${typeBadge[o.fulfillmentType] ?? 'bg-gray-100 text-gray-700'}`}>{o.fulfillmentType}</span></td>
                   <td className="px-6 py-4"><span className={`badge ${statusBadge[o.status] ?? 'bg-gray-100 text-gray-700'}`}>{o.status}</span></td>
                   <td className="px-6 py-4 text-right font-medium">{formatMoney(o.total)}</td>
@@ -383,6 +395,9 @@ export function OrdersPage() {
                   <div><span className="text-gray-500">Type:</span> <span className={`badge ${typeBadge[orderDetail.fulfillmentType] ?? ''}`}>{orderDetail.fulfillmentType}</span></div>
                   <div><span className="text-gray-500">Channel:</span> {orderDetail.channel}</div>
                   <div><span className="text-gray-500">Payment:</span> {orderDetail.paymentStatus}</div>
+                  <div><span className="text-gray-500">Customer:</span> {orderDetail.customerName || '—'}</div>
+                  <div><span className="text-gray-500">Phone:</span> {orderDetail.customerPhone || '—'}</div>
+                  <div><span className="text-gray-500">Method:</span> {orderDetail.paymentMethod?.replace('_', ' ') || '—'}</div>
                 </div>
                 <button type="button" className="btn-secondary text-sm" onClick={() => void handleViewReceipt()} disabled={actionLoading}>View receipt</button>
               </div>
@@ -487,7 +502,7 @@ export function OrdersPage() {
                     <h4 className="text-sm font-semibold text-gray-900">Receipt · #{receipt.orderNumber}</h4>
                     <button className="btn-ghost text-xs" onClick={() => setReceipt(null)}>Close</button>
                   </div>
-                  <div className="text-xs text-gray-500">Placed {new Date(receipt.placedAt).toLocaleString()} · Payment: {receipt.paymentStatus}{receipt.customerName ? ` · ${receipt.customerName}` : ''}</div>
+                  <div className="text-xs text-gray-500">Placed {new Date(receipt.placedAt).toLocaleString()} · Payment: {receipt.paymentStatus}{receipt.paymentMethod ? ` · ${receipt.paymentMethod.replace('_', ' ')}` : ''}{receipt.customerName ? ` · ${receipt.customerName}` : ''}{receipt.customerPhone ? ` · ${receipt.customerPhone}` : ''}</div>
                   <div className="divide-y divide-gray-100 text-sm">
                     {receipt.lines.map((l, i) => (
                       <div key={i} className="flex justify-between py-1"><span>{l.quantity}x {l.menuItemNameSnapshot}</span><span>{formatMoney(l.lineTotal)}</span></div>
@@ -528,8 +543,21 @@ export function OrdersPage() {
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Customer</label>
-                <input value={orderForm.customerName} onChange={e => setOrderForm({ ...orderForm, customerName: e.target.value })} className="input-field" placeholder="Walk-in" />
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">Customer name</label>
+                <input required maxLength={120} value={orderForm.customerName} onChange={e => setOrderForm({ ...orderForm, customerName: e.target.value })} className="input-field" placeholder="Name" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">Phone number</label>
+                <input required type="tel" maxLength={40} value={orderForm.customerPhone} onChange={e => setOrderForm({ ...orderForm, customerPhone: e.target.value })} className="input-field" placeholder="Contact number" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">Payment method</label>
+                <select required value={orderForm.paymentMethod} onChange={e => setOrderForm({ ...orderForm, paymentMethod: e.target.value })} className="input-field">
+                  <option value="">Choose method...</option>
+                  <option value="cash">Cash</option>
+                  <option value="mobile_money">Mobile Money</option>
+                  <option value="card">Card</option>
+                </select>
               </div>
               {fulfillmentType === 'DineIn' && (
                 <div>
