@@ -564,6 +564,16 @@ public class HotelChargeCode : IMustHaveTenant
     public bool IsActive { get; set; } = true;
 }
 
+public class HotelDepositAccountingMapping : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid VenueId { get; set; }
+    public Guid AssetAccountId { get; set; }
+    public Guid DepositLiabilityChargeCodeId { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
 public class HotelChargeRule : IMustHaveTenant
 {
     public Guid Id { get; set; }

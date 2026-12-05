@@ -467,14 +467,43 @@ public sealed class HotelPmsWorkflowTests
             var folioService = new HotelFolioService(
                 db, tenantContext, new HotelLedgerService(db, tenantContext),
                 new HospitalitySaaS.Application.Finance.FinanceService(db, tenantContext));
-            var depositRequest = new CollectHotelDepositRequest(
-                depositReservation.EntityId.Value, Guid.NewGuid(), 50m,
-                depositAssetAccountId, depositLiabilityCode.EntityId!.Value, "Card");
-            var collectedDeposit = await folioService.CollectDepositAsync(
-                depositRequest, CancellationToken.None);
+            var depositAccounting = new HotelDepositAccountingService(db, tenantContext);
+            var savedDepositMapping = await depositAccounting.SaveMappingAsync(
+                new SaveHotelDepositAccountingMappingRequest(
+                    venueId, depositAssetAccountId, depositLiabilityCode.EntityId!.Value),
+                CancellationToken.None);
+            Assert.True(savedDepositMapping.Success, savedDepositMapping.Error);
+            var heldReservation = await db.HotelReservations
+                .SingleAsync(item => item.Id == depositReservation.EntityId);
+            heldReservation.Status = "PaymentPending";
+            heldReservation.PaymentHoldExpiresAt = DateTimeOffset.UtcNow.AddMinutes(10);
+            var providerAttempt = new BookingPaymentAttempt
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenantId,
+                VenueId = venueId,
+                BookingType = BookingPaymentType.HotelReservation,
+                HotelReservationId = depositReservation.EntityId.Value,
+                Provider = "test",
+                Channel = "card",
+                Amount = 50m,
+                CurrencyCode = "USD",
+                Status = BookingPaymentAttemptStatus.Pending,
+                HoldExpiresAt = heldReservation.PaymentHoldExpiresAt.Value,
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow
+            };
+            db.BookingPaymentAttempts.Add(providerAttempt);
+            await db.SaveChangesAsync(CancellationToken.None);
+            var collectedDeposit = await folioService.CollectBookingDepositAsync(
+                providerAttempt, CancellationToken.None);
             Assert.True(collectedDeposit.Success, collectedDeposit.Error);
-            Assert.True((await folioService.CollectDepositAsync(
-                depositRequest, CancellationToken.None)).AlreadyApplied);
+            Assert.True((await folioService.CollectBookingDepositAsync(
+                providerAttempt, CancellationToken.None)).AlreadyApplied);
+            Assert.Equal(BookingPaymentAttemptStatus.Succeeded, providerAttempt.Status);
+            Assert.Equal(50m, heldReservation.DepositCollectedAmount);
+            Assert.Equal(130m, heldReservation.Balance);
+            Assert.Equal("Reserved", heldReservation.Status);
             Assert.True((await service.CheckInAsync(
                 depositReservation.EntityId.Value, CancellationToken.None)).Success);
             var depositPayment = await db.FolioPayments.AsNoTracking()

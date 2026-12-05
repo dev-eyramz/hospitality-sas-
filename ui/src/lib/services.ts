@@ -2440,6 +2440,12 @@ export interface HotelChargeCodeDto {
   code: string; name: string; category: string; isTaxable: boolean;
   requiresApprovalForAdjustment: boolean; isActive: boolean;
 }
+export interface HotelDepositAccountingMappingDto {
+  venueId: string; assetAccountId: string; depositLiabilityChargeCodeId: string; updatedAt: string;
+}
+export interface HotelDepositAccountingSetupDto {
+  venueId: string; mapping: HotelDepositAccountingMappingDto | null; suggestedAssetAccountId: string | null;
+}
 export interface HotelChargeRuleDto {
   id: string; chargeCodeId: string; chargeCode: string; ruleType: string;
   calculationType: string; calculationBasis: string; rate: number; effectiveFrom: string;
@@ -2537,6 +2543,11 @@ export const hotelPmsApi = {
   deleteSeasonalRate: (id: string) =>
     api.delete<void>(`/hotel/seasonal-rates/${id}`),
   chargeCodes: (venueId: string) => api.get<HotelChargeCodeDto[]>('/hotel/charge-codes', { venueId }),
+  depositAccountingMapping: (venueId: string) =>
+    api.get<HotelDepositAccountingSetupDto>('/hotel/deposit-accounting', { venueId }),
+  saveDepositAccountingMapping: (data: {
+    venueId: string; assetAccountId: string; depositLiabilityChargeCodeId: string;
+  }) => api.put<HotelDepositAccountingMappingDto>('/hotel/deposit-accounting', data),
   createChargeCode: (data: {
     venueId: string; glAccountId: string; code: string; name: string;
     category: string; isTaxable: boolean; requiresApprovalForAdjustment: boolean;

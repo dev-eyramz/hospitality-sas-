@@ -447,6 +447,7 @@ try
     builder.Services.AddScoped<FinanceService>();
     builder.Services.AddScoped<HotelLedgerService>();
     builder.Services.AddScoped<HotelFolioService>();
+    builder.Services.AddScoped<HotelDepositAccountingService>();
     builder.Services.AddScoped<HotelNightAuditService>();
     builder.Services.AddScoped<HotelPmsReportService>();
     builder.Services.AddScoped<HotelPmsService>();

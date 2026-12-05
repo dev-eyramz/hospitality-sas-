@@ -271,6 +271,7 @@ public class AppDbContext : DbContext
     public DbSet<HotelRatePlan> HotelRatePlans => Set<HotelRatePlan>();
     public DbSet<HotelSeasonalRate> HotelSeasonalRates => Set<HotelSeasonalRate>();
     public DbSet<HotelChargeCode> HotelChargeCodes => Set<HotelChargeCode>();
+    public DbSet<HotelDepositAccountingMapping> HotelDepositAccountingMappings => Set<HotelDepositAccountingMapping>();
     public DbSet<HotelChargeRule> HotelChargeRules => Set<HotelChargeRule>();
     public DbSet<HousekeepingTask> HousekeepingTasks => Set<HousekeepingTask>();
 
@@ -714,6 +715,17 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<HotelSeasonalRate>().ToTable("hotel_seasonal_rates");
         modelBuilder.Entity<HotelChargeCode>().ToTable("hotel_charge_codes");
         modelBuilder.Entity<HotelChargeCode>().Property(code => code.Category).HasConversion<string>();
+        modelBuilder.Entity<HotelDepositAccountingMapping>().ToTable("hotel_deposit_accounting_mappings")
+            .HasIndex(mapping => new { mapping.TenantId, mapping.VenueId }).IsUnique();
+        modelBuilder.Entity<HotelDepositAccountingMapping>()
+            .HasOne<Venue>().WithMany().HasForeignKey(mapping => mapping.VenueId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<HotelDepositAccountingMapping>()
+            .HasOne<ChartOfAccount>().WithMany().HasForeignKey(mapping => mapping.AssetAccountId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<HotelDepositAccountingMapping>()
+            .HasOne<HotelChargeCode>().WithMany().HasForeignKey(mapping => mapping.DepositLiabilityChargeCodeId)
+            .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<HotelChargeRule>().ToTable("hotel_charge_rules");
         modelBuilder.Entity<HotelChargeRule>().Property(rule => rule.RuleType).HasConversion<string>();
         modelBuilder.Entity<HotelChargeRule>().Property(rule => rule.CalculationType).HasConversion<string>();

@@ -10,6 +10,7 @@ import {
   type FinanceAccountDto,
   type HotelChargeCodeDto,
   type HotelChargeRuleDto,
+  type HotelDepositAccountingSetupDto,
   type HotelCorporateAccountDto,
   type HotelFolioDetailsDto,
   type HotelNightAuditDto,
@@ -149,6 +150,8 @@ export function HotelPmsPage() {
   const [depositCollectionForm, setDepositCollectionForm] = useState({
     assetAccountId: '', depositLiabilityChargeCodeId: '', paymentMethod: 'Card',
   });
+  const [depositAccountingSetup, setDepositAccountingSetup] =
+    useState<HotelDepositAccountingSetupDto | null>(null);
   const [selectedFolioId, setSelectedFolioId] = useState('');
   const [folioDetails, setFolioDetails] = useState<HotelFolioDetailsDto | null>(null);
   const [folioWindows, setFolioWindows] = useState<Awaited<ReturnType<typeof hotelPmsApi.folioWindows>>>([]);
@@ -262,7 +265,7 @@ export function HotelPmsPage() {
         return;
       }
 
-      const [typeRows, roomRows, guestPage, reservationPage, taskPage, planRows, codeRows, ruleRows, accountRows, corporateRows, groupRows, customerRows] = await Promise.all([
+      const [typeRows, roomRows, guestPage, reservationPage, taskPage, planRows, codeRows, ruleRows, accountRows, corporateRows, groupRows, customerRows, depositMapping] = await Promise.all([
         hotelPmsApi.roomTypes(venueId),
         hotelPmsApi.rooms(venueId),
         hotelPmsApi.guests(),
@@ -277,6 +280,7 @@ export function HotelPmsPage() {
         canFrontDesk
           ? customersApi.list({ page: 1, pageSize: 100 })
           : Promise.resolve({ items: [], page: 1, pageSize: 100, totalCount: 0, totalPages: 0 }),
+        hotelPmsApi.depositAccountingMapping(venueId),
       ]);
       setRoomTypes(typeRows);
       setRooms(roomRows);
@@ -290,17 +294,29 @@ export function HotelPmsPage() {
       setChargeCodes(codeRows);
       setChargeRules(ruleRows);
       setGlAccounts(accountRows.filter(account => account.isActive));
+      setDepositAccountingSetup(depositMapping);
       setFolioAssetAccountId(current => current || accountRows.find(account =>
         account.isActive && account.accountType === 'Asset' && account.normalBalance === 'Debit')?.id || '');
       setCorporateCustomerSelections(current => Object.fromEntries(
         corporateRows.map(account => [account.id, current[account.id] ?? account.customerId ?? '']),
       ));
+      const depositAssetOptions = accountRows.filter(account => account.isActive
+        && account.accountType === 'Asset' && account.normalBalance === 'Debit'
+        && (account.venueId === null || account.venueId === venueId));
+      const depositLiabilityOptions = codeRows.filter(code =>
+        code.isActive && code.category === 'DepositLiability');
+      const savedDepositMapping = depositMapping.mapping;
+      const suggestedAssetAccountId = depositAssetOptions.some(account =>
+        account.id === depositMapping.suggestedAssetAccountId)
+        ? depositMapping.suggestedAssetAccountId : null;
       setDepositCollectionForm(current => ({
         ...current,
-        assetAccountId: current.assetAccountId || accountRows.find(account =>
-          account.isActive && account.accountType === 'Asset' && account.normalBalance === 'Debit')?.id || '',
-        depositLiabilityChargeCodeId: current.depositLiabilityChargeCodeId ||
-          codeRows.find(code => code.isActive && code.category === 'DepositLiability')?.id || '',
+        assetAccountId: savedDepositMapping?.assetAccountId || suggestedAssetAccountId
+          || (depositAssetOptions.some(account => account.id === current.assetAccountId)
+            ? current.assetAccountId : depositAssetOptions[0]?.id || ''),
+        depositLiabilityChargeCodeId: savedDepositMapping?.depositLiabilityChargeCodeId
+          || (depositLiabilityOptions.some(code => code.id === current.depositLiabilityChargeCodeId)
+            ? current.depositLiabilityChargeCodeId : depositLiabilityOptions[0]?.id || ''),
       }));
       setRoomForm(current => ({
         ...current,
@@ -845,6 +861,32 @@ export function HotelPmsPage() {
     }), 'Deposit collected and posted to the guest-deposit liability account.');
   };
 
+  const saveDepositAccountingMapping = async () => {
+    if (!venueId || !depositCollectionForm.assetAccountId
+      || !depositCollectionForm.depositLiabilityChargeCodeId)
+      return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const mapping = await hotelPmsApi.saveDepositAccountingMapping({
+        venueId,
+        assetAccountId: depositCollectionForm.assetAccountId,
+        depositLiabilityChargeCodeId: depositCollectionForm.depositLiabilityChargeCodeId,
+      });
+      setDepositAccountingSetup(current => ({
+        venueId,
+        mapping,
+        suggestedAssetAccountId: current?.suggestedAssetAccountId ?? null,
+      }));
+      setNotice('Provider booking deposits will post to the selected clearing and guest-liability accounts.');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Hotel deposit accounting could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const runFolioAction = async (action: () => Promise<unknown>, successMessage: string) => {
     const success = await runAction(action, successMessage);
     if (success) await refreshFolio();
@@ -1063,6 +1105,11 @@ export function HotelPmsPage() {
   ));
   const ruleChargeCodeOptions = chargeCodes.filter(code =>
     code.category === (chargeRuleForm.ruleType === 'Tax' ? 'Tax' : 'ServiceCharge'));
+  const depositAccountingMapping = depositAccountingSetup?.mapping ?? null;
+  const mappedDepositAsset = glAccounts.find(account =>
+    account.id === depositAccountingMapping?.assetAccountId);
+  const mappedDepositLiability = chargeCodes.find(code =>
+    code.id === depositAccountingMapping?.depositLiabilityChargeCodeId);
 
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-5 sm:space-y-6">
@@ -1651,20 +1698,21 @@ export function HotelPmsPage() {
                 <h3 className="font-semibold text-gray-900">Reservations</h3>
                 <p className="mt-1 text-sm text-gray-500">Deposits post to a liability account until earned.</p>
               </div>
-              <div className="grid gap-2 sm:grid-cols-3">
+              <div className="grid w-full gap-2 sm:grid-cols-2 xl:max-w-4xl xl:grid-cols-4">
                 <select
                   className={inputClass}
-                  aria-label="Deposit cash or bank account"
+                  aria-label="Hotel deposit clearing asset account"
                   value={depositCollectionForm.assetAccountId}
                   onChange={event => setDepositCollectionForm({ ...depositCollectionForm, assetAccountId: event.target.value })}
                 >
-                  <option value="">Select receipt account</option>
+                  <option value="">Select clearing asset</option>
                   {glAccounts.filter(account => account.accountType === 'Asset' && account.normalBalance === 'Debit')
+                    .filter(account => account.venueId === null || account.venueId === venueId)
                     .map(account => <option key={account.id} value={account.id}>{account.code} · {account.name}</option>)}
                 </select>
                 <select
                   className={inputClass}
-                  aria-label="Deposit liability charge code"
+                  aria-label="Hotel deposit liability charge code"
                   value={depositCollectionForm.depositLiabilityChargeCodeId}
                   onChange={event => setDepositCollectionForm({ ...depositCollectionForm, depositLiabilityChargeCodeId: event.target.value })}
                 >
@@ -1681,8 +1729,26 @@ export function HotelPmsPage() {
                   <option value="Card">Card</option><option value="Cash">Cash</option>
                   <option value="BankTransfer">Bank transfer</option><option value="Other">Other</option>
                 </select>
+                {isManager && (
+                  <button
+                    className="btn-secondary"
+                    onClick={() => void saveDepositAccountingMapping()}
+                    disabled={saving || !venueId || !depositCollectionForm.assetAccountId
+                      || !depositCollectionForm.depositLiabilityChargeCodeId}
+                  >
+                    {depositAccountingMapping ? 'Update provider accounts' : 'Save provider accounts'}
+                  </button>
+                )}
               </div>
             </div>
+            <p className="mb-4 text-sm text-gray-500" role="status">
+              {depositAccountingMapping
+                ? `Provider booking deposits post to ${mappedDepositAsset
+                  ? `${mappedDepositAsset.code} · ${mappedDepositAsset.name}` : 'the saved clearing asset'}`
+                  + ` and ${mappedDepositLiability
+                    ? `${mappedDepositLiability.code} · ${mappedDepositLiability.name}` : 'the saved guest-deposit liability'}.`
+                : 'Save the clearing asset and a DepositLiability charge code above before accepting provider-paid hotel booking deposits. Create the charge code in Property setup if needed.'}
+            </p>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead><tr className="border-b text-xs uppercase text-gray-500"><th className="py-2">Guest</th><th>Room</th><th>Stay</th><th>Group</th><th>Status</th><th>Rate/night</th><th>Actions</th></tr></thead>

@@ -190,6 +190,7 @@ public sealed class HotelPmsController : ControllerBase
     private readonly HotelGuestProfileService _guestProfileService;
     private readonly HotelReservationGroupService _reservationGroupService;
     private readonly HotelFolioService _folioService;
+    private readonly HotelDepositAccountingService _depositAccountingService;
     private readonly HotelNightAuditService _nightAuditService;
     private readonly BookingPaymentService _bookingPayments;
     private readonly HotelPmsReportService _reportService;
@@ -203,6 +204,7 @@ public sealed class HotelPmsController : ControllerBase
         HotelGuestProfileService guestProfileService,
         HotelReservationGroupService reservationGroupService,
         HotelFolioService folioService,
+        HotelDepositAccountingService depositAccountingService,
         HotelNightAuditService nightAuditService,
         BookingPaymentService bookingPayments,
         HotelPmsReportService reportService,
@@ -215,6 +217,7 @@ public sealed class HotelPmsController : ControllerBase
         _guestProfileService = guestProfileService;
         _reservationGroupService = reservationGroupService;
         _folioService = folioService;
+        _depositAccountingService = depositAccountingService;
         _nightAuditService = nightAuditService;
         _bookingPayments = bookingPayments;
         _reportService = reportService;
@@ -379,6 +382,25 @@ public sealed class HotelPmsController : ControllerBase
                 })
             .ToListAsync(ct);
         return Ok(chargeCodes);
+    }
+
+    [HttpGet("deposit-accounting")]
+    public async Task<IActionResult> GetDepositAccountingMapping(Guid venueId, CancellationToken ct)
+    {
+        var setup = await _depositAccountingService.GetSetupAsync(venueId, ct);
+        return Ok(setup);
+    }
+
+    [Authorize(Roles = "Owner,Manager")]
+    [HttpPut("deposit-accounting")]
+    public async Task<IActionResult> SaveDepositAccountingMapping(
+        [FromBody] SaveHotelDepositAccountingMappingRequest request,
+        CancellationToken ct)
+    {
+        var result = await _depositAccountingService.SaveMappingAsync(request, ct);
+        return result.Success
+            ? Ok(result.Mapping)
+            : BadRequest(new { error = result.Error });
     }
 
     [Authorize(Roles = "Owner,Manager")]

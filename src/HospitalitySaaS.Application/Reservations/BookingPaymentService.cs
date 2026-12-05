@@ -1,4 +1,5 @@
 using System.Text.Json;
+using HospitalitySaaS.Application.Hotel;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Application.Payments;
 using HospitalitySaaS.Infrastructure.Payments;
@@ -82,17 +83,23 @@ public sealed class BookingPaymentService
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
     private readonly IPaymentGatewayFactory _gatewayFactory;
+    private readonly HotelDepositAccountingService _hotelDepositAccounting;
+    private readonly HotelFolioService _hotelFolioService;
     private readonly IDataProtector _accountNumberProtector;
 
     public BookingPaymentService(
         AppDbContext db,
         ITenantContext tenantContext,
         IPaymentGatewayFactory gatewayFactory,
+        HotelDepositAccountingService hotelDepositAccounting,
+        HotelFolioService hotelFolioService,
         IDataProtectionProvider dataProtectionProvider)
     {
         _db = db;
         _tenantContext = tenantContext;
         _gatewayFactory = gatewayFactory;
+        _hotelDepositAccounting = hotelDepositAccounting;
+        _hotelFolioService = hotelFolioService;
         _accountNumberProtector = dataProtectionProvider.CreateProtector("HospitalitySaaS.BookingPayments.AccountNumber.v1");
     }
 
@@ -448,6 +455,16 @@ public sealed class BookingPaymentService
         if (venue is null || tenant is null
             || !await _db.IsoCurrencies.AsNoTracking().AnyAsync(item => item.Code == currency, ct))
             return new(false, "Hotel venue and supported currency configuration are required.", reservationId);
+        var accounting = await _hotelDepositAccounting.GetConfiguredMappingAsync(
+            reservation.VenueId, currency, ct);
+        if (accounting.Mapping is null)
+        {
+            reservation.Status = "Cancelled";
+            reservation.CancelledAt = DateTimeOffset.UtcNow;
+            reservation.UpdatedAt = DateTimeOffset.UtcNow;
+            await _db.SaveChangesAsync(ct);
+            return new(false, accounting.Error, reservationId, Status: reservation.Status);
+        }
 
         var settings = await LoadSettingsAsync(tenantId, ct);
         var holdExpiresAt = DateTimeOffset.UtcNow.AddMinutes(settings.PaymentHoldMinutes);
@@ -533,8 +550,6 @@ public sealed class BookingPaymentService
                 attempt.Id, attempt.Amount, attempt.CurrencyCode, Status: attempt.Status.ToString());
         }
 
-        attempt.Status = BookingPaymentAttemptStatus.Succeeded;
-        attempt.SucceededAt = DateTimeOffset.UtcNow;
         attempt.FailureReason = null;
         if (attempt.BookingType == BookingPaymentType.TableReservation && attempt.ReservationId is Guid reservationId)
         {
@@ -548,16 +563,16 @@ public sealed class BookingPaymentService
         }
         else if (attempt.HotelReservationId is Guid hotelReservationId)
         {
-            var reservation = await _db.HotelReservations
-                .FirstOrDefaultAsync(item => item.Id == hotelReservationId && item.TenantId == attempt.TenantId, ct);
-            if (reservation is null)
-                return new(false, "The paid hotel reservation no longer exists.", hotelReservationId, attempt.Id);
-            reservation.Status = "Reserved";
-            reservation.DepositCollectedAmount += attempt.Amount;
-            reservation.Balance = Math.Max(0, reservation.Balance - attempt.Amount);
-            reservation.PaymentHoldExpiresAt = null;
-            reservation.UpdatedAt = DateTimeOffset.UtcNow;
+            var folioPayment = await _hotelFolioService.CollectBookingDepositAsync(
+                attempt, ct);
+            if (!folioPayment.Success)
+                return new(false, folioPayment.Error, hotelReservationId, attempt.Id,
+                    attempt.Amount, attempt.CurrencyCode, Status: attempt.Status.ToString());
+            return new(true, null, hotelReservationId, attempt.Id,
+                attempt.Amount, attempt.CurrencyCode, Status: attempt.Status.ToString());
         }
+        attempt.Status = BookingPaymentAttemptStatus.Succeeded;
+        attempt.SucceededAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);
         return new(true, null, attempt.ReservationId ?? attempt.HotelReservationId,
             attempt.Id, attempt.Amount, attempt.CurrencyCode, Status: attempt.Status.ToString());

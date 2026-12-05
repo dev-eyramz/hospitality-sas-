@@ -102,6 +102,38 @@ public sealed partial class HotelFolioService
     public async Task<HotelFolioOperationResult> CollectDepositAsync(
         CollectHotelDepositRequest request,
         CancellationToken ct)
+        => await CollectDepositCoreAsync(request, allowPaymentPending: false, bookingAttempt: null, ct: ct);
+
+    public async Task<HotelFolioOperationResult> CollectBookingDepositAsync(
+        BookingPaymentAttempt attempt,
+        CancellationToken ct)
+    {
+        if (attempt.BookingType != BookingPaymentType.HotelReservation
+            || attempt.HotelReservationId is not Guid reservationId)
+            return Invalid("A hotel reservation payment attempt is required.");
+        var mapping = await _db.HotelDepositAccountingMappings.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.TenantId == attempt.TenantId && item.VenueId == attempt.VenueId, ct);
+        if (mapping is null)
+            return Conflict("Hotel deposit accounting is not configured for this venue.");
+
+        return await CollectDepositCoreAsync(
+            new CollectHotelDepositRequest(
+                reservationId,
+                attempt.Id,
+                attempt.Amount,
+                mapping.AssetAccountId,
+                mapping.DepositLiabilityChargeCodeId,
+                attempt.Channel == "card" ? "Card" : "MobileMoney"),
+            allowPaymentPending: true,
+            bookingAttempt: attempt,
+            ct: ct);
+    }
+
+    private async Task<HotelFolioOperationResult> CollectDepositCoreAsync(
+        CollectHotelDepositRequest request,
+        bool allowPaymentPending,
+        BookingPaymentAttempt? bookingAttempt,
+        CancellationToken ct)
     {
         if (!ValidIdempotencyKey(request.IdempotencyKey) ||
             request.Amount <= 0 ||
@@ -121,9 +153,23 @@ public sealed partial class HotelFolioService
         var prior = await _db.FolioPayments.AsNoTracking()
             .FirstOrDefaultAsync(payment => payment.IdempotencyKey == request.IdempotencyKey, ct);
         if (prior is not null)
-            return prior.RequestHash == hash
-                ? Success(prior.Id, alreadyApplied: true)
-                : Conflict("This payment idempotency key was already used with different details.");
+        {
+            if (prior.RequestHash != hash)
+                return Conflict("This payment idempotency key was already used with different details.");
+            if (bookingAttempt is null)
+                return Success(prior.Id, alreadyApplied: true);
+
+            await using var retryTransaction = await _db.Database.BeginTransactionAsync(ct);
+            var retryReservation = await _db.HotelReservations
+                .FromSqlInterpolated($"SELECT * FROM hotel_reservations WHERE id = {request.ReservationId} FOR UPDATE")
+                .FirstOrDefaultAsync(ct);
+            if (retryReservation is null)
+                return NotFound("Reservation not found.");
+            CompleteProviderBookingDeposit(bookingAttempt, retryReservation);
+            await _db.SaveChangesAsync(ct);
+            await retryTransaction.CommitAsync(ct);
+            return Success(prior.Id, alreadyApplied: true);
+        }
 
         await using var transaction = await _db.Database.BeginTransactionAsync(ct);
         var reservation = await _db.HotelReservations
@@ -131,8 +177,31 @@ public sealed partial class HotelFolioService
             .FirstOrDefaultAsync(ct);
         if (reservation is null)
             return NotFound("Reservation not found.");
-        if (reservation.Status is not ("Reserved" or "CheckedIn"))
+        if (bookingAttempt is not null &&
+            (bookingAttempt.TenantId != reservation.TenantId
+             || bookingAttempt.VenueId != reservation.VenueId
+             || bookingAttempt.HotelReservationId != reservation.Id
+             || bookingAttempt.Amount != request.Amount
+             || bookingAttempt.Id != request.IdempotencyKey))
+            return Conflict("Booking payment attempt does not match the reservation deposit.");
+        var statusAllowsDeposit = reservation.Status is "Reserved" or "CheckedIn";
+        var heldProviderPayment = allowPaymentPending
+            && reservation.Status == "PaymentPending"
+            && reservation.PaymentHoldExpiresAt > DateTimeOffset.UtcNow;
+        if (!statusAllowsDeposit && !heldProviderPayment)
             return Conflict("Deposits can only be collected for reserved or checked-in stays.");
+        var priorAfterLock = await _db.FolioPayments.AsNoTracking()
+            .FirstOrDefaultAsync(payment => payment.IdempotencyKey == request.IdempotencyKey, ct);
+        if (priorAfterLock is not null)
+        {
+            if (priorAfterLock.RequestHash != hash)
+                return Conflict("This payment idempotency key was already used with different details.");
+            if (bookingAttempt is not null)
+                CompleteProviderBookingDeposit(bookingAttempt, reservation);
+            await _db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            return Success(priorAfterLock.Id, alreadyApplied: true);
+        }
         if (request.Amount > reservation.DepositRequiredAmount - reservation.DepositCollectedAmount)
             return Conflict("Deposit collection exceeds the remaining amount required by this reservation.");
 
@@ -186,9 +255,24 @@ public sealed partial class HotelFolioService
         reservation.DepositCollectedAmount += request.Amount;
         reservation.Balance -= request.Amount;
         folio.Balance -= request.Amount;
+        if (bookingAttempt is not null)
+            CompleteProviderBookingDeposit(bookingAttempt, reservation);
         await _db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return Success(payment.Id);
+    }
+
+    private static void CompleteProviderBookingDeposit(
+        BookingPaymentAttempt attempt,
+        HotelReservation reservation)
+    {
+        reservation.Status = "Reserved";
+        reservation.PaymentHoldExpiresAt = null;
+        reservation.UpdatedAt = DateTimeOffset.UtcNow;
+        attempt.Status = BookingPaymentAttemptStatus.Succeeded;
+        attempt.SucceededAt ??= DateTimeOffset.UtcNow;
+        attempt.FailureReason = null;
+        attempt.UpdatedAt = DateTimeOffset.UtcNow;
     }
 
     public async Task<HotelFolioOperationResult> PostChargeAsync(
