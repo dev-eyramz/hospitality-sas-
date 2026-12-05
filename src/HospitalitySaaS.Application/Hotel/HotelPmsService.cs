@@ -94,7 +94,9 @@ public sealed record HotelRoomAvailability(
     bool IsOverbookedSlot = false,
     int? OverbookedCount = null,
     int? OverbookingLimit = null,
-    string? PhotoUrl = null);
+    string? PhotoUrl = null,
+    decimal DepositRequiredAmount = 0,
+    DateOnly? DepositDueDate = null);
 
 public sealed record HotelNightlyRateSnapshot(DateOnly BusinessDate, decimal Amount);
 public sealed record HotelReservationRateSnapshot(
@@ -452,7 +454,8 @@ public sealed class HotelPmsService
         var overlappingReservations = await _db.HotelReservations.AsNoTracking()
             .Where(reservation =>
                 reservation.VenueId == venueId &&
-                (reservation.Status == "Reserved" || reservation.Status == "CheckedIn") &&
+                (reservation.Status == "Reserved" || reservation.Status == "CheckedIn"
+                    || reservation.Status == "PaymentPending" && reservation.PaymentHoldExpiresAt > DateTimeOffset.UtcNow) &&
                 reservation.CheckIn < checkOut &&
                 reservation.CheckOut > checkIn &&
                 (
@@ -514,6 +517,11 @@ public sealed class HotelPmsService
             var nightlyRates = GetNightlyRates(checkIn, nights, matchingRates);
             if (nightlyRates is null)
                 continue;
+            var stayTotal = Math.Round(nightlyRates.Sum(rate => rate.Amount), currencyDecimals, MidpointRounding.AwayFromZero);
+            var depositQuote = await CalculateDepositRequirementAsync(
+                ratePlan.DepositPolicyJson, stayTotal, ratePlan.CurrencyCode, venueId, checkIn, ct);
+            if (depositQuote.Error is not null)
+                throw new InvalidOperationException(depositQuote.Error);
             available.Add(new HotelRoomAvailability(
                 room.Id,
                 room.RoomNumber,
@@ -522,9 +530,11 @@ public sealed class HotelPmsService
                 room.CurrencyCode,
                 room.Capacity,
                 ratePlan.Id,
-                Math.Round(nightlyRates.Sum(rate => rate.Amount), currencyDecimals, MidpointRounding.AwayFromZero),
+                stayTotal,
                 room.RoomTypeId,
-                PhotoUrl: room.PhotoUrl));
+                PhotoUrl: room.PhotoUrl,
+                DepositRequiredAmount: depositQuote.Amount,
+                DepositDueDate: depositQuote.DueDate));
         }
 
         // Add virtual overbooking slots per room type when policy allows and physical rooms are exhausted.
@@ -552,6 +562,17 @@ public sealed class HotelPmsService
                 nightlyRate = Math.Round(nightlyRates.Sum(rate => rate.Amount) / nights, currencyDecimals, MidpointRounding.AwayFromZero);
                 stayTotal = Math.Round(nightlyRates.Sum(rate => rate.Amount), currencyDecimals, MidpointRounding.AwayFromZero);
             }
+            var depositAmount = 0m;
+            DateOnly? depositDueDate = null;
+            if (ratePlan is not null && stayTotal is decimal quotedStayTotal)
+            {
+                var depositQuote = await CalculateDepositRequirementAsync(
+                    ratePlan.DepositPolicyJson, quotedStayTotal, ratePlan.CurrencyCode, venueId, checkIn, ct);
+                if (depositQuote.Error is not null)
+                    throw new InvalidOperationException(depositQuote.Error);
+                depositAmount = depositQuote.Amount;
+                depositDueDate = depositQuote.DueDate;
+            }
 
             for (var i = 0; i < virtualSlots; i++)
             {
@@ -567,7 +588,9 @@ public sealed class HotelPmsService
                     type.Id,
                     true,
                     Math.Max(0, bookedCount - physicalInventory),
-                    overbookAllowance));
+                    overbookAllowance,
+                    DepositRequiredAmount: depositAmount,
+                    DepositDueDate: depositDueDate));
             }
         }
 
@@ -679,7 +702,8 @@ public sealed class HotelPmsService
         {
             var overlapping = await _db.HotelReservations.AnyAsync(reservation =>
                 reservation.RoomId == room.Id &&
-                (reservation.Status == "Reserved" || reservation.Status == "CheckedIn") &&
+                (reservation.Status == "Reserved" || reservation.Status == "CheckedIn"
+                    || reservation.Status == "PaymentPending" && reservation.PaymentHoldExpiresAt > DateTimeOffset.UtcNow) &&
                 reservation.CheckIn < request.CheckOut &&
                 reservation.CheckOut > request.CheckIn, ct);
             if (overlapping)
@@ -704,7 +728,8 @@ public sealed class HotelPmsService
             var overlappingCount = await _db.HotelReservations.AsNoTracking()
                 .CountAsync(reservation =>
                     reservation.VenueId == request.VenueId &&
-                    (reservation.Status == "Reserved" || reservation.Status == "CheckedIn") &&
+                    (reservation.Status == "Reserved" || reservation.Status == "CheckedIn"
+                        || reservation.Status == "PaymentPending" && reservation.PaymentHoldExpiresAt > DateTimeOffset.UtcNow) &&
                     reservation.CheckIn < request.CheckOut &&
                     reservation.CheckOut > request.CheckIn &&
                     (
@@ -879,7 +904,8 @@ public sealed class HotelPmsService
             if (await _db.HotelReservations.AnyAsync(item =>
                     item.Id != reservation.Id &&
                     item.RoomId == room.Id &&
-                    (item.Status == "Reserved" || item.Status == "CheckedIn") &&
+                    (item.Status == "Reserved" || item.Status == "CheckedIn"
+                        || item.Status == "PaymentPending" && item.PaymentHoldExpiresAt > DateTimeOffset.UtcNow) &&
                     item.CheckIn < request.CheckOut &&
                     item.CheckOut > request.CheckIn, ct))
                 return Conflict("Room is already reserved for part of these stay dates.");
@@ -901,7 +927,8 @@ public sealed class HotelPmsService
                 .CountAsync(item =>
                     item.Id != reservation.Id &&
                     item.VenueId == reservation.VenueId &&
-                    (item.Status == "Reserved" || item.Status == "CheckedIn") &&
+                    (item.Status == "Reserved" || item.Status == "CheckedIn"
+                        || item.Status == "PaymentPending" && item.PaymentHoldExpiresAt > DateTimeOffset.UtcNow) &&
                     item.CheckIn < request.CheckOut &&
                     item.CheckOut > request.CheckIn &&
                     (
@@ -1001,7 +1028,8 @@ public sealed class HotelPmsService
         var targetOverlapping = await _db.HotelReservations.AnyAsync(item =>
             item.Id != reservation.Id &&
             item.RoomId == targetRoom.Id &&
-            (item.Status == "Reserved" || item.Status == "CheckedIn") &&
+            (item.Status == "Reserved" || item.Status == "CheckedIn"
+                || item.Status == "PaymentPending" && item.PaymentHoldExpiresAt > DateTimeOffset.UtcNow) &&
             item.CheckIn < reservation.CheckOut &&
             item.CheckOut > reservation.CheckIn, ct);
         if (targetOverlapping)
@@ -1097,7 +1125,8 @@ public sealed class HotelPmsService
         var overlapping = await _db.HotelReservations.AnyAsync(item =>
             item.Id != reservation.Id &&
             item.RoomId == room.Id &&
-            (item.Status == "Reserved" || item.Status == "CheckedIn") &&
+            (item.Status == "Reserved" || item.Status == "CheckedIn"
+                || item.Status == "PaymentPending" && item.PaymentHoldExpiresAt > DateTimeOffset.UtcNow) &&
             item.CheckIn < reservation.CheckOut &&
             item.CheckOut > reservation.CheckIn, ct);
         if (overlapping)
@@ -1340,7 +1369,8 @@ public sealed class HotelPmsService
         if (targetStatus == "OutOfService" &&
             await _db.HotelReservations.AnyAsync(reservation =>
                 reservation.RoomId == room.Id &&
-                (reservation.Status == "Reserved" || reservation.Status == "CheckedIn"), ct))
+                (reservation.Status == "Reserved" || reservation.Status == "CheckedIn"
+                    || reservation.Status == "PaymentPending" && reservation.PaymentHoldExpiresAt > DateTimeOffset.UtcNow), ct))
             return Conflict("Cancel or relocate active reservations before taking this room out of service.");
 
         var now = DateTimeOffset.UtcNow;

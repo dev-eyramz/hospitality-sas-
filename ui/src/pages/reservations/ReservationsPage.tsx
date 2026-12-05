@@ -1,12 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus, Users, Eye, Edit2, Armchair } from 'lucide-react';
-import { reservationsApi, diningTablesApi } from '../../lib/services';
+import {
+  reservationsApi, diningTablesApi, menuItemsApi,
+  venuesApi,
+  type BookingPaymentSettingsDto, type BookingPaymentStartDto, type ReservationServicePackageDto,
+} from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
 import { useAuth } from '../../hooks/useAuth';
 
 const statusBadge: Record<string, string> = {
+  PaymentPending: 'bg-amber-100 text-amber-800',
   Requested: 'bg-gray-100 text-gray-800', Confirmed: 'bg-blue-100 text-blue-800',
   Seated: 'bg-green-100 text-green-800', Completed: 'bg-gray-100 text-gray-700',
   Cancelled: 'bg-red-100 text-red-700', NoShow: 'bg-amber-100 text-amber-800',
@@ -30,6 +35,29 @@ export function ReservationsPage() {
     () => venueId ? diningTablesApi.list(venueId) : Promise.resolve([]),
     [venueId]
   );
+  const { data: menuItems } = useApi(
+    () => venueId ? menuItemsApi.list({ venueId }) : Promise.resolve([]),
+    [venueId],
+    !!venueId,
+  );
+  const { data: venue } = useApi(
+    () => venueId ? venuesApi.get(venueId) : Promise.resolve(null),
+    [venueId],
+    !!venueId,
+  );
+  const { data: packages, refresh: refreshPackages } = useApi(
+    () => venueId ? reservationsApi.listPackages(venueId) : Promise.resolve([]),
+    [venueId],
+    !!venueId,
+  );
+  const { data: paymentSettings, loading: paymentSettingsLoading, error: paymentSettingsError, refresh: refreshPaymentSettings } = useApi(
+    () => reservationsApi.getPaymentSettings(),
+  );
+  const { data: paymentOptions, loading: paymentOptionsLoading, error: paymentOptionsError } = useApi(
+    () => reservationsApi.paymentOptions(),
+    [],
+    paymentSettings?.tableDepositEnabled === true,
+  );
   const { data: availabilitySettings, refresh: refreshAvailabilitySettings } = useApi(
     () => venueId ? reservationsApi.getAvailabilitySettings(venueId) : Promise.resolve(null),
     [venueId],
@@ -40,10 +68,16 @@ export function ReservationsPage() {
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [warningMsg, setWarningMsg] = useState<string | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const { data: detail, loading: detailLoading } = useApi(
     () => detailId ? reservationsApi.get(detailId) : Promise.resolve(null),
     [detailId]
+  );
+  const { data: paymentAttempts, loading: paymentAttemptsLoading, refresh: refreshPaymentAttempts } = useApi(
+    () => detailId ? reservationsApi.paymentAttempts(detailId) : Promise.resolve([]),
+    [detailId],
+    !!detailId,
   );
   const [editRes, setEditRes] = useState<{ id: string; customerName: string; customerPhone: string; partySize: number; reservationTime: string; notes: string } | null>(null);
   const [editForm, setEditForm] = useState({ customerName: '', customerPhone: '', partySize: '', reservationTime: '', notes: '' });
@@ -55,6 +89,87 @@ export function ReservationsPage() {
   const [savingAvailabilitySettings, setSavingAvailabilitySettings] = useState(false);
   const [availabilitySlots, setAvailabilitySlots] = useState<{ slotTime: string; remainingCapacity: number; fitsRequestedParty: boolean }[]>([]);
   const [checkingAvailability, setCheckingAvailability] = useState(false);
+  const [paymentSettingsForm, setPaymentSettingsForm] = useState<BookingPaymentSettingsDto>({
+    tableDepositEnabled: false,
+    tableDepositCalculationType: 'Percentage',
+    tableDepositValue: 50,
+    tableNoShowFeeCalculationType: 'Percentage',
+    tableNoShowFeeValue: 0,
+    paymentHoldMinutes: 15,
+  });
+  const [savingPaymentSettings, setSavingPaymentSettings] = useState(false);
+  const [packageForm, setPackageForm] = useState({
+    name: '', description: '', price: '0', pricingBasis: 'PerGuest' as 'PerGuest' | 'PerBooking',
+    currencyCode: '', isActive: true,
+  });
+  const [packageItemForm, setPackageItemForm] = useState<Record<string, {
+    included: boolean; quantity: string; quantityBasis: 'PerGuest' | 'PerBooking';
+  }>>({});
+  const [editingPackageId, setEditingPackageId] = useState<string | null>(null);
+  const [packageFormSelection, setPackageFormSelection] = useState('');
+  const [showPackageForm, setShowPackageForm] = useState(false);
+  const [savingPackage, setSavingPackage] = useState(false);
+  const [collectionForm, setCollectionForm] = useState({
+    channel: 'mobile_money' as 'mobile_money' | 'card',
+    partnerCode: '', accountNumber: '', accountName: '', email: '',
+    expiryDateMonth: '', expiryDateYear: '', cvv: '',
+  });
+  const [collectionResult, setCollectionResult] = useState<BookingPaymentStartDto | null>(null);
+  const selectedPackage = (packages ?? []).find(item => item.id === packageFormSelection);
+  const selectedPackageTotal = selectedPackage
+    ? selectedPackage.price * (selectedPackage.pricingBasis === 'PerGuest' ? (Number(form.partySize) || 1) : 1)
+    : 0;
+  const estimatedDeposit = paymentSettingsForm.tableDepositCalculationType === 'Percentage'
+    ? selectedPackageTotal * paymentSettingsForm.tableDepositValue / 100
+    : paymentSettingsForm.tableDepositValue;
+  const matchingPartners = useMemo(() => paymentOptions?.partners.filter(partner => {
+    const type = partner.accountType.toLowerCase();
+    return collectionForm.channel === 'card' ? type.includes('card') : type.includes('momo') || type.includes('mobile');
+  }) ?? [], [collectionForm.channel, paymentOptions?.partners]);
+
+  useEffect(() => {
+    if (paymentSettings) setPaymentSettingsForm(paymentSettings);
+  }, [paymentSettings]);
+
+  useEffect(() => {
+    if (venue?.currencyCode && !packageForm.currencyCode)
+      setPackageForm(current => ({ ...current, currencyCode: venue.currencyCode ?? '' }));
+  }, [venue?.currencyCode, packageForm.currencyCode]);
+
+  useEffect(() => {
+    if (!venueId || !packages) return;
+    setPackageItemForm(current => {
+      const next = { ...current };
+      for (const item of menuItems ?? []) {
+        next[item.id] ??= { included: false, quantity: '1', quantityBasis: 'PerGuest' };
+      }
+      return next;
+    });
+  }, [venueId, packages, menuItems]);
+
+  useEffect(() => {
+    if (matchingPartners.some(partner => partner.code === collectionForm.partnerCode)) return;
+    setCollectionForm(current => ({ ...current, partnerCode: matchingPartners[0]?.code ?? '' }));
+  }, [collectionForm.partnerCode, matchingPartners]);
+
+  useEffect(() => {
+    const attemptId = collectionResult?.paymentAttemptId;
+    if (!attemptId || collectionResult.status.toLowerCase() !== 'pending') return;
+    const timer = window.setInterval(() => {
+      void reservationsApi.refreshPaymentAttempt(attemptId).then(result => {
+        setCollectionResult(current => current ? { ...current, status: result.status } : current);
+        if (result.status.toLowerCase() !== 'pending') {
+          void refresh();
+          void refreshPaymentAttempts();
+          setSuccessMsg(result.status.toLowerCase() === 'succeeded'
+            ? 'Deposit received and reservation confirmed.'
+            : `Booking payment status: ${result.status}.`);
+          setTimeout(() => setSuccessMsg(null), 5000);
+        }
+      }).catch(err => setFormError(err instanceof Error ? err.message : 'Could not refresh the booking payment.'));
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [collectionResult?.paymentAttemptId, collectionResult?.status, refresh, refreshPaymentAttempts]);
 
   useEffect(() => {
     if (availabilitySettings) {
@@ -82,20 +197,145 @@ export function ReservationsPage() {
     }
   };
 
-  const handleCreate = async () => {
-    if (!venueId || !form.customerName.trim() || !form.reservationTime) return;
-    setCreating(true);
+  const savePaymentSettings = async () => {
+    setSavingPaymentSettings(true);
     setFormError(null);
     try {
-      await reservationsApi.create({
+      await reservationsApi.updatePaymentSettings(paymentSettingsForm);
+      await refreshPaymentSettings();
+      setSuccessMsg('Booking payment settings saved.');
+      setTimeout(() => setSuccessMsg(null), 3000);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to save booking payment settings.');
+    } finally {
+      setSavingPaymentSettings(false);
+    }
+  };
+
+  const resetPackageForm = () => {
+    setEditingPackageId(null);
+    setShowPackageForm(false);
+    setPackageForm({
+      name: '', description: '', price: '0', pricingBasis: 'PerGuest',
+      currencyCode: venue?.currencyCode ?? '', isActive: true,
+    });
+    setPackageItemForm(Object.fromEntries((menuItems ?? []).map(item => [
+      item.id, { included: false, quantity: '1', quantityBasis: 'PerGuest' as const },
+    ])));
+  };
+
+  const editPackage = (item: ReservationServicePackageDto) => {
+    setEditingPackageId(item.id);
+    setShowPackageForm(true);
+    setPackageForm({
+      name: item.name, description: item.description ?? '', price: String(item.price),
+      pricingBasis: item.pricingBasis, currencyCode: item.currencyCode, isActive: item.isActive,
+    });
+    setPackageItemForm(Object.fromEntries((menuItems ?? []).map(menuItem => {
+      const includedItem = item.items.find(packageItem => packageItem.menuItemId === menuItem.id);
+      return [menuItem.id, {
+        included: !!includedItem,
+        quantity: String(includedItem?.quantity ?? 1),
+        quantityBasis: includedItem?.quantityBasis ?? 'PerGuest',
+      }];
+    })));
+  };
+
+  const savePackage = async () => {
+    if (!venueId || !packageForm.name.trim()) return;
+    setSavingPackage(true);
+    setFormError(null);
+    try {
+      await reservationsApi.savePackage(venueId, {
+        id: editingPackageId ?? undefined,
+        venueId,
+        name: packageForm.name.trim(),
+        description: packageForm.description.trim() || null,
+        price: Number(packageForm.price),
+        pricingBasis: packageForm.pricingBasis,
+        currencyCode: packageForm.currencyCode,
+        isActive: packageForm.isActive,
+        items: Object.entries(packageItemForm)
+          .filter(([, value]) => value.included)
+          .map(([menuItemId, value]) => ({
+            menuItemId,
+            quantity: parseInt(value.quantity, 10),
+            quantityBasis: value.quantityBasis,
+          })),
+      });
+      await refreshPackages();
+      resetPackageForm();
+      setSuccessMsg('Reservation package saved.');
+      setTimeout(() => setSuccessMsg(null), 3000);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to save reservation package.');
+    } finally {
+      setSavingPackage(false);
+    }
+  };
+
+  const handleCreate = async () => {
+    if (!venueId || !form.customerName.trim() || !form.reservationTime) return;
+    if (paymentSettingsForm.tableDepositEnabled) {
+      const hostedCard = collectionForm.channel === 'card'
+        && paymentOptions?.supportsHostedCardCheckout === true
+        && collectionForm.partnerCode === '__hosted__';
+      const validPartner = matchingPartners.some(partner => partner.code === collectionForm.partnerCode);
+      if (!packageFormSelection || (!validPartner && !hostedCard)) {
+        setFormError('Choose a reservation package and payment provider before collecting the deposit.');
+        return;
+      }
+      if (collectionForm.channel === 'mobile_money' && !collectionForm.accountNumber.trim()) {
+        setFormError('Enter the customer’s mobile number to request the deposit.');
+        return;
+      }
+      if (collectionForm.channel === 'card' && (hostedCard
+        ? !collectionForm.email.trim()
+        : !collectionForm.accountNumber.trim() || !collectionForm.expiryDateMonth || !collectionForm.expiryDateYear || !collectionForm.cvv)) {
+        setFormError(hostedCard ? 'Enter an email for secure card checkout.' : 'Enter the card number, expiry date, and security code.');
+        return;
+      }
+    }
+    setCreating(true);
+    setFormError(null);
+    setCollectionResult(null);
+    try {
+      const collection = paymentSettingsForm.tableDepositEnabled
+        ? {
+          channel: collectionForm.channel,
+          partnerCode: collectionForm.partnerCode === '__hosted__' ? undefined : collectionForm.partnerCode || undefined,
+          accountNumber: collectionForm.partnerCode === '__hosted__' ? undefined : collectionForm.accountNumber || undefined,
+          accountName: collectionForm.accountName || undefined,
+          email: collectionForm.email || undefined,
+          expiryDateMonth: Number(collectionForm.expiryDateMonth) || 0,
+          expiryDateYear: Number(collectionForm.expiryDateYear) || 0,
+          cvv: collectionForm.cvv || undefined,
+          narration: `Reservation deposit for ${form.customerName.trim()}`,
+        }
+        : undefined;
+      const result = await reservationsApi.create({
         venueId, customerName: form.customerName, customerPhone: form.customerPhone || undefined,
         partySize: parseInt(form.partySize) || 2, reservationTime: new Date(form.reservationTime).toISOString(), notes: form.notes || undefined,
+        servicePackageId: packageFormSelection || undefined,
+        collection,
       });
-      setShowCreate(false);
+      setCollectionForm(current => ({ ...current, accountNumber: '', cvv: '' }));
       setForm({ customerName: '', customerPhone: '', partySize: '2', reservationTime: '', notes: '' });
-      setSuccessMsg('Reservation created');
-      setTimeout(() => setSuccessMsg(null), 3000);
-      refresh();
+      if (result.paymentAttemptId) {
+        setCollectionResult(result);
+        if (result.status.toLowerCase() !== 'pending') {
+          await refresh();
+          setSuccessMsg(result.status.toLowerCase() === 'succeeded'
+            ? 'Deposit received and reservation confirmed.'
+            : `Booking payment status: ${result.status}.`);
+          setTimeout(() => setSuccessMsg(null), 5000);
+        }
+      } else {
+        setShowCreate(false);
+        setSuccessMsg('Reservation created.');
+        setTimeout(() => setSuccessMsg(null), 3000);
+        refresh();
+      }
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to create reservation');
     } finally {
@@ -108,7 +348,14 @@ export function ReservationsPage() {
     try {
       if (action === 'confirm') await reservationsApi.confirm(id);
       else if (action === 'complete') await reservationsApi.complete(id);
-      else if (action === 'noShow') await reservationsApi.noShow(id);
+      else if (action === 'noShow') {
+        const result = await reservationsApi.noShow(id);
+        if (result.refundWarning)
+          setWarningMsg(`Reservation marked no-show. Refund requires manual follow-up: ${result.refundWarning}`);
+        else
+          setSuccessMsg('Reservation marked no-show.');
+        setTimeout(() => { setSuccessMsg(null); setWarningMsg(null); }, 7000);
+      }
       else if (action === 'cancel') await reservationsApi.cancel(id);
       refresh();
     } catch (err) {
@@ -188,6 +435,7 @@ export function ReservationsPage() {
       </div>
 
       {successMsg && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg">{successMsg}</div>}
+      {warningMsg && <div role="status" className="bg-amber-50 text-amber-900 text-sm p-3 rounded-lg">{warningMsg}</div>}
       {formError && <div role="alert" className="bg-red-50 text-red-600 text-sm p-3 rounded-lg">{formError}</div>}
 
       {loading ? <LoadingSpinner message="Loading reservations..." />
@@ -195,6 +443,145 @@ export function ReservationsPage() {
         : <>
       {venueId && (
         <div className="space-y-4">
+        {canManageAvailabilitySettings && <section className="card p-4 space-y-4" aria-labelledby="booking-payment-heading">
+          <div>
+            <h2 id="booking-payment-heading" className="font-semibold text-gray-900">Reservation deposits</h2>
+            <p className="mt-1 text-sm text-gray-500">Require a deposit to secure a table reservation. Payment uses this tenant's configured collection provider.</p>
+          </div>
+          {paymentSettingsLoading ? <p className="text-sm text-gray-500">Loading payment settings...</p>
+            : paymentSettingsError ? <ErrorBanner error={paymentSettingsError} onRetry={refreshPaymentSettings} />
+            : <>
+              <label className="flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" checked={paymentSettingsForm.tableDepositEnabled}
+                  onChange={event => setPaymentSettingsForm({ ...paymentSettingsForm, tableDepositEnabled: event.target.checked })} />
+                Require a deposit for table reservations
+              </label>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="text-xs text-gray-600">Deposit calculation
+                  <select value={paymentSettingsForm.tableDepositCalculationType}
+                    onChange={event => setPaymentSettingsForm({ ...paymentSettingsForm, tableDepositCalculationType: event.target.value as 'Fixed' | 'Percentage' })}
+                    className="input-field mt-1">
+                    <option value="Percentage">Percentage of package total</option><option value="Fixed">Fixed amount</option>
+                  </select>
+                </label>
+                <label className="text-xs text-gray-600">Deposit value
+                  <input type="number" min="0.01" step="0.01" value={paymentSettingsForm.tableDepositValue}
+                    onChange={event => setPaymentSettingsForm({ ...paymentSettingsForm, tableDepositValue: Number(event.target.value) })}
+                    className="input-field mt-1" />
+                </label>
+                <label className="text-xs text-gray-600">No-show fee calculation
+                  <select value={paymentSettingsForm.tableNoShowFeeCalculationType}
+                    onChange={event => setPaymentSettingsForm({ ...paymentSettingsForm, tableNoShowFeeCalculationType: event.target.value as 'Fixed' | 'Percentage' })}
+                    className="input-field mt-1">
+                    <option value="Percentage">Percentage of deposit</option><option value="Fixed">Fixed amount</option>
+                  </select>
+                </label>
+                <label className="text-xs text-gray-600">No-show fee value
+                  <input type="number" min="0" step="0.01" value={paymentSettingsForm.tableNoShowFeeValue}
+                    onChange={event => setPaymentSettingsForm({ ...paymentSettingsForm, tableNoShowFeeValue: Number(event.target.value) })}
+                    className="input-field mt-1" />
+                </label>
+                <label className="text-xs text-gray-600">Payment hold (minutes)
+                  <input type="number" min="1" max="1440" value={paymentSettingsForm.paymentHoldMinutes}
+                    onChange={event => setPaymentSettingsForm({ ...paymentSettingsForm, paymentHoldMinutes: Number(event.target.value) })}
+                    className="input-field mt-1" />
+                </label>
+              </div>
+              <div className="flex justify-end">
+                <button type="button" onClick={() => void savePaymentSettings()} disabled={savingPaymentSettings} className="btn-secondary">
+                  {savingPaymentSettings ? 'Saving...' : 'Save deposit settings'}
+                </button>
+              </div>
+            </>}
+        </section>}
+        {canManageAvailabilitySettings && <section className="card p-4 space-y-4" aria-labelledby="reservation-packages-heading">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 id="reservation-packages-heading" className="font-semibold text-gray-900">Reservation service packages</h2>
+              <p className="mt-1 text-sm text-gray-500">Set your own package price and choose which menu items it includes.</p>
+            </div>
+            <button type="button" onClick={() => { resetPackageForm(); setShowPackageForm(true); }} className="btn-secondary">
+              <Plus size={14} className="mr-1 inline" /> Add package
+            </button>
+          </div>
+          {(packages ?? []).length === 0 ? <p className="text-sm text-gray-500">No packages yet. Deposits require at least one active package.</p>
+            : <div className="divide-y divide-gray-100">
+              {(packages ?? []).map(item => (
+                <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div>
+                    <p className="font-medium text-sm text-gray-900">{item.name} {!item.isActive && <span className="text-xs text-gray-500">(inactive)</span>}</p>
+                    <p className="text-xs text-gray-500">{item.currencyCode} {item.price.toFixed(2)} {item.pricingBasis === 'PerGuest' ? 'per guest' : 'per booking'} · {item.items.length} included item(s)</p>
+                  </div>
+                  <button type="button" onClick={() => editPackage(item)} className="btn-ghost text-sm">Edit</button>
+                </div>
+              ))}
+            </div>}
+          {showPackageForm && (
+            <div className="border-t border-gray-200 pt-4 space-y-3">
+              <h3 className="font-medium text-gray-900">{editingPackageId ? 'Edit package' : 'New package'}</h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="text-xs text-gray-600">Package name
+                  <input value={packageForm.name} onChange={event => setPackageForm({ ...packageForm, name: event.target.value })} className="input-field mt-1" />
+                </label>
+                <label className="text-xs text-gray-600">Price
+                  <input type="number" min="0" step="0.01" value={packageForm.price} onChange={event => setPackageForm({ ...packageForm, price: event.target.value })} className="input-field mt-1" />
+                </label>
+                <label className="text-xs text-gray-600">Price basis
+                  <select value={packageForm.pricingBasis} onChange={event => setPackageForm({ ...packageForm, pricingBasis: event.target.value as 'PerGuest' | 'PerBooking' })} className="input-field mt-1">
+                    <option value="PerGuest">Per guest</option><option value="PerBooking">Per booking</option>
+                  </select>
+                </label>
+                <label className="text-xs text-gray-600">Currency
+                  <input value={packageForm.currencyCode} maxLength={3}
+                    onChange={event => setPackageForm({ ...packageForm, currencyCode: event.target.value.toUpperCase() })}
+                    className="input-field mt-1" placeholder="e.g. GHS" />
+                </label>
+              </div>
+              <label className="block text-xs text-gray-600">Description
+                <textarea value={packageForm.description} onChange={event => setPackageForm({ ...packageForm, description: event.target.value })} className="input-field mt-1" rows={2} />
+              </label>
+              <label className="flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" checked={packageForm.isActive} onChange={event => setPackageForm({ ...packageForm, isActive: event.target.checked })} />
+                Available for new reservations
+              </label>
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-gray-700">Included menu items</p>
+                {(menuItems ?? []).length === 0 ? <p className="text-sm text-gray-500">No menu items are available for this venue.</p>
+                  : (menuItems ?? []).map(item => {
+                    const itemForm = packageItemForm[item.id] ?? { included: false, quantity: '1', quantityBasis: 'PerGuest' as const };
+                    return <div key={item.id} className="flex flex-wrap items-center gap-3 rounded-md border border-gray-200 p-2">
+                      <label className="flex min-w-48 flex-1 items-center gap-2 text-sm">
+                        <input type="checkbox" checked={itemForm.included} onChange={event => setPackageItemForm({
+                          ...packageItemForm, [item.id]: { ...itemForm, included: event.target.checked },
+                        })} />
+                        {item.name}
+                      </label>
+                      {itemForm.included && <>
+                        <label className="text-xs text-gray-600">Quantity
+                          <input type="number" min="1" step="1" value={itemForm.quantity}
+                            onChange={event => setPackageItemForm({ ...packageItemForm, [item.id]: { ...itemForm, quantity: event.target.value } })}
+                            className="input-field mt-1 w-24" />
+                        </label>
+                        <label className="text-xs text-gray-600">Quantity basis
+                          <select value={itemForm.quantityBasis}
+                            onChange={event => setPackageItemForm({ ...packageItemForm, [item.id]: { ...itemForm, quantityBasis: event.target.value as 'PerGuest' | 'PerBooking' } })}
+                            className="input-field mt-1">
+                            <option value="PerGuest">Per guest</option><option value="PerBooking">Per booking</option>
+                          </select>
+                        </label>
+                      </>}
+                    </div>;
+                  })}
+              </div>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={resetPackageForm} className="btn-secondary">Cancel</button>
+                <button type="button" onClick={() => void savePackage()} disabled={savingPackage || !packageForm.name.trim() || !packageForm.currencyCode} className="btn-primary">
+                  {savingPackage ? 'Saving...' : 'Save package'}
+                </button>
+              </div>
+            </div>
+          )}
+        </section>}
         {canManageAvailabilitySettings && <section className="card p-4 space-y-3" aria-labelledby="availability-settings-heading">
           <div>
             <h2 id="availability-settings-heading" className="font-semibold text-gray-900">Availability defaults</h2>
@@ -249,7 +636,7 @@ export function ReservationsPage() {
 
       <div className="flex justify-between items-center">
         <h3 className="text-lg font-semibold">Reservations</h3>
-        {venueId && <button onClick={() => setShowCreate(true)} className="btn-primary"><Plus size={16} className="mr-2" /> New Reservation</button>}
+        {venueId && <button onClick={() => { setShowCreate(true); setCollectionResult(null); setFormError(null); setPackageFormSelection(''); }} className="btn-primary"><Plus size={16} className="mr-2" /> New Reservation</button>}
       </div>
 
       {(reservations ?? []).length === 0 ? (
@@ -303,9 +690,106 @@ export function ReservationsPage() {
             </div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Date & Time *</label><input type="datetime-local" value={form.reservationTime} onChange={e => setForm({ ...form, reservationTime: e.target.value })} className="input-field" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Notes</label><textarea value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} className="input-field" rows={2} placeholder="Allergies, special occasions, seating preferences..." /></div>
+            {paymentSettingsForm.tableDepositEnabled && (
+              <section className="rounded-lg border border-amber-200 bg-amber-50/60 p-4 space-y-3">
+                <div>
+                  <h3 className="font-medium text-gray-900">Secure reservation with a deposit</h3>
+                  <p className="mt-1 text-sm text-gray-600">Choose a package and collect its required deposit through your configured payment provider.</p>
+                </div>
+                {paymentSettingsLoading ? <p className="text-sm text-gray-500">Checking deposit settings...</p>
+                  : <>
+                    <label className="block text-sm text-gray-700">Service package *
+                      <select value={packageFormSelection} onChange={event => setPackageFormSelection(event.target.value)} className="input-field mt-1">
+                        <option value="">Choose a package</option>
+                        {(packages ?? []).filter(item => item.isActive).map(item => (
+                          <option key={item.id} value={item.id}>{item.name} — {item.currencyCode} {item.price.toFixed(2)} {item.pricingBasis === 'PerGuest' ? 'per guest' : 'per booking'}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {selectedPackage && (
+                      <div className="text-sm text-gray-700">
+                        <p>{selectedPackage.description || 'Package includes'}{selectedPackage.items.length ? `: ${selectedPackage.items.map(item => item.name).join(', ')}` : '.'}</p>
+                        <p className="mt-1 font-medium">
+                          Estimated deposit: {selectedPackage.currencyCode} {Math.min(selectedPackageTotal, Math.max(0, estimatedDeposit)).toFixed(2)}
+                        </p>
+                      </div>
+                    )}
+                    {paymentOptionsError && <ErrorBanner error={paymentOptionsError} />}
+                    {paymentOptionsLoading && <p className="text-sm text-gray-500">Loading collection providers...</p>}
+                    {!paymentOptionsLoading && !paymentOptionsError && (
+                      <>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="text-sm text-gray-700">Payment method
+                            <select value={collectionForm.channel} onChange={event => setCollectionForm({
+                              ...collectionForm, channel: event.target.value as 'mobile_money' | 'card', partnerCode: '', accountNumber: '',
+                            })} className="input-field mt-1">
+                              <option value="mobile_money">Mobile money</option><option value="card">Card</option>
+                            </select>
+                          </label>
+                          <label className="text-sm text-gray-700">Payment provider *
+                            <select value={collectionForm.partnerCode} onChange={event => setCollectionForm({ ...collectionForm, partnerCode: event.target.value })} className="input-field mt-1">
+                              <option value="">Choose provider</option>
+                              {matchingPartners.map(partner => <option key={partner.code} value={partner.code}>{partner.name || partner.code}</option>)}
+                              {collectionForm.channel === 'card' && paymentOptions?.supportsHostedCardCheckout
+                                && <option value="__hosted__">Secure hosted card checkout</option>}
+                            </select>
+                          </label>
+                        </div>
+                        {collectionForm.channel === 'mobile_money' ? (
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <label className="text-sm text-gray-700">Payer mobile number *
+                              <input autoComplete="tel" value={collectionForm.accountNumber} onChange={event => setCollectionForm({ ...collectionForm, accountNumber: event.target.value })} className="input-field mt-1" placeholder="024 000 0000" />
+                            </label>
+                            <label className="text-sm text-gray-700">Account holder name
+                              <input autoComplete="name" value={collectionForm.accountName} onChange={event => setCollectionForm({ ...collectionForm, accountName: event.target.value })} className="input-field mt-1" />
+                            </label>
+                          </div>
+                        ) : collectionForm.partnerCode === '__hosted__' ? (
+                          <label className="text-sm text-gray-700">Email for secure checkout *
+                            <input type="email" autoComplete="email" value={collectionForm.email} onChange={event => setCollectionForm({ ...collectionForm, email: event.target.value })} className="input-field mt-1" />
+                          </label>
+                        ) : (
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <label className="text-sm text-gray-700">Cardholder name
+                              <input autoComplete="cc-name" value={collectionForm.accountName} onChange={event => setCollectionForm({ ...collectionForm, accountName: event.target.value })} className="input-field mt-1" />
+                            </label>
+                            <label className="text-sm text-gray-700">Email
+                              <input type="email" autoComplete="email" value={collectionForm.email} onChange={event => setCollectionForm({ ...collectionForm, email: event.target.value })} className="input-field mt-1" />
+                            </label>
+                            <label className="text-sm text-gray-700">Card number
+                              <input inputMode="numeric" autoComplete="cc-number" value={collectionForm.accountNumber} onChange={event => setCollectionForm({ ...collectionForm, accountNumber: event.target.value })} className="input-field mt-1" />
+                            </label>
+                            <div className="grid grid-cols-3 gap-2">
+                              <label className="text-sm text-gray-700">Month
+                                <input inputMode="numeric" autoComplete="cc-exp-month" value={collectionForm.expiryDateMonth} onChange={event => setCollectionForm({ ...collectionForm, expiryDateMonth: event.target.value })} className="input-field mt-1" placeholder="MM" />
+                              </label>
+                              <label className="text-sm text-gray-700">Year
+                                <input inputMode="numeric" autoComplete="cc-exp-year" value={collectionForm.expiryDateYear} onChange={event => setCollectionForm({ ...collectionForm, expiryDateYear: event.target.value })} className="input-field mt-1" placeholder="YYYY" />
+                              </label>
+                              <label className="text-sm text-gray-700">CVV
+                                <input inputMode="numeric" autoComplete="cc-csc" value={collectionForm.cvv} onChange={event => setCollectionForm({ ...collectionForm, cvv: event.target.value })} className="input-field mt-1" />
+                              </label>
+                            </div>
+                          </div>
+                        )}
+                        {matchingPartners.length === 0 && !(collectionForm.channel === 'card' && paymentOptions?.supportsHostedCardCheckout)
+                          && <p role="alert" className="text-sm text-red-700">No provider is configured for this payment method.</p>}
+                      </>
+                    )}
+                  </>}
+              </section>
+            )}
+            {collectionResult && (
+              <div role="status" className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+                <p className="font-medium">Payment status: {collectionResult.status}</p>
+                <p>{collectionResult.currency} {collectionResult.depositAmount.toFixed(2)} deposit · {collectionResult.status.toLowerCase() === 'pending' ? 'Reservation is held until payment is confirmed.' : 'The reservation status will update when the provider confirms payment.'}</p>
+                {collectionResult.clientSecret && <a href={collectionResult.clientSecret} target="_blank" rel="noreferrer" className="inline-flex font-medium underline underline-offset-2">Continue to secure payment</a>}
+                {collectionResult.redirectHtml && <iframe title="Secure payment verification" sandbox="allow-forms allow-scripts allow-top-navigation-by-user-activation" srcDoc={collectionResult.redirectHtml} className="h-72 w-full rounded-md border bg-white" />}
+              </div>
+            )}
             <div className="flex justify-end gap-3 pt-2">
-              <button onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
-              <button onClick={handleCreate} disabled={creating || !form.customerName.trim() || !form.reservationTime} className="btn-primary">{creating ? 'Creating...' : 'Create Reservation'}</button>
+              <button onClick={() => { setShowCreate(false); setCollectionResult(null); }} className="btn-secondary">Close</button>
+              {!collectionResult && <button onClick={handleCreate} disabled={creating || paymentSettingsLoading || !form.customerName.trim() || !form.reservationTime || (paymentSettingsForm.tableDepositEnabled && !packageFormSelection)} className="btn-primary">{creating ? 'Creating...' : paymentSettingsForm.tableDepositEnabled ? 'Create & collect deposit' : 'Create Reservation'}</button>}
             </div>
           </div>
         </Modal>
@@ -326,6 +810,30 @@ export function ReservationsPage() {
                 <div><p className="text-xs text-gray-500 mb-1">Seated</p><p className="text-sm">{detail.seatedAt ? new Date(detail.seatedAt).toLocaleString() : '—'}</p></div>
               </div>
               {detail.notes && <div><p className="text-xs text-gray-500 mb-1">Notes</p><p className="text-sm bg-gray-50 p-3 rounded-lg">{detail.notes}</p></div>}
+              <section className="border-t border-gray-200 pt-4">
+                <h3 className="font-medium text-sm text-gray-900">Deposit and refund history</h3>
+                {paymentAttemptsLoading ? <p className="mt-2 text-sm text-gray-500">Loading payment history...</p>
+                  : (paymentAttempts ?? []).length === 0 ? <p className="mt-2 text-sm text-gray-500">No deposit payments have been initiated.</p>
+                  : <div className="mt-2 divide-y divide-gray-100">
+                    {(paymentAttempts ?? []).map(attempt => (
+                      <div key={attempt.id} className="py-3 text-sm">
+                        <div className="flex flex-wrap justify-between gap-2">
+                          <span className="font-medium">{attempt.provider} · {attempt.channel}</span>
+                          <span className="text-gray-700">{attempt.currencyCode} {attempt.amount.toFixed(2)} · {attempt.status}</span>
+                        </div>
+                        {attempt.failureReason && <p className="mt-1 text-xs text-red-700">{attempt.failureReason}</p>}
+                        {(attempt.noShowFeeAmount > 0 || attempt.refundAmount > 0) && (
+                          <p className="mt-1 text-xs text-gray-600">
+                            No-show fee {attempt.currencyCode} {attempt.noShowFeeAmount.toFixed(2)} · refund {attempt.currencyCode} {attempt.refundAmount.toFixed(2)}
+                          </p>
+                        )}
+                        {attempt.refundFailureReason && <p role="status" className="mt-1 text-xs text-amber-800">Manual refund required: {attempt.refundFailureReason}</p>}
+                        {attempt.refundedAt && <p className="mt-1 text-xs text-gray-500">Refunded {new Date(attempt.refundedAt).toLocaleString()}</p>}
+                        {attempt.status === 'Pending' && <p className="mt-1 text-xs text-gray-500">Payment hold expires {new Date(attempt.holdExpiresAt).toLocaleString()}</p>}
+                      </div>
+                    ))}
+                  </div>}
+              </section>
               <div className="flex justify-end pt-2"><button onClick={() => setDetailId(null)} className="btn-secondary">Close</button></div>
             </div>
           ) : (

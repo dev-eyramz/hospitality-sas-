@@ -9,7 +9,15 @@ using HospitalitySaaS.Infrastructure.Tenancy;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record CreateReservationDto(Guid VenueId, string CustomerName, string? CustomerPhone, int PartySize, DateTimeOffset ReservationTime, string? Notes);
+public record CreateReservationDto(
+    Guid VenueId,
+    string CustomerName,
+    string? CustomerPhone,
+    int PartySize,
+    DateTimeOffset ReservationTime,
+    string? Notes,
+    Guid? ServicePackageId = null,
+    BookingCollectionDetails? Collection = null);
 public record UpdateReservationDto(string? CustomerName, string? CustomerPhone, int? PartySize, DateTimeOffset? ReservationTime, string? Notes);
 public record SeatReservationDto(Guid DiningTableId);
 public record UpdateReservationAvailabilitySettingsDto(int ReservationDurationMinutes, int AvailabilityIntervalMinutes);
@@ -20,14 +28,105 @@ public record UpdateReservationAvailabilitySettingsDto(int ReservationDurationMi
 public class ReservationsController : ControllerBase
 {
     private readonly ReservationService _service;
+    private readonly BookingPaymentService _bookingPayments;
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
 
-    public ReservationsController(ReservationService service, AppDbContext db, ITenantContext tenantContext)
+    public ReservationsController(
+        ReservationService service,
+        BookingPaymentService bookingPayments,
+        AppDbContext db,
+        ITenantContext tenantContext)
     {
         _service = service;
+        _bookingPayments = bookingPayments;
         _db = db;
         _tenantContext = tenantContext;
+    }
+
+    [HttpGet("payment-settings")]
+    [Microsoft.AspNetCore.Authorization.Authorize]
+    public async Task<IActionResult> GetPaymentSettings(CancellationToken ct) =>
+        Ok(await _bookingPayments.GetSettingsAsync(ct));
+
+    [HttpPut("payment-settings")]
+    [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> UpdatePaymentSettings(
+        [FromBody] BookingPaymentSettingsDto dto,
+        CancellationToken ct)
+    {
+        var result = await _bookingPayments.SaveSettingsAsync(dto, ct);
+        return result.Success ? Ok() : BadRequest(new { error = result.Error });
+    }
+
+    [HttpGet("venues/{venueId:guid}/service-packages")]
+    [Microsoft.AspNetCore.Authorization.Authorize]
+    public async Task<IActionResult> ListServicePackages(Guid venueId, CancellationToken ct) =>
+        Ok(await _bookingPayments.ListPackagesAsync(venueId, activeOnly: false, ct));
+
+    [HttpPost("venues/{venueId:guid}/service-packages")]
+    [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> SaveServicePackage(
+        Guid venueId,
+        [FromBody] SaveReservationServicePackageRequest dto,
+        CancellationToken ct)
+    {
+        if (dto.VenueId != venueId)
+            return BadRequest(new { error = "Package venue does not match the route." });
+        var result = await _bookingPayments.SavePackageAsync(dto, ct);
+        return result.Success
+            ? Ok(new { id = result.PackageId })
+            : BadRequest(new { error = result.Error });
+    }
+
+    [HttpGet("payment-options")]
+    public async Task<IActionResult> BookingPaymentOptions(CancellationToken ct)
+    {
+        var options = await _bookingPayments.GetCollectionOptionsAsync(ct);
+        return options is null
+            ? BadRequest(new { error = "No tenant was resolved for this request." })
+            : Ok(options);
+    }
+
+    [HttpGet("{id:guid}/payment-attempts")]
+    [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> PaymentAttempts(Guid id, CancellationToken ct)
+    {
+        var reservationExists = await _db.Reservations.AsNoTracking()
+            .AnyAsync(item => item.Id == id && item.TenantId == _tenantContext.TenantId, ct);
+        if (!reservationExists)
+            return NotFound();
+        var attempts = await _db.BookingPaymentAttempts.AsNoTracking()
+            .Where(item => item.ReservationId == id)
+            .OrderByDescending(item => item.CreatedAt)
+            .Select(item => new
+            {
+                item.Id,
+                item.Provider,
+                item.Channel,
+                item.Amount,
+                item.CurrencyCode,
+                Status = item.Status.ToString(),
+                item.FailureReason,
+                item.HoldExpiresAt,
+                item.SucceededAt,
+                item.NoShowFeeAmount,
+                item.RefundAmount,
+                item.RefundFailureReason,
+                item.RefundedAt
+            })
+            .ToListAsync(ct);
+        return Ok(attempts);
+    }
+
+    [HttpPost("payment-attempts/{attemptId:guid}/refresh")]
+    [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> RefreshPaymentAttempt(Guid attemptId, CancellationToken ct)
+    {
+        var result = await _bookingPayments.RefreshPaymentAttemptStatusAsync(attemptId, ct);
+        return result.Success
+            ? Ok(new { status = result.Status, bookingId = result.BookingId })
+            : Conflict(new { error = result.Error });
     }
 
     [HttpGet("venues/{venueId:guid}/availability-settings")]
@@ -69,7 +168,24 @@ public class ReservationsController : ControllerBase
         var result = await _service.CreateAsync(
             new CreateReservationRequest(dto.VenueId, dto.CustomerName, dto.CustomerPhone, dto.PartySize, dto.ReservationTime, dto.Notes), ct);
 
-        return result.Success ? Ok(new { id = result.ReservationId }) : Conflict(new { error = result.Error });
+        if (!result.Success || result.ReservationId is not Guid reservationId)
+            return Conflict(new { error = result.Error });
+
+        var payment = await _bookingPayments.StartTableReservationPaymentAsync(
+            reservationId, dto.ServicePackageId, dto.Collection, ct);
+        if (!payment.Success)
+            return Conflict(new { error = payment.Error, reservationId, status = payment.Status });
+
+        return Ok(new
+        {
+            id = reservationId,
+            status = payment.Status,
+            depositAmount = payment.Amount,
+            currency = payment.Currency,
+            paymentAttemptId = payment.PaymentAttemptId,
+            clientSecret = payment.ClientSecret,
+            redirectHtml = payment.RedirectHtml
+        });
     }
 
     [HttpGet]
@@ -91,7 +207,9 @@ public class ReservationsController : ControllerBase
             .Select(r => new
             {
                 r.Id, r.CustomerName, r.CustomerPhone, r.PartySize, r.ReservationTime,
-                Status = r.Status.ToString(), r.DiningTableId, r.Notes
+                Status = r.Status.ToString(), r.DiningTableId, r.Notes,
+                r.ServiceTotal, r.DepositRequiredAmount, r.DepositCollectedAmount, r.NoShowFeeAmount,
+                r.PaymentHoldExpiresAt
             })
             .ToPagedResultAsync(page, ct);
 
@@ -137,6 +255,8 @@ public class ReservationsController : ControllerBase
         {
             r.Id, r.CustomerName, r.CustomerPhone, r.PartySize, r.ReservationTime,
             Status = r.Status.ToString(), r.DiningTableId, r.Notes,
+            r.ServiceTotal, r.DepositRequiredAmount, r.DepositCollectedAmount, r.NoShowFeeAmount,
+            r.PaymentHoldExpiresAt,
             r.CreatedAt, r.SeatedAt, r.CompletedAt, r.CancelledAt
         });
     }
@@ -186,7 +306,10 @@ public class ReservationsController : ControllerBase
     public async Task<IActionResult> NoShow(Guid id, CancellationToken ct)
     {
         var result = await _service.MarkNoShowAsync(id, ct);
-        return result.Success ? Ok() : Conflict(new { error = result.Error });
+        if (!result.Success)
+            return Conflict(new { error = result.Error });
+        var refund = await _bookingPayments.ProcessTableNoShowAsync(id, ct);
+        return Ok(new { refundWarning = refund.Error });
     }
 
     [HttpPost("{id:guid}/cancel")]

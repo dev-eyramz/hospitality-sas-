@@ -45,6 +45,7 @@ public class ReservationService
 
     private static readonly Dictionary<ReservationStatus, ReservationStatus[]> ValidTransitions = new()
     {
+        [ReservationStatus.PaymentPending] = new[] { ReservationStatus.Cancelled },
         [ReservationStatus.Requested] = new[] { ReservationStatus.Confirmed, ReservationStatus.Cancelled },
         [ReservationStatus.Confirmed] = new[] { ReservationStatus.Seated, ReservationStatus.Cancelled, ReservationStatus.NoShow },
         [ReservationStatus.Seated] = new[] { ReservationStatus.Completed },
@@ -145,9 +146,10 @@ public class ReservationService
         var tableAlreadyBooked = await _db.Set<Reservation>().AnyAsync(reservation =>
             reservation.TenantId == tenantId &&
             reservation.DiningTableId == diningTableId &&
-            reservation.Status != ReservationStatus.Cancelled &&
-            reservation.Status != ReservationStatus.NoShow &&
-            reservation.Status != ReservationStatus.Completed &&
+            (reservation.Status == ReservationStatus.PaymentPending && reservation.PaymentHoldExpiresAt > DateTimeOffset.UtcNow
+                || reservation.Status == ReservationStatus.Requested
+                || reservation.Status == ReservationStatus.Confirmed
+                || reservation.Status == ReservationStatus.Seated) &&
             reservation.ReservationTime < slotEnd &&
             reservation.ReservationTime.AddMinutes(reservationDurationMinutes) > request.ReservationTime, ct);
         if (tableAlreadyBooked)
@@ -203,9 +205,10 @@ public class ReservationService
             .Where(reservation => reservation.TenantId == tenantId &&
                 reservation.VenueId == venueId &&
                 reservation.DiningTableId != null &&
-                reservation.Status != ReservationStatus.Cancelled &&
-                reservation.Status != ReservationStatus.NoShow &&
-                reservation.Status != ReservationStatus.Completed &&
+                (reservation.Status == ReservationStatus.PaymentPending && reservation.PaymentHoldExpiresAt > DateTimeOffset.UtcNow
+                    || reservation.Status == ReservationStatus.Requested
+                    || reservation.Status == ReservationStatus.Confirmed
+                    || reservation.Status == ReservationStatus.Seated) &&
                 reservation.ReservationTime < slotEnd &&
                 reservation.ReservationTime.AddMinutes(reservationDurationMinutes) > reservationTime)
             .Select(reservation => reservation.DiningTableId!.Value)
@@ -266,7 +269,7 @@ public class ReservationService
                 && item.CustomerAccountId == customerAccountId, ct);
         if (reservation is null)
             return new ReservationOperationResult(false, "Reservation not found.");
-        if (reservation.Status is not (ReservationStatus.Requested or ReservationStatus.Confirmed))
+        if (reservation.Status is not (ReservationStatus.PaymentPending or ReservationStatus.Requested or ReservationStatus.Confirmed))
             return new ReservationOperationResult(false, "This reservation can no longer be cancelled online.");
 
         reservation.Status = ReservationStatus.Cancelled;
@@ -426,7 +429,9 @@ public class ReservationService
 
         var activeReservations = await _db.Set<Reservation>().AsNoTracking()
             .Where(r => r.VenueId == venueId)
-            .Where(r => r.Status == ReservationStatus.Requested || r.Status == ReservationStatus.Confirmed || r.Status == ReservationStatus.Seated)
+            .Where(r => r.Status == ReservationStatus.Requested || r.Status == ReservationStatus.Confirmed
+                || r.Status == ReservationStatus.Seated
+                || r.Status == ReservationStatus.PaymentPending && r.PaymentHoldExpiresAt > DateTimeOffset.UtcNow)
             .Where(r => r.ReservationTime >= dayStart && r.ReservationTime <= dayEnd)
             .Select(r => new { r.ReservationTime, r.PartySize })
             .ToListAsync(ct);

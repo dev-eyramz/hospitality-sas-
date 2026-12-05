@@ -118,7 +118,9 @@ public class OrdersController : ControllerBase
             PaymentMethod: dto.PaymentMethod);
 
         var result = await _orderService.PlaceOrderAsync(request, ct);
-        return result.Success ? Ok(new { id = result.OrderId }) : Conflict(new { error = result.Error });
+        return result.Success
+            ? Ok(new { id = result.OrderId, total = result.Total, orderNumber = result.OrderNumber })
+            : Conflict(new { error = result.Error });
     }
 
     [HttpGet("{id:guid}")]
@@ -130,6 +132,12 @@ public class OrdersController : ControllerBase
 
         if (order is null)
             return NotFound();
+
+        var latestPaymentStatus = await _db.Set<Payment>().AsNoTracking()
+            .Where(payment => payment.OrderId == order.Id && payment.OrderSplitId == null)
+            .OrderByDescending(payment => payment.CreatedAt)
+            .Select(payment => payment.Status.ToString())
+            .FirstOrDefaultAsync(ct);
 
         return Ok(new
         {
@@ -148,6 +156,7 @@ public class OrdersController : ControllerBase
             order.CustomerName,
             order.CustomerPhone,
             PaymentStatus = order.PaymentStatus.ToString(),
+            LatestPaymentStatus = latestPaymentStatus,
             order.PaymentMethod,
             order.PlacedAt,
             Lines = order.LineItems.Select(l => new

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using HospitalitySaaS.Api.Common;
 using HospitalitySaaS.Application.Files;
 using HospitalitySaaS.Application.Hotel;
+using HospitalitySaaS.Application.Reservations;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
@@ -67,7 +68,8 @@ public sealed record CreateHotelReservationDto(
     int Children,
     Guid? RatePlanId = null,
     Guid? ReservationGroupId = null,
-    Guid? RoomTypeId = null);
+    Guid? RoomTypeId = null,
+    BookingCollectionDetails? Collection = null);
 
 public sealed record CreateHotelReservationGroupDto(
     Guid IdempotencyKey,
@@ -189,6 +191,7 @@ public sealed class HotelPmsController : ControllerBase
     private readonly HotelReservationGroupService _reservationGroupService;
     private readonly HotelFolioService _folioService;
     private readonly HotelNightAuditService _nightAuditService;
+    private readonly BookingPaymentService _bookingPayments;
     private readonly HotelPmsReportService _reportService;
     private readonly FileUploadService _fileUploadService;
     private readonly TenantStorageQuotaService _storageQuota;
@@ -201,6 +204,7 @@ public sealed class HotelPmsController : ControllerBase
         HotelReservationGroupService reservationGroupService,
         HotelFolioService folioService,
         HotelNightAuditService nightAuditService,
+        BookingPaymentService bookingPayments,
         HotelPmsReportService reportService,
         FileUploadService fileUploadService,
         TenantStorageQuotaService storageQuota)
@@ -212,6 +216,7 @@ public sealed class HotelPmsController : ControllerBase
         _reservationGroupService = reservationGroupService;
         _folioService = folioService;
         _nightAuditService = nightAuditService;
+        _bookingPayments = bookingPayments;
         _reportService = reportService;
         _fileUploadService = fileUploadService;
         _storageQuota = storageQuota;
@@ -817,10 +822,21 @@ public sealed class HotelPmsController : ControllerBase
             ct);
         if (!result.Success)
             return OperationResult(result);
+        if (result.EntityId is not Guid reservationId)
+            return Conflict(new { error = "Hotel reservation could not be loaded after creation." });
+        var payment = await _bookingPayments.StartHotelDepositPaymentAsync(reservationId, dto.Collection, ct);
+        if (!payment.Success)
+            return Conflict(new { error = payment.Error, reservationId, status = payment.Status });
         return CreatedAtAction(nameof(GetReservation), new { id = result.EntityId }, new
         {
             id = result.EntityId,
-            alreadyApplied = result.AlreadyApplied
+            alreadyApplied = result.AlreadyApplied,
+            status = payment.Status,
+            depositAmount = payment.Amount,
+            currency = payment.Currency,
+            paymentAttemptId = payment.PaymentAttemptId,
+            clientSecret = payment.ClientSecret,
+            redirectHtml = payment.RedirectHtml
         });
     }
 
@@ -841,6 +857,29 @@ public sealed class HotelPmsController : ControllerBase
         [FromBody] MoveHotelReservationRoomDto dto,
         CancellationToken ct) =>
         OperationResult(await _service.MoveReservationRoomAsync(id, dto.RoomId, ct));
+
+    [HttpGet("payment-options")]
+    public async Task<IActionResult> BookingPaymentOptions(CancellationToken ct)
+    {
+        var options = await _bookingPayments.GetCollectionOptionsAsync(ct);
+        return options is null
+            ? BadRequest(new { error = "No tenant was resolved for this request." })
+            : Ok(options);
+    }
+
+    [HttpPost("reservations/payment-attempts/{attemptId:guid}/refresh")]
+    public async Task<IActionResult> RefreshPaymentAttempt(Guid attemptId, CancellationToken ct)
+    {
+        var attempt = await _db.BookingPaymentAttempts.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == attemptId
+                && item.BookingType == BookingPaymentType.HotelReservation, ct);
+        if (attempt is null)
+            return NotFound();
+        var result = await _bookingPayments.RefreshPaymentAttemptStatusAsync(attemptId, ct);
+        return result.Success
+            ? Ok(new { status = result.Status, bookingId = result.BookingId })
+            : Conflict(new { error = result.Error });
+    }
 
     [HttpGet("reservations/{id:guid}")]
     public async Task<IActionResult> GetReservation(Guid id, CancellationToken ct)

@@ -499,6 +499,7 @@ try
     builder.Services.AddScoped<IPaymentGatewayFactory, PaymentGatewayFactory>();
     builder.Services.AddScoped<TenantPaymentAccountsService>();
     builder.Services.AddScoped<PaymentAccountingService>();
+    builder.Services.AddScoped<BookingPaymentService>();
     builder.Services.AddScoped<PaymentService>();
     // Reconciles pending tenant and platform collections/payouts every
     // 25 seconds. Provider bearer tokens are separately cached for 50 minutes.

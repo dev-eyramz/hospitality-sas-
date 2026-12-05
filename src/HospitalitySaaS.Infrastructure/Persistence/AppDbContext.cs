@@ -119,6 +119,10 @@ public class AppDbContext : DbContext
     public DbSet<TaxRate> TaxRates => Set<TaxRate>();
     public DbSet<Reservation> Reservations => Set<Reservation>();
     public DbSet<WaitlistEntry> WaitlistEntries => Set<WaitlistEntry>();
+    public DbSet<TenantBookingPaymentSettings> TenantBookingPaymentSettings => Set<TenantBookingPaymentSettings>();
+    public DbSet<ReservationServicePackage> ReservationServicePackages => Set<ReservationServicePackage>();
+    public DbSet<ReservationServicePackageItem> ReservationServicePackageItems => Set<ReservationServicePackageItem>();
+    public DbSet<BookingPaymentAttempt> BookingPaymentAttempts => Set<BookingPaymentAttempt>();
     public DbSet<InventoryItem> InventoryItems => Set<InventoryItem>();
     public DbSet<InventoryCategory> InventoryCategories => Set<InventoryCategory>();
     public DbSet<InventoryCount> InventoryCounts => Set<InventoryCount>();
@@ -364,8 +368,28 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TaxRate>().ToTable("tax_rates");
         modelBuilder.Entity<Reservation>().ToTable("reservations")
             .Property(r => r.CustomerAccountId).HasColumnName("customer_account_id");
+        modelBuilder.Entity<Reservation>().Property(r => r.ServicePackageSnapshotJson).HasColumnType("jsonb");
+        modelBuilder.Entity<Reservation>().HasOne<ReservationServicePackage>()
+            .WithMany().HasForeignKey(reservation => reservation.ServicePackageId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Reservation>()
             .HasIndex(r => new { r.TenantId, r.CustomerAccountId, r.ReservationTime });
+        modelBuilder.Entity<TenantBookingPaymentSettings>().ToTable("tenant_booking_payment_settings")
+            .HasKey(settings => settings.TenantId);
+        modelBuilder.Entity<ReservationServicePackage>().ToTable("reservation_service_packages")
+            .HasIndex(package => new { package.TenantId, package.VenueId, package.Name }).IsUnique();
+        modelBuilder.Entity<ReservationServicePackageItem>().ToTable("reservation_service_package_items")
+            .HasOne<ReservationServicePackage>().WithMany()
+            .HasForeignKey(item => item.PackageId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<ReservationServicePackageItem>()
+            .HasOne<MenuItem>().WithMany().HasForeignKey(item => item.MenuItemId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<ReservationServicePackageItem>()
+            .HasIndex(item => new { item.TenantId, item.PackageId, item.MenuItemId }).IsUnique();
+        modelBuilder.Entity<BookingPaymentAttempt>().ToTable("booking_payment_attempts")
+            .HasOne<Reservation>().WithMany().HasForeignKey(attempt => attempt.ReservationId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<BookingPaymentAttempt>()
+            .HasOne<HotelReservation>().WithMany().HasForeignKey(attempt => attempt.HotelReservationId)
+            .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<WaitlistEntry>().ToTable("waitlist_entries");
         modelBuilder.Entity<InventoryItem>().ToTable("inventory_items")
             .Property(item => item.Sku).HasColumnName("sku");
@@ -1634,6 +1658,8 @@ public class AppDbContext : DbContext
         modelBuilder.ApplyStorefrontModel();
 
         modelBuilder.Entity<Reservation>().Property(r => r.Status).HasConversion<string>();
+        modelBuilder.Entity<BookingPaymentAttempt>().Property(attempt => attempt.BookingType).HasConversion<string>();
+        modelBuilder.Entity<BookingPaymentAttempt>().Property(attempt => attempt.Status).HasConversion<string>();
         modelBuilder.Entity<WaitlistEntry>().Property(w => w.Status).HasConversion<string>();
         modelBuilder.Entity<InventoryItem>().Property(i => i.Unit).HasConversion<string>();
         modelBuilder.Entity<StockMovement>().Property(m => m.MovementType).HasConversion<string>();

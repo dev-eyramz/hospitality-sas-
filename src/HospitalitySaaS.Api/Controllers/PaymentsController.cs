@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Text;
 using HospitalitySaaS.Api.Common;
 using HospitalitySaaS.Application.Payments;
@@ -12,6 +13,16 @@ using HospitalitySaaS.Api.Security;
 namespace HospitalitySaaS.Api.Controllers;
 
 public record UpdatePaymentDto(decimal? Amount, string? Currency);
+public record InitiatePaymentCollectionDto(
+    [param: Required, StringLength(20)] string Channel,
+    [param: StringLength(100)] string? PartnerCode,
+    [param: StringLength(100)] string? AccountNumber,
+    [param: StringLength(120)] string? AccountName,
+    [param: EmailAddress, StringLength(160)] string? Email,
+    [param: StringLength(160)] string? Narration,
+    [param: Range(0, 12)] int ExpiryDateMonth,
+    [param: Range(0, 99)] int ExpiryDateYear,
+    [param: StringLength(4)] string? Cvv);
 
 [ApiController]
 [Route("api/v1/payments")]
@@ -77,6 +88,16 @@ public class PaymentsController : ControllerBase
         return Ok(result.Status);
     }
 
+    [HttpGet("collection-options")]
+    [Authorize]
+    public async Task<IActionResult> CollectionOptions(CancellationToken ct)
+    {
+        var options = await _service.GetCollectionOptionsAsync(ct);
+        return options is null
+            ? BadRequest(new { error = "No tenant was resolved for this request." })
+            : Ok(options);
+    }
+
     /// <summary>
     /// splitId is optional — omit it to pay the whole order, pass a
     /// split's id to pay just that split (see
@@ -85,9 +106,27 @@ public class PaymentsController : ControllerBase
     /// </summary>
     [HttpPost("orders/{orderId:guid}/initiate")]
     [Authorize]
-    public async Task<IActionResult> Initiate(Guid orderId, [FromQuery] Guid? splitId, CancellationToken ct)
+    public async Task<IActionResult> Initiate(
+        Guid orderId, [FromQuery] Guid? splitId,
+        [FromBody] InitiatePaymentCollectionDto? collection, CancellationToken ct)
     {
-        var result = await _service.InitiatePaymentAsync(orderId, splitId, ct);
+        var result = collection is null
+            ? await _service.InitiatePaymentAsync(orderId, splitId, ct)
+            : await _service.InitiatePaymentAsync(
+                orderId,
+                splitId,
+                new PaymentCollectionDetails(
+                    collection.PartnerCode ?? string.Empty,
+                    collection.AccountNumber ?? string.Empty,
+                    collection.AccountName,
+                    collection.Email,
+                    collection.Narration,
+                    collection.ExpiryDateMonth,
+                    collection.ExpiryDateYear,
+                    collection.Cvv,
+                    Channel: collection.Channel),
+                customerAccountId: null,
+                ct);
         if (!result.Success)
             return Conflict(new { error = result.Error });
 

@@ -1,5 +1,5 @@
 import { confirmAction } from '../../components/shared';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BarChart3, BedDouble, CalendarCheck, ClipboardCheck, Plus, ReceiptText, RefreshCw, Settings2 } from 'lucide-react';
 import {
   customersApi,
@@ -23,6 +23,8 @@ import {
   type HotelGuestDto,
   type HotelRatePlanDto,
   type HotelReservationDto,
+  type BookingPaymentStartDto,
+  type PaymentCollectionOptionsDto,
   type HotelReservationGroupDto,
   type HotelRoomAvailabilityDto,
   type HotelRoomDto,
@@ -213,6 +215,22 @@ export function HotelPmsPage() {
     guestId: '', roomTypeId: '', checkIn: localDate(), checkOut: dateOffset(1),
     adults: '1', children: '0', roomId: '', ratePlanId: '', reservationGroupId: '',
   });
+  const [reservationCollectionForm, setReservationCollectionForm] = useState({
+    channel: 'mobile_money' as 'mobile_money' | 'card',
+    partnerCode: '', accountNumber: '', accountName: '', email: '',
+    expiryDateMonth: '', expiryDateYear: '', cvv: '',
+  });
+  const selectedReservationRoom = availableRooms.find(room => room.roomId === reservationForm.roomId);
+  const { data: reservationPaymentOptions, loading: reservationPaymentOptionsLoading, error: reservationPaymentOptionsError } = useApi<PaymentCollectionOptionsDto>(
+    () => hotelPmsApi.paymentOptions(),
+    [venueId],
+    !!venueId && (selectedReservationRoom?.depositRequiredAmount ?? 0) > 0,
+  );
+  const [reservationPaymentResult, setReservationPaymentResult] = useState<BookingPaymentStartDto | null>(null);
+  const matchingReservationPaymentPartners = useMemo(() => reservationPaymentOptions?.partners.filter(partner => {
+    const type = partner.accountType.toLowerCase();
+    return reservationCollectionForm.channel === 'card' ? type.includes('card') : type.includes('momo') || type.includes('mobile');
+  }) ?? [], [reservationCollectionForm.channel, reservationPaymentOptions?.partners]);
   const [taskForm, setTaskForm] = useState({ roomId: '', priority: 'Normal' });
 
   useEffect(() => {
@@ -400,6 +418,30 @@ export function HotelPmsPage() {
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { void refreshFolio(); }, [refreshFolio]);
+  useEffect(() => {
+    if (matchingReservationPaymentPartners.some(partner => partner.code === reservationCollectionForm.partnerCode)) return;
+    const defaultPartner = matchingReservationPaymentPartners[0]?.code
+      ?? (reservationCollectionForm.channel === 'card' && reservationPaymentOptions?.supportsHostedCardCheckout ? '__hosted__' : '');
+    setReservationCollectionForm(current => ({ ...current, partnerCode: defaultPartner }));
+  }, [matchingReservationPaymentPartners, reservationCollectionForm.channel, reservationCollectionForm.partnerCode, reservationPaymentOptions?.supportsHostedCardCheckout]);
+  useEffect(() => {
+    const attemptId = reservationPaymentResult?.paymentAttemptId;
+    if (!attemptId || reservationPaymentResult.status?.toLowerCase() !== 'pending') return;
+    const timer = window.setInterval(() => {
+      void hotelPmsApi.refreshBookingPayment(attemptId)
+        .then(result => {
+          setReservationPaymentResult(current => current ? { ...current, status: result.status } : current);
+          if (result.status.toLowerCase() !== 'pending') {
+            setNotice(result.status.toLowerCase() === 'succeeded'
+              ? 'Deposit received and hotel reservation confirmed.'
+              : `Hotel deposit payment status: ${result.status}.`);
+            void load();
+          }
+        })
+        .catch(caught => setError(caught instanceof Error ? caught.message : 'Hotel deposit payment status could not be refreshed.'));
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [reservationPaymentResult?.paymentAttemptId, reservationPaymentResult?.status, load]);
   useEffect(() => {
     if (tab === 'reports')
       void loadReportData();
@@ -702,22 +744,62 @@ export function HotelPmsPage() {
     const isOverbookSlot = selectedRoom?.isOverbookedSlot || reservationForm.roomId === '00000000-0000-0000-0000-000000000000';
     if (!venueId || !reservationForm.guestId || (!reservationForm.roomId && !reservationForm.roomTypeId)) return;
     if (!isOverbookSlot && !reservationForm.roomId) return;
-    const success = await runAction(() => hotelPmsApi.createReservation({
-      idempotencyKey: newIdempotencyKey(),
-      venueId,
-      guestId: reservationForm.guestId,
-      roomId: isOverbookSlot ? undefined : reservationForm.roomId,
-      roomTypeId: isOverbookSlot ? (selectedRoom?.roomTypeId || reservationForm.roomTypeId || undefined) : (reservationForm.roomTypeId || undefined),
-      checkIn: reservationForm.checkIn,
-      checkOut: reservationForm.checkOut,
-      adults: Number(reservationForm.adults),
-      children: Number(reservationForm.children),
-      ratePlanId: reservationForm.ratePlanId || undefined,
-      reservationGroupId: reservationForm.reservationGroupId || undefined,
-    }), isOverbookSlot ? 'Overbooked reservation created (unassigned). Assign a room before check-in.' : 'Reservation created.');
-    if (success) {
+    const depositAmount = selectedRoom?.depositRequiredAmount ?? 0;
+    const hostedCard = reservationCollectionForm.channel === 'card'
+      && reservationPaymentOptions?.supportsHostedCardCheckout === true
+      && reservationCollectionForm.partnerCode === '__hosted__';
+    if (depositAmount > 0 && (!reservationCollectionForm.partnerCode
+      || reservationPaymentOptionsLoading || reservationPaymentOptionsError
+      || reservationCollectionForm.channel === 'mobile_money' && !reservationCollectionForm.accountNumber.trim()
+      || reservationCollectionForm.channel === 'card' && !hostedCard && !reservationCollectionForm.accountNumber.trim()
+      || hostedCard && !reservationCollectionForm.email.trim())) {
+      setError('Enter the required payment details to collect the room deposit.');
+      return;
+    }
+    const collection = depositAmount > 0 ? {
+      channel: reservationCollectionForm.channel,
+      partnerCode: reservationCollectionForm.partnerCode === '__hosted__' ? undefined : reservationCollectionForm.partnerCode,
+      accountNumber: hostedCard ? undefined : reservationCollectionForm.accountNumber.trim(),
+      accountName: reservationCollectionForm.accountName.trim() || undefined,
+      email: reservationCollectionForm.email.trim() || undefined,
+      expiryDateMonth: Number(reservationCollectionForm.expiryDateMonth) || 0,
+      expiryDateYear: Number(reservationCollectionForm.expiryDateYear) || 0,
+      cvv: reservationCollectionForm.cvv || undefined,
+    } : undefined;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const paymentResult = await hotelPmsApi.createReservation({
+        idempotencyKey: newIdempotencyKey(),
+        venueId,
+        guestId: reservationForm.guestId,
+        roomId: isOverbookSlot ? undefined : reservationForm.roomId,
+        roomTypeId: isOverbookSlot ? (selectedRoom?.roomTypeId || reservationForm.roomTypeId || undefined) : (reservationForm.roomTypeId || undefined),
+        checkIn: reservationForm.checkIn,
+        checkOut: reservationForm.checkOut,
+        adults: Number(reservationForm.adults),
+        children: Number(reservationForm.children),
+        ratePlanId: reservationForm.ratePlanId || undefined,
+        reservationGroupId: reservationForm.reservationGroupId || undefined,
+        collection,
+      });
+      setReservationPaymentResult(paymentResult.paymentAttemptId ? paymentResult : null);
+      setReservationCollectionForm(current => ({ ...current, accountNumber: '', cvv: '' }));
+      setNotice(paymentResult.paymentAttemptId
+        ? paymentResult.status.toLowerCase() === 'pending'
+          ? 'Reservation created. Waiting for the payment provider to confirm the deposit.'
+          : paymentResult.status.toLowerCase() === 'succeeded'
+            ? 'Deposit received and hotel reservation confirmed.'
+            : `Hotel deposit payment status: ${paymentResult.status}.`
+        : isOverbookSlot ? 'Overbooked reservation created (unassigned). Assign a room before check-in.' : 'Reservation created.');
       setReservationForm(current => ({ ...current, roomId: '' }));
       setAvailableRooms([]);
+      await load();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The hotel reservation could not be created.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -1020,6 +1102,21 @@ export function HotelPmsPage() {
           <p className="min-w-0 whitespace-pre-wrap wrap-break-word text-sm text-green-700">{notice}</p>
           <button type="button" onClick={() => setNotice(null)} className="shrink-0 rounded-sm px-2 py-1 text-xs font-medium text-green-700 hover:bg-green-100" aria-label="Dismiss message">Dismiss</button>
         </div>
+      )}
+      {reservationPaymentResult?.paymentAttemptId && (
+        <section role="status" className="space-y-3 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
+          <div className="flex flex-wrap justify-between gap-2">
+            <p className="font-semibold">Room deposit payment: {reservationPaymentResult.status}</p>
+            <p>{reservationPaymentResult.currency} {reservationPaymentResult.depositAmount.toFixed(2)}</p>
+          </div>
+          <p>{reservationPaymentResult.status.toLowerCase() === 'pending'
+            ? 'The room is held while the provider confirms payment.'
+            : reservationPaymentResult.status.toLowerCase() === 'succeeded'
+              ? 'Deposit confirmed and the reservation is secured.'
+              : 'Payment was not completed. Review the reservation before trying again.'}</p>
+          {reservationPaymentResult.clientSecret && <a href={reservationPaymentResult.clientSecret} target="_blank" rel="noreferrer" className="inline-flex font-medium underline underline-offset-2">Continue to secure provider checkout</a>}
+          {reservationPaymentResult.redirectHtml && <iframe title="Secure payment verification" sandbox="allow-forms allow-scripts allow-top-navigation-by-user-activation" srcDoc={reservationPaymentResult.redirectHtml} className="h-72 w-full rounded-md border bg-white" />}
+        </section>
       )}
 
       {venueId && !loading && <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4" aria-label="Property snapshot">
@@ -1367,8 +1464,95 @@ export function HotelPmsPage() {
                   className="h-32 w-full rounded-lg object-cover sm:col-span-2 xl:col-span-3"
                 />
               )}
-              <button className="btn-primary flex items-center justify-center gap-2" onClick={() => void createReservation()} disabled={saving || !reservationForm.guestId || !reservationForm.roomId}>
-                <CalendarCheck size={16} /> {availableRooms.find(room => room.roomId === reservationForm.roomId)?.isOverbookedSlot ? 'Create overbook reservation' : 'Create reservation'}
+              {selectedReservationRoom && (selectedReservationRoom.depositRequiredAmount ?? 0) > 0 && (
+                <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50/60 p-4 sm:col-span-2 xl:col-span-4">
+                  <div>
+                    <h4 className="font-semibold text-gray-900">Collect booking deposit</h4>
+                    <p className="mt-1 text-sm text-gray-700">
+                      Due now: {selectedReservationRoom.currencyCode} {(selectedReservationRoom.depositRequiredAmount ?? 0).toFixed(2)}
+                      {selectedReservationRoom.depositDueDate ? ` by ${new Date(selectedReservationRoom.depositDueDate).toLocaleDateString()}` : ''}
+                    </p>
+                    <p className="mt-1 text-xs text-gray-600">The reservation is held while the tenant&apos;s provider confirms payment.</p>
+                  </div>
+                  {reservationPaymentOptionsLoading && <p role="status" className="text-sm text-gray-600">Loading tenant payment providers…</p>}
+                  {reservationPaymentOptionsError && <p role="alert" className="text-sm text-red-700">{reservationPaymentOptionsError}</p>}
+                  {reservationPaymentOptions && (
+                    <>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <HotelField label="Payment method">
+                          <select className={inputClass} value={reservationCollectionForm.channel} onChange={event => setReservationCollectionForm({
+                            ...reservationCollectionForm, channel: event.target.value as 'mobile_money' | 'card', partnerCode: '',
+                          })}>
+                            <option value="mobile_money">Mobile money</option><option value="card">Card</option>
+                          </select>
+                        </HotelField>
+                        <HotelField label="Payment provider">
+                          <select className={inputClass} value={reservationCollectionForm.partnerCode} onChange={event => setReservationCollectionForm({
+                            ...reservationCollectionForm, partnerCode: event.target.value,
+                          })}>
+                            <option value="">Choose provider</option>
+                            {matchingReservationPaymentPartners.map(partner => <option key={partner.code} value={partner.code}>{partner.name || partner.code}</option>)}
+                            {reservationCollectionForm.channel === 'card' && reservationPaymentOptions.supportsHostedCardCheckout
+                              && <option value="__hosted__">Secure hosted card checkout</option>}
+                          </select>
+                        </HotelField>
+                      </div>
+                      {reservationCollectionForm.channel === 'mobile_money' ? (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <HotelField label="Payer mobile number">
+                            <input className={inputClass} autoComplete="tel" value={reservationCollectionForm.accountNumber}
+                              onChange={event => setReservationCollectionForm({ ...reservationCollectionForm, accountNumber: event.target.value })} />
+                          </HotelField>
+                          <HotelField label="Account holder name">
+                            <input className={inputClass} value={reservationCollectionForm.accountName}
+                              onChange={event => setReservationCollectionForm({ ...reservationCollectionForm, accountName: event.target.value })} />
+                          </HotelField>
+                        </div>
+                      ) : reservationCollectionForm.partnerCode === '__hosted__' ? (
+                        <HotelField label="Email for secure checkout">
+                          <input className={inputClass} type="email" autoComplete="email" value={reservationCollectionForm.email}
+                            onChange={event => setReservationCollectionForm({ ...reservationCollectionForm, email: event.target.value })} />
+                        </HotelField>
+                      ) : (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <HotelField label="Cardholder name">
+                            <input className={inputClass} autoComplete="cc-name" value={reservationCollectionForm.accountName}
+                              onChange={event => setReservationCollectionForm({ ...reservationCollectionForm, accountName: event.target.value })} />
+                          </HotelField>
+                          <HotelField label="Email">
+                            <input className={inputClass} type="email" autoComplete="email" value={reservationCollectionForm.email}
+                              onChange={event => setReservationCollectionForm({ ...reservationCollectionForm, email: event.target.value })} />
+                          </HotelField>
+                          <HotelField label="Card number">
+                            <input className={inputClass} inputMode="numeric" autoComplete="cc-number" value={reservationCollectionForm.accountNumber}
+                              onChange={event => setReservationCollectionForm({ ...reservationCollectionForm, accountNumber: event.target.value })} />
+                          </HotelField>
+                          <div className="grid grid-cols-3 gap-2">
+                            <HotelField label="Month"><input className={inputClass} inputMode="numeric" autoComplete="cc-exp-month" value={reservationCollectionForm.expiryDateMonth} onChange={event => setReservationCollectionForm({ ...reservationCollectionForm, expiryDateMonth: event.target.value })} /></HotelField>
+                            <HotelField label="Year"><input className={inputClass} inputMode="numeric" autoComplete="cc-exp-year" value={reservationCollectionForm.expiryDateYear} onChange={event => setReservationCollectionForm({ ...reservationCollectionForm, expiryDateYear: event.target.value })} /></HotelField>
+                            <HotelField label="CVV"><input className={inputClass} inputMode="numeric" autoComplete="cc-csc" value={reservationCollectionForm.cvv} onChange={event => setReservationCollectionForm({ ...reservationCollectionForm, cvv: event.target.value })} /></HotelField>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  {!reservationPaymentOptionsLoading && reservationPaymentOptions && matchingReservationPaymentPartners.length === 0
+                    && !(reservationCollectionForm.channel === 'card' && reservationPaymentOptions.supportsHostedCardCheckout)
+                    && <p role="alert" className="text-sm text-red-700">No provider supports this payment method.</p>}
+                </div>
+              )}
+              <button className="btn-primary flex items-center justify-center gap-2" onClick={() => void createReservation()}
+                disabled={saving || !reservationForm.guestId || !reservationForm.roomId ||
+                  !!reservationPaymentResult?.paymentAttemptId && reservationPaymentResult.status.toLowerCase() === 'pending' ||
+                  !!selectedReservationRoom?.depositRequiredAmount && (
+                    reservationPaymentOptionsLoading || !!reservationPaymentOptionsError || !reservationCollectionForm.partnerCode ||
+                    reservationCollectionForm.channel === 'mobile_money' && !reservationCollectionForm.accountNumber.trim() ||
+                    reservationCollectionForm.channel === 'card' && reservationCollectionForm.partnerCode !== '__hosted__' && !reservationCollectionForm.accountNumber.trim() ||
+                    reservationCollectionForm.partnerCode === '__hosted__' && !reservationCollectionForm.email.trim()
+                  )}>
+                <CalendarCheck size={16} /> {selectedReservationRoom?.depositRequiredAmount
+                  ? 'Collect deposit & create reservation'
+                  : selectedReservationRoom?.isOverbookedSlot ? 'Create overbook reservation' : 'Create reservation'}
               </button>
             </div>
             <details className="rounded-lg border border-gray-200 p-3">

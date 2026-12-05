@@ -352,6 +352,7 @@ public class HotelReservation : IMustHaveTenant
     public decimal DepositRequiredAmount { get; set; }
     public decimal DepositCollectedAmount { get; set; }
     public DateOnly? DepositDueDate { get; set; }
+    public DateTimeOffset? PaymentHoldExpiresAt { get; set; }
     public decimal CancellationFeeAmount { get; set; }
     public decimal Balance { get; set; }
     public DateTimeOffset? CheckedInAt { get; set; }

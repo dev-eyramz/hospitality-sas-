@@ -643,7 +643,7 @@ export interface OrderDetail {
   id: string; orderNumber: string; fulfillmentType: string; channel: string;
   status: string; subtotal: number; tax: number; tipAmount: number;
   discountAmount: number; discountReason: string | null;
-  total: number; paymentStatus: string; paymentMethod: string | null;
+  total: number; paymentStatus: string; latestPaymentStatus: string | null; paymentMethod: string | null;
   customerName: string | null; customerPhone: string | null; placedAt: string;
   lines: {
     id: string; menuItemNameSnapshot: string; quantity: number; unitPrice: number;
@@ -668,6 +668,24 @@ export interface PlaceOrderRequest {
   servedByStaffMemberId?: string;
 }
 
+export interface PaymentCollectionOptionsDto {
+  provider: string;
+  partners: { code: string; accountType: string; name: string | null }[];
+  supportsHostedCardCheckout: boolean;
+}
+
+export interface PaymentCollectionRequest {
+  channel: 'mobile_money' | 'card';
+  partnerCode?: string;
+  accountNumber?: string;
+  accountName?: string;
+  email?: string;
+  narration?: string;
+  expiryDateMonth?: number;
+  expiryDateYear?: number;
+  cvv?: string;
+}
+
 export const ordersApi = {
   workflowOptions: (venueId?: string) =>
     api.get<OrderWorkflowOptionsDto>('/orders/workflow-options', stripUndefined({ venueId })),
@@ -682,7 +700,7 @@ export const ordersApi = {
     api.get<OrderDetail>(`/orders/${id}`),
 
   place: (data: PlaceOrderRequest) =>
-    api.post<{ id: string }>('/orders', data),
+    api.post<{ id: string; orderNumber: number; total: number }>('/orders', data),
 
   updateStatus: (id: string, newStatus: string) =>
     api.post<void>(`/orders/${id}/status`, { newStatus }),
@@ -764,6 +782,9 @@ export const promotionsApi = {
 
 // ─── Payments ──────────────────────────────────────────────────────
 export const paymentsApi = {
+  collectionOptions: () =>
+    api.get<PaymentCollectionOptionsDto>('/payments/collection-options'),
+
   list: (params?: { orderId?: string; status?: string }) =>
     api.get<{ id: string; orderId: string; provider: string; providerPaymentIntentId: string | null; amount: number; currency: string; status: string; failureReason: string | null; createdAt: string; succeededAt: string | null; refundedAt: string | null }[]>('/payments', stripUndefined(params)),
 
@@ -772,8 +793,9 @@ export const paymentsApi = {
   refresh: (id: string) =>
     api.post<{ status: string; createdAt: string; succeededAt: string | null }>(`/payments/${id}/refresh`),
 
-  initiate: (orderId: string) =>
-    api.post<{ paymentId: string; clientSecret: string }>(`/payments/orders/${orderId}/initiate`),
+  initiate: (orderId: string, collection?: PaymentCollectionRequest) =>
+    api.post<{ paymentId: string; status: string; clientSecret: string | null; redirectHtml: string | null }>(
+      `/payments/orders/${orderId}/initiate`, collection),
 
   refund: (orderId: string) =>
     api.post<void>(`/payments/orders/${orderId}/refund`),
@@ -1085,10 +1107,41 @@ export interface ReservationDto {
   id: string; customerName: string; customerPhone: string | null;
   partySize: number; reservationTime: string; status: string;
   diningTableId: string | null; notes: string | null;
+  serviceTotal?: number; depositRequiredAmount?: number; depositCollectedAmount?: number;
+  noShowFeeAmount?: number; paymentHoldExpiresAt?: string | null;
 }
 export interface CreateReservationRequest {
   venueId: string; customerName: string; customerPhone?: string;
   partySize: number; reservationTime: string; notes?: string;
+  servicePackageId?: string;
+  collection?: PaymentCollectionRequest;
+}
+export interface BookingPaymentSettingsDto {
+  tableDepositEnabled: boolean;
+  tableDepositCalculationType: 'Fixed' | 'Percentage';
+  tableDepositValue: number;
+  tableNoShowFeeCalculationType: 'Fixed' | 'Percentage';
+  tableNoShowFeeValue: number;
+  paymentHoldMinutes: number;
+}
+export interface ReservationServicePackageDto {
+  id: string; venueId: string; name: string; description: string | null;
+  price: number; pricingBasis: 'PerGuest' | 'PerBooking'; currencyCode: string; isActive: boolean;
+  items: { menuItemId: string; name: string; quantity: number; quantityBasis: 'PerGuest' | 'PerBooking' }[];
+}
+export interface BookingPaymentStartDto {
+  id?: string;
+  status: string;
+  depositAmount: number;
+  currency: string | null;
+  paymentAttemptId: string | null;
+  clientSecret: string | null;
+  redirectHtml: string | null;
+}
+export interface BookingPaymentAttemptDto {
+  id: string; provider: string; channel: string; amount: number; currencyCode: string; status: string;
+  failureReason: string | null; holdExpiresAt: string; succeededAt: string | null;
+  noShowFeeAmount: number; refundAmount: number; refundFailureReason: string | null; refundedAt: string | null;
 }
 
 export interface ReservationAvailabilitySlot {
@@ -1119,8 +1172,21 @@ export const reservationsApi = {
     reservationDurationMinutes: number; availabilityIntervalMinutes: number;
   }) => api.put<void>(`/reservations/venues/${venueId}/availability-settings`, settings),
 
+  getPaymentSettings: () => api.get<BookingPaymentSettingsDto>('/reservations/payment-settings'),
+  updatePaymentSettings: (settings: BookingPaymentSettingsDto) =>
+    api.put<void>('/reservations/payment-settings', settings),
+  listPackages: (venueId: string) =>
+    api.get<ReservationServicePackageDto[]>(`/reservations/venues/${venueId}/service-packages`),
+  savePackage: (venueId: string, data: Omit<ReservationServicePackageDto, 'id' | 'items'> & {
+    id?: string; items: { menuItemId: string; quantity: number; quantityBasis: 'PerGuest' | 'PerBooking' }[];
+  }) => api.post<{ id: string }>(`/reservations/venues/${venueId}/service-packages`, data),
+  paymentOptions: () => api.get<PaymentCollectionOptionsDto>('/reservations/payment-options'),
+  paymentAttempts: (id: string) => api.get<BookingPaymentAttemptDto[]>(`/reservations/${id}/payment-attempts`),
+  refreshPaymentAttempt: (id: string) =>
+    api.post<{ status: string; bookingId: string }>(`/reservations/payment-attempts/${id}/refresh`),
+
   create: (data: CreateReservationRequest) =>
-    api.post<{ id: string }>('/reservations', data),
+    api.post<BookingPaymentStartDto>('/reservations', data),
 
   update: (id: string, data: { customerName?: string; customerPhone?: string; partySize?: number; reservationTime?: string; notes?: string }) =>
     api.put<void>(`/reservations/${id}`, data),
@@ -1128,7 +1194,7 @@ export const reservationsApi = {
   confirm: (id: string) => api.post<void>(`/reservations/${id}/confirm`),
   seat: (id: string, diningTableId: string) => api.post<void>(`/reservations/${id}/seat`, { diningTableId }),
   complete: (id: string) => api.post<void>(`/reservations/${id}/complete`),
-  noShow: (id: string) => api.post<void>(`/reservations/${id}/no-show`),
+  noShow: (id: string) => api.post<{ refundWarning: string | null }>(`/reservations/${id}/no-show`),
   cancel: (id: string) => api.post<void>(`/reservations/${id}/cancel`),
 };
 
@@ -2342,6 +2408,7 @@ export interface HotelRoomAvailabilityDto {
   roomId: string; roomNumber: string; roomTypeName: string; roomTypeId?: string | null;
   nightlyRate: number; currencyCode: string; capacity: number; ratePlanId?: string | null; stayTotal?: number | null;
   isOverbookedSlot?: boolean; overbookedCount?: number; overbookingLimit?: number; photoUrl?: string | null;
+  depositRequiredAmount?: number; depositDueDate?: string | null;
 }
 export interface HotelReservationDto {
   id: string; venueId: string; guestId: string; guestFirstName?: string | null;
@@ -2535,7 +2602,11 @@ export const hotelPmsApi = {
     idempotencyKey: string; venueId: string; guestId: string; roomId?: string | null;
     checkIn: string; checkOut: string; adults: number; children: number;
     ratePlanId?: string; reservationGroupId?: string; roomTypeId?: string | null;
-  }) => api.post<{ id: string; alreadyApplied: boolean }>('/hotel/reservations', data),
+    collection?: PaymentCollectionRequest;
+  }) => api.post<BookingPaymentStartDto & { alreadyApplied: boolean }>('/hotel/reservations', data),
+  paymentOptions: () => api.get<PaymentCollectionOptionsDto>('/hotel/payment-options'),
+  refreshBookingPayment: (attemptId: string) =>
+    api.post<{ status: string; bookingId: string }>(`/hotel/reservations/payment-attempts/${attemptId}/refresh`),
   modifyReservation: (id: string, data: {
     checkIn: string; checkOut: string; adults: number; children: number; ratePlanId?: string;
   }) => api.put<void>(`/hotel/reservations/${id}`, data),

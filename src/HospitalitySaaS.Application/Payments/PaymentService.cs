@@ -1,6 +1,7 @@
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Application.PlatformAdmin;
 using HospitalitySaaS.Application.MealBooking;
+using HospitalitySaaS.Application.Reservations;
 using HospitalitySaaS.Infrastructure.Observability;
 using HospitalitySaaS.Infrastructure.Outbox;
 using HospitalitySaaS.Infrastructure.Payments;
@@ -18,6 +19,10 @@ public record WebhookProcessResult(bool Success, string? Error);
 public record RefundOperationResult(bool Success, string? Error);
 public record PaymentListFilter(Guid? OrderId, PaymentRecordStatus? Status, DateTimeOffset? From, DateTimeOffset? To);
 public record CustomerPaymentStatusDto(string Status, DateTimeOffset CreatedAt, DateTimeOffset? SucceededAt);
+public record PaymentCollectionOptions(
+    string Provider,
+    IReadOnlyList<PaymentPartner> Partners,
+    bool SupportsHostedCardCheckout);
 
 public class PaymentService
 {
@@ -30,6 +35,7 @@ public class PaymentService
     private readonly PlatformSubscriptionService? _platformSubscriptionService;
     private readonly ILogger<PaymentService>? _logger;
     private readonly EntityCreditTopUpService? _entityCreditTopUpService;
+    private readonly BookingPaymentService? _bookingPaymentService;
 
     public PaymentService(
         AppDbContext db,
@@ -40,7 +46,8 @@ public class PaymentService
         PaymentAccountingService? accountingService = null,
         PlatformSubscriptionService? platformSubscriptionService = null,
         ILogger<PaymentService>? logger = null,
-        EntityCreditTopUpService? entityCreditTopUpService = null)
+        EntityCreditTopUpService? entityCreditTopUpService = null,
+        BookingPaymentService? bookingPaymentService = null)
     {
         _db = db;
         _tenantContext = tenantContext;
@@ -51,6 +58,7 @@ public class PaymentService
         _platformSubscriptionService = platformSubscriptionService;
         _logger = logger;
         _entityCreditTopUpService = entityCreditTopUpService;
+        _bookingPaymentService = bookingPaymentService;
     }
 
     public async Task<(bool Success, string? Error, CustomerPaymentStatusDto? Status)> RefreshPaymentStatusAsync(
@@ -131,12 +139,9 @@ public class PaymentService
     /// not only once it succeeds, so a payment that's attempted but
     /// never completes is still visible for reconciliation.
     ///
-    /// Which gateway "ask" means is resolved per-tenant by
-    /// IPaymentGatewayFactory: the tenant's own pluggable provider
-    /// (Eganow/Hubtel/Paystack) if the platform admin configured and
-    /// activated one, otherwise the platform-wide Stripe gateway or an
-    /// unavailable-gateway result
-    /// — same as before pluggable gateways existed.
+    /// Collection requests use only the tenant's active collection
+    /// provider (Eganow/Hubtel/Paystack); an unconfigured tenant fails
+    /// closed. Platform subscription credentials are never a fallback.
     ///
     /// orderSplitId is optional: when supplied, this charges that
     /// split's Total instead of the whole order's, and the resulting
@@ -144,11 +149,53 @@ public class PaymentService
     /// success then flows back to both the split and, once every split
     /// is paid, the order).
     /// </summary>
+    public Task<PaymentCollectionOptions?> GetCollectionOptionsAsync(CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return Task.FromResult<PaymentCollectionOptions?>(null);
+
+        return GetCollectionOptionsAsync(tenantId, ct);
+    }
+
+    private async Task<PaymentCollectionOptions?> GetCollectionOptionsAsync(Guid tenantId, CancellationToken ct)
+    {
+        var gateway = await _gatewayFactory.GetGatewayAsync(tenantId, ct);
+        var partners = (await gateway.GetPartnersAsync("GH0233", forPayout: false, ct))
+            .Where(item => item.AccountType.Equals("momo", StringComparison.OrdinalIgnoreCase)
+                || item.AccountType.Equals("card", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        return new PaymentCollectionOptions(
+            gateway.GetType().Name.Replace("PaymentGateway", string.Empty),
+            partners,
+            gateway is PaystackPaymentGateway);
+    }
+
     public Task<InitiatePaymentResult> InitiatePaymentAsync(Guid orderId, Guid? orderSplitId, CancellationToken ct) =>
-        InitiatePaymentAsync(orderId, orderSplitId, null, null, ct);
+        InitiatePaymentAsync(orderId, orderSplitId, (PaymentCollectionDetails?)null, null, ct);
+
+    public Task<InitiatePaymentResult> InitiatePaymentAsync(
+        Guid orderId, Guid? orderSplitId, EganowCollectionDetails? collectionDetails,
+        Guid? customerAccountId, CancellationToken ct) =>
+        InitiatePaymentAsync(
+            orderId,
+            orderSplitId,
+            collectionDetails is null
+                ? null
+                : new PaymentCollectionDetails(
+                    collectionDetails.PaypartnerCode,
+                    collectionDetails.AccountNoOrCardNoOrMSISDN,
+                    collectionDetails.AccountName,
+                    collectionDetails.Email,
+                    collectionDetails.Narration,
+                    collectionDetails.ExpiryDateMonth,
+                    collectionDetails.ExpiryDateYear,
+                    collectionDetails.Cvv,
+                    collectionDetails.TransactionId),
+            customerAccountId,
+            ct);
 
     public async Task<InitiatePaymentResult> InitiatePaymentAsync(
-        Guid orderId, Guid? orderSplitId, EganowCollectionDetails? collectionDetails,
+        Guid orderId, Guid? orderSplitId, PaymentCollectionDetails? collectionDetails,
         Guid? customerAccountId, CancellationToken ct)
     {
         if (_tenantContext.TenantId is null)
@@ -207,6 +254,43 @@ public class PaymentService
             return new InitiatePaymentResult(false, "A payment is already pending for this order or split.", null, existingPending.Id);
 
         var gateway = await _gatewayFactory.GetGatewayAsync(tenantId, ct);
+        if (collectionDetails is not null)
+        {
+            var channel = collectionDetails.Channel?.Trim().ToLowerInvariant();
+            if (channel is not null
+                && channel is not ("mobile_money" or "card"))
+                return new InitiatePaymentResult(false, "Payment channel must be mobile_money or card.", null);
+            if (channel is not null
+                && !string.Equals(order.PaymentMethod, channel, StringComparison.OrdinalIgnoreCase))
+                return new InitiatePaymentResult(false, "Collection channel must match the order's payment method.", null);
+
+            var partners = await gateway.GetPartnersAsync("GH0233", forPayout: false, ct);
+            var selectedPartner = partners.FirstOrDefault(item =>
+                string.Equals(item.Code, collectionDetails.PartnerCode, StringComparison.OrdinalIgnoreCase));
+            var isHostedCardCheckout = string.Equals(channel, "card", StringComparison.OrdinalIgnoreCase)
+                && gateway is PaystackPaymentGateway
+                && string.IsNullOrWhiteSpace(collectionDetails.PartnerCode);
+
+            if (!isHostedCardCheckout)
+            {
+                if (selectedPartner is null
+                    || (channel is not null
+                        && !string.Equals(
+                            selectedPartner.AccountType,
+                            string.Equals(channel, "card", StringComparison.OrdinalIgnoreCase) ? "card" : "momo",
+                            StringComparison.OrdinalIgnoreCase))
+                    || (!selectedPartner.AccountType.Equals("card", StringComparison.OrdinalIgnoreCase)
+                        && !selectedPartner.AccountType.Equals("momo", StringComparison.OrdinalIgnoreCase)))
+                    return new InitiatePaymentResult(false, "Choose an active provider that matches the selected payment method.", null);
+                if (string.IsNullOrWhiteSpace(collectionDetails.AccountNumber))
+                    return new InitiatePaymentResult(false, "Enter the customer's payment account number.", null);
+            }
+            else if (string.IsNullOrWhiteSpace(collectionDetails.Email))
+            {
+                return new InitiatePaymentResult(false, "Enter the customer's email for secure card checkout.", null);
+            }
+        }
+
         if (gateway is EganowPaymentGateway && collectionDetails is not null)
         {
             if (venue is null || tenant is null)
@@ -220,6 +304,10 @@ public class PaymentService
                     tenant.Name, venue.Name, EganowTransactionDirection.Collection, DateTimeOffset.UtcNow);
             }
             collectionDetails = collectionDetails with { TransactionId = transactionId };
+        }
+        else if (collectionDetails is not null && string.IsNullOrWhiteSpace(collectionDetails.TransactionId))
+        {
+            collectionDetails = collectionDetails with { TransactionId = Guid.NewGuid().ToString("N") };
         }
         var intentResult = await gateway.CreatePaymentIntentAsync(
             amount, currency, tenantId, orderId, collectionDetails, ct);
@@ -483,6 +571,35 @@ public class PaymentService
                 tenantId, provider, verifiedCollectionGateway.Gateway, webhookEvent, ct))
             return new WebhookProcessResult(true, null);
 
+        var bookingAttempt = await _db.BookingPaymentAttempts
+            .FirstOrDefaultAsync(item => item.TenantId == tenantId
+                && item.Provider == providerName
+                && item.ProviderPaymentIntentId == webhookEvent.ProviderPaymentIntentId, ct);
+        if (bookingAttempt is not null)
+        {
+            if (verifiedCollectionGateway is null)
+                return new WebhookProcessResult(false, "Collection credentials cannot authenticate booking webhooks.");
+            if (_bookingPaymentService is null)
+                return new WebhookProcessResult(false, "Booking payment reconciliation is unavailable.");
+            if (webhookEvent.Type == WebhookEventType.Unknown)
+                return new WebhookProcessResult(true, null);
+
+            var bookingPaymentStatus = await verifiedCollectionGateway.Gateway.CheckTransactionStatusAsync(
+                bookingAttempt.ProviderPaymentIntentId!, ct);
+            if (bookingPaymentStatus is null || bookingPaymentStatus.Status == PaymentCheckStatus.Pending)
+                return new WebhookProcessResult(true, null);
+            var bookingResult = await _bookingPaymentService.HandlePaymentEventAsync(webhookEvent with
+            {
+                TenantId = tenantId,
+                OrderId = bookingAttempt.Id,
+                Type = bookingPaymentStatus.Status == PaymentCheckStatus.Succeeded
+                    ? WebhookEventType.PaymentSucceeded
+                    : WebhookEventType.PaymentFailed,
+                FailureReason = bookingPaymentStatus.FailureReason ?? webhookEvent.FailureReason
+            }, ct);
+            return new WebhookProcessResult(bookingResult.Success, bookingResult.Error);
+        }
+
         var payment = await _db.Set<Payment>()
             .FirstOrDefaultAsync(item => item.TenantId == tenantId
                 && item.Provider == provider.ToString()
@@ -512,6 +629,17 @@ public class PaymentService
 
     private async Task<WebhookProcessResult> ApplyWebhookEventAsync(PaymentWebhookEvent webhookEvent, CancellationToken ct)
     {
+        var bookingAttempt = await _db.BookingPaymentAttempts
+            .FirstOrDefaultAsync(item => item.TenantId == webhookEvent.TenantId
+                && item.ProviderPaymentIntentId == webhookEvent.ProviderPaymentIntentId, ct);
+        if (bookingAttempt is not null)
+        {
+            if (_bookingPaymentService is null)
+                return new WebhookProcessResult(false, "Booking payment reconciliation is unavailable.");
+            var bookingResult = await _bookingPaymentService.HandlePaymentEventAsync(webhookEvent, ct);
+            return new WebhookProcessResult(bookingResult.Success, bookingResult.Error);
+        }
+
         var payment = await _db.Set<Payment>()
             .FirstOrDefaultAsync(p => p.ProviderPaymentIntentId == webhookEvent.ProviderPaymentIntentId, ct);
         if (payment is null)

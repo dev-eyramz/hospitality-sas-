@@ -37,7 +37,8 @@ public record PlaceOrderRequest(
     string? ExternalOrderId = null,
     string? PaymentMethod = null);
 
-public record OrderOperationResult(bool Success, string? Error, Guid? OrderId = null);
+public record OrderOperationResult(
+    bool Success, string? Error, Guid? OrderId = null, decimal? Total = null, int? OrderNumber = null);
 public record OrderWorkflowOptionsDto(
     IReadOnlyList<string> Statuses,
     IReadOnlyList<string> FulfillmentTypes,
@@ -339,7 +340,7 @@ public class OrderService
 
         _metrics.OrderPlaced(tenantId, order.VenueId, order.FulfillmentType.ToString());
 
-        return new OrderOperationResult(true, null, order.Id);
+        return new OrderOperationResult(true, null, order.Id, order.Total, order.OrderNumber);
     }
 
     /// <summary>

@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using HospitalitySaaS.Api.Security;
 using HospitalitySaaS.Application.Hotel;
+using HospitalitySaaS.Application.Reservations;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
@@ -28,7 +29,8 @@ public sealed record StorefrontCreateHotelReservationDto(
     [param: Required] DateOnly CheckOut,
     [param: Range(1, 20)] int Adults = 1,
     [param: Range(0, 20)] int Children = 0,
-    Guid? RatePlanId = null);
+    Guid? RatePlanId = null,
+    BookingCollectionDetails? Collection = null);
 
 [ApiController]
 [Authorize(Roles = "Customer")]
@@ -39,15 +41,18 @@ public sealed class StorefrontHotelReservationsController : ControllerBase
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
     private readonly HotelPmsService _hotelService;
+    private readonly BookingPaymentService _bookingPayments;
 
     public StorefrontHotelReservationsController(
         AppDbContext db,
         ITenantContext tenantContext,
-        HotelPmsService hotelService)
+        HotelPmsService hotelService,
+        BookingPaymentService bookingPayments)
     {
         _db = db;
         _tenantContext = tenantContext;
         _hotelService = hotelService;
+        _bookingPayments = bookingPayments;
     }
 
     private Guid AccountId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
@@ -64,6 +69,7 @@ public sealed class StorefrontHotelReservationsController : ControllerBase
                 query.Adults, query.Children, ct, query.RatePlanId);
             return Ok(rooms.Where(room => room.RoomId != Guid.Empty && !room.IsOverbookedSlot));
         }
+
         catch (ArgumentException exception)
         {
             return BadRequest(new { error = exception.Message });
@@ -72,6 +78,35 @@ public sealed class StorefrontHotelReservationsController : ControllerBase
         {
             return NotFound(new { error = exception.Message });
         }
+    }
+
+    [HttpGet("payment-options")]
+    public async Task<IActionResult> BookingPaymentOptions(CancellationToken ct)
+    {
+        var options = await _bookingPayments.GetCollectionOptionsAsync(ct);
+        return options is null
+            ? BadRequest(new { error = "No tenant was resolved for this request." })
+            : Ok(options);
+    }
+
+    [HttpPost("payment-attempts/{attemptId:guid}/refresh")]
+    public async Task<IActionResult> RefreshPaymentAttempt(Guid attemptId, CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return NotFound();
+        var attempt = await _db.BookingPaymentAttempts.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == attemptId && item.TenantId == tenantId, ct);
+        if (attempt?.HotelReservationId is not Guid reservationId
+            || !await _db.HotelReservations.AsNoTracking()
+                .Where(reservation => reservation.Id == reservationId && reservation.TenantId == tenantId)
+                .Join(_db.HotelGuests.AsNoTracking(), reservation => reservation.GuestId, guest => guest.Id,
+                    (reservation, guest) => guest)
+                .AnyAsync(guest => guest.CustomerAccountId == AccountId, ct))
+            return NotFound();
+        var result = await _bookingPayments.RefreshPaymentAttemptStatusAsync(attemptId, ct);
+        return result.Success
+            ? Ok(new { status = result.Status, bookingId = result.BookingId })
+            : Conflict(new { error = result.Error });
     }
 
     [HttpGet]
@@ -168,11 +203,25 @@ public sealed class StorefrontHotelReservationsController : ControllerBase
             return Conflict(new { error = result.Error });
         }
 
+        if (result.EntityId is not Guid reservationId)
+            return Conflict(new { error = "Hotel reservation could not be loaded after creation." });
+        var collection = dto.Collection is null
+            ? null
+            : dto.Collection with { Email = dto.Collection.Email ?? account.Email };
+        var payment = await _bookingPayments.StartHotelDepositPaymentAsync(reservationId, collection, ct);
+        if (!payment.Success)
+            return Conflict(new { error = payment.Error, reservationId, status = payment.Status });
+
         return Ok(new
         {
-            id = result.EntityId,
-            status = "Reserved",
-            alreadyApplied = result.AlreadyApplied
+            id = reservationId,
+            status = payment.Status,
+            alreadyApplied = result.AlreadyApplied,
+            depositAmount = payment.Amount,
+            currency = payment.Currency,
+            paymentAttemptId = payment.PaymentAttemptId,
+            clientSecret = payment.ClientSecret,
+            redirectHtml = payment.RedirectHtml
         });
     }
 

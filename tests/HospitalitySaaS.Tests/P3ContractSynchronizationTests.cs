@@ -33,14 +33,17 @@ public sealed class P3ContractSynchronizationTests
     [Fact]
     public void Reservation_and_waitlist_statuses_match_database_constraints()
     {
-        var migration = ReadMigration("028_reservations_and_waitlist.sql");
+        var initialMigration = ReadMigration("028_reservations_and_waitlist.sql");
+        var paymentMigration = ReadMigration("153_booking_deposits_and_service_packages.sql");
 
         Assert.Equal(
             Enum.GetNames<ReservationStatus>(),
-            ReadTableStatusValues(migration, "reservations", "Requested"));
+            ReadSqlValues(
+                paymentMigration,
+                @"ADD CONSTRAINT reservations_status_check\s+CHECK \(status IN \((?<values>[^)]*)\)\)"));
         Assert.Equal(
             Enum.GetNames<WaitlistStatus>(),
-            ReadTableStatusValues(migration, "waitlist_entries", "Waiting"));
+            ReadTableStatusValues(initialMigration, "waitlist_entries", "Waiting"));
     }
 
     [Fact]

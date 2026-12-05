@@ -1,5 +1,6 @@
 using HospitalitySaaS.Application.Payments;
 using HospitalitySaaS.Application.PlatformAdmin;
+using HospitalitySaaS.Application.Reservations;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
@@ -23,6 +24,7 @@ public class PaymentStatusPoller : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<PaymentStatusPoller> _logger;
     private readonly Dictionary<Guid, int> _tenantPaymentOffsets = new();
+    private readonly Dictionary<Guid, int> _tenantBookingPaymentOffsets = new();
     private readonly Dictionary<Guid, int> _tenantPayoutOffsets = new();
     private Guid? _lastTenantId;
     private int _platformInvoiceOffset;
@@ -66,6 +68,7 @@ public class PaymentStatusPoller : BackgroundService
         var tenantContext = services.GetRequiredService<ITenantContext>() as TenantContext
             ?? throw new InvalidOperationException("Payment reconciliation requires the standard tenant context.");
         var paymentService = services.GetRequiredService<PaymentService>();
+        var bookingPaymentService = services.GetRequiredService<BookingPaymentService>();
         var paymentAccountsService = services.GetRequiredService<TenantPaymentAccountsService>();
         var platformSubscriptionService = services.GetRequiredService<PlatformSubscriptionService>();
         var remaining = BatchSize;
@@ -243,6 +246,35 @@ public class PaymentStatusPoller : BackgroundService
             db.ChangeTracker.Clear();
             _lastTenantId = tenantId;
 
+            var pendingBookingAttemptQuery = db.BookingPaymentAttempts.AsNoTracking()
+                .Where(attempt => attempt.Status == BookingPaymentAttemptStatus.Pending);
+            var pendingBookingAttemptCount = await pendingBookingAttemptQuery.CountAsync(ct);
+            if (pendingBookingAttemptCount > 0)
+            {
+                var bookingPaymentOffset = _tenantBookingPaymentOffsets.GetValueOrDefault(tenantId)
+                    % pendingBookingAttemptCount;
+                var bookingAttemptId = await pendingBookingAttemptQuery
+                    .OrderBy(attempt => attempt.CreatedAt)
+                    .ThenBy(attempt => attempt.Id)
+                    .Skip(bookingPaymentOffset)
+                    .Select(attempt => (Guid?)attempt.Id)
+                    .FirstOrDefaultAsync(ct);
+                if (bookingAttemptId is Guid pendingBookingAttemptId)
+                {
+                    _tenantBookingPaymentOffsets[tenantId] = (bookingPaymentOffset + 1) % pendingBookingAttemptCount;
+                    var bookingResult = await bookingPaymentService.RefreshPaymentAttemptStatusAsync(
+                        pendingBookingAttemptId, ct);
+                    if (!bookingResult.Success)
+                        _logger.LogWarning("Could not reconcile booking payment attempt {AttemptId}: {Error}",
+                            pendingBookingAttemptId, bookingResult.Error);
+                    remaining--;
+                }
+            }
+
+            if (remaining <= 0)
+                break;
+
+            db.ChangeTracker.Clear();
             var pendingPaymentQuery = db.Payments.AsNoTracking()
                 .Where(payment => payment.Status == PaymentRecordStatus.Pending);
             var pendingPaymentCount = await pendingPaymentQuery.CountAsync(ct);

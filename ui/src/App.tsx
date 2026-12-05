@@ -151,7 +151,6 @@ export default function App() {
           <Route path="menu" element={<PermissionGate controllers="MenuItems"><ModuleGate moduleKey="menu_catalog"><MenuItemsPage /></ModuleGate></PermissionGate>} />
           <Route path="menu/categories" element={<PermissionGate controllers="MenuCategories"><ModuleGate moduleKey="menu_catalog"><MenuCategoriesPage /></ModuleGate></PermissionGate>} />
           <Route path="kitchen" element={<PermissionGate controllers="Kitchen"><ModuleGate moduleKey="kitchen_kds"><KitchenPage /></ModuleGate></PermissionGate>} />
-          <Route path="pos" element={<PermissionGate controllers="Orders"><ModuleGate moduleKey="pos_orders"><OrdersPage openPointOfSaleOnLoad /></ModuleGate></PermissionGate>} />
           <Route path="orders" element={<PermissionGate controllers="Orders"><ModuleGate moduleKey="pos_orders"><OrdersPage /></ModuleGate></PermissionGate>} />
           <Route path="promotions" element={<PermissionGate controllers="Promotions"><ModuleGate moduleKey="crm_loyalty_giftcards"><PromotionsPage /></ModuleGate></PermissionGate>} />
           <Route path="payments" element={<PermissionGate controllers="Payments"><ModuleGate moduleKey="pos_orders"><PaymentsPage /></ModuleGate></PermissionGate>} />

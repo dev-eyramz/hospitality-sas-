@@ -22,7 +22,7 @@ public class TaxRate : IMustHaveTenant
 // Reservations & waitlist
 // =====================================================================
 
-public enum ReservationStatus { Requested, Confirmed, Seated, Completed, Cancelled, NoShow }
+public enum ReservationStatus { PaymentPending, Requested, Confirmed, Seated, Completed, Cancelled, NoShow }
 
 public class Reservation : IMustHaveTenant
 {
@@ -41,6 +41,13 @@ public class Reservation : IMustHaveTenant
     public DateTimeOffset? SeatedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
     public DateTimeOffset? CancelledAt { get; set; }
+    public Guid? ServicePackageId { get; set; }
+    public string? ServicePackageSnapshotJson { get; set; }
+    public decimal ServiceTotal { get; set; }
+    public decimal DepositRequiredAmount { get; set; }
+    public decimal DepositCollectedAmount { get; set; }
+    public decimal NoShowFeeAmount { get; set; }
+    public DateTimeOffset? PaymentHoldExpiresAt { get; set; }
 
     public Venue? Venue { get; set; }
     public DiningTable? DiningTable { get; set; }
