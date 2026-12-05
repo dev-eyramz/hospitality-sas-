@@ -35,7 +35,8 @@ public sealed record UpdateFinanceSettingsDto(
     short FiscalYearStartDay,
     Guid? RealizedFxGainAccountId,
     Guid? RealizedFxLossAccountId,
-    string? PurchaseOrderReceiveFinanceMode);
+    string? PurchaseOrderReceiveFinanceMode,
+    string? VerifiedPaymentPostingMode);
 public sealed record CreateExchangeRateDto(
     string SourceCurrencyCode,
     string TargetCurrencyCode,
@@ -149,7 +150,8 @@ public sealed class FinanceController : ControllerBase
                 dto.FiscalYearStartDay,
                 dto.RealizedFxGainAccountId,
                 dto.RealizedFxLossAccountId,
-                dto.PurchaseOrderReceiveFinanceMode ?? "Manual"),
+                dto.PurchaseOrderReceiveFinanceMode ?? "Manual",
+                dto.VerifiedPaymentPostingMode),
             ct);
         return OperationResult(result);
     }

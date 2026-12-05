@@ -49,6 +49,8 @@ export function OrdersPage() {
     paymentId: string; status: string; clientSecret: string | null; redirectHtml: string | null;
   } | null>(null);
   const [collectionStatusError, setCollectionStatusError] = useState<string | null>(null);
+  const [manualPaymentReference, setManualPaymentReference] = useState('');
+  const [manualPaymentMessage, setManualPaymentMessage] = useState<string | null>(null);
   const [collectionForm, setCollectionForm] = useState<CollectionForm>({
     partnerCode: '', accountNumber: '', accountName: '', email: '',
     expiryMonth: '', expiryYear: '', cvv: '',
@@ -86,7 +88,8 @@ export function OrdersPage() {
   } = useApi(
     () => paymentsApi.collectionOptions(),
     [],
-    showCreate && orderForm.paymentMethod !== '' && orderForm.paymentMethod !== 'cash'
+    showCreate && orderForm.paymentMethod !== ''
+      && !['cash', 'bank_transfer'].includes(orderForm.paymentMethod)
   );
   const fulfillmentType = orderForm.fulfillmentType || workflowOptions?.fulfillmentTypes[0] || '';
   const channel = orderForm.channel || workflowOptions?.channels[0] || '';
@@ -100,7 +103,8 @@ export function OrdersPage() {
   const usesHostedCardCheckout = orderForm.paymentMethod === 'card'
     && collectionOptions?.supportsHostedCardCheckout === true
     && collectionPartners.length === 0;
-  const canCollectPaymentMethod = orderForm.paymentMethod === 'cash'
+  const isManualPaymentMethod = orderForm.paymentMethod === 'cash' || orderForm.paymentMethod === 'bank_transfer';
+  const canCollectPaymentMethod = isManualPaymentMethod
     || (orderForm.paymentMethod === 'mobile_money' && collectionPartners.length > 0)
     || (orderForm.paymentMethod === 'card' && (collectionPartners.length > 0 || usesHostedCardCheckout));
   const statusTransitions = workflowOptions?.allowedTransitions ?? {};
@@ -168,7 +172,7 @@ export function OrdersPage() {
       setFormError('Enter a delivery street address.');
       return;
     }
-    if (orderForm.paymentMethod !== 'cash') {
+    if (!isManualPaymentMethod) {
       if (collectionOptionsLoading) {
         setFormError('Wait for the tenant payment providers to load, then try again.');
         return;
@@ -205,29 +209,21 @@ export function OrdersPage() {
             }
           : undefined,
       });
-      if (orderForm.paymentMethod !== 'cash') {
-        setCollectionOrder({
-          id: placedOrder.id,
-          orderNumber: placedOrder.orderNumber,
-          total: placedOrder.total,
-          paymentStatus: 'Unpaid',
-          latestPaymentStatus: null,
-        });
-        setCollectionForm({
-          partnerCode: '', accountNumber: '', accountName: '', email: '',
-          expiryMonth: '', expiryYear: '', cvv: '',
-        });
-        setCollectionResult(null);
-        refresh();
-        return;
-      }
-      setShowCreate(false);
-      setCollectionOrder(null);
-      setOrderForm({ fulfillmentType: '', channel: '', customerName: '', customerPhone: '', paymentMethod: '', diningTableId: '' });
-      setDeliveryAddress({ street: '', city: '', region: '', postalCode: '', country: '', notes: '' });
-      setOrderLines([{ menuItemId: '', quantity: 1, notes: '' }]);
-      setSuccessMsg('Order placed successfully');
-      setTimeout(() => setSuccessMsg(null), 3000);
+      setCollectionOrder({
+        id: placedOrder.id,
+        orderNumber: placedOrder.orderNumber,
+        total: placedOrder.total,
+        paymentStatus: 'Unpaid',
+        latestPaymentStatus: null,
+      });
+      setCollectionForm({
+        partnerCode: '', accountNumber: '', accountName: '', email: '',
+        expiryMonth: '', expiryYear: '', cvv: '',
+      });
+      setCollectionResult(null);
+      setManualPaymentReference('');
+      setManualPaymentMessage(null);
+      refresh();
       refresh();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to place order');
@@ -323,12 +319,47 @@ export function OrdersPage() {
     }
   };
 
+  const handleRecordManualPayment = async () => {
+    if (!collectionOrder) return;
+    if (orderForm.paymentMethod === 'bank_transfer' && !manualPaymentReference.trim()) {
+      setFormError('Enter the bank reference after verifying the funds were received.');
+      return;
+    }
+
+    setActionLoading(true);
+    setFormError(null);
+    setManualPaymentMessage(null);
+    try {
+      const result = await paymentsApi.recordManualOrderPayment(collectionOrder.id, {
+        idempotencyKey: crypto.randomUUID(),
+        amount: collectionOrder.total,
+        paymentMethod: orderForm.paymentMethod as 'cash' | 'bank_transfer',
+        reference: manualPaymentReference.trim() || undefined,
+      });
+      setCollectionOrder(current => current ? {
+        ...current,
+        paymentStatus: 'Paid',
+        latestPaymentStatus: 'Succeeded',
+      } : current);
+      setManualPaymentMessage(result.accountingPending
+        ? `Payment recorded, but its Finance journal is pending: ${result.error || 'check Finance reconciliation.'}`
+        : 'Payment recorded. The Finance journal follows the tenant posting policy.');
+      refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Could not record the manual payment.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const closeNewOrder = () => {
     setShowCreate(false);
     setCollectionOrder(null);
     setCollectionResult(null);
     setCollectionStatusError(null);
     setFormError(null);
+    setManualPaymentReference('');
+    setManualPaymentMessage(null);
     setOrderForm({ fulfillmentType: '', channel: '', customerName: '', customerPhone: '', paymentMethod: '', diningTableId: '' });
     setDeliveryAddress({ street: '', city: '', region: '', postalCode: '', country: '', notes: '' });
     setOrderLines([{ menuItemId: '', quantity: 1, notes: '' }]);
@@ -734,7 +765,7 @@ export function OrdersPage() {
           onClose={closeNewOrder}
           title={collectionOrder ? `Collect payment · #${collectionOrder.orderNumber}` : 'New Order'}
         >
-          {collectionOrder ? (
+          {collectionOrder && !isManualPaymentMethod ? (
             <div className="space-y-4">
               <p className="text-sm text-gray-600">
                 Order #{collectionOrder.orderNumber} has been created. It stays unpaid until the tenant&apos;s provider confirms this collection.
@@ -874,6 +905,43 @@ export function OrdersPage() {
                 </div>
               )}
             </div>
+          ) : collectionOrder ? (
+            <div className="space-y-4">
+              <p className="text-sm text-gray-600">
+                Order #{collectionOrder.orderNumber} stays unpaid until you record cash received or verify the bank transfer.
+              </p>
+              <label className="block text-sm font-medium text-gray-700">
+                Amount received
+                <input readOnly aria-readonly="true" className="input-field mt-1" value={formatMoney(collectionOrder.total)} />
+              </label>
+              {orderForm.paymentMethod === 'bank_transfer' && (
+                <label className="block text-sm font-medium text-gray-700">
+                  Verified bank reference
+                  <input
+                    required
+                    maxLength={120}
+                    className="input-field mt-1"
+                    value={manualPaymentReference}
+                    onChange={event => setManualPaymentReference(event.target.value)}
+                  />
+                </label>
+              )}
+              {formError && <p role="alert" className="rounded-md bg-red-50 p-3 text-sm text-red-800">{formError}</p>}
+              {manualPaymentMessage && <p role="status" className="rounded-md bg-green-50 p-3 text-sm text-green-800">{manualPaymentMessage}</p>}
+              <div className="flex justify-end gap-3 pt-2">
+                <button type="button" onClick={closeNewOrder} className="btn-secondary">Close</button>
+                {collectionOrder.paymentStatus !== 'Paid' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRecordManualPayment()}
+                    disabled={actionLoading || (orderForm.paymentMethod === 'bank_transfer' && !manualPaymentReference.trim())}
+                    className="btn-primary"
+                  >
+                    {actionLoading ? 'Recording…' : orderForm.paymentMethod === 'cash' ? 'Confirm cash received' : 'Confirm verified bank payment'}
+                  </button>
+                )}
+              </div>
+            </div>
           ) : (
           <div className="space-y-4">
             {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
@@ -905,8 +973,12 @@ export function OrdersPage() {
                   <option value="cash">Cash</option>
                   <option value="mobile_money">Mobile Money</option>
                   <option value="card">Card</option>
+                  <option value="bank_transfer">Bank transfer</option>
                 </select>
-                {orderForm.paymentMethod !== '' && orderForm.paymentMethod !== 'cash' && (
+                {orderForm.paymentMethod === 'bank_transfer' && (
+                  <p className="mt-1 text-xs text-gray-600">Confirm only after verifying the funds reached the tenant bank account.</p>
+                )}
+                {orderForm.paymentMethod !== '' && !['cash', 'bank_transfer'].includes(orderForm.paymentMethod) && (
                   <p className="mt-1 text-xs text-gray-600">
                     {collectionOptionsLoading
                       ? 'Loading the tenant’s collection providers…'
@@ -992,7 +1064,7 @@ export function OrdersPage() {
                 onClick={handlePlaceOrder}
                 disabled={
                   actionLoading
-                  || (orderForm.paymentMethod !== '' && orderForm.paymentMethod !== 'cash'
+                  || (orderForm.paymentMethod !== '' && !['cash', 'bank_transfer'].includes(orderForm.paymentMethod)
                     && (collectionOptionsLoading || !!collectionOptionsError || !canCollectPaymentMethod))
                   || (fulfillmentType === 'DineIn'
                     && (tablesLoading || !!tablesError || !(diningTables ?? []).some(table => table.status === 'Available')))
@@ -1000,7 +1072,7 @@ export function OrdersPage() {
                 }
                 className="btn-primary"
               >
-                {actionLoading ? 'Placing...' : orderForm.paymentMethod !== '' && orderForm.paymentMethod !== 'cash' ? 'Create order & continue to collection' : 'Place Order'}
+                {actionLoading ? 'Placing...' : orderForm.paymentMethod !== '' && !isManualPaymentMethod ? 'Create order & continue to collection' : 'Create order & collect payment'}
               </button>
             </div>
           </div>

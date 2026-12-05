@@ -50,7 +50,8 @@ public sealed record FinanceSettingsView(
     short FiscalYearStartDay,
     Guid? RealizedFxGainAccountId,
     Guid? RealizedFxLossAccountId,
-    string PurchaseOrderReceiveFinanceMode);
+    string PurchaseOrderReceiveFinanceMode,
+    string VerifiedPaymentPostingMode);
 
 public sealed record UpdateFinanceSettingsRequest(
     string BaseCurrencyCode,
@@ -59,7 +60,8 @@ public sealed record UpdateFinanceSettingsRequest(
     short FiscalYearStartDay,
     Guid? RealizedFxGainAccountId,
     Guid? RealizedFxLossAccountId,
-    string PurchaseOrderReceiveFinanceMode);
+    string PurchaseOrderReceiveFinanceMode,
+    string? VerifiedPaymentPostingMode = null);
 
 public sealed record CreateExchangeRateRequest(
     string SourceCurrencyCode,
@@ -103,7 +105,8 @@ public sealed partial class FinanceService
                 settings.FiscalYearStartDay,
                 settings.RealizedFxGainAccountId,
                 settings.RealizedFxLossAccountId,
-                NormalizePurchaseOrderReceiveFinanceMode(settings.PurchaseOrderReceiveFinanceMode));
+                NormalizePurchaseOrderReceiveFinanceMode(settings.PurchaseOrderReceiveFinanceMode),
+                NormalizeVerifiedPaymentPostingMode(settings.VerifiedPaymentPostingMode));
     }
 
     public async Task<FinanceOperationResult> UpdateSettingsAsync(
@@ -125,6 +128,11 @@ public sealed partial class FinanceService
         var poReceiveFinanceMode = NormalizePurchaseOrderReceiveFinanceMode(request.PurchaseOrderReceiveFinanceMode);
         if (!IsSupportedPurchaseOrderReceiveFinanceMode(poReceiveFinanceMode))
             return Failure("Purchase order receive finance mode must be Manual or AutoDraftAp.");
+        var verifiedPaymentPostingMode = request.VerifiedPaymentPostingMode is null
+            ? null
+            : NormalizeVerifiedPaymentPostingMode(request.VerifiedPaymentPostingMode);
+        if (verifiedPaymentPostingMode is not null && !IsSupportedVerifiedPaymentPostingMode(verifiedPaymentPostingMode))
+            return Failure("Verified payment posting mode must be AutoPost or DraftForReview.");
 
         var gainAccountId = request.RealizedFxGainAccountId;
         var lossAccountId = request.RealizedFxLossAccountId;
@@ -176,6 +184,8 @@ public sealed partial class FinanceService
         settings.RealizedFxGainAccountId = request.RealizedFxGainAccountId;
         settings.RealizedFxLossAccountId = request.RealizedFxLossAccountId;
         settings.PurchaseOrderReceiveFinanceMode = poReceiveFinanceMode;
+        if (verifiedPaymentPostingMode is not null)
+            settings.VerifiedPaymentPostingMode = verifiedPaymentPostingMode;
         settings.UpdatedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);
         return Success(settings.Id);
@@ -186,6 +196,12 @@ public sealed partial class FinanceService
 
     private static bool IsSupportedPurchaseOrderReceiveFinanceMode(string mode) =>
         mode is "Manual" or "AutoDraftAp";
+
+    private static string NormalizeVerifiedPaymentPostingMode(string? mode) =>
+        string.IsNullOrWhiteSpace(mode) ? "AutoPost" : mode.Trim();
+
+    private static bool IsSupportedVerifiedPaymentPostingMode(string mode) =>
+        mode is "AutoPost" or "DraftForReview";
 
     public async Task<FinanceOperationResult> CreateExchangeRateDraftAsync(
         CreateExchangeRateRequest request,
@@ -500,10 +516,15 @@ public sealed partial class FinanceService
         string transactionType,
         CancellationToken ct)
     {
-        if (transactionType is not ("collection" or "refund" or "payout" or "internal_transfer"))
+        if (transactionType is not ("collection" or "refund" or "payout" or "internal_transfer" or "order_payment"))
             return Task.FromResult(Failure("Unsupported Eganow journal transaction type."));
         return CreateJournalDraftAsync(request, $"eganow_{transactionType}", ct);
     }
+
+    public Task<FinanceOperationResult> CreateOrderPaymentJournalDraftAsync(
+        CreateJournalDraftRequest request,
+        CancellationToken ct) =>
+        CreateJournalDraftAsync(request, "order_payment", ct);
 
     private async Task<FinanceOperationResult> CreateJournalDraftAsync(
         CreateJournalDraftRequest request,

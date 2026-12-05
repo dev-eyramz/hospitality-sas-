@@ -89,7 +89,7 @@ public static class TenantJobRolePermissions
                 || IsController(controller, "MenuItems") && isRead
                 || IsController(controller, "Payments") && IsAnyAction(action, "Initiate"),
             TenantJobRole.Cashier =>
-                IsController(controller, "Payments") && IsAnyAction(action, "List", "Get", "Initiate")
+                IsController(controller, "Payments") && IsAnyAction(action, "List", "Get", "Initiate", "RecordManualPayment")
                 || IsController(controller, "Orders")
                     && IsAnyAction(action, "Get", "List", "SetTip", "UpdateStatus")
                 || IsController(controller, "GiftCards"),

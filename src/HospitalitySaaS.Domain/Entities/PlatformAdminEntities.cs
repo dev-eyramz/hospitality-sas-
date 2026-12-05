@@ -392,6 +392,14 @@ public class TenantPaymentAccountMapping : IMustHaveTenant
     public Guid PayoutCounterAccountId { get; set; }
     public Guid RefundAccountId { get; set; }
     public Guid ProviderFeeExpenseAccountId { get; set; }
+    public Guid? SalesRevenueAccountId { get; set; }
+    public Guid? SalesTaxLiabilityAccountId { get; set; }
+    public Guid? TipsPayableAccountId { get; set; }
+    public Guid? SalesDiscountAccountId { get; set; }
+    public Guid? InventoryAssetAccountId { get; set; }
+    public Guid? CostOfGoodsSoldAccountId { get; set; }
+    public Guid? CashTenderAccountId { get; set; }
+    public Guid? BankTenderAccountId { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }
 

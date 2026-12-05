@@ -437,6 +437,13 @@ export function FinancePage() {
                   </select>
                   <span className="mt-1 block text-xs text-gray-500">Controls receiving/inventory/procurement to finance linkage. Draft AP invoices are created for review; no automatic journal posting.</span>
                 </label>
+                <label className="text-sm">Verified payment → finance behavior
+                  <select className="input-field mt-1" value={settingsForm.verifiedPaymentPostingMode} disabled={user?.role !== 'Owner'} onChange={event => setSettingsForm(form => form ? { ...form, verifiedPaymentPostingMode: event.target.value as 'AutoPost' | 'DraftForReview' } : form)}>
+                    <option value="AutoPost">Post automatically after payment is verified</option>
+                    <option value="DraftForReview">Create a draft for Finance review</option>
+                  </select>
+                  <span className="mt-1 block text-xs text-gray-500">Applies to new verified tenant transactions. Existing journal entries are not changed.</span>
+                </label>
               </div>
               {user?.role === 'Owner' && <button className="btn-primary" disabled={saving} onClick={saveSettings}>Save settings</button>}
             </div>

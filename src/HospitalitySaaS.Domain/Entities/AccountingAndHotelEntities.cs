@@ -18,6 +18,7 @@ public class TenantFinanceSettings : IMustHaveTenant
     public Guid? RealizedFxGainAccountId { get; set; }
     public Guid? RealizedFxLossAccountId { get; set; }
     public string PurchaseOrderReceiveFinanceMode { get; set; } = "Manual";
+    public string VerifiedPaymentPostingMode { get; set; } = "AutoPost";
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }

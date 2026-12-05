@@ -797,6 +797,11 @@ export const paymentsApi = {
     api.post<{ paymentId: string; status: string; clientSecret: string | null; redirectHtml: string | null }>(
       `/payments/orders/${orderId}/initiate`, collection),
 
+  recordManualOrderPayment: (orderId: string, data: {
+    idempotencyKey: string; amount: number; paymentMethod: 'cash' | 'bank_transfer'; reference?: string;
+  }) => api.post<{ paymentId: string; accountingPending: boolean; error?: string | null }>(
+    `/payments/orders/${orderId}/manual`, data),
+
   refund: (orderId: string) =>
     api.post<void>(`/payments/orders/${orderId}/refund`),
 
@@ -1892,6 +1897,14 @@ export interface TenantPaymentAccountMappingDto {
   payoutCounterAccountId: string;
   refundAccountId: string;
   providerFeeExpenseAccountId: string;
+  salesRevenueAccountId: string | null;
+  salesTaxLiabilityAccountId: string | null;
+  tipsPayableAccountId: string | null;
+  salesDiscountAccountId: string | null;
+  inventoryAssetAccountId: string | null;
+  costOfGoodsSoldAccountId: string | null;
+  cashTenderAccountId: string | null;
+  bankTenderAccountId: string | null;
   updatedAt: string;
 }
 
@@ -1940,7 +1953,7 @@ export const tenantPaymentAccountsApi = {
   updateAccountingMapping: (data: Omit<TenantPaymentAccountMappingDto, 'id' | 'updatedAt'>) =>
     api.put<TenantPaymentAccountMappingDto>('/payment-accounts/accounting-mapping', data),
   reconcileAccounting: () =>
-    api.post<{ draftsCreated: number; errors: string[] }>('/payment-accounts/accounting/reconcile'),
+    api.post<{ journalsCreated: number; errors: string[] }>('/payment-accounts/accounting/reconcile'),
 };
 
 export interface SubscriptionPlanDto {
@@ -2250,6 +2263,7 @@ export interface FinanceSettingsDto {
   realizedFxGainAccountId: string | null;
   realizedFxLossAccountId: string | null;
   purchaseOrderReceiveFinanceMode?: 'Manual' | 'AutoDraftAp';
+  verifiedPaymentPostingMode: 'AutoPost' | 'DraftForReview';
 }
 
 export interface FinanceExchangeRateDto {

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using HospitalitySaaS.Application.Finance;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Infrastructure.Persistence;
@@ -16,6 +17,14 @@ public sealed record PaymentAccountMappingDto(
     Guid PayoutCounterAccountId,
     Guid RefundAccountId,
     Guid ProviderFeeExpenseAccountId,
+    Guid? SalesRevenueAccountId,
+    Guid? SalesTaxLiabilityAccountId,
+    Guid? TipsPayableAccountId,
+    Guid? SalesDiscountAccountId,
+    Guid? InventoryAssetAccountId,
+    Guid? CostOfGoodsSoldAccountId,
+    Guid? CashTenderAccountId,
+    Guid? BankTenderAccountId,
     DateTimeOffset UpdatedAt);
 
 public sealed record UpdatePaymentAccountMappingRequest(
@@ -24,10 +33,18 @@ public sealed record UpdatePaymentAccountMappingRequest(
     Guid PayoutAssetAccountId,
     Guid PayoutCounterAccountId,
     Guid RefundAccountId,
-    Guid ProviderFeeExpenseAccountId);
+    Guid ProviderFeeExpenseAccountId,
+    Guid? SalesRevenueAccountId = null,
+    Guid? SalesTaxLiabilityAccountId = null,
+    Guid? TipsPayableAccountId = null,
+    Guid? SalesDiscountAccountId = null,
+    Guid? InventoryAssetAccountId = null,
+    Guid? CostOfGoodsSoldAccountId = null,
+    Guid? CashTenderAccountId = null,
+    Guid? BankTenderAccountId = null);
 
 public sealed record PaymentAccountingReconciliationResult(
-    int DraftsCreated,
+    int JournalsCreated,
     IReadOnlyList<string> Errors);
 
 public sealed class PaymentAccountingService
@@ -74,16 +91,33 @@ public sealed class PaymentAccountingService
                 || account.AccountType == "Revenue" && account.NormalBalance == "Credit"),
             (Id: request.ProviderFeeExpenseAccountId, IsValid: (ChartOfAccount account) => account.AccountType == "Expense" && account.NormalBalance == "Debit")
         };
+        (Guid? Id, Func<ChartOfAccount, bool> IsValid)[] orderRequirements =
+        {
+            (request.SalesRevenueAccountId, account => account.AccountType == "Revenue" && account.NormalBalance == "Credit"),
+            (request.SalesTaxLiabilityAccountId, account => account.AccountType == "Liability" && account.NormalBalance == "Credit"),
+            (request.TipsPayableAccountId, account => account.AccountType == "Liability" && account.NormalBalance == "Credit"),
+            (request.SalesDiscountAccountId, account => account.AccountType == "Revenue" && account.NormalBalance == "Credit"),
+            (request.InventoryAssetAccountId, account => account.AccountType == "Asset" && account.NormalBalance == "Debit"),
+            (request.CostOfGoodsSoldAccountId, account => account.AccountType == "Expense" && account.NormalBalance == "Debit"),
+            (request.CashTenderAccountId, account => account.AccountType == "Asset" && account.NormalBalance == "Debit"),
+            (request.BankTenderAccountId, account => account.AccountType == "Asset" && account.NormalBalance == "Debit")
+        };
         if (requirements.Any(item => item.Id == Guid.Empty)
             || request.CollectionAssetAccountId == request.PayoutAssetAccountId)
             return (false, "Select distinct Collection and Payout asset accounts and complete every transaction mapping.", null);
+        if (orderRequirements.Any(item => item.Id == Guid.Empty))
+            return (false, "Order finance mappings cannot contain empty account IDs.", null);
 
-        var accountIds = requirements.Select(item => item.Id).Distinct().ToList();
+        var accountIds = requirements.Select(item => item.Id)
+            .Concat(orderRequirements.Where(item => item.Id.HasValue).Select(item => item.Id!.Value))
+            .Distinct().ToList();
         var accounts = await _db.ChartOfAccounts.AsNoTracking()
             .Where(account => accountIds.Contains(account.Id) && account.IsActive && account.VenueId == null)
             .ToDictionaryAsync(account => account.Id, ct);
         if (requirements.Any(requirement => !accounts.TryGetValue(requirement.Id, out var account)
-            || !requirement.IsValid(account)))
+                || !requirement.IsValid(account))
+            || orderRequirements.Any(requirement => requirement.Id is Guid id
+                && (!accounts.TryGetValue(id, out var account) || !requirement.IsValid(account))))
             return (false, "Mappings must use active tenant-wide chart accounts with the required account types and normal balances.", null);
 
         var mapping = await _db.TenantPaymentAccountMappings.FirstOrDefaultAsync(ct);
@@ -99,6 +133,14 @@ public sealed class PaymentAccountingService
         mapping.PayoutCounterAccountId = request.PayoutCounterAccountId;
         mapping.RefundAccountId = request.RefundAccountId;
         mapping.ProviderFeeExpenseAccountId = request.ProviderFeeExpenseAccountId;
+        mapping.SalesRevenueAccountId = request.SalesRevenueAccountId;
+        mapping.SalesTaxLiabilityAccountId = request.SalesTaxLiabilityAccountId;
+        mapping.TipsPayableAccountId = request.TipsPayableAccountId;
+        mapping.SalesDiscountAccountId = request.SalesDiscountAccountId;
+        mapping.InventoryAssetAccountId = request.InventoryAssetAccountId;
+        mapping.CostOfGoodsSoldAccountId = request.CostOfGoodsSoldAccountId;
+        mapping.CashTenderAccountId = request.CashTenderAccountId;
+        mapping.BankTenderAccountId = request.BankTenderAccountId;
         mapping.UpdatedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);
         return (true, null, ToDto(mapping));
@@ -128,6 +170,186 @@ public sealed class PaymentAccountingService
             DateOnly.FromDateTime((payment.SucceededAt ?? payment.CreatedAt).UtcDateTime),
             ct);
     }
+
+    public async Task<FinanceOperationResult> CreateOrderPaymentJournalAsync(
+        Payment payment,
+        CancellationToken ct)
+    {
+        var legacyCollectionKey = IdempotencyKey(payment.Id, "collection");
+        if (await _db.JournalEntries.AsNoTracking()
+                .AnyAsync(entry => entry.IdempotencyKey == legacyCollectionKey, ct))
+            return new FinanceOperationResult(false,
+                "A legacy collection journal already exists for this payment. Review it in Finance before creating the itemized order journal.");
+
+        var order = await _db.Orders.AsNoTracking()
+            .Include(item => item.LineItems)
+            .FirstOrDefaultAsync(item => item.Id == payment.OrderId, ct);
+        if (order is null)
+            return new FinanceOperationResult(false, "The paid order could not be found for accounting.");
+
+        var mapping = await GetRequiredMappingAsync(ct);
+        if (mapping.Error is not null)
+            return new FinanceOperationResult(false, mapping.Error);
+        var accounts = mapping.Mapping!;
+        if (accounts.SalesRevenueAccountId is not Guid revenueAccountId
+            || accounts.SalesTaxLiabilityAccountId is not Guid taxAccountId
+            || accounts.TipsPayableAccountId is not Guid tipsAccountId
+            || accounts.SalesDiscountAccountId is not Guid discountAccountId
+            || accounts.InventoryAssetAccountId is not Guid inventoryAccountId
+            || accounts.CostOfGoodsSoldAccountId is not Guid cogsAccountId)
+            return new FinanceOperationResult(false, "Configure all order revenue, tax, tips, discount, inventory, and cost-of-goods-sold accounts before posting paid orders.");
+
+        var currencyError = await ValidateBaseCurrencyAsync(payment.Currency, ct);
+        if (currencyError is not null)
+            return new FinanceOperationResult(false, currencyError);
+
+        var paymentMethod = (payment.PaymentMethod ?? order.PaymentMethod ?? "mobile_money").Trim().ToLowerInvariant();
+        var tenderAccountId = paymentMethod switch
+        {
+            "cash" when accounts.CashTenderAccountId is Guid cashAccountId => cashAccountId,
+            "bank" or "bank_transfer" when accounts.BankTenderAccountId is Guid bankAccountId => bankAccountId,
+            "cash" => Guid.Empty,
+            "bank" or "bank_transfer" => Guid.Empty,
+            "card" or "mobile_money" => accounts.CollectionAssetAccountId,
+            _ => Guid.Empty
+        };
+        if (tenderAccountId == Guid.Empty)
+            return new FinanceOperationResult(false, $"Configure a tender asset account for payment method '{paymentMethod}'.");
+
+        var subtotal = order.Subtotal;
+        var tax = order.Tax;
+        var tip = order.TipAmount;
+        var discount = order.DiscountAmount;
+        var split = payment.OrderSplitId is Guid splitId
+            ? await _db.OrderSplits.AsNoTracking()
+                .Include(item => item.LineAllocations)
+                .FirstOrDefaultAsync(item => item.Id == splitId && item.OrderId == order.Id, ct)
+            : null;
+        if (payment.OrderSplitId is not null && split is null)
+            return new FinanceOperationResult(false, "The payment split could not be found for accounting.");
+        if (split is not null)
+        {
+            subtotal = split.Subtotal;
+            tax = split.Tax;
+            tip = split.TipAmount;
+            discount = subtotal + tax + tip - split.Total;
+        }
+
+        if (discount < 0 || decimal.Round(subtotal + tax + tip - discount, 2) != payment.Amount)
+            return new FinanceOperationResult(false, "The paid amount does not reconcile to the order's sales, tax, tips, and discount totals.");
+
+        var lines = new List<JournalLineRequest>
+        {
+            new(tenderAccountId, payment.Amount, 0m, $"Order {order.OrderNumber} payment"),
+        };
+        if (discount > 0)
+            lines.Add(new JournalLineRequest(discountAccountId, discount, 0m, "Order discount"));
+        if (subtotal > 0)
+            lines.Add(new JournalLineRequest(revenueAccountId, 0m, subtotal, "Order sales revenue"));
+        if (tax > 0)
+            lines.Add(new JournalLineRequest(taxAccountId, 0m, tax, "Order sales tax payable"));
+        if (tip > 0)
+            lines.Add(new JournalLineRequest(tipsAccountId, 0m, tip, "Order tips payable"));
+
+        var cogs = await CalculateOrderCostAsync(order.LineItems, split, order.Total, ct);
+        if (!cogs.Success)
+            return new FinanceOperationResult(false, cogs.Error);
+        if (cogs.Amount > 0)
+        {
+            lines.Add(new JournalLineRequest(cogsAccountId, cogs.Amount, 0m, "Order cost of goods sold"));
+            lines.Add(new JournalLineRequest(inventoryAccountId, 0m, cogs.Amount, "Inventory consumed by order"));
+        }
+
+        var date = DateOnly.FromDateTime((payment.SucceededAt ?? payment.CreatedAt).UtcDateTime);
+        var journal = await _financeService.CreateOrderPaymentJournalDraftAsync(
+            new CreateJournalDraftRequest(
+                IdempotencyKey(payment.Id, "order_payment"),
+                date,
+                order.VenueId,
+                $"Paid order {order.OrderNumber}",
+                lines,
+                payment.Id),
+            ct);
+        if (!journal.Success || journal.Id is null)
+            return journal;
+
+        var settings = await _db.TenantFinanceSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+        return settings?.VerifiedPaymentPostingMode == "DraftForReview"
+            ? journal
+            : await _financeService.PostJournalAsync(journal.Id.Value, ct);
+    }
+
+    private async Task<(bool Success, string? Error, decimal Amount)> CalculateOrderCostAsync(
+        IEnumerable<OrderLineItem> lines,
+        OrderSplit? split,
+        decimal orderTotal,
+        CancellationToken ct)
+    {
+        var saleLines = lines.Where(item => !item.IsVoided).ToList();
+        var missingSnapshotMenuIds = saleLines
+            .Where(item => string.IsNullOrWhiteSpace(item.RecipeSnapshot))
+            .Select(item => item.MenuItemId)
+            .Distinct()
+            .ToList();
+        var fallbackRecipes = missingSnapshotMenuIds.Count == 0
+            ? new Dictionary<Guid, List<RecipeIngredientSnapshot>>()
+            : await _db.Set<MenuItemIngredient>().AsNoTracking()
+                .Where(item => missingSnapshotMenuIds.Contains(item.MenuItemId))
+                .GroupBy(item => item.MenuItemId)
+                .ToDictionaryAsync(
+                    group => group.Key,
+                    group => group.Select(item => new RecipeIngredientSnapshot(
+                        item.InventoryItemId, item.QuantityRequired)).ToList(),
+                    ct);
+        var recipeByLine = new Dictionary<Guid, List<RecipeIngredientSnapshot>>();
+        foreach (var line in saleLines)
+        {
+            if (string.IsNullOrWhiteSpace(line.RecipeSnapshot))
+            {
+                recipeByLine[line.Id] = fallbackRecipes.GetValueOrDefault(line.MenuItemId) ?? [];
+                continue;
+            }
+
+            try
+            {
+                recipeByLine[line.Id] = JsonSerializer.Deserialize<List<RecipeIngredientSnapshot>>(line.RecipeSnapshot) ?? [];
+            }
+            catch (JsonException)
+            {
+                return (false, $"Order line {line.Id} has an invalid recipe snapshot; cost of goods sold was not posted.", 0m);
+            }
+        }
+
+        var ingredientIds = recipeByLine.Values.SelectMany(items => items)
+            .Select(item => item.InventoryItemId).Distinct().ToList();
+        if (ingredientIds.Count == 0)
+            return (true, null, 0m);
+
+        var costs = await _db.InventoryItems.AsNoTracking()
+            .Where(item => ingredientIds.Contains(item.Id))
+            .Select(item => new { item.Id, item.UnitCost })
+            .ToDictionaryAsync(item => item.Id, item => item.UnitCost, ct);
+        if (costs.Count != ingredientIds.Count || costs.Any(item => item.Value is null))
+            return (false, "Every recipe ingredient needs a unit cost before Finance can post order cost of goods sold.", 0m);
+
+        decimal amount = 0;
+        var allocations = split?.LineAllocations.ToDictionary(item => item.OrderLineItemId, item => item.QuantityAllocated);
+        var useProportionalSplit = split is not null && allocations!.Count == 0;
+        var ratio = useProportionalSplit && orderTotal > 0 ? split!.Total / orderTotal : 1m;
+        foreach (var line in saleLines)
+        {
+            var quantity = split is not null && !useProportionalSplit
+                ? allocations!.GetValueOrDefault(line.Id)
+                : line.Quantity;
+            amount += recipeByLine[line.Id].Sum(ingredient =>
+                ingredient.QuantityRequired * quantity * costs[ingredient.InventoryItemId]!.Value);
+        }
+
+        amount = decimal.Round(amount * ratio, 4);
+        return (true, null, amount);
+    }
+
+    private sealed record RecipeIngredientSnapshot(Guid InventoryItemId, decimal QuantityRequired);
 
     public async Task<FinanceOperationResult> CreateRefundDraftAsync(Payment payment, Guid? venueId, CancellationToken ct)
     {
@@ -215,14 +437,14 @@ public sealed class PaymentAccountingService
 
         foreach (var payment in payments)
         {
-            var venueId = await _db.Set<Order>().AsNoTracking()
-                .Where(order => order.Id == payment.OrderId)
-                .Select(order => (Guid?)order.VenueId)
-                .FirstOrDefaultAsync(ct);
-            var collectionDraft = await CreateCollectionDraftAsync(payment, venueId, ct);
-            TrackResult(collectionDraft, $"Payment {payment.Id}", errors, ref draftsCreated);
+            var collectionJournal = await CreateOrderPaymentJournalAsync(payment, ct);
+            TrackResult(collectionJournal, $"Payment {payment.Id}", errors, ref draftsCreated);
             if (payment.Status == PaymentRecordStatus.Refunded)
             {
+                var venueId = await _db.Orders.AsNoTracking()
+                    .Where(order => order.Id == payment.OrderId)
+                    .Select(order => (Guid?)order.VenueId)
+                    .FirstOrDefaultAsync(ct);
                 var refundDraft = await CreateRefundDraftAsync(payment, venueId, ct);
                 TrackResult(refundDraft, $"Refund {payment.Id}", errors, ref draftsCreated);
             }
@@ -271,7 +493,7 @@ public sealed class PaymentAccountingService
             : $"Transaction currency {currency} does not match Finance base currency {settings.BaseCurrencyCode}; configure FX accounting before journal reconciliation.";
     }
 
-    private Task<FinanceOperationResult> CreateDraftAsync(
+    private async Task<FinanceOperationResult> CreateDraftAsync(
         Guid sourceId,
         string kind,
         decimal amount,
@@ -284,7 +506,7 @@ public sealed class PaymentAccountingService
         CancellationToken ct)
     {
         if (amount <= 0 || decimal.Round(amount, 4) != amount)
-            return Task.FromResult(new FinanceOperationResult(false, "Transaction amount cannot be represented in the Finance ledger precision."));
+            return new FinanceOperationResult(false, "Transaction amount cannot be represented in the Finance ledger precision.");
 
         var lines = debitFirst
             ? new[]
@@ -297,13 +519,21 @@ public sealed class PaymentAccountingService
                 new JournalLineRequest(creditAccountId, 0m, amount, description),
                 new JournalLineRequest(debitAccountId, amount, 0m, description)
             };
-        return _financeService.CreateEganowJournalDraftAsync(new CreateJournalDraftRequest(
+        var journal = await _financeService.CreateEganowJournalDraftAsync(new CreateJournalDraftRequest(
             IdempotencyKey(sourceId, kind),
             journalDate,
             venueId,
             description,
             lines,
             sourceId), kind, ct);
+        if (!journal.Success || journal.Id is null)
+            return journal;
+
+        var settings = await _db.TenantFinanceSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+        if (settings?.VerifiedPaymentPostingMode == "DraftForReview")
+            return journal;
+
+        return await _financeService.PostJournalAsync(journal.Id.Value, ct);
     }
 
     private static Guid IdempotencyKey(Guid sourceId, string kind)
@@ -332,5 +562,13 @@ public sealed class PaymentAccountingService
         mapping.PayoutCounterAccountId,
         mapping.RefundAccountId,
         mapping.ProviderFeeExpenseAccountId,
+        mapping.SalesRevenueAccountId,
+        mapping.SalesTaxLiabilityAccountId,
+        mapping.TipsPayableAccountId,
+        mapping.SalesDiscountAccountId,
+        mapping.InventoryAssetAccountId,
+        mapping.CostOfGoodsSoldAccountId,
+        mapping.CashTenderAccountId,
+        mapping.BankTenderAccountId,
         mapping.UpdatedAt);
 }

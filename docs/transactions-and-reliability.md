@@ -41,6 +41,8 @@ The enum also contains `Cancelled`; the ordinary order-payment service path insp
 
 The provider operation and local database write are not one distributed ACID transaction. Payment initiation calls the gateway, then records the provider reference and local status. Signed webhooks and `PaymentStatusPoller` reconcile the eventual result. The poller runs every 25 seconds, processes bounded batches, and marks unresolved payment transactions failed after 10 minutes; the exact operation methods and provider-specific status mapping are in [`PaymentService`](../src/HospitalitySaaS.Application/Payments/PaymentService.cs) and [`PaymentStatusPoller`](../src/HospitalitySaaS.Api/BackgroundServices/PaymentStatusPoller.cs).
 
+On successful order collection, Finance records the payment tender against mapped sales revenue, tax, tips, and discounts, plus inventory cost accounts when the order has recipe-backed inventory costs. Cash and bank tenders are recorded by staff with the corresponding tender mapping; provider-backed tenders use the tenant collection asset. The tenant's Finance setting chooses whether these payment journals are posted immediately or left as drafts for review. If accounting cannot be completed after a provider reports success, the collection remains successful and the accounting error is surfaced for reconciliation.
+
 ### Order placement activity
 
 ```mermaid

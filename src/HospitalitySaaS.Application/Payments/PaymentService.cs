@@ -23,6 +23,8 @@ public record PaymentCollectionOptions(
     string Provider,
     IReadOnlyList<PaymentPartner> Partners,
     bool SupportsHostedCardCheckout);
+public record ManualOrderPaymentResult(
+    bool Success, string? Error, Guid? PaymentId = null, bool AccountingPending = false);
 
 public class PaymentService
 {
@@ -327,6 +329,7 @@ public class PaymentService
             ProviderPaymentIntentId = intentResult.ProviderPaymentIntentId,
             Amount = amount,
             Currency = currency,
+            PaymentMethod = order.PaymentMethod,
             Status = isImmediatelySuccessful ? PaymentRecordStatus.Succeeded : PaymentRecordStatus.Pending,
             CreatedAt = DateTimeOffset.UtcNow,
             SucceededAt = isImmediatelySuccessful ? DateTimeOffset.UtcNow : null
@@ -341,6 +344,141 @@ public class PaymentService
 
         return new InitiatePaymentResult(
             true, null, intentResult.ClientSecret, payment.Id, intentResult.Status ?? "pending", intentResult.RedirectHtml);
+    }
+
+    public async Task<ManualOrderPaymentResult> RecordManualOrderPaymentAsync(
+        Guid orderId,
+        Guid? orderSplitId,
+        Guid idempotencyKey,
+        decimal amount,
+        string paymentMethod,
+        string? reference,
+        CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return new ManualOrderPaymentResult(false, "No tenant resolved for this request.");
+        if (idempotencyKey == Guid.Empty)
+            return new ManualOrderPaymentResult(false, "A non-empty idempotency key is required.");
+        if (amount <= 0 || decimal.Round(amount, 2) != amount)
+            return new ManualOrderPaymentResult(false, "Payment amount must be positive and use no more than two decimal places.");
+
+        var method = paymentMethod.Trim().ToLowerInvariant();
+        if (method is not ("cash" or "bank_transfer"))
+            return new ManualOrderPaymentResult(false, "Only received cash or a verified bank transfer can be recorded manually.");
+        if (method == "bank_transfer" && string.IsNullOrWhiteSpace(reference))
+            return new ManualOrderPaymentResult(false, "A bank reference is required to record a verified bank transfer.");
+        if (reference?.Trim().Length > 120)
+            return new ManualOrderPaymentResult(false, "Payment reference must be at most 120 characters.");
+
+        Guid paymentId;
+        await using (var transaction = await _db.Database.BeginTransactionAsync(ct))
+        {
+            var order = await _db.Orders
+                .FromSqlInterpolated($"SELECT * FROM orders WHERE tenant_id = {tenantId} AND id = {orderId} FOR UPDATE")
+                .FirstOrDefaultAsync(ct);
+            if (order is null)
+                return new ManualOrderPaymentResult(false, "Order not found.");
+            if (order.Status == OrderStatus.Cancelled)
+                return new ManualOrderPaymentResult(false, "Cannot collect payment for a cancelled order.");
+
+            var transactionReference = idempotencyKey.ToString("N");
+            var existing = await _db.Payments.FirstOrDefaultAsync(payment =>
+                payment.Provider == "manual" && payment.ProviderPaymentIntentId == transactionReference, ct);
+            if (existing is not null)
+            {
+                if (existing.OrderId != orderId || existing.OrderSplitId != orderSplitId ||
+                    existing.Amount != amount || !string.Equals(existing.PaymentMethod, method, StringComparison.Ordinal))
+                    return new ManualOrderPaymentResult(false, "This idempotency key was already used for a different payment.");
+                await transaction.CommitAsync(ct);
+                return new ManualOrderPaymentResult(true, null, existing.Id);
+            }
+
+            decimal expectedAmount = order.Total;
+            OrderSplit? split = null;
+            if (orderSplitId is Guid splitId)
+            {
+                split = await _db.OrderSplits
+                    .FirstOrDefaultAsync(item => item.Id == splitId && item.OrderId == order.Id, ct);
+                if (split is null)
+                    return new ManualOrderPaymentResult(false, "Payment split not found on this order.");
+                if (split.PaymentStatus != SplitPaymentStatus.Unpaid)
+                    return new ManualOrderPaymentResult(false, $"Payment split is already {split.PaymentStatus}.");
+                expectedAmount = split.Total;
+            }
+            else if (order.PaymentStatus == PaymentStatus.Paid)
+            {
+                return new ManualOrderPaymentResult(false, "Order is already paid.");
+            }
+
+            if (decimal.Round(expectedAmount, 2) != amount)
+                return new ManualOrderPaymentResult(false, "Recorded payment must match the full order or split balance.");
+
+            if (await _db.Payments.AnyAsync(payment => payment.OrderId == orderId
+                    && payment.OrderSplitId == orderSplitId
+                    && (payment.Status == PaymentRecordStatus.Pending
+                        || payment.Status == PaymentRecordStatus.Succeeded), ct))
+                return new ManualOrderPaymentResult(false, "An active payment already exists for this order or split.");
+
+            var venue = await _db.Venues.AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Id == order.VenueId, ct);
+            var tenant = await _db.Set<Tenant>().AsNoTracking()
+                .FirstOrDefaultAsync(item => item.Id == tenantId, ct);
+            var currency = (venue?.CurrencyCode ?? tenant?.CurrencyCode)?.Trim().ToUpperInvariant();
+            if (string.IsNullOrWhiteSpace(currency)
+                || !await _db.IsoCurrencies.AnyAsync(item => item.Code == currency, ct))
+                return new ManualOrderPaymentResult(false, "A supported tenant or venue currency must be configured.");
+
+            var payment = new Payment
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenantId,
+                OrderId = orderId,
+                OrderSplitId = orderSplitId,
+                Provider = "manual",
+                ProviderPaymentIntentId = transactionReference,
+                Amount = amount,
+                Currency = currency,
+                PaymentMethod = method,
+                VerificationReference = reference?.Trim(),
+                Status = PaymentRecordStatus.Succeeded,
+                CreatedAt = DateTimeOffset.UtcNow,
+                SucceededAt = DateTimeOffset.UtcNow
+            };
+            _db.Payments.Add(payment);
+            paymentId = payment.Id;
+            order.PaymentMethod = method;
+            if (split is not null)
+            {
+                split.PaymentStatus = SplitPaymentStatus.Paid;
+                var allSplitsPaid = await _db.OrderSplits.AsNoTracking()
+                    .Where(item => item.OrderId == orderId)
+                    .AllAsync(item => item.Id == split.Id || item.PaymentStatus == SplitPaymentStatus.Paid, ct);
+                if (allSplitsPaid)
+                    order.PaymentStatus = PaymentStatus.Paid;
+            }
+            else
+            {
+                order.PaymentStatus = PaymentStatus.Paid;
+            }
+
+            _db.PublishOutboxEvent(tenantId, "Payment.Succeeded", new { payment.Id, payment.OrderId, payment.OrderSplitId });
+            await _db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+
+        _metrics.PaymentSucceeded(tenantId);
+        if (_accountingService is null)
+            return new ManualOrderPaymentResult(true, null, paymentId, AccountingPending: true);
+
+        var storedPayment = await _db.Payments.FirstAsync(item => item.Id == paymentId, ct);
+        var journal = await _accountingService.CreateOrderPaymentJournalAsync(storedPayment, ct);
+        if (!journal.Success)
+        {
+            _logger?.LogError("Manual payment {PaymentId} was received, but its Finance journal failed: {Error}", paymentId, journal.Error);
+            return new ManualOrderPaymentResult(true, journal.Error, paymentId, AccountingPending: true);
+        }
+
+        return new ManualOrderPaymentResult(true, null, paymentId);
     }
 
     public async Task<(bool Success, string? Error, IReadOnlyList<EganowPartner> Partners)> GetCollectionPartnersAsync(
@@ -702,9 +840,9 @@ public class PaymentService
         await _db.SaveChangesAsync(ct);
         if (webhookEvent.Type == WebhookEventType.PaymentSucceeded && _accountingService is not null)
         {
-            var draft = await _accountingService.CreateCollectionDraftAsync(payment, order?.VenueId, ct);
-            if (!draft.Success)
-                _logger?.LogError("Could not create Collection draft journal for payment {PaymentId}: {Error}", payment.Id, draft.Error);
+            var journal = await _accountingService.CreateOrderPaymentJournalAsync(payment, ct);
+            if (!journal.Success)
+                _logger?.LogError("Could not account for successful order payment {PaymentId}: {Error}", payment.Id, journal.Error);
         }
         return new WebhookProcessResult(true, null);
     }

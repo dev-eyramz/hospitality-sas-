@@ -100,8 +100,8 @@ public class OrderService
             return new OrderOperationResult(false, "Order must have at least one line item.");
 
         var paymentMethod = request.PaymentMethod?.Trim().ToLowerInvariant();
-        if (paymentMethod is not null && paymentMethod is not ("cash" or "mobile_money" or "card"))
-            return new OrderOperationResult(false, "Payment method must be cash, mobile_money, or card.");
+        if (paymentMethod is not null && paymentMethod is not ("cash" or "mobile_money" or "card" or "bank_transfer"))
+            return new OrderOperationResult(false, "Payment method must be cash, mobile_money, card, or bank_transfer.");
 
         if (request.FulfillmentType == FulfillmentType.DineIn && request.DiningTableId is null)
             return new OrderOperationResult(false, "Dine-in orders require a table.");

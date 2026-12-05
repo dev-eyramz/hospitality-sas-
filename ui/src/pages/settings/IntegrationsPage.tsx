@@ -688,6 +688,14 @@ function PaymentAccountsPanel() {
     payoutCounterAccountId: '',
     refundAccountId: '',
     providerFeeExpenseAccountId: '',
+    salesRevenueAccountId: '',
+    salesTaxLiabilityAccountId: '',
+    tipsPayableAccountId: '',
+    salesDiscountAccountId: '',
+    inventoryAssetAccountId: '',
+    costOfGoodsSoldAccountId: '',
+    cashTenderAccountId: '',
+    bankTenderAccountId: '',
   });
   const [mappingBusy, setMappingBusy] = useState(false);
   const nonSalaryBeneficiaries = beneficiaries?.filter(item => item.category.toLowerCase() !== 'salary') ?? [];
@@ -703,6 +711,14 @@ function PaymentAccountsPanel() {
       payoutCounterAccountId: accountingMapping.payoutCounterAccountId,
       refundAccountId: accountingMapping.refundAccountId,
       providerFeeExpenseAccountId: accountingMapping.providerFeeExpenseAccountId,
+      salesRevenueAccountId: accountingMapping.salesRevenueAccountId ?? '',
+      salesTaxLiabilityAccountId: accountingMapping.salesTaxLiabilityAccountId ?? '',
+      tipsPayableAccountId: accountingMapping.tipsPayableAccountId ?? '',
+      salesDiscountAccountId: accountingMapping.salesDiscountAccountId ?? '',
+      inventoryAssetAccountId: accountingMapping.inventoryAssetAccountId ?? '',
+      costOfGoodsSoldAccountId: accountingMapping.costOfGoodsSoldAccountId ?? '',
+      cashTenderAccountId: accountingMapping.cashTenderAccountId ?? '',
+      bankTenderAccountId: accountingMapping.bankTenderAccountId ?? '',
     });
   }, [accountingMapping]);
 
@@ -736,6 +752,14 @@ function PaymentAccountsPanel() {
     { key: 'payoutCounterAccountId', label: 'Payout / payable counter-account', accepts: (account: FinanceAccountDto) => account.accountType === 'Expense' && account.normalBalance === 'Debit' || account.accountType === 'Liability' && account.normalBalance === 'Credit' },
     { key: 'refundAccountId', label: 'Refund / contra-revenue account', accepts: (account: FinanceAccountDto) => account.accountType === 'Expense' && account.normalBalance === 'Debit' || account.accountType === 'Revenue' && account.normalBalance === 'Credit' },
     { key: 'providerFeeExpenseAccountId', label: 'Provider fee expense account', accepts: (account: FinanceAccountDto) => account.accountType === 'Expense' && account.normalBalance === 'Debit' },
+    { key: 'salesRevenueAccountId', label: 'Order sales revenue', accepts: (account: FinanceAccountDto) => account.accountType === 'Revenue' && account.normalBalance === 'Credit' },
+    { key: 'salesTaxLiabilityAccountId', label: 'Order sales tax payable', accepts: (account: FinanceAccountDto) => account.accountType === 'Liability' && account.normalBalance === 'Credit' },
+    { key: 'tipsPayableAccountId', label: 'Tips payable', accepts: (account: FinanceAccountDto) => account.accountType === 'Liability' && account.normalBalance === 'Credit' },
+    { key: 'salesDiscountAccountId', label: 'Order discounts (contra-revenue)', accepts: (account: FinanceAccountDto) => account.accountType === 'Revenue' && account.normalBalance === 'Credit' },
+    { key: 'inventoryAssetAccountId', label: 'Inventory asset', accepts: (account: FinanceAccountDto) => account.accountType === 'Asset' && account.normalBalance === 'Debit' },
+    { key: 'costOfGoodsSoldAccountId', label: 'Cost of goods sold', accepts: (account: FinanceAccountDto) => account.accountType === 'Expense' && account.normalBalance === 'Debit' },
+    { key: 'cashTenderAccountId', label: 'Cash tender asset', accepts: (account: FinanceAccountDto) => account.accountType === 'Asset' && account.normalBalance === 'Debit' },
+    { key: 'bankTenderAccountId', label: 'Bank transfer tender asset', accepts: (account: FinanceAccountDto) => account.accountType === 'Asset' && account.normalBalance === 'Debit' },
   ] as const;
 
   const sync = async () => {
@@ -943,7 +967,7 @@ function PaymentAccountsPanel() {
       await tenantPaymentAccountsApi.updateAccountingMapping(mappingForm);
       await refreshAccountingMapping();
       const result = await tenantPaymentAccountsApi.reconcileAccounting();
-      setMessage(`${result.draftsCreated} draft journal${result.draftsCreated === 1 ? '' : 's'} created for review.`);
+      setMessage(`${result.journalsCreated} journal${result.journalsCreated === 1 ? '' : 's'} created or posted.`);
       if (result.errors.length)
         setActionError(result.errors.join(' '));
     } catch (err) {
@@ -1016,7 +1040,7 @@ function PaymentAccountsPanel() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 className="font-semibold text-gray-900">Accounting mappings</h3>
-            <p className="mt-1 text-sm text-gray-600">Confirmed collections, refunds, payouts, and Collection → Payout transfers create balanced draft journals for Finance review. Drafts are never auto-posted.</p>
+            <p className="mt-1 text-sm text-gray-600">Set provider clearing, sales, tax, tips, discounts, inventory, and tender accounts here. Verified payment journal posting follows the tenant policy in Finance settings.</p>
             <p className="mt-1 text-xs text-gray-500">The provider fee account is reserved for fee amounts returned by Eganow; fees are not estimated.</p>
           </div>
           <button type="submit" className={buttonClass} disabled={mappingBusy || financeAccountsLoading || mappingFields.some(field => !mappingForm[field.key])}>
@@ -1058,7 +1082,7 @@ function PaymentAccountsPanel() {
               setActionError('');
               try {
                 const result = await tenantPaymentAccountsApi.reconcileAccounting();
-                setMessage(`${result.draftsCreated} draft journal${result.draftsCreated === 1 ? '' : 's'} created for review.`);
+                setMessage(`${result.journalsCreated} journal${result.journalsCreated === 1 ? '' : 's'} created or posted.`);
                 if (result.errors.length) setActionError(result.errors.join(' '));
               } catch (err) {
                 setActionError(err instanceof Error ? err.message : 'Could not reconcile transaction journals.');
@@ -1070,7 +1094,7 @@ function PaymentAccountsPanel() {
             Reconcile accounting
           </button>
         </div>
-        {accountingMapping && <p className="text-xs text-gray-500">Mappings last saved {formatDate(accountingMapping.updatedAt)}. Review generated drafts in Finance.</p>}
+        {accountingMapping && <p className="text-xs text-gray-500">Mappings last saved {formatDate(accountingMapping.updatedAt)}. Review transaction journals and any reconciliation errors in Finance.</p>}
       </form>
       <section className="card space-y-4 p-5">
         <div>

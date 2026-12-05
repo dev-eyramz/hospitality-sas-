@@ -23,6 +23,12 @@ public record InitiatePaymentCollectionDto(
     [param: Range(0, 12)] int ExpiryDateMonth,
     [param: Range(0, 99)] int ExpiryDateYear,
     [param: StringLength(4)] string? Cvv);
+public record RecordManualOrderPaymentDto(
+    Guid IdempotencyKey,
+    [param: Range(typeof(decimal), "0.01", "9999999999")] decimal Amount,
+    [param: Required, StringLength(20)] string PaymentMethod,
+    [param: StringLength(120)] string? Reference,
+    Guid? SplitId);
 
 [ApiController]
 [Route("api/v1/payments")]
@@ -54,7 +60,7 @@ public class PaymentsController : ControllerBase
             .Select(p => new
             {
                 p.Id, p.OrderId, p.OrderSplitId, p.Provider, p.ProviderPaymentIntentId,
-                p.Amount, p.Currency, Status = p.Status.ToString(),
+                p.Amount, p.Currency, p.PaymentMethod, p.VerificationReference, Status = p.Status.ToString(),
                 p.FailureReason, p.CreatedAt, p.SucceededAt, p.RefundedAt
             })
             .ToPagedResultAsync(page, ct);
@@ -73,7 +79,7 @@ public class PaymentsController : ControllerBase
         return Ok(new
         {
             p.Id, p.OrderId, p.OrderSplitId, p.Provider, p.ProviderPaymentIntentId,
-            p.Amount, p.Currency, Status = p.Status.ToString(),
+            p.Amount, p.Currency, p.PaymentMethod, p.VerificationReference, Status = p.Status.ToString(),
             p.FailureReason, p.CreatedAt, p.SucceededAt, p.RefundedAt
         });
     }
@@ -131,6 +137,28 @@ public class PaymentsController : ControllerBase
             return Conflict(new { error = result.Error });
 
         return Ok(new { paymentId = result.PaymentId, clientSecret = result.ClientSecret, redirectHtml = result.RedirectHtml, status = result.Status });
+    }
+
+    [HttpPost("orders/{orderId:guid}/manual")]
+    [Authorize]
+    public async Task<IActionResult> RecordManualPayment(
+        Guid orderId,
+        [FromBody] RecordManualOrderPaymentDto request,
+        CancellationToken ct)
+    {
+        var result = await _service.RecordManualOrderPaymentAsync(
+            orderId,
+            request.SplitId,
+            request.IdempotencyKey,
+            request.Amount,
+            request.PaymentMethod,
+            request.Reference,
+            ct);
+        if (!result.Success)
+            return Conflict(new { error = result.Error });
+        if (result.AccountingPending)
+            return Accepted(new { paymentId = result.PaymentId, accountingPending = true, error = result.Error });
+        return Ok(new { paymentId = result.PaymentId, accountingPending = false });
     }
 
     /// <summary>
