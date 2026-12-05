@@ -352,6 +352,16 @@ public class MealOrdersController : ControllerBase
         _tenantContext = tenantContext;
     }
 
+    [HttpGet("~/api/v1/meal-booking/orders")]
+    [RequireModuleEntitlement("corporate_meal_portal")]
+    public async Task<IActionResult> ListTenantBookings([FromQuery] DateOnly date, CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return BadRequest(new { error = "No tenant resolved for this request." });
+
+        return Ok(await _service.ListTenantBookingsAsync(tenantId, date, ct));
+    }
+
     [HttpGet]
     public async Task<IActionResult> List(Guid entityId, [FromQuery] DateOnly? date, [FromQuery] string? status, CancellationToken ct)
     {

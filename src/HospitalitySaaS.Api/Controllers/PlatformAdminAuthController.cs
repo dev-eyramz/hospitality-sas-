@@ -95,9 +95,13 @@ public class PlatformAdminAuthController : ControllerBase
     }
 
     [HttpGet("session")]
-    [Authorize(Policy = "PlatformAdminOnly")]
+    [AllowAnonymous]
     public IActionResult Session()
     {
+        Response.Headers["Cache-Control"] = "no-store";
+        if (User.Identity?.IsAuthenticated != true)
+            return Ok(new { admin = (object?)null, expiresAt = (DateTimeOffset?)null });
+
         var id = User.FindFirstValue(ClaimTypes.NameIdentifier);
         var email = User.FindFirstValue(ClaimTypes.Email);
         var role = User.FindFirstValue("platform_admin_role");
@@ -113,7 +117,6 @@ public class PlatformAdminAuthController : ControllerBase
             email,
             role,
             DateTimeOffset.FromUnixTimeSeconds(expiresAtSeconds));
-        Response.Headers["Cache-Control"] = "no-store";
         return Ok(ToSessionResponse(session));
     }
 

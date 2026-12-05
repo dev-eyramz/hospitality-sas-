@@ -675,6 +675,9 @@ export const ordersApi = {
   list: (venueId: string, status?: string) =>
     api.get<OrderSummary[]>('/orders', stripUndefined({ venueId, status })),
 
+  listForDate: (venueId: string, date: string) =>
+    api.get<OrderSummary[]>('/orders', { venueId, date, page: '1', pageSize: '100' }),
+
   get: (id: string) =>
     api.get<OrderDetail>(`/orders/${id}`),
 
@@ -1098,6 +1101,9 @@ export const reservationsApi = {
   list: (venueId: string, params?: { date?: string; status?: string }) =>
     api.get<ReservationDto[]>('/reservations', stripUndefined({ venueId, ...params })),
 
+  listForDate: (venueId: string, date: string) =>
+    api.get<ReservationDto[]>('/reservations', { venueId, date, page: '1', pageSize: '100' }),
+
   get: (id: string) =>
     api.get<ReservationDto & { createdAt: string; seatedAt: string | null; completedAt: string | null; cancelledAt: string | null }>(`/reservations/${id}`),
 
@@ -1155,6 +1161,17 @@ export const waitlistApi = {
 
   delete: (id: string) =>
     api.delete<void>(`/waitlist/${id}`),
+};
+
+export interface TenantMealBookingDto {
+  id: string; memberName: string; memberPhone: string | null; contractEntityName: string;
+  mealDate: string; mealType: string; menuItemName: string; quantity: number;
+  status: string; createdAt: string;
+}
+
+export const mealBookingsApi = {
+  listForDate: (date: string) =>
+    api.get<TenantMealBookingDto[]>('/meal-booking/orders', { date }),
 };
 
 // ─── Dining Tables & Sections ──────────────────────────────────────

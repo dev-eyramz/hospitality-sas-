@@ -1,29 +1,136 @@
 import { confirmAction } from '../../components/shared';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { UsersRound, Phone, Clock, Bell, UserCheck, XCircle, Plus, Edit2, Trash2, Eye, ListFilter } from 'lucide-react';
-import { waitlistApi, diningTablesApi, type WaitlistEntryDto } from '../../lib/services';
+import {
+  waitlistApi, diningTablesApi, ordersApi, reservationsApi, hotelPmsApi, mealBookingsApi,
+  type WaitlistEntryDto, type OrderSummary, type ReservationDto, type HotelReservationDto, type TenantMealBookingDto,
+} from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
+import type { ReactNode } from 'react';
 
 const statusBadge: Record<string, string> = {
   Waiting: 'bg-amber-100 text-amber-800', Notified: 'bg-blue-100 text-blue-800', Seated: 'bg-green-100 text-green-800',
   Cancelled: 'bg-red-100 text-red-700', Expired: 'bg-gray-100 text-gray-700',
 };
 
+const processStatusColors: Record<string, string> = {
+  Placed: 'bg-amber-100 text-amber-800',
+  Requested: 'bg-amber-100 text-amber-800',
+  PENDING: 'bg-amber-100 text-amber-800',
+  Confirmed: 'bg-blue-100 text-blue-800',
+  CONFIRMED: 'bg-blue-100 text-blue-800',
+  Reserved: 'bg-blue-100 text-blue-800',
+  Preparing: 'bg-indigo-100 text-indigo-800',
+  PREPARING: 'bg-indigo-100 text-indigo-800',
+  Ready: 'bg-green-100 text-green-800',
+  READY: 'bg-green-100 text-green-800',
+  Seated: 'bg-green-100 text-green-800',
+  CheckedIn: 'bg-green-100 text-green-800',
+  OutForDelivery: 'bg-violet-100 text-violet-800',
+  Completed: 'bg-gray-100 text-gray-700',
+  SERVED: 'bg-gray-100 text-gray-700',
+  CheckedOut: 'bg-gray-100 text-gray-700',
+  Cancelled: 'bg-red-100 text-red-700',
+  CANCELLED: 'bg-red-100 text-red-700',
+  NoShow: 'bg-red-100 text-red-700',
+  NO_SHOW: 'bg-red-100 text-red-700',
+};
+
+function processStatusBadge(status: string) {
+  return `badge ${processStatusColors[status] ?? 'bg-gray-100 text-gray-700'}`;
+}
+
+function SourceSection({
+  title, loading, error, empty, children,
+}: {
+  title: string;
+  loading: boolean;
+  error: string | null;
+  empty: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <section className="space-y-2">
+      <h4 className="font-semibold text-gray-900">{title}</h4>
+      {loading && <p className="text-sm text-gray-500">Loading...</p>}
+      {error && <p role="alert" className="text-sm text-red-600">Could not load this section: {error}</p>}
+      {!loading && !error && empty && <p className="text-sm text-gray-500">No records for today.</p>}
+      {!loading && !error && !empty && children}
+    </section>
+  );
+}
+
+function localDateString(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export function WaitlistPage() {
   const [venueId, setVenueId] = useState('');
   const [showAll, setShowAll] = useState(false);
-  const { data: entries, loading, error, refresh } = useApi(
+  const todayDate = new Date();
+  const today = localDateString(todayDate);
+  const tomorrowDate = new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() + 1);
+  const tomorrow = localDateString(tomorrowDate);
+  const { data: entries, loading, error, refresh, refreshInBackground: refreshEntriesInBackground } = useApi(
     () => waitlistApi.list(venueId, !showAll),
     [venueId, showAll],
     !!venueId
   );
-  const { data: tables } = useApi(
+  const {
+    data: orders, loading: ordersLoading, error: ordersError, refreshInBackground: refreshOrdersInBackground,
+  } = useApi(() => ordersApi.listForDate(venueId, today), [venueId, today], !!venueId);
+  const {
+    data: reservations, loading: reservationsLoading, error: reservationsError, refreshInBackground: refreshReservationsInBackground,
+  } = useApi(() => reservationsApi.listForDate(venueId, today), [venueId, today], !!venueId);
+  const {
+    data: hotelReservationsPage, loading: hotelLoading, error: hotelError, refreshInBackground: refreshHotelReservationsInBackground,
+  } = useApi(
+    () => hotelPmsApi.reservations(venueId, { from: today, to: tomorrow }),
+    [venueId, today, tomorrow],
+    !!venueId
+  );
+  const {
+    data: mealBookings, loading: mealBookingsLoading, error: mealBookingsError, refreshInBackground: refreshMealBookingsInBackground,
+  } = useApi(() => mealBookingsApi.listForDate(today), [today], !!venueId);
+  const { data: tables, refreshInBackground: refreshTablesInBackground } = useApi(
     () => diningTablesApi.list(venueId),
     [venueId],
     !!venueId
   );
+  useEffect(() => {
+    if (!venueId) return;
+    let active = true;
+    let timer: number;
+    const poll = async () => {
+      await Promise.all([
+        refreshEntriesInBackground(),
+        refreshOrdersInBackground(),
+        refreshReservationsInBackground(),
+        refreshHotelReservationsInBackground(),
+        refreshMealBookingsInBackground(),
+        refreshTablesInBackground(),
+      ]);
+      if (active) timer = window.setTimeout(() => void poll(), 30_000);
+    };
+    timer = window.setTimeout(() => void poll(), 30_000);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [
+    venueId,
+    refreshEntriesInBackground,
+    refreshOrdersInBackground,
+    refreshReservationsInBackground,
+    refreshHotelReservationsInBackground,
+    refreshMealBookingsInBackground,
+    refreshTablesInBackground,
+  ]);
   const venueSelector = (
     <div className="flex items-center gap-4">
       <label className="text-sm font-medium text-gray-700">Venue:</label>
@@ -143,6 +250,10 @@ export function WaitlistPage() {
   const seated = allEntries.filter(e => e.status === 'Seated').length;
   const availableTables = (tables ?? []).filter(t => t.status === 'Available');
   const visibleEntries = showAll ? allEntries : active;
+  const todayOrders = orders ?? [];
+  const todayReservations = reservations ?? [];
+  const todayHotelReservations = hotelReservationsPage?.items ?? [];
+  const mealBookingRows = mealBookings ?? [];
 
   return (
     <div className="space-y-6">
@@ -155,6 +266,80 @@ export function WaitlistPage() {
         <div className="stat-card"><p className="text-sm text-gray-500">Notified</p><p className="text-2xl font-bold text-blue-600 mt-1">{notified}</p></div>
         <div className="stat-card"><p className="text-sm text-gray-500">Seated</p><p className="text-2xl font-bold text-green-600 mt-1">{seated}</p></div>
       </div>
+
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-lg font-semibold">Today at this venue</h3>
+          <p className="text-sm text-gray-500 mt-1">Statuses refresh automatically every 30 seconds from each workflow.</p>
+        </div>
+        <div className="grid gap-6 xl:grid-cols-2">
+          <SourceSection title="Today's orders" loading={ordersLoading} error={ordersError} empty={todayOrders.length === 0}>
+            <div className="divide-y rounded-lg border border-gray-200 bg-white">
+              {todayOrders.map((order: OrderSummary) => (
+                <div key={order.id} className="flex items-center justify-between gap-3 p-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-gray-900">{order.customerName || 'Guest'} · Order #{order.orderNumber}</p>
+                    <p className="text-sm text-gray-500">
+                      {order.fulfillmentType} · {order.customerPhone || 'No phone'} · {new Date(order.placedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                    </p>
+                  </div>
+                  <span className={processStatusBadge(order.status)}>{order.status}</span>
+                </div>
+              ))}
+            </div>
+          </SourceSection>
+
+          <SourceSection title="Today's table reservations" loading={reservationsLoading} error={reservationsError} empty={todayReservations.length === 0}>
+            <div className="divide-y rounded-lg border border-gray-200 bg-white">
+              {todayReservations.map((reservation: ReservationDto) => (
+                <div key={reservation.id} className="flex items-center justify-between gap-3 p-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-gray-900">{reservation.customerName} · Party of {reservation.partySize}</p>
+                    <p className="text-sm text-gray-500">
+                      {reservation.customerPhone || 'No phone'} · {new Date(reservation.reservationTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                    </p>
+                  </div>
+                  <span className={processStatusBadge(reservation.status)}>{reservation.status}</span>
+                </div>
+              ))}
+            </div>
+          </SourceSection>
+
+          <SourceSection title="Hotel bookings covering today" loading={hotelLoading} error={hotelError} empty={todayHotelReservations.length === 0}>
+            <div className="divide-y rounded-lg border border-gray-200 bg-white">
+              {todayHotelReservations.map((reservation: HotelReservationDto) => (
+                <div key={reservation.id} className="flex items-center justify-between gap-3 p-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-gray-900">
+                      {[reservation.guestFirstName, reservation.guestLastName].filter(Boolean).join(' ') || 'Hotel guest'}
+                    </p>
+                    <p className="text-sm text-gray-500">
+                      {reservation.roomTypeName || 'Room'}{reservation.roomNumber ? ` · ${reservation.roomNumber}` : ''} · {reservation.checkIn} to {reservation.checkOut}
+                    </p>
+                  </div>
+                  <span className={processStatusBadge(reservation.status)}>{reservation.status}</span>
+                </div>
+              ))}
+            </div>
+          </SourceSection>
+
+          <SourceSection title="Today's contract meal bookings (tenant-wide)" loading={mealBookingsLoading} error={mealBookingsError} empty={mealBookingRows.length === 0}>
+            <div className="divide-y rounded-lg border border-gray-200 bg-white">
+              {mealBookingRows.map((booking: TenantMealBookingDto) => (
+                <div key={booking.id} className="flex items-center justify-between gap-3 p-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-gray-900">{booking.memberName} · {booking.contractEntityName}</p>
+                    <p className="text-sm text-gray-500">
+                      {booking.mealType} · {booking.menuItemName} × {booking.quantity} · {booking.memberPhone || 'No phone'}
+                    </p>
+                  </div>
+                  <span className={processStatusBadge(booking.status)}>{booking.status}</span>
+                </div>
+              ))}
+            </div>
+          </SourceSection>
+        </div>
+      </section>
 
       <div className="flex justify-between items-center flex-wrap gap-3">
         <h3 className="text-lg font-semibold">{showAll ? 'All Waitlist Entries' : 'Active Waitlist'}</h3>

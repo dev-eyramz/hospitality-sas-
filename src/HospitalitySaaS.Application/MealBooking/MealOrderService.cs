@@ -36,6 +36,12 @@ public class MealOrderService
         DateTimeOffset CreatedAt
     );
 
+    public record TenantMealBookingDto(
+        Guid Id, string MemberName, string? MemberPhone, string ContractEntityName,
+        DateOnly MealDate, string MealType, string MenuItemName, int Quantity,
+        string Status, DateTimeOffset CreatedAt
+    );
+
     public record PlaceOrderRequest(
         Guid MemberId, DateOnly MealDate, string MealType,
         string MenuItemName, Guid? MenuItemId,
@@ -396,6 +402,30 @@ public class MealOrderService
             .ToListAsync(ct);
 
         return orders.Select(o => ToDto(o, o.Member!)).ToList();
+    }
+
+    public async Task<List<TenantMealBookingDto>> ListTenantBookingsAsync(
+        Guid tenantId, DateOnly mealDate, CancellationToken ct)
+    {
+        return await _db.MealOrders
+            .AsNoTracking()
+            .Where(order => order.TenantId == tenantId
+                && order.MealDate == mealDate)
+            .OrderBy(order => order.MealType)
+            .ThenBy(order => order.CreatedAt)
+            .Take(100)
+            .Select(order => new TenantMealBookingDto(
+                order.Id,
+                order.Member!.FirstName + " " + order.Member.LastName,
+                order.Member.Phone,
+                order.ContractEntity!.Name,
+                order.MealDate,
+                order.MealType,
+                order.MenuItemName,
+                order.Quantity,
+                order.Status,
+                order.CreatedAt))
+            .ToListAsync(ct);
     }
 
     /// <summary>

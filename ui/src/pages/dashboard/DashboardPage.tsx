@@ -20,6 +20,7 @@ interface WorkspaceLink {
 
 const jobWorkspaces: Record<string, WorkspaceLink[]> = {
   GeneralStaff: [
+    { title: 'Point of Sale', to: '/pos', description: 'Start a walk-in order and collect customer details.', moduleKey: 'pos_orders', controllers: ['Orders'] },
     { title: 'Open orders', to: '/orders', description: 'Take and progress customer orders.', moduleKey: 'pos_orders', controllers: ['Orders'] },
     { title: 'Time clock', to: '/time-clock', description: 'Clock in, manage breaks, and review your time.', moduleKey: 'time_scheduling_attendance', controllers: ['TimeClock'] },
   ],
@@ -39,6 +40,7 @@ const jobWorkspaces: Record<string, WorkspaceLink[]> = {
     { title: 'Staff records', to: '/staff', description: 'Maintain employee and compensation records.', moduleKey: 'staff_hr_access', controllers: ['StaffMembers'] },
   ],
   RestaurantOperations: [
+    { title: 'Point of Sale', to: '/pos', description: 'Start a walk-in order and collect customer details.', moduleKey: 'pos_orders', controllers: ['Orders'] },
     { title: 'Orders', to: '/orders', description: 'Manage open service orders.', moduleKey: 'pos_orders', controllers: ['Orders'] },
     { title: 'Dining floor', to: '/tables', description: 'Manage tables, reservations, and waitlist activity.', moduleKey: 'tables_reservations', controllers: ['DiningTables', 'DiningSections'] },
   ],
@@ -53,6 +55,7 @@ const jobWorkspaces: Record<string, WorkspaceLink[]> = {
     { title: 'Purchasing', to: '/suppliers', description: 'Manage suppliers and purchasing workflows.', moduleKey: 'procurement_suppliers', controllers: ['Suppliers'] },
   ],
   Server: [
+    { title: 'Point of Sale', to: '/pos', description: 'Start a walk-in order and collect customer details.', moduleKey: 'pos_orders', controllers: ['Orders'] },
     { title: 'Service orders', to: '/orders', description: 'Take orders and progress service.', moduleKey: 'pos_orders', controllers: ['Orders'] },
     { title: 'Dining floor', to: '/tables', description: 'Review table assignments and service sections.', moduleKey: 'tables_reservations', controllers: ['DiningTables', 'DiningSections'] },
   ],
@@ -61,14 +64,17 @@ const jobWorkspaces: Record<string, WorkspaceLink[]> = {
     { title: 'Waitlist', to: '/waitlist', description: 'Manage guest wait times and seating.', moduleKey: 'tables_reservations', controllers: ['Waitlist'] },
   ],
   Bartender: [
+    { title: 'Point of Sale', to: '/pos', description: 'Start a walk-in order and collect customer details.', moduleKey: 'pos_orders', controllers: ['Orders'] },
     { title: 'Bar orders', to: '/orders', description: 'Prepare and progress bar orders.', moduleKey: 'pos_orders', controllers: ['Orders'] },
   ],
   Cashier: [
+    { title: 'Point of Sale', to: '/pos', description: 'Start a walk-in order and collect customer details.', moduleKey: 'pos_orders', controllers: ['Orders'] },
     { title: 'Payments', to: '/payments', description: 'Take and reconcile customer payments.', moduleKey: 'pos_orders', controllers: ['Payments'] },
   ],
 };
 
 const availableWorkspaces: WorkspaceLink[] = [
+  { title: 'Point of Sale', to: '/pos', description: 'Start an in-person order and collect customer details.', moduleKey: 'pos_orders', controllers: ['Orders'] },
   { title: 'Venues', to: '/venues', description: 'View venues available to your account.', moduleKey: '', controllers: ['Venues'] },
   { title: 'Orders', to: '/orders', description: 'View and process service orders.', moduleKey: 'pos_orders', controllers: ['Orders'] },
   { title: 'Kitchen display', to: '/kitchen', description: 'View and progress kitchen tickets.', moduleKey: 'kitchen_kds', controllers: ['Kitchen'] },
@@ -390,7 +396,7 @@ export function DashboardPage() {
           <div className="mt-6">
             <h4 className="text-sm font-medium text-gray-700 mb-3">Quick Actions</h4>
             <div className="grid grid-cols-2 gap-2">
-              {showModuleLink('pos_orders') && <button onClick={() => navigate('/orders')} className="btn-secondary text-xs py-2">New Order</button>}
+              {showModuleLink('pos_orders') && <button onClick={() => navigate('/pos')} className="btn-secondary text-xs py-2">Open POS</button>}
               {showModuleLink('staff_hr_access') && <button onClick={() => navigate('/staff')} className="btn-secondary text-xs py-2">Add Staff</button>}
               {showModuleLink('kitchen_kds') && <button onClick={() => navigate('/kitchen')} className="btn-secondary text-xs py-2">View Kitchen</button>}
               {showModuleLink('reporting_analytics') && <button onClick={() => navigate('/reports')} className="btn-secondary text-xs py-2">Run Report</button>}

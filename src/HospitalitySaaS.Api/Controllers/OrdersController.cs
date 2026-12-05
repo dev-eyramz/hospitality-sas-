@@ -159,11 +159,15 @@ public class OrdersController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<IActionResult> List([FromQuery] Guid venueId, [FromQuery] OrderStatus? status, [FromQuery] PageRequest page, CancellationToken ct)
+    public async Task<IActionResult> List(
+        [FromQuery] Guid venueId, [FromQuery] OrderStatus? status, [FromQuery] DateOnly? date,
+        [FromQuery] PageRequest page, CancellationToken ct)
     {
         var query = _db.Set<Order>().AsNoTracking().Where(o => o.VenueId == venueId);
         if (status is not null)
             query = query.Where(o => o.Status == status);
+        if (date is not null)
+            query = query.Where(o => o.OrderDate == date);
 
         var pageResult = await query
             .OrderByDescending(o => o.PlacedAt)

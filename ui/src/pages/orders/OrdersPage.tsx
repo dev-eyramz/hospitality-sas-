@@ -1,5 +1,5 @@
 import { confirmAction, promptAction } from '../../components/shared';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Search, X, Minus } from 'lucide-react';
 import { ordersApi, menuItemsApi, promotionsApi, staffApi, diningTablesApi } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
@@ -13,8 +13,9 @@ const statusBadge: Record<string, string> = {
 };
 const typeBadge: Record<string, string> = { DineIn: 'bg-blue-50 text-blue-700', Pickup: 'bg-green-50 text-green-700', Delivery: 'bg-purple-50 text-purple-700' };
 
-export function OrdersPage() {
+export function OrdersPage({ openPointOfSaleOnLoad = false }: { openPointOfSaleOnLoad?: boolean }) {
   const [venueId, setVenueId] = useState('');
+  const hasAutoOpenedPointOfSale = useRef(false);
   const [statusFilter, setStatusFilter] = useState('');
   const { data: workflowOptions, loading: workflowOptionsLoading, error: workflowOptionsError, refresh: refreshWorkflowOptions } = useApi(
     () => ordersApi.workflowOptions(venueId || undefined),
@@ -56,6 +57,12 @@ export function OrdersPage() {
   const [addMenuItemId, setAddMenuItemId] = useState('');
   const [addQty, setAddQty] = useState('1');
   const [receipt, setReceipt] = useState<Awaited<ReturnType<typeof ordersApi.getReceipt>> | null>(null);
+
+  useEffect(() => {
+    if (!openPointOfSaleOnLoad || !venueId || hasAutoOpenedPointOfSale.current) return;
+    hasAutoOpenedPointOfSale.current = true;
+    setShowCreate(true);
+  }, [openPointOfSaleOnLoad, venueId]);
 
   // Order form state
   const [orderForm, setOrderForm] = useState({

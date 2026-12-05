@@ -47,6 +47,7 @@ const navItems: NavItem[] = [
   { to: '/menu', label: 'Menu Items', icon: <UtensilsCrossed size={20} />, permissionControllers: ['MenuItems'], moduleKey: 'menu_catalog' },
   { to: '/menu/categories', label: 'Menu Categories', icon: <Tag size={20} />, permissionControllers: ['MenuCategories'], moduleKey: 'menu_catalog' },
   { to: '/kitchen', label: 'Kitchen', icon: <ChefHat size={20} />, permissionControllers: ['Kitchen'], moduleKey: 'kitchen_kds' },
+  { to: '/pos', label: 'POS', icon: <ShoppingBag size={20} />, permissionControllers: ['Orders'], moduleKey: 'pos_orders' },
   { to: '/orders', label: 'Orders', icon: <ShoppingCart size={20} />, permissionControllers: ['Orders'], moduleKey: 'pos_orders' },
   { to: '/promotions', label: 'Promotions', icon: <BadgePercent size={20} />, permissionControllers: ['Promotions'], moduleKey: 'crm_loyalty_giftcards' },
   { to: '/payments', label: 'Payments', icon: <CreditCard size={20} />, permissionControllers: ['Payments'], moduleKey: 'pos_orders' },

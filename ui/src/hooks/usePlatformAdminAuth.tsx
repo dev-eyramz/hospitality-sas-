@@ -11,8 +11,8 @@ interface PlatformAdminAuthState {
 }
 
 interface PlatformAdminSessionResponse {
-  admin: PlatformAdminUser;
-  expiresAt: string;
+  admin: PlatformAdminUser | null;
+  expiresAt: string | null;
 }
 
 const PlatformAdminAuthContext = createContext<PlatformAdminAuthState | null>(null);
