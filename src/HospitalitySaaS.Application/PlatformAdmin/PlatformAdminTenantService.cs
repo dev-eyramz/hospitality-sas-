@@ -1,4 +1,5 @@
 using HospitalitySaaS.Domain.Entities;
+using HospitalitySaaS.Application.Staff;
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
@@ -196,6 +197,16 @@ public class PlatformAdminTenantService
         };
         owner.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.OwnerPassword);
         _db.UserAccounts.Add(owner);
+        _db.TenantOperationalRoles.AddRange(OperationalRoleDefaults.Standard.Select(role =>
+            new TenantOperationalRole
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenant.Id,
+                RoleKey = role.Key,
+                Name = role.Name,
+                IsCustom = false,
+                CreatedAt = DateTimeOffset.UtcNow
+            }));
 
         await _db.SaveChangesAsync(ct);
 

@@ -9,7 +9,7 @@ using HospitalitySaaS.Api.Security;
 namespace HospitalitySaaS.Api.Controllers;
 
 public record RequestTimeOffDto(Guid StaffMemberId, DateTimeOffset StartsAt, DateTimeOffset EndsAt, string? Reason);
-public record ReviewTimeOffDto(Guid ReviewerStaffId, bool Approve, string? Notes);
+public record ReviewTimeOffDto(bool Approve, string? Notes);
 
 [ApiController]
 [Route("api/v1/time-off")]
@@ -47,7 +47,11 @@ public class TimeOffController : ControllerBase
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> Review(Guid id, [FromBody] ReviewTimeOffDto dto, CancellationToken ct)
     {
-        var result = await _service.ReviewAsync(id, dto.ReviewerStaffId, dto.Approve, dto.Notes, ct);
+        var reviewerStaffId = User.FindFirst("staff_member_id")?.Value;
+        if (reviewerStaffId is null || !Guid.TryParse(reviewerStaffId, out var staffId))
+            return Conflict(new { error = "Link your user account to a staff profile before reviewing time-off requests." });
+
+        var result = await _service.ReviewAsync(id, staffId, dto.Approve, dto.Notes, ct);
         return result.Success ? Ok(new { id = result.RequestId }) : Conflict(new { error = result.Error });
     }
 

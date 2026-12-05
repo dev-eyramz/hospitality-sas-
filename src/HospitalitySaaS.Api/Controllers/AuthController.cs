@@ -17,7 +17,7 @@ public record CreateManualUserDto(
     [param: Required, EmailAddress, StringLength(254)] string Email,
     [param: Required, StringLength(128, MinimumLength = 12)] string Password,
     Guid StaffMemberId,
-    [param: Required, StringLength(100)] string OperationalRoleKey);
+    IReadOnlyCollection<string>? JobRoles);
 public record LoginDto(string Email, string Password, string? Subdomain);
 public record RefreshDto(string RefreshToken);
 public record LogoutDto(string RefreshToken);
@@ -31,6 +31,7 @@ public record VerifyEmailDto(string Token, string? Subdomain);
 public record ChangeRoleDto(string NewRole);
 public record UpdateUserAccountDto(string? Email, string? Role);
 public record UpdateUserJobRolesDto(IReadOnlyCollection<string> JobRoles);
+public record LinkUserStaffMemberDto(Guid? StaffMemberId);
 
 /// <summary>
 /// [EnableRateLimiting("auth")] on every unauthenticated action below
@@ -124,11 +125,11 @@ public class AuthController : ControllerBase
     [Authorize(Roles = "Owner")]
     public async Task<IActionResult> CreateManualUser([FromBody] CreateManualUserDto dto, CancellationToken ct)
     {
-        if (dto.StaffMemberId == Guid.Empty || string.IsNullOrWhiteSpace(dto.OperationalRoleKey))
-            return BadRequest(new { error = "A staff member and operational role are required." });
+        if (dto.StaffMemberId == Guid.Empty)
+            return BadRequest(new { error = "A staff member is required." });
 
         var result = await _authService.CreateManualUserForStaffAsync(
-            new CreateManualUserRequest(dto.Email, dto.Password, dto.StaffMemberId, dto.OperationalRoleKey.Trim()), ct);
+            new CreateManualUserRequest(dto.Email, dto.Password, dto.StaffMemberId, dto.JobRoles), ct);
         if (!result.Success)
             return result.Conflict
                 ? Conflict(new { error = result.Error })
@@ -453,6 +454,35 @@ public class AuthController : ControllerBase
             }
         }
 
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        await SaveChangesWithTenantSessionAsync(ct);
+        await transaction.CommitAsync(ct);
+        return Ok();
+    }
+
+    [HttpPut("users/{id:guid}/staff-member")]
+    [Authorize(Roles = "Owner")]
+    public async Task<IActionResult> LinkStaffMember(
+        Guid id, [FromBody] LinkUserStaffMemberDto dto, CancellationToken ct)
+    {
+        var user = await TenantUserAccounts.FirstOrDefaultAsync(account => account.Id == id, ct);
+        if (user is null)
+            return NotFound();
+
+        if (dto.StaffMemberId is Guid staffMemberId)
+        {
+            var staffExists = await _db.StaffMembers.AnyAsync(
+                staff => staff.TenantId == user.TenantId && staff.Id == staffMemberId, ct);
+            if (!staffExists)
+                return BadRequest(new { error = "The selected staff profile does not belong to this tenant." });
+
+            var alreadyLinked = await TenantUserAccounts.AnyAsync(
+                account => account.Id != user.Id && account.StaffMemberId == staffMemberId, ct);
+            if (alreadyLinked)
+                return Conflict(new { error = "That staff profile is already linked to another user account." });
+        }
+
+        user.StaffMemberId = dto.StaffMemberId;
         await using var transaction = await _db.Database.BeginTransactionAsync(ct);
         await SaveChangesWithTenantSessionAsync(ct);
         await transaction.CommitAsync(ct);

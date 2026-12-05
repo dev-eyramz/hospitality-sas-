@@ -25,7 +25,7 @@ export const authApi = {
   inviteUser: (email: string, staffMemberId?: string) =>
     api.post<{ id: string }>('/auth/users', { email, staffMemberId }),
 
-  createManualUser: (data: { email: string; password: string; staffMemberId: string; operationalRoleKey: string }) =>
+  createManualUser: (data: { email: string; password: string; staffMemberId: string; jobRoles: string[] }) =>
     api.post<{ id: string }>('/auth/users/manual', data),
 
   changeRole: (userId: string, newRole: 'Owner' | 'Manager' | 'Staff') =>
@@ -40,6 +40,9 @@ export const authApi = {
   updateUser: (id: string, data: { email?: string; role?: string }) =>
     api.put<void>(`/auth/users/${id}`, data),
 
+  linkStaffMember: (id: string, staffMemberId: string | null) =>
+    api.put<void>(`/auth/users/${id}/staff-member`, { staffMemberId }),
+
   updateJobRoles: (id: string, jobRoles: string[]) =>
     api.put<{ jobRoles: string[] }>(`/auth/users/${id}/job-roles`, { jobRoles }),
 
@@ -47,7 +50,7 @@ export const authApi = {
     api.delete<void>(`/auth/users/${id}`),
 };
 
-export interface OperationalRoleOptionDto {
+export interface JobRoleOptionDto {
   roleKey: string;
   name: string;
   isCustom: boolean;
@@ -56,7 +59,7 @@ export interface OperationalRoleOptionDto {
 
 export const userAccessApi = {
   roles: () =>
-    api.get<OperationalRoleOptionDto[]>('/user-access/role-permissions/roles'),
+    api.get<JobRoleOptionDto[]>('/user-access/role-permissions/roles'),
 };
 
 // ─── Tenant Audit Logs ──────────────────────────────────────────────
@@ -142,7 +145,11 @@ export const venuesApi = {
 // ─── Staff Members ─────────────────────────────────────────────────
 export interface StaffMemberDto {
   id: string; firstName: string; lastName: string; email: string | null;
-  employmentStatus: string; employmentType: string; hireDate: string | null; operationalRoleKey: string | null;
+  employmentStatus: string; employmentType: string; hireDate: string | null;
+  positionTitle: string | null; operationalRoles: OperationalRoleDto[];
+}
+export interface OperationalRoleDto {
+  id: string; roleKey: string; name: string; isCustom: boolean;
 }
 export interface StaffRoleOptionDto {
   id: string; title: string; functionalGroup: string;
@@ -161,7 +168,7 @@ export interface StaffMemberDetailDto extends StaffMemberDto {
   terminationReason?: string | null;
 }
 export interface CreateStaffMemberRequest {
-  venueId: string; operationalRoleKey: string; firstName: string; lastName: string;
+  venueId: string; positionTitle?: string; operationalRoleIds: string[]; firstName: string; lastName: string;
   email?: string; employmentType: string; hireDate?: string;
 }
 export interface SetCompensationRequest {
@@ -173,8 +180,34 @@ export const staffApi = {
   list: (params?: { venueId?: string; status?: string }) =>
     api.get<StaffMemberDto[]>('/staff-members', stripUndefined(params)),
 
+  listAll: async () => {
+    const firstPage = await api.getPaged<PagedResponse<StaffMemberDto>>(
+      '/staff-members', { page: '1', pageSize: '100' },
+    );
+    if (firstPage.totalPages <= 1) return firstPage.items;
+    const remainingPages = await Promise.all(
+      Array.from({ length: firstPage.totalPages - 1 }, (_, index) =>
+        api.getPaged<PagedResponse<StaffMemberDto>>(
+          '/staff-members', { page: String(index + 2), pageSize: String(firstPage.pageSize) },
+        )),
+    );
+    return [firstPage, ...remainingPages].flatMap(page => page.items);
+  },
+
   roles: () =>
     api.get<StaffRoleOptionDto[]>('/staff-members/roles'),
+
+  operationalRoles: () =>
+    api.get<OperationalRoleDto[]>('/staff-members/operational-roles'),
+
+  createOperationalRole: (name: string) =>
+    api.post<{ id: string }>('/staff-members/operational-roles', { name }),
+
+  renameOperationalRole: (id: string, name: string) =>
+    api.put<void>(`/staff-members/operational-roles/${id}`, { name }),
+
+  deleteOperationalRole: (id: string) =>
+    api.delete<void>(`/staff-members/operational-roles/${id}`),
 
   get: (id: string) =>
     api.get<StaffMemberDetailDto>(`/staff-members/${id}`),
@@ -182,7 +215,11 @@ export const staffApi = {
   create: (data: CreateStaffMemberRequest) =>
     api.post<{ id: string }>('/staff-members', data),
 
-  update: (id: string, data: { firstName?: string; lastName?: string; email?: string; employmentType?: string; hireDate?: string; phone?: string; addressLine1?: string; addressLine2?: string; city?: string; region?: string; postalCode?: string }) =>
+  update: (id: string, data: {
+    firstName?: string; lastName?: string; email?: string; employmentType?: string; hireDate?: string;
+    phone?: string; addressLine1?: string; addressLine2?: string; city?: string; region?: string;
+    postalCode?: string; positionTitle?: string; operationalRoleIds?: string[];
+  }) =>
     api.put<StaffMemberDto>(`/staff-members/${id}`, data),
 
   search: (q: string) =>
@@ -230,7 +267,7 @@ export interface CreateAssignmentRequest {
 }
 
 export const shiftAssignmentsApi = {
-  list: (params?: { venueId?: string; staffMemberId?: string; status?: string; page?: number; pageSize?: number }) =>
+  list: (params?: { venueId?: string; staffMemberId?: string; status?: string; from?: string; to?: string; page?: number; pageSize?: number }) =>
     api.get<{ id: string; shiftId: string; staffMemberId: string; status: string; startsAt: string; endsAt: string; label: string; createdAt: string }[]>('/shift-assignments', stripUndefined(params)),
 
   get: (id: string) =>
@@ -254,16 +291,24 @@ export interface OperationalShiftDto {
   endsAt: string;
   requiredHeadcount: number;
   assignedCount: number;
+  requiredOperationalRoleId: string | null;
+  requiredOperationalRoleName: string | null;
 }
 
 export const operationalShiftsApi = {
   list: (params: { venueId: string; from?: string; to?: string; page?: number; pageSize?: number }) =>
     api.get<OperationalShiftDto[]>('/operational-shifts', stripUndefined(params)),
 
-  create: (data: { venueId: string; label: string; startsAt: string; endsAt: string; requiredHeadcount: number }) =>
+  create: (data: {
+    venueId: string; label: string; startsAt: string; endsAt: string;
+    requiredHeadcount: number; requiredOperationalRoleId: string | null;
+  }) =>
     api.post<{ id: string }>('/operational-shifts', data),
 
-  update: (id: string, data: { label?: string; startsAt?: string; endsAt?: string; requiredHeadcount?: number }) =>
+  update: (id: string, data: {
+    label?: string; startsAt?: string; endsAt?: string; requiredHeadcount?: number;
+    updateRequiredOperationalRole: boolean; requiredOperationalRoleId: string | null;
+  }) =>
     api.put<void>(`/operational-shifts/${id}`, data),
 
   delete: (id: string) =>
@@ -347,8 +392,8 @@ export const timeOffApi = {
   getConflicts: (requestId: string) =>
     api.get<{ conflictingAssignmentIds: string[] }>(`/time-off/${requestId}/conflicts`),
 
-  review: (requestId: string, reviewerStaffId: string, approve: boolean, notes?: string) =>
-    api.post<{ id: string }>(`/time-off/${requestId}/review`, { reviewerStaffId, approve, notes }),
+  review: (requestId: string, approve: boolean, notes?: string) =>
+    api.post<{ id: string }>(`/time-off/${requestId}/review`, { approve, notes }),
 
   update: (id: string, data: { startsAt?: string; endsAt?: string; reason?: string }) =>
     api.put<void>(`/time-off/${id}`, data),

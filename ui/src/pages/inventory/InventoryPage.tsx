@@ -184,6 +184,10 @@ export function InventoryPage() {
       setFormError('Enter a non-zero quantity.');
       return;
     }
+    if (adjustForm.movementType === 'Received' && quantity < 0) {
+      setFormError('Received stock must use a positive quantity. Use an adjustment to decrease stock.');
+      return;
+    }
     if (adjustForm.movementType === 'Wasted' && !adjustForm.notes.trim()) {
       setFormError('A reason is required when recording waste.');
       return;
@@ -457,7 +461,9 @@ export function InventoryPage() {
             {formError && <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">{formError}</div>}
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Movement Type</label>
               <select value={adjustForm.movementType} onChange={e => setAdjustForm({ ...adjustForm, movementType: e.target.value })} className="input-field">
-                <option>Received</option><option>Used</option><option>Wasted</option><option>Returned</option><option>Correction</option>
+                <option value="Received">Received</option>
+                <option value="Wasted">Wasted</option>
+                <option value="Adjusted">Adjustment / correction</option>
               </select>
             </div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">{adjustForm.movementType === 'Wasted' ? 'Quantity wasted' : 'Quantity (+/-)'}</label><input type="number" min={adjustForm.movementType === 'Wasted' ? '0.01' : undefined} step="0.01" value={adjustForm.quantityDelta} onChange={e => setAdjustForm({ ...adjustForm, quantityDelta: e.target.value })} className="input-field" /></div>

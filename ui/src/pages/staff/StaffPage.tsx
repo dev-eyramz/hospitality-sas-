@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus, Search, Edit2, UserX, Eye, DollarSign, RotateCcw, Upload } from 'lucide-react';
 import { Modal } from '../venues/VenuesPage';
-import { authApi, staffApi, userAccessApi, venuesApi, type OperationalRoleOptionDto, type StaffMemberDto, type StaffMemberDetailDto, type VenueDto, type CompensationRecord } from '../../lib/services';
+import { authApi, staffApi, userAccessApi, venuesApi, type StaffMemberDto, type StaffMemberDetailDto, type VenueDto, type CompensationRecord } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { LoadingSpinner, ErrorBanner, EmptyState } from '../../components/shared';
 import { useAuth } from '../../hooks/useAuth';
@@ -18,18 +18,22 @@ const createEmptyStaffForm = (venueId = '') => ({
   lastName: '',
   email: '',
   employmentType: 'FullTime',
-  operationalRoleKey: '',
-  accountMode: 'manual' as 'manual' | 'invite',
+  positionTitle: '',
+  operationalRoleIds: [] as string[],
+  accountJobRoleKey: 'GeneralStaff',
+  accountMode: 'invite' as 'manual' | 'invite',
   initialPassword: '',
 });
 
 export function StaffPage() {
   const { user } = useAuth();
-  const canAssignOperationalRoles = user?.role === 'Owner';
+  const canAssignJobRoles = user?.role === 'Owner';
   const { data: staff, loading, error, refresh } = useApi(() => staffApi.list());
   const { data: venues, loading: venuesLoading, error: venuesError } = useApi(() => venuesApi.list());
-  const { data: operationalRoles, loading: operationalRolesLoading, error: operationalRolesError } =
-    useApi(() => userAccessApi.roles(), [], canAssignOperationalRoles);
+  const { data: operationalRoles, loading: operationalRolesLoading, error: operationalRolesError, refresh: refreshOperationalRoles } =
+    useApi(() => staffApi.operationalRoles());
+  const { data: jobRoles, loading: jobRolesLoading, error: jobRolesError } =
+    useApi(() => userAccessApi.roles(), [], canAssignJobRoles);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [showModal, setShowModal] = useState(false);
@@ -38,7 +42,11 @@ export function StaffPage() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [newStaff, setNewStaff] = useState(createEmptyStaffForm);
   const [editMember, setEditMember] = useState<StaffMemberDto | null>(null);
-  const [editForm, setEditForm] = useState({ firstName: '', lastName: '', email: '', employmentType: '' });
+  const [editForm, setEditForm] = useState({
+    firstName: '', lastName: '', email: '', employmentType: '', positionTitle: '', operationalRoleIds: [] as string[],
+  });
+  const [customRoleName, setCustomRoleName] = useState('');
+  const [creatingRole, setCreatingRole] = useState(false);
   const [saving, setSaving] = useState(false);
   const [terminateMember, setTerminateMember] = useState<StaffMemberDto | null>(null);
   const [terminateForm, setTerminateForm] = useState({ terminationDate: '', reason: '' });
@@ -96,8 +104,8 @@ export function StaffPage() {
 
   const handleCreate = async () => {
     if (!newStaff.firstName.trim() || !newStaff.lastName.trim()) return;
-    if (!newStaff.venueId || !newStaff.operationalRoleKey) {
-      setFormError('Choose a venue and operational role before adding this member.');
+    if (!newStaff.venueId) {
+      setFormError('Choose a venue before adding this member.');
       return;
     }
     if (!newStaff.email.trim()) {
@@ -108,12 +116,17 @@ export function StaffPage() {
       setFormError('The initial password must be at least 12 characters.');
       return;
     }
+    if (newStaff.accountMode === 'manual' && canAssignJobRoles && !newStaff.accountJobRoleKey) {
+      setFormError('Choose the application permission role for this account.');
+      return;
+    }
     setCreating(true);
     setFormError(null);
     try {
       const createdStaff = await staffApi.create({
         venueId: newStaff.venueId,
-        operationalRoleKey: newStaff.operationalRoleKey,
+        positionTitle: newStaff.positionTitle.trim() || undefined,
+        operationalRoleIds: newStaff.operationalRoleIds,
         firstName: newStaff.firstName,
         lastName: newStaff.lastName,
         email: newStaff.email.trim(),
@@ -125,11 +138,11 @@ export function StaffPage() {
             email: newStaff.email.trim(),
             password: newStaff.initialPassword,
             staffMemberId: createdStaff.id,
-            operationalRoleKey: newStaff.operationalRoleKey,
+            jobRoles: [newStaff.accountJobRoleKey],
           });
         } else {
           const invitedUser = await authApi.inviteUser(newStaff.email.trim(), createdStaff.id);
-          await authApi.updateJobRoles(invitedUser.id, [newStaff.operationalRoleKey]);
+          if (canAssignJobRoles && !jobRolesError) await authApi.updateJobRoles(invitedUser.id, [newStaff.accountJobRoleKey]);
         }
       } catch (accountError) {
         setShowModal(false);
@@ -153,6 +166,25 @@ export function StaffPage() {
     }
   };
 
+  const createOperationalRole = async () => {
+    if (!customRoleName.trim()) return;
+    setCreatingRole(true);
+    setFormError(null);
+    try {
+      const role = await staffApi.createOperationalRole(customRoleName.trim());
+      setNewStaff(current => ({
+        ...current,
+        operationalRoleIds: [...new Set([...current.operationalRoleIds, role.id])],
+      }));
+      setCustomRoleName('');
+      await refreshOperationalRoles();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to create operational role');
+    } finally {
+      setCreatingRole(false);
+    }
+  };
+
   const handleEdit = async () => {
     if (!editMember || !editForm.firstName.trim() || !editForm.lastName.trim()) return;
     setSaving(true);
@@ -163,6 +195,8 @@ export function StaffPage() {
         lastName: editForm.lastName,
         email: editForm.email || undefined,
         employmentType: editForm.employmentType,
+        positionTitle: editForm.positionTitle,
+        operationalRoleIds: editForm.operationalRoleIds,
       });
       setEditMember(null);
       flash('Staff member updated');
@@ -276,7 +310,7 @@ export function StaffPage() {
               <tr className="border-b border-gray-200 bg-gray-50">
                 <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Name</th>
                 <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Email</th>
-                <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Staff Position</th>
+                <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Position / qualifications</th>
                 <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Type</th>
                 <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Status</th>
                 <th className="text-left text-xs font-medium text-gray-500 uppercase tracking-wider px-6 py-3">Hire Date</th>
@@ -298,14 +332,17 @@ export function StaffPage() {
                   </td>
                   <td className="px-6 py-4 text-sm text-gray-500">{s.email || 'No email'}</td>
                   <td className="px-6 py-4 text-sm text-gray-700">
-                    {operationalRoles?.find(role => role.roleKey === s.operationalRoleKey)?.name ?? s.operationalRoleKey ?? '—'}
+                    <div className="font-medium">{s.positionTitle || '—'}</div>
+                    <div className="mt-1 text-xs text-gray-500">
+                      {s.operationalRoles.map(role => role.name).join(', ') || 'No operational roles'}
+                    </div>
                   </td>
                   <td className="px-6 py-4 text-sm text-gray-700">{s.employmentType}</td>
                   <td className="px-6 py-4"><span className={`badge ${statusBadge[s.employmentStatus] ?? 'bg-gray-100 text-gray-700'}`}>{s.employmentStatus}</span></td>
                   <td className="px-6 py-4 text-sm text-gray-500">{s.hireDate ? new Date(`${s.hireDate}T00:00:00`).toLocaleDateString() : '—'}</td>
                   <td className="px-6 py-4 flex gap-1 flex-wrap">
                     <button onClick={() => setDetailId(s.id)} className="btn-ghost text-xs py-1.5 flex items-center gap-1"><Eye size={12} /> View</button>
-                    <button onClick={() => { setEditMember(s); setEditForm({ firstName: s.firstName, lastName: s.lastName, email: s.email ?? '', employmentType: s.employmentType }); setFormError(null); }} className="btn-ghost text-xs py-1.5 flex items-center gap-1"><Edit2 size={12} /> Edit</button>
+                    <button onClick={() => { setEditMember(s); setEditForm({ firstName: s.firstName, lastName: s.lastName, email: s.email ?? '', employmentType: s.employmentType, positionTitle: s.positionTitle ?? '', operationalRoleIds: s.operationalRoles.map(role => role.id) }); setFormError(null); }} className="btn-ghost text-xs py-1.5 flex items-center gap-1"><Edit2 size={12} /> Edit</button>
                     {s.employmentStatus === 'Active' && (
                       <button onClick={() => { setTerminateMember(s); setTerminateForm({ terminationDate: '', reason: '' }); setFormError(null); }} className="btn-ghost text-xs py-1.5 text-red-600 flex items-center gap-1"><UserX size={12} /> Terminate</button>
                     )}
@@ -336,16 +373,39 @@ export function StaffPage() {
                   {venues?.map((venue: VenueDto) => <option key={venue.id} value={venue.id}>{venue.name}</option>)}
                 </select>
               </div>
-              <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Staff Position</label>
-                <select value={newStaff.operationalRoleKey} onChange={e => setNewStaff({ ...newStaff, operationalRoleKey: e.target.value })} className="input-field" disabled={operationalRolesLoading || !operationalRoles?.some(role => role.isAssignable)}>
-                  <option value="">Select a position</option>
-                  {(operationalRoles ?? []).filter((role: OperationalRoleOptionDto) => role.isAssignable).map((role: OperationalRoleOptionDto) => <option key={role.roleKey} value={role.roleKey}>{role.name}</option>)}
-                </select>
+              <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Business position / title</label>
+                <input maxLength={120} value={newStaff.positionTitle} onChange={e => setNewStaff({ ...newStaff, positionTitle: e.target.value })} className="input-field" placeholder="e.g. Head Chef, CFO, Branch Manager" />
               </div>
             </div>
-            {canAssignOperationalRoles && (
-              <p className="text-xs text-gray-500">Staff positions use the operational roles and permissions configured in User Access.</p>
-            )}
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium text-gray-700">Operational qualifications</legend>
+              <p className="text-xs text-gray-500">Select the work this person is qualified to do. These qualifications do not grant application access.</p>
+              {operationalRolesLoading ? <p className="text-sm text-gray-500">Loading operational roles…</p> : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {(operationalRoles ?? []).map(role => (
+                    <label key={role.id} className="flex items-center gap-2 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={newStaff.operationalRoleIds.includes(role.id)}
+                        onChange={event => setNewStaff(current => ({
+                          ...current,
+                          operationalRoleIds: event.target.checked
+                            ? [...current.operationalRoleIds, role.id]
+                            : current.operationalRoleIds.filter(id => id !== role.id),
+                        }))}
+                      />
+                      {role.name}{role.isCustom && <span className="text-xs text-gray-500">Custom</span>}
+                    </label>
+                  ))}
+                </div>
+              )}
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input value={customRoleName} onChange={event => setCustomRoleName(event.target.value)} maxLength={100} className="input-field" placeholder="Add a custom operational role" />
+                <button type="button" className="btn-secondary shrink-0" disabled={creatingRole || !customRoleName.trim()} onClick={() => void createOperationalRole()}>
+                  {creatingRole ? 'Adding…' : 'Add role'}
+                </button>
+              </div>
+            </fieldset>
             <div className="grid grid-cols-2 gap-4">
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">First Name</label><input required value={newStaff.firstName} onChange={e => setNewStaff({ ...newStaff, firstName: e.target.value })} className="input-field" /></div>
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Last Name</label><input required value={newStaff.lastName} onChange={e => setNewStaff({ ...newStaff, lastName: e.target.value })} className="input-field" /></div>
@@ -358,11 +418,14 @@ export function StaffPage() {
             </div>
             <fieldset className="space-y-3">
               <legend className="mb-1.5 text-sm font-medium text-gray-700">Login setup</legend>
+              <p className="text-xs text-gray-500">Application permissions are configured separately from staff position and qualifications.</p>
               <div className="flex flex-wrap gap-4">
-                <label className="flex items-center gap-2 text-sm text-gray-700">
-                  <input type="radio" name="accountMode" value="manual" checked={newStaff.accountMode === 'manual'} onChange={() => setNewStaff({ ...newStaff, accountMode: 'manual' })} />
-                  Create login now
-                </label>
+                {canAssignJobRoles && (
+                  <label className="flex items-center gap-2 text-sm text-gray-700">
+                    <input type="radio" name="accountMode" value="manual" checked={newStaff.accountMode === 'manual'} onChange={() => setNewStaff({ ...newStaff, accountMode: 'manual' })} disabled={jobRolesLoading || !!jobRolesError} />
+                    Create login now
+                  </label>
+                )}
                 <label className="flex items-center gap-2 text-sm text-gray-700">
                   <input type="radio" name="accountMode" value="invite" checked={newStaff.accountMode === 'invite'} onChange={() => setNewStaff({ ...newStaff, accountMode: 'invite' })} />
                   Send invitation link
@@ -377,10 +440,26 @@ export function StaffPage() {
               ) : (
                 <p className="text-xs text-gray-500">The staff member will receive an invitation to set their password.</p>
               )}
+              {canAssignJobRoles && (
+                <label className="block text-sm font-medium text-gray-700">
+                  Application permission role
+                  <select
+                    className="input-field mt-1"
+                    value={newStaff.accountJobRoleKey}
+                    onChange={event => setNewStaff({ ...newStaff, accountJobRoleKey: event.target.value })}
+                    disabled={jobRolesLoading || !!jobRolesError}
+                  >
+                    {(jobRoles ?? []).filter(role => role.isAssignable).map(role => (
+                      <option key={role.roleKey} value={role.roleKey}>{role.name}</option>
+                    ))}
+                  </select>
+                  {jobRolesError && <span role="alert" className="mt-1 block text-xs text-red-700">{jobRolesError}</span>}
+                </label>
+              )}
             </fieldset>
             <div className="flex justify-end gap-3 pt-2">
               <button type="button" onClick={() => setShowModal(false)} className="btn-secondary">Cancel</button>
-              <button type="submit" disabled={creating || venuesLoading || operationalRolesLoading || !venues?.length || !operationalRoles?.some(role => role.isAssignable)} className="btn-primary">{creating ? 'Adding...' : 'Add Staff Member'}</button>
+              <button type="submit" disabled={creating || venuesLoading || !venues?.length} className="btn-primary">{creating ? 'Adding...' : 'Add Staff Member'}</button>
             </div>
           </form>
         </Modal>
@@ -395,11 +474,33 @@ export function StaffPage() {
               <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Last Name</label><input value={editForm.lastName} onChange={e => setEditForm({ ...editForm, lastName: e.target.value })} className="input-field" /></div>
             </div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Email</label><input type="email" value={editForm.email} onChange={e => setEditForm({ ...editForm, email: e.target.value })} className="input-field" /></div>
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Business position / title</label><input maxLength={120} value={editForm.positionTitle} onChange={e => setEditForm({ ...editForm, positionTitle: e.target.value })} className="input-field" /></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Employment Type</label>
               <select value={editForm.employmentType} onChange={e => setEditForm({ ...editForm, employmentType: e.target.value })} className="input-field">
                 <option>FullTime</option><option>PartTime</option><option>Seasonal</option><option>Contractor</option>
               </select>
             </div>
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium text-gray-700">Operational qualifications</legend>
+              {operationalRolesError && <p role="alert" className="text-sm text-red-700">{operationalRolesError}</p>}
+              <div className="grid gap-2 sm:grid-cols-2">
+                {(operationalRoles ?? []).map(role => (
+                  <label key={role.id} className="flex items-center gap-2 text-sm text-gray-700">
+                    <input
+                      type="checkbox"
+                      checked={editForm.operationalRoleIds.includes(role.id)}
+                      onChange={event => setEditForm(current => ({
+                        ...current,
+                        operationalRoleIds: event.target.checked
+                          ? [...current.operationalRoleIds, role.id]
+                          : current.operationalRoleIds.filter(id => id !== role.id),
+                      }))}
+                    />
+                    {role.name}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
             <div className="flex justify-end gap-3 pt-2">
               <button onClick={() => setEditMember(null)} className="btn-secondary">Cancel</button>
               <button onClick={handleEdit} disabled={saving || !editForm.firstName.trim() || !editForm.lastName.trim()} className="btn-primary">{saving ? 'Saving...' : 'Save Changes'}</button>
@@ -439,6 +540,8 @@ export function StaffPage() {
                     <div><span className="text-gray-500">Type:</span> {detail.employmentType}</div>
                     <div><span className="text-gray-500">Email:</span> {detail.email || '—'}</div>
                     <div><span className="text-gray-500">Phone:</span> {detail.phone || '—'}</div>
+                    <div><span className="text-gray-500">Position:</span> {detail.positionTitle || '—'}</div>
+                    <div className="col-span-2"><span className="text-gray-500">Operational qualifications:</span> {detail.operationalRoles.map(role => role.name).join(', ') || 'None assigned'}</div>
                     <div><span className="text-gray-500">Hire Date:</span> {detail.hireDate || '—'}</div>
                     <div><span className="text-gray-500">Venue:</span> <span className="font-mono text-xs">{detail.venueId}</span></div>
                     {detail.terminationDate && <div className="col-span-2"><span className="text-gray-500">Termination:</span> {detail.terminationDate}{detail.terminationReason ? ` — ${detail.terminationReason}` : ''}</div>}

@@ -1,7 +1,7 @@
 import { confirmAction } from '../../components/shared';
 import { useState } from 'react';
 import { CalendarRange, Pencil, Plus, ToggleLeft, ToggleRight, Trash2 } from 'lucide-react';
-import { promotionsApi, type PromotionDto } from '../../lib/services';
+import { promotionsApi, venuesApi, type PromotionDto } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { EmptyState, ErrorBanner, LoadingSpinner, VenueSelector } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
@@ -27,6 +27,11 @@ export function PromotionsPage() {
     [venueId],
     !!venueId,
   );
+  const { data: venue } = useApi(
+    () => venueId ? venuesApi.get(venueId) : Promise.resolve(null),
+    [venueId],
+    !!venueId,
+  );
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<PromotionDto | null>(null);
   const [form, setForm] = useState<PromotionForm>(emptyForm);
@@ -35,6 +40,9 @@ export function PromotionsPage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [formError, setFormError] = useState('');
+  const formatFixedDiscount = (amount: number) => venue?.currencyCode
+    ? new Intl.NumberFormat(undefined, { style: 'currency', currency: venue.currencyCode }).format(amount)
+    : `${amount.toFixed(2)} (venue currency unavailable)`;
 
   const create = async () => {
     const discountValue = Number(form.discountValue);
@@ -162,7 +170,7 @@ export function PromotionsPage() {
                       <p className="font-semibold text-gray-900">{promotion.code}</p>
                       {promotion.description && <p className="text-xs text-gray-500">{promotion.description}</p>}
                     </td>
-                    <td className="px-5 py-4 text-sm">{promotion.discountType === 'Percent' ? `${promotion.discountValue}%` : `$${promotion.discountValue.toFixed(2)}`}</td>
+                    <td className="px-5 py-4 text-sm">{promotion.discountType === 'Percent' ? `${promotion.discountValue}%` : formatFixedDiscount(promotion.discountValue)}</td>
                     <td className="px-5 py-4">
                       <span className={`badge ${promotion.isActive ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-700'}`}>{promotion.isActive ? 'Active' : 'Inactive'}</span>
                       {(promotion.startsAt || promotion.endsAt) && <p className="mt-1 flex items-center gap-1 text-xs text-gray-500"><CalendarRange size={12} />{promotion.startsAt ? new Date(promotion.startsAt).toLocaleDateString() : 'Now'} – {promotion.endsAt ? new Date(promotion.endsAt).toLocaleDateString() : 'No end date'}</p>}
@@ -191,7 +199,10 @@ export function PromotionsPage() {
             <label className="block text-sm font-medium text-gray-700">Description<input className="input-field mt-1" maxLength={240} value={form.description} onChange={event => setForm({ ...form, description: event.target.value })} /></label>
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="block text-sm font-medium text-gray-700">Discount type<select className="input-field mt-1" value={form.discountType} onChange={event => setForm({ ...form, discountType: event.target.value as PromotionForm['discountType'] })}><option value="Percent">Percent</option><option value="Fixed">Fixed amount</option></select></label>
-              <label className="block text-sm font-medium text-gray-700">Value<input className="input-field mt-1" type="number" min="0.01" step="0.01" max={form.discountType === 'Percent' ? 100 : undefined} value={form.discountValue} onChange={event => setForm({ ...form, discountValue: event.target.value })} /></label>
+              <label className="block text-sm font-medium text-gray-700">
+                Value{form.discountType === 'Fixed' && venue?.currencyCode ? ` (${venue.currencyCode})` : ''}
+                <input className="input-field mt-1" type="number" min="0.01" step="0.01" max={form.discountType === 'Percent' ? 100 : undefined} value={form.discountValue} onChange={event => setForm({ ...form, discountValue: event.target.value })} />
+              </label>
               <label className="block text-sm font-medium text-gray-700">Starts at (optional)<input className="input-field mt-1" type="datetime-local" value={form.startsAt} onChange={event => setForm({ ...form, startsAt: event.target.value })} /></label>
               <label className="block text-sm font-medium text-gray-700">Ends at (optional)<input className="input-field mt-1" type="datetime-local" value={form.endsAt} onChange={event => setForm({ ...form, endsAt: event.target.value })} /></label>
             </div>

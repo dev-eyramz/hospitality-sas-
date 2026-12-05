@@ -94,12 +94,12 @@ public sealed class StorefrontMarketplaceTests
     [Fact]
     public void ApiRecordValidationAttributesAreOnConstructorParameters()
     {
-        var roleParameter = typeof(CreateManualUserDto).GetConstructors().Single()
-            .GetParameters().Single(parameter => parameter.Name == "OperationalRoleKey");
+        var jobRolesParameter = typeof(CreateManualUserDto).GetConstructors().Single()
+            .GetParameters().Single(parameter => parameter.Name == "JobRoles");
         var longitudeParameter = typeof(DeliveryAddressDto).GetConstructors().Single()
             .GetParameters().Single(parameter => parameter.Name == "Longitude");
 
-        Assert.NotNull(roleParameter.GetCustomAttribute<RequiredAttribute>());
+        Assert.Null(jobRolesParameter.GetCustomAttribute<RequiredAttribute>());
         Assert.NotNull(longitudeParameter.GetCustomAttribute<RangeAttribute>());
     }
 

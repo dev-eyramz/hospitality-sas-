@@ -9,7 +9,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { LoadingSpinner, ErrorBanner, EmptyState, VenueSelector } from '../../components/shared';
 
 const assignmentStatusBadge: Record<string, string> = {
-  Scheduled: 'bg-blue-100 text-blue-800', Completed: 'bg-green-100 text-green-800',
+  Scheduled: 'bg-blue-100 text-blue-800', Confirmed: 'bg-indigo-100 text-indigo-800', Completed: 'bg-green-100 text-green-800',
   Cancelled: 'bg-red-100 text-red-700', NoShow: 'bg-amber-100 text-amber-800',
 };
 const swapStatusBadge: Record<string, string> = {
@@ -228,7 +228,7 @@ export function ShiftSwapsPage() {
     !!venueId
   );
   const { data: assignments, loading: assignmentsLoading, error: assignmentsError, refresh: refreshAssignments } = useApi(
-    () => shiftAssignmentsApi.list({ venueId, pageSize: 100 }),
+    () => shiftAssignmentsApi.list({ venueId, from: new Date().toISOString(), pageSize: 100 }),
     [venueId],
     !!venueId
   );
@@ -354,8 +354,11 @@ export function ShiftSwapsPage() {
   if (error) return <div className="space-y-6">{venueSelector}<ErrorBanner error={error} onRetry={refresh} /></div>;
 
   const activeStaff = (staff ?? []).filter(s => s.employmentStatus === 'Active');
+  const now = Date.now();
   const eligibleAssignments = (assignments ?? []).filter(assignment =>
-    assignment.status === 'Scheduled' && activeStaff.some(member => member.id === assignment.staffMemberId)
+    (assignment.status === 'Scheduled' || assignment.status === 'Confirmed')
+    && new Date(assignment.startsAt).getTime() > now
+    && activeStaff.some(member => member.id === assignment.staffMemberId)
   );
   const allSwaps = swaps ?? [];
   const selectedRequester = activeStaff.find(member => member.id === form.requestingStaffId);
@@ -487,7 +490,7 @@ export function ShiftSwapsPage() {
                   );
                 })}
               </select>
-              {eligibleAssignments.length === 0 && <p className="mt-1 text-sm text-gray-500">No scheduled shifts are available to swap.</p>}
+              {eligibleAssignments.length === 0 && <p className="mt-1 text-sm text-gray-500">No upcoming scheduled or confirmed shifts with active staff are available to swap.</p>}
             </div>
             <div>
               <span className="block text-sm font-medium text-gray-700 mb-1.5">Requesting Staff</span>

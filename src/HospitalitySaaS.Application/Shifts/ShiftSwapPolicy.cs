@@ -62,11 +62,11 @@ public class ShiftSwapPolicy
         if (acceptingStaff.VenueId != shift.VenueId)
             return new SwapEligibility(false, "Accepting staff member does not belong to this shift's venue.");
 
-        var sameRole = acceptingStaff.OperationalRoleKey is not null || requestingStaff.OperationalRoleKey is not null
-            ? string.Equals(acceptingStaff.OperationalRoleKey, requestingStaff.OperationalRoleKey, StringComparison.Ordinal)
-            : acceptingStaff.StaffRoleId == requestingStaff.StaffRoleId;
-        if (!sameRole)
-            return new SwapEligibility(false, "Accepting staff member does not hold the required role for this shift.");
+        if (shift.RequiredOperationalRoleId is Guid requiredRoleId
+            && !await _db.StaffOperationalRoles.AsNoTracking().AnyAsync(
+                assignment => assignment.StaffMemberId == acceptingStaffId
+                    && assignment.OperationalRoleId == requiredRoleId, ct))
+            return new SwapEligibility(false, "Accepting staff member does not hold the operational role required for this shift.");
 
         var check = await _rules.CheckAsync(acceptingStaffId, shift, excludeAssignmentId: null, ct);
         if (!check.Allowed)

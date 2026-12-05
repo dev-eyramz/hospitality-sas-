@@ -89,6 +89,8 @@ public class AppDbContext : DbContext
     public DbSet<Venue> Venues => Set<Venue>();
     public DbSet<StaffRole> StaffRoles => Set<StaffRole>();
     public DbSet<StaffMember> StaffMembers => Set<StaffMember>();
+    public DbSet<TenantOperationalRole> TenantOperationalRoles => Set<TenantOperationalRole>();
+    public DbSet<StaffOperationalRole> StaffOperationalRoles => Set<StaffOperationalRole>();
     public DbSet<OperationalShift> OperationalShifts => Set<OperationalShift>();
     public DbSet<ShiftAssignment> ShiftAssignments => Set<ShiftAssignment>();
     public DbSet<ShiftSwapRequest> ShiftSwapRequests => Set<ShiftSwapRequest>();
@@ -295,7 +297,30 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<Venue>().Property(v => v.KitchenLateThresholdMinutes).HasColumnName("kitchen_late_threshold_minutes");
         modelBuilder.Entity<StaffRole>().ToTable("staff_roles");
         modelBuilder.Entity<StaffMember>().ToTable("staff_members");
+        modelBuilder.Entity<TenantOperationalRole>().ToTable("tenant_operational_roles");
+        modelBuilder.Entity<TenantOperationalRole>().HasKey(role => role.Id);
+        modelBuilder.Entity<TenantOperationalRole>().Property(role => role.RoleKey).HasColumnName("role_key");
+        modelBuilder.Entity<TenantOperationalRole>().Property(role => role.Name).HasColumnName("name");
+        modelBuilder.Entity<TenantOperationalRole>().Property(role => role.IsCustom).HasColumnName("is_custom");
+        modelBuilder.Entity<TenantOperationalRole>().Property(role => role.CreatedAt).HasColumnName("created_at");
+        modelBuilder.Entity<StaffOperationalRole>().ToTable("staff_operational_roles");
+        modelBuilder.Entity<StaffOperationalRole>().HasKey(assignment => assignment.Id);
+        modelBuilder.Entity<StaffOperationalRole>()
+            .HasOne(assignment => assignment.StaffMember)
+            .WithMany(staff => staff.OperationalRoleAssignments)
+            .HasForeignKey(assignment => assignment.StaffMemberId)
+            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<StaffOperationalRole>()
+            .HasOne(assignment => assignment.OperationalRole)
+            .WithMany(role => role.StaffAssignments)
+            .HasForeignKey(assignment => assignment.OperationalRoleId)
+            .OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<OperationalShift>().ToTable("operational_shifts");
+        modelBuilder.Entity<OperationalShift>()
+            .HasOne(shift => shift.RequiredOperationalRole)
+            .WithMany()
+            .HasForeignKey(shift => shift.RequiredOperationalRoleId)
+            .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<ShiftAssignment>().ToTable("shift_assignments");
         modelBuilder.Entity<ShiftSwapRequest>().ToTable("shift_swap_requests");
         modelBuilder.Entity<TimeClockEntry>().ToTable("time_clock_entries");

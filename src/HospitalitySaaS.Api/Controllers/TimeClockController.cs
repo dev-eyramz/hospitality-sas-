@@ -139,7 +139,7 @@ public class TimeClockController : ControllerBase
     {
         var correctorId = User.FindFirst("staff_member_id")?.Value;
         if (correctorId is null || !Guid.TryParse(correctorId, out var correctedByStaffId))
-            return Conflict(new { error = "Caller has no linked staff member id to attribute this correction to." });
+            return Conflict(new { error = "Link this account to a staff profile in User Access, then sign in again before correcting time-clock entries." });
 
         var result = await _service.EditEntryAsync(
             id, correctedByStaffId,
@@ -176,7 +176,7 @@ public class TimeClockController : ControllerBase
     {
         var approverId = User.FindFirst("staff_member_id")?.Value;
         if (approverId is null || !Guid.TryParse(approverId, out var approvedByStaffId))
-            return Conflict(new { error = "Caller has no linked staff member id to attribute this approval to." });
+            return Conflict(new { error = "Link this account to a staff profile in User Access, then sign in again before approving time-clock entries." });
 
         var count = await _service.ApproveEntriesAsync(dto.VenueId, dto.From, dto.To, approvedByStaffId, ct);
         return Ok(new { approvedCount = count });

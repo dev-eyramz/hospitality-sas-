@@ -77,7 +77,7 @@ public class StaffMember : IMustHaveTenant
     public Guid TenantId { get; set; }
     public Guid VenueId { get; set; }
     public Guid? StaffRoleId { get; set; }
-    public string? OperationalRoleKey { get; set; }
+    public string? PositionTitle { get; set; }
     public string FirstName { get; set; } = string.Empty;
     public string LastName { get; set; } = string.Empty;
     public string? Email { get; set; }
@@ -98,6 +98,31 @@ public class StaffMember : IMustHaveTenant
 
     public Venue? Venue { get; set; }
     public StaffRole? StaffRole { get; set; }
+    public ICollection<StaffOperationalRole> OperationalRoleAssignments { get; set; } = new List<StaffOperationalRole>();
+}
+
+public class TenantOperationalRole : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public string RoleKey { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public bool IsCustom { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public ICollection<StaffOperationalRole> StaffAssignments { get; set; } = new List<StaffOperationalRole>();
+}
+
+public class StaffOperationalRole : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid StaffMemberId { get; set; }
+    public Guid OperationalRoleId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public StaffMember? StaffMember { get; set; }
+    public TenantOperationalRole? OperationalRole { get; set; }
 }
 
 public class OperationalShift : IMustHaveTenant
@@ -109,9 +134,11 @@ public class OperationalShift : IMustHaveTenant
     public DateTimeOffset StartsAt { get; set; }
     public DateTimeOffset EndsAt { get; set; }
     public int RequiredHeadcount { get; set; } = 1;
+    public Guid? RequiredOperationalRoleId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
     public Venue? Venue { get; set; }
+    public TenantOperationalRole? RequiredOperationalRole { get; set; }
     public ICollection<ShiftAssignment> Assignments { get; set; } = new List<ShiftAssignment>();
 }
 

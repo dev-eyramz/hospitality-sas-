@@ -14,7 +14,8 @@ namespace HospitalitySaaS.Application.Auth;
 
 public record InviteUserRequest(string Email, Guid? StaffMemberId = null);
 public record InviteUserResult(bool Success, string? Error, Guid? UserId);
-public record CreateManualUserRequest(string Email, string Password, Guid StaffMemberId, string OperationalRoleKey);
+public record CreateManualUserRequest(
+    string Email, string Password, Guid StaffMemberId, IReadOnlyCollection<string>? JobRoles);
 public record CreateManualUserResult(bool Success, string? Error, Guid? UserId, bool Conflict = false);
 
 public record LoginRequest(string Email, string Password, string? DeviceInfo, string? IpAddress);
@@ -168,8 +169,16 @@ public class AuthService
             return new CreateManualUserResult(false, "An email address is required.", null);
         if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 12)
             return new CreateManualUserResult(false, "The initial password must be at least 12 characters.", null);
-        if (string.IsNullOrWhiteSpace(request.OperationalRoleKey))
-            return new CreateManualUserResult(false, "Select an assignable operational role.", null);
+
+        var jobRoles = request.JobRoles?
+            .Where(role => !string.IsNullOrWhiteSpace(role))
+            .Select(role => role.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray() ?? [];
+        if (jobRoles.Length == 0)
+            jobRoles = [TenantJobRole.GeneralStaff.ToString()];
+        if (jobRoles.Contains("Manager", StringComparer.Ordinal))
+            return new CreateManualUserResult(false, "Manager is assigned through the account role, not a job role.", null);
 
         var email = request.Email.Trim();
         if (await _db.PlatformAdmins.AsNoTracking()
@@ -182,20 +191,17 @@ public class AuthService
             member => member.TenantId == tenantId && member.Id == request.StaffMemberId, ct);
         if (staff is null)
             return new CreateManualUserResult(false, "The selected staff member does not exist in this tenant.", null, true);
-        if (staff.OperationalRoleKey != request.OperationalRoleKey)
-            return new CreateManualUserResult(false, "The selected operational role does not match the staff position.", null);
         if (await _db.Set<UserAccount>().AsNoTracking()
                 .AnyAsync(user => user.TenantId == tenantId && user.StaffMemberId == staff.Id, ct))
             return new CreateManualUserResult(false, "The selected staff member already has a login account.", null, true);
 
-        var roleKey = request.OperationalRoleKey;
-        var isBuiltInRole = Enum.TryParse<TenantJobRole>(roleKey, false, out var builtInRole)
-            && Enum.IsDefined(builtInRole);
-        var isCustomRole = !isBuiltInRole && roleKey != "Manager"
-            && await _db.TenantCustomJobRoles.AnyAsync(
-                role => role.TenantId == tenantId && role.RoleKey == roleKey, ct);
-        if (!isBuiltInRole && !isCustomRole)
-            return new CreateManualUserResult(false, "The selected operational role is no longer available.", null);
+        var customRoleKeys = jobRoles.Where(role =>
+            !Enum.TryParse<TenantJobRole>(role, false, out var builtInRole) || !Enum.IsDefined(builtInRole)).ToArray();
+        if (customRoleKeys.Length > 0
+            && await _db.TenantCustomJobRoles
+                .CountAsync(role => role.TenantId == tenantId && customRoleKeys.Contains(role.RoleKey), ct)
+                != customRoleKeys.Length)
+            return new CreateManualUserResult(false, "One or more selected job roles are no longer available.", null);
 
         var now = DateTimeOffset.UtcNow;
         var user = new UserAccount
@@ -211,13 +217,16 @@ public class AuthService
             EmailVerifiedAt = now,
             CreatedAt = now
         };
-        user.JobRoleAssignments.Add(new UserAccountJobRole
+        foreach (var jobRole in jobRoles)
         {
-            Id = Guid.NewGuid(),
-            TenantId = tenantId,
-            UserAccountId = user.Id,
-            JobRole = roleKey
-        });
+            user.JobRoleAssignments.Add(new UserAccountJobRole
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenantId,
+                UserAccountId = user.Id,
+                JobRole = jobRole
+            });
+        }
 
         _db.Set<UserAccount>().Add(user);
         await SaveChangesWithTenantSessionAsync(ct);

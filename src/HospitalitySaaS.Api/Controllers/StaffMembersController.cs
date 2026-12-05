@@ -13,12 +13,18 @@ namespace HospitalitySaaS.Api.Controllers;
 
 public record StaffMemberDto(
     Guid Id, string FirstName, string LastName, string? Email,
-    string EmploymentStatus, string EmploymentType, DateOnly? HireDate, string? OperationalRoleKey);
+    string EmploymentStatus, string EmploymentType, DateOnly? HireDate, string? PositionTitle,
+    IReadOnlyList<OperationalRoleSummaryDto> OperationalRoles);
 
 public record StaffRoleOptionDto(Guid Id, string Title, string FunctionalGroup);
+public record OperationalRoleSummaryDto(Guid Id, string RoleKey, string Name, bool IsCustom);
+public record CreateOperationalRoleDto(
+    [property: System.ComponentModel.DataAnnotations.Required]
+    [property: System.ComponentModel.DataAnnotations.StringLength(100, MinimumLength = 1)] string Name);
 
 public record CreateStaffMemberDto(
-    Guid VenueId, string OperationalRoleKey, string FirstName, string LastName, string? Email,
+    Guid VenueId, string? PositionTitle, IReadOnlyCollection<Guid>? OperationalRoleIds,
+    string FirstName, string LastName, string? Email,
     [property: JsonConverter(typeof(JsonStringEnumConverter))] EmploymentType EmploymentType,
     DateOnly? HireDate);
 
@@ -32,7 +38,8 @@ public record UpdateStaffMemberDto(
     string? FirstName, string? LastName, string? Email,
     [property: JsonConverter(typeof(JsonStringEnumConverter))] EmploymentType? EmploymentType,
     DateOnly? HireDate,
-    string? Phone, string? AddressLine1, string? AddressLine2, string? City, string? Region, string? PostalCode);
+    string? Phone, string? AddressLine1, string? AddressLine2, string? City, string? Region, string? PostalCode,
+    string? PositionTitle, IReadOnlyCollection<Guid>? OperationalRoleIds);
 public record RehireStaffMemberDto(DateOnly RehireDate);
 
 [ApiController]
@@ -71,7 +78,10 @@ public class StaffMembersController : ControllerBase
         var result = await query
             .OrderBy(s => s.LastName).ThenBy(s => s.FirstName)
             .Select(s => new StaffMemberDto(s.Id, s.FirstName, s.LastName, s.Email,
-                s.EmploymentStatus.ToString(), s.EmploymentType.ToString(), s.HireDate, s.OperationalRoleKey))
+                s.EmploymentStatus.ToString(), s.EmploymentType.ToString(), s.HireDate, s.PositionTitle,
+                s.OperationalRoleAssignments.Select(assignment => new OperationalRoleSummaryDto(
+                    assignment.OperationalRole!.Id, assignment.OperationalRole.RoleKey,
+                    assignment.OperationalRole.Name, assignment.OperationalRole.IsCustom)).ToList()))
             .ToPagedResultAsync(page, ct);
 
         return Ok(result);
@@ -90,18 +100,63 @@ public class StaffMembersController : ControllerBase
             role.Id, role.Title, role.FunctionalGroup.ToString())));
     }
 
+    [HttpGet("operational-roles")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> ListOperationalRoles(CancellationToken ct)
+    {
+        var roles = await _service.ListOperationalRolesAsync(ct);
+        return Ok(roles.Select(role => new OperationalRoleSummaryDto(
+            role.Id, role.RoleKey, role.Name, role.IsCustom)));
+    }
+
+    [HttpPost("operational-roles")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> CreateOperationalRole(
+        [FromBody] CreateOperationalRoleDto dto, CancellationToken ct)
+    {
+        var result = await _service.CreateOperationalRoleAsync(dto.Name, ct);
+        if (!result.Success)
+            return Conflict(new { error = result.Error });
+
+        return StatusCode(StatusCodes.Status201Created, new { id = result.OperationalRoleId });
+    }
+
+    [HttpPut("operational-roles/{id:guid}")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> RenameOperationalRole(
+        Guid id, [FromBody] CreateOperationalRoleDto dto, CancellationToken ct)
+    {
+        var result = await _service.RenameOperationalRoleAsync(id, dto.Name, ct);
+        return result.Success ? Ok() : Conflict(new { error = result.Error });
+    }
+
+    [HttpDelete("operational-roles/{id:guid}")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> DeleteOperationalRole(Guid id, CancellationToken ct)
+    {
+        var result = await _service.DeleteOperationalRoleAsync(id, ct);
+        return result.Success ? Ok() : Conflict(new { error = result.Error });
+    }
+
     [HttpGet("{id:guid}")]
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> Get(Guid id, CancellationToken ct)
     {
-        var staff = await _db.StaffMembers.AsNoTracking().FirstOrDefaultAsync(s => s.Id == id, ct);
+        var staff = await _db.StaffMembers.AsNoTracking()
+            .Include(member => member.OperationalRoleAssignments)
+            .ThenInclude(assignment => assignment.OperationalRole)
+            .FirstOrDefaultAsync(s => s.Id == id, ct);
         if (staff is null)
             return NotFound();
 
         return Ok(new
         {
             staff.Id, staff.VenueId, staff.StaffRoleId, staff.FirstName, staff.LastName,
-            staff.OperationalRoleKey, staff.Email, staff.Phone, staff.AddressLine1, staff.AddressLine2, staff.City,
+            staff.PositionTitle,
+            OperationalRoles = staff.OperationalRoleAssignments.Select(assignment =>
+                new OperationalRoleSummaryDto(assignment.OperationalRole!.Id, assignment.OperationalRole.RoleKey,
+                    assignment.OperationalRole.Name, assignment.OperationalRole.IsCustom)).ToArray(),
+            staff.Email, staff.Phone, staff.AddressLine1, staff.AddressLine2, staff.City,
             staff.Region, staff.PostalCode, staff.PhotoUrl, EmploymentStatus = staff.EmploymentStatus.ToString(),
             EmploymentType = staff.EmploymentType.ToString(), staff.HireDate,
             staff.TerminationDate, staff.TerminationReason
@@ -124,7 +179,8 @@ public class StaffMembersController : ControllerBase
     {
         var result = await _service.UpdateAsync(id, new UpdateStaffMemberRequest(
             dto.FirstName, dto.LastName, dto.Email, dto.Phone,
-            dto.AddressLine1, dto.AddressLine2, dto.City, dto.Region, dto.PostalCode), ct);
+            dto.AddressLine1, dto.AddressLine2, dto.City, dto.Region, dto.PostalCode,
+            dto.PositionTitle, dto.OperationalRoleIds), ct);
 
         if (!result.Success)
             return Conflict(new { error = result.Error });
@@ -220,7 +276,8 @@ public class StaffMembersController : ControllerBase
     public async Task<IActionResult> Create([FromBody] CreateStaffMemberDto dto, CancellationToken ct)
     {
         var result = await _service.CreateAsync(
-            new CreateStaffMemberRequest(dto.VenueId, dto.OperationalRoleKey, dto.FirstName, dto.LastName, dto.Email, dto.EmploymentType, dto.HireDate), ct);
+            new CreateStaffMemberRequest(dto.VenueId, dto.PositionTitle, dto.OperationalRoleIds,
+                dto.FirstName, dto.LastName, dto.Email, dto.EmploymentType, dto.HireDate), ct);
 
         return result.Success ? Ok(new { id = result.StaffMemberId }) : Conflict(new { error = result.Error });
     }

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Save, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { useApi } from '../../hooks/useApi';
-import { authApi, userAccessApi, type OperationalRoleOptionDto } from '../../lib/services';
+import { authApi, staffApi, userAccessApi, type JobRoleOptionDto } from '../../lib/services';
 import { ErrorBanner, LoadingSpinner } from '../../components/shared';
 import { api } from '../../lib/api';
 import { useMyPermissions } from '../../hooks/useMyPermissions';
@@ -15,7 +15,7 @@ type PermissionItem = {
   overrideAllowed: boolean | null;
 };
 
-const BUILT_IN_JOB_ROLES: OperationalRoleOptionDto[] = [
+const BUILT_IN_JOB_ROLES: JobRoleOptionDto[] = [
   { roleKey: 'GeneralStaff', name: 'General staff', isCustom: false, isAssignable: true },
   { roleKey: 'FrontDesk', name: 'Front desk', isCustom: false, isAssignable: true },
   { roleKey: 'Housekeeping', name: 'Housekeeping', isCustom: false, isAssignable: true },
@@ -44,9 +44,16 @@ export function UserAccessPage() {
   const canInviteUsers = isOwner || canAccessAction('Auth', 'InviteUser', 'POST');
   const canViewUsers = isOwner || canAccessAction('Auth', 'ListUsers');
   const { data: accounts, loading, error, refresh } = useApi(() => authApi.listUsers(), [], canViewUsers);
+  const { data: staffProfiles, loading: staffProfilesLoading, error: staffProfilesError } = useApi(
+    () => staffApi.listAll(),
+    [],
+    isOwner && canViewUsers,
+  );
   const [activeTab, setActiveTab] = useState<'users' | 'permissions'>('users');
   const [selectedRoles, setSelectedRoles] = useState<Record<string, string[]>>({});
+  const [selectedStaffLinks, setSelectedStaffLinks] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [savingStaffLinkId, setSavingStaffLinkId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ userId: string; text: string; success: boolean } | null>(null);
   const [permissionRole, setPermissionRole] = useState('');
   const [permissions, setPermissions] = useState<PermissionItem[]>([]);
@@ -55,7 +62,7 @@ export function UserAccessPage() {
   const [permissionSaving, setPermissionSaving] = useState(false);
   const [permissionSearch, setPermissionSearch] = useState('');
   const [permissionMessage, setPermissionMessage] = useState('');
-  const [roleOptions, setRoleOptions] = useState<OperationalRoleOptionDto[]>(BUILT_IN_JOB_ROLES);
+  const [roleOptions, setRoleOptions] = useState<JobRoleOptionDto[]>(BUILT_IN_JOB_ROLES);
   const [rolesError, setRolesError] = useState('');
   const [rolesLoading, setRolesLoading] = useState(false);
   const [newRoleName, setNewRoleName] = useState('');
@@ -69,6 +76,7 @@ export function UserAccessPage() {
   useEffect(() => {
     if (accounts) {
       setSelectedRoles(Object.fromEntries(accounts.map(account => [account.id, account.jobRoles])));
+      setSelectedStaffLinks(Object.fromEntries(accounts.map(account => [account.id, account.staffMemberId ?? ''])));
     }
   }, [accounts]);
 
@@ -197,6 +205,28 @@ export function UserAccessPage() {
     }
   };
 
+  const saveStaffLink = async (userId: string) => {
+    setSavingStaffLinkId(userId);
+    setMessage(null);
+    try {
+      await authApi.linkStaffMember(userId, selectedStaffLinks[userId] || null);
+      setMessage({
+        userId,
+        text: 'Staff profile link saved. The user must sign out and back in for the staff link to apply to their current session.',
+        success: true,
+      });
+      await refresh();
+    } catch (saveError) {
+      setMessage({
+        userId,
+        text: saveError instanceof Error ? saveError.message : 'Failed to save staff profile link.',
+        success: false,
+      });
+    } finally {
+      setSavingStaffLinkId(null);
+    }
+  };
+
   const updatePermission = (key: string, allowed: boolean | null) => {
     setPermissions(current => current.map(item =>
       permissionKey(item) === key ? { ...item, overrideAllowed: allowed } : item));
@@ -234,7 +264,7 @@ export function UserAccessPage() {
     setRoleSaving(true);
     setPermissionMessage('');
     try {
-      const created = await api.post<OperationalRoleOptionDto>('/user-access/role-permissions/roles', { name: newRoleName });
+      const created = await api.post<JobRoleOptionDto>('/user-access/role-permissions/roles', { name: newRoleName });
       setRoleOptions(current => [...current, created].sort((a, b) => a.name.localeCompare(b.name)));
       setPermissionRole(created.roleKey);
       setNewRoleName('');
@@ -245,7 +275,7 @@ export function UserAccessPage() {
     }
   };
 
-  const deleteRole = async (role: OperationalRoleOptionDto) => {
+  const deleteRole = async (role: JobRoleOptionDto) => {
     if (!window.confirm(`Delete the "${role.name}" role? It must not be assigned to any user.`)) return;
     setPermissionMessage('');
     try {
@@ -397,6 +427,48 @@ export function UserAccessPage() {
                 </label>
               ))}
             </div>}
+
+            {isOwner && (
+              <div className="flex flex-wrap items-end gap-3 border-t border-gray-100 pt-4">
+                <label className="min-w-64 flex-1 text-sm font-medium text-gray-700">
+                  Linked staff profile
+                  <select
+                    className="input-field mt-1"
+                    value={selectedStaffLinks[account.id] ?? account.staffMemberId ?? ''}
+                    disabled={staffProfilesLoading || !!staffProfilesError || savingStaffLinkId === account.id}
+                    onChange={event => setSelectedStaffLinks(current => ({
+                      ...current,
+                      [account.id]: event.target.value,
+                    }))}
+                  >
+                    <option value="">Not linked</option>
+                    {(staffProfiles ?? [])
+                      .filter(profile => !accounts?.some(other =>
+                        other.id !== account.id
+                        && (selectedStaffLinks[other.id] ?? other.staffMemberId) === profile.id))
+                      .map(profile => (
+                        <option key={profile.id} value={profile.id}>
+                          {profile.firstName} {profile.lastName}
+                          {profile.positionTitle ? ` · ${profile.positionTitle}` : ''}
+                          {!profile.positionTitle && profile.operationalRoles.length > 0
+                            ? ` · ${profile.operationalRoles.map(role => role.name).join(', ')}`
+                            : ''}
+                        </option>
+                      ))}
+                  </select>
+                  {staffProfilesError && <span role="alert" className="mt-1 block text-xs text-red-700">{staffProfilesError}</span>}
+                </label>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={staffProfilesLoading || !!staffProfilesError || savingStaffLinkId === account.id
+                    || (selectedStaffLinks[account.id] ?? account.staffMemberId ?? '') === (account.staffMemberId ?? '')}
+                  onClick={() => void saveStaffLink(account.id)}
+                >
+                  {savingStaffLinkId === account.id ? 'Saving…' : 'Save staff link'}
+                </button>
+              </div>
+            )}
 
             {message?.userId === account.id && (
               <div className={`rounded-md p-3 text-sm ${message.success ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-700'}`}>

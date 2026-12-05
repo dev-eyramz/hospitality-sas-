@@ -1,13 +1,15 @@
 import { confirmAction } from '../../components/shared';
 import { useState } from 'react';
 import { CalendarClock, Pencil, Plus, Trash2 } from 'lucide-react';
-import { operationalShiftsApi, type OperationalShiftDto } from '../../lib/services';
+import { operationalShiftsApi, staffApi, type OperationalShiftDto } from '../../lib/services';
 import { useApi } from '../../hooks/useApi';
 import { EmptyState, ErrorBanner, LoadingSpinner, VenueSelector } from '../../components/shared';
 import { Modal } from '../venues/VenuesPage';
 
-type ShiftForm = { label: string; startsAt: string; endsAt: string; requiredHeadcount: string };
-const emptyForm: ShiftForm = { label: '', startsAt: '', endsAt: '', requiredHeadcount: '1' };
+type ShiftForm = {
+  label: string; startsAt: string; endsAt: string; requiredHeadcount: string; requiredOperationalRoleId: string;
+};
+const emptyForm: ShiftForm = { label: '', startsAt: '', endsAt: '', requiredHeadcount: '1', requiredOperationalRoleId: '' };
 
 function localDateTimeValue(value: string) {
   const date = new Date(value);
@@ -21,6 +23,9 @@ export function OperationalShiftsPage() {
     () => venueId ? operationalShiftsApi.list({ venueId }) : Promise.resolve([]),
     [venueId],
     !!venueId,
+  );
+  const { data: operationalRoles, loading: rolesLoading, error: rolesError } = useApi(
+    () => staffApi.operationalRoles(),
   );
   const [editing, setEditing] = useState<OperationalShiftDto | null>(null);
   const [form, setForm] = useState<ShiftForm>(emptyForm);
@@ -43,6 +48,7 @@ export function OperationalShiftsPage() {
       startsAt: localDateTimeValue(shift.startsAt),
       endsAt: localDateTimeValue(shift.endsAt),
       requiredHeadcount: String(shift.requiredHeadcount),
+      requiredOperationalRoleId: shift.requiredOperationalRoleId ?? '',
     });
     setFormError('');
     setShowModal(true);
@@ -68,6 +74,8 @@ export function OperationalShiftsPage() {
         startsAt: new Date(form.startsAt).toISOString(),
         endsAt: new Date(form.endsAt).toISOString(),
         requiredHeadcount: headcount,
+        updateRequiredOperationalRole: true,
+        requiredOperationalRoleId: form.requiredOperationalRoleId || null,
       };
       if (editing) await operationalShiftsApi.update(editing.id, payload);
       else await operationalShiftsApi.create({ venueId, ...payload });
@@ -124,6 +132,7 @@ export function OperationalShiftsPage() {
                   <p className="font-medium text-gray-900">{shift.label}</p>
                   <p className="text-sm text-gray-500">{new Date(shift.startsAt).toLocaleString()} – {new Date(shift.endsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
                   <p className="text-xs text-gray-500">{shift.assignedCount} assigned · target {shift.requiredHeadcount}</p>
+                  <p className="text-xs text-gray-500">Required role: {shift.requiredOperationalRoleName || 'None'}</p>
                 </div>
               </div>
               <div className="flex gap-2">
@@ -145,6 +154,20 @@ export function OperationalShiftsPage() {
               <label className="block text-sm font-medium text-gray-700">Ends at<input className="input-field mt-1" type="datetime-local" value={form.endsAt} onChange={event => setForm({ ...form, endsAt: event.target.value })} /></label>
             </div>
             <label className="block text-sm font-medium text-gray-700">Required headcount<input className="input-field mt-1" type="number" min="1" step="1" value={form.requiredHeadcount} onChange={event => setForm({ ...form, requiredHeadcount: event.target.value })} /></label>
+            <label className="block text-sm font-medium text-gray-700">
+              Required operational role
+              <select
+                className="input-field mt-1"
+                value={form.requiredOperationalRoleId}
+                onChange={event => setForm({ ...form, requiredOperationalRoleId: event.target.value })}
+                disabled={rolesLoading || !!rolesError}
+              >
+                <option value="">No role requirement</option>
+                {(operationalRoles ?? []).map(role => <option key={role.id} value={role.id}>{role.name}</option>)}
+              </select>
+              <span className="mt-1 block text-xs font-normal text-gray-500">When set, only staff with this qualification can be assigned. Untagged shifts remain unrestricted.</span>
+              {rolesError && <span role="alert" className="mt-1 block text-xs font-normal text-red-700">{rolesError}</span>}
+            </label>
             <div className="flex justify-end gap-3">
               <button type="button" className="btn-secondary" onClick={() => { setShowModal(false); setEditing(null); setFormError(''); }}>Cancel</button>
               <button type="button" className="btn-primary" disabled={saving} onClick={() => void save()}>{saving ? 'Saving...' : editing ? 'Save changes' : 'Create template'}</button>

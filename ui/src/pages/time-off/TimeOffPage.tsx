@@ -77,7 +77,7 @@ export function TimeOffPage() {
   const handleReview = async () => {
     if (!reviewRequest) return;
     if (!user?.staffMemberId) {
-      setFormError('Your account must be linked to a staff member profile before reviewing time-off requests.');
+      setFormError('In User Access, link your account to your staff profile, then sign out and back in before reviewing time-off requests.');
       return;
     }
     setSubmitting(true);
@@ -85,7 +85,6 @@ export function TimeOffPage() {
     try {
       await timeOffApi.review(
         reviewRequest.id,
-        user.staffMemberId,
         reviewForm.approve,
         reviewForm.notes || undefined
       );

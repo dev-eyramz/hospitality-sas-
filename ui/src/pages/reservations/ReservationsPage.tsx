@@ -45,7 +45,7 @@ export function ReservationsPage() {
     [venueId],
     !!venueId,
   );
-  const { data: packages, refresh: refreshPackages } = useApi(
+  const { data: packages, loading: packagesLoading, error: packagesError, refresh: refreshPackages } = useApi(
     () => venueId ? reservationsApi.listPackages(venueId) : Promise.resolve([]),
     [venueId],
     !!venueId,
@@ -441,6 +441,7 @@ export function ReservationsPage() {
       {loading ? <LoadingSpinner message="Loading reservations..." />
         : error ? <ErrorBanner error={error} onRetry={refresh} />
         : <>
+      {!venueId && <p className="rounded-lg bg-blue-50 p-3 text-sm text-blue-800">Select a venue above to view its reservation packages and deposit settings.</p>}
       {venueId && (
         <div className="space-y-4">
         {canManageAvailabilitySettings && <section className="card p-4 space-y-4" aria-labelledby="booking-payment-heading">
@@ -494,17 +495,21 @@ export function ReservationsPage() {
               </div>
             </>}
         </section>}
-        {canManageAvailabilitySettings && <section className="card p-4 space-y-4" aria-labelledby="reservation-packages-heading">
+        <section className="card p-4 space-y-4" aria-labelledby="reservation-packages-heading">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 id="reservation-packages-heading" className="font-semibold text-gray-900">Reservation service packages</h2>
               <p className="mt-1 text-sm text-gray-500">Set your own package price and choose which menu items it includes.</p>
             </div>
-            <button type="button" onClick={() => { resetPackageForm(); setShowPackageForm(true); }} className="btn-secondary">
-              <Plus size={14} className="mr-1 inline" /> Add package
-            </button>
+            {canManageAvailabilitySettings && (
+              <button type="button" onClick={() => { resetPackageForm(); setShowPackageForm(true); }} className="btn-secondary">
+                <Plus size={14} className="mr-1 inline" /> Add package
+              </button>
+            )}
           </div>
-          {(packages ?? []).length === 0 ? <p className="text-sm text-gray-500">No packages yet. Deposits require at least one active package.</p>
+          {packagesLoading ? <p className="text-sm text-gray-500">Loading reservation packages...</p>
+            : packagesError ? <ErrorBanner error={packagesError} onRetry={refreshPackages} />
+            : (packages ?? []).length === 0 ? <p className="text-sm text-gray-500">No packages yet. Deposits require at least one active package.</p>
             : <div className="divide-y divide-gray-100">
               {(packages ?? []).map(item => (
                 <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
@@ -512,11 +517,11 @@ export function ReservationsPage() {
                     <p className="font-medium text-sm text-gray-900">{item.name} {!item.isActive && <span className="text-xs text-gray-500">(inactive)</span>}</p>
                     <p className="text-xs text-gray-500">{item.currencyCode} {item.price.toFixed(2)} {item.pricingBasis === 'PerGuest' ? 'per guest' : 'per booking'} · {item.items.length} included item(s)</p>
                   </div>
-                  <button type="button" onClick={() => editPackage(item)} className="btn-ghost text-sm">Edit</button>
+                  {canManageAvailabilitySettings && <button type="button" onClick={() => editPackage(item)} className="btn-ghost text-sm">Edit</button>}
                 </div>
               ))}
             </div>}
-          {showPackageForm && (
+          {canManageAvailabilitySettings && showPackageForm && (
             <div className="border-t border-gray-200 pt-4 space-y-3">
               <h3 className="font-medium text-gray-900">{editingPackageId ? 'Edit package' : 'New package'}</h3>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -581,7 +586,7 @@ export function ReservationsPage() {
               </div>
             </div>
           )}
-        </section>}
+        </section>
         {canManageAvailabilitySettings && <section className="card p-4 space-y-3" aria-labelledby="availability-settings-heading">
           <div>
             <h2 id="availability-settings-heading" className="font-semibold text-gray-900">Availability defaults</h2>

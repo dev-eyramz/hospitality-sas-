@@ -22,6 +22,8 @@ public record AssignmentOperationResult(bool Success, string? Error);
 /// </summary>
 public class ShiftAssignmentService
 {
+    private const string RequiredRoleFailureMessage = "Staff member does not hold the operational role required for this shift.";
+
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
     private readonly ShiftSchedulingRules _rules;
@@ -48,6 +50,12 @@ public class ShiftAssignmentService
 
         if (staff.VenueId != shift.VenueId)
             return new AssignmentResult(false, "Staff member does not belong to this shift's venue.", null);
+
+        if (shift.RequiredOperationalRoleId is Guid requiredRoleId
+            && !await _db.StaffOperationalRoles.AsNoTracking().AnyAsync(
+                assignment => assignment.StaffMemberId == staff.Id
+                    && assignment.OperationalRoleId == requiredRoleId, ct))
+            return new AssignmentResult(false, RequiredRoleFailureMessage, null);
 
         var check = await _rules.CheckAsync(request.StaffMemberId, shift, excludeAssignmentId: null, ct);
         if (!check.Allowed)
@@ -84,6 +92,14 @@ public class ShiftAssignmentService
             // 23P01 = exclusion_violation — the DB-level guard caught a
             // race the pre-check missed (two concurrent requests).
             return new AssignmentResult(false, "Staff member is already assigned to an overlapping shift.", null);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: "23505" })
+        {
+            return new AssignmentResult(false, "This staff member already has an assignment for this shift.", null);
+        }
+        catch (DbUpdateException ex) when (IsRequiredRoleViolation(ex))
+        {
+            return new AssignmentResult(false, RequiredRoleFailureMessage, null);
         }
 
         return new AssignmentResult(true, null, assignment.Id, check.IsOvertimeWarning);
@@ -125,20 +141,43 @@ public class ShiftAssignmentService
     /// </summary>
     public async Task<AssignmentOperationResult> UpdateStatusAsync(Guid id, AssignmentStatus newStatus, CancellationToken ct)
     {
-        var assignment = await _db.ShiftAssignments.FirstOrDefaultAsync(a => a.Id == id, ct);
+        var assignment = await _db.ShiftAssignments.Include(a => a.Shift)
+            .FirstOrDefaultAsync(a => a.Id == id, ct);
         if (assignment is null)
             return new AssignmentOperationResult(false, "Shift assignment not found.");
 
         if (assignment.Status is AssignmentStatus.Cancelled or AssignmentStatus.Completed)
             return new AssignmentOperationResult(false, $"Cannot change status of a {assignment.Status} assignment.");
 
+        if (newStatus is not (AssignmentStatus.Cancelled or AssignmentStatus.Completed or AssignmentStatus.NoShow)
+            && assignment.Shift?.RequiredOperationalRoleId is Guid requiredRoleId
+            && !await _db.StaffOperationalRoles.AsNoTracking().AnyAsync(
+                role => role.StaffMemberId == assignment.StaffMemberId
+                    && role.OperationalRoleId == requiredRoleId, ct))
+            return new AssignmentOperationResult(false, RequiredRoleFailureMessage);
+
         assignment.Status = newStatus;
         _db.PublishOutboxEvent(assignment.TenantId, "ShiftAssignment.StatusChanged", new { AssignmentId = assignment.Id, newStatus });
 
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (IsRequiredRoleViolation(ex))
+        {
+            return new AssignmentOperationResult(false, RequiredRoleFailureMessage);
+        }
+
         return new AssignmentOperationResult(true, null);
     }
 
     public Task<AssignmentOperationResult> CancelAsync(Guid id, CancellationToken ct) =>
         UpdateStatusAsync(id, AssignmentStatus.Cancelled, ct);
+
+    private static bool IsRequiredRoleViolation(DbUpdateException exception) =>
+        exception.InnerException is PostgresException
+        {
+            SqlState: "P0001",
+            MessageText: var message
+        } && message.Contains("does not hold the shift required operational role", StringComparison.Ordinal);
 }
