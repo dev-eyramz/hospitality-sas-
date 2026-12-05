@@ -12,9 +12,10 @@ namespace HospitalitySaaS.Api.Controllers;
 public record CreateGiftCardDto(
     Guid VenueId, decimal Amount,
     string? PurchaserName, string? PurchaserEmail,
-    string? RecipientName, string? RecipientEmail,
+    string? RecipientName, string? RecipientEmail, string PaymentMethod,
     string? Message, DateTimeOffset? ExpiresAt);
 public record RedeemGiftCardDto(string Code, decimal Amount, Guid? OrderId);
+public record RefundGiftCardDto(decimal Amount, string PaymentMethod, string Reference);
 
 [ApiController]
 [Route("api/v1/gift-cards")]
@@ -65,7 +66,7 @@ public class GiftCardsController : ControllerBase
             .Select(t => new
             {
                 t.Id, Type = t.Type.ToString(), t.Amount, t.BalanceAfter,
-                t.ReferenceOrderId, t.Notes, t.CreatedAt
+                t.ReferenceOrderId, t.PaymentMethod, t.JournalEntryId, t.Notes, t.CreatedAt
             })
             .ToListAsync(ct);
 
@@ -88,10 +89,11 @@ public class GiftCardsController : ControllerBase
             new CreateGiftCardRequest(dto.VenueId, dto.Amount,
                 dto.PurchaserName, dto.PurchaserEmail,
                 dto.RecipientName, dto.RecipientEmail,
+                dto.PaymentMethod,
                 dto.Message, dto.ExpiresAt), ct);
 
         return result.Success
-            ? Ok(new { id = result.Id, code = result.Code })
+            ? Ok(new { id = result.Id, code = result.Code, accountingPending = result.AccountingPending, warning = result.Error })
             : Conflict(new { error = result.Error });
     }
 
@@ -102,7 +104,25 @@ public class GiftCardsController : ControllerBase
             new RedeemGiftCardRequest(dto.Code, dto.Amount, dto.OrderId), ct);
 
         return result.Success
-            ? Ok(new { amountCharged = result.AmountCharged, remainingBalance = result.RemainingBalance })
+            ? Ok(new
+            {
+                amountCharged = result.AmountCharged,
+                remainingBalance = result.RemainingBalance,
+                accountingPending = result.AccountingPending,
+                warning = result.Error
+            })
+            : Conflict(new { error = result.Error });
+    }
+
+    [HttpPost("{id:guid}/refund")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> Refund(
+        Guid id, [FromBody] RefundGiftCardDto dto, CancellationToken ct)
+    {
+        var result = await _service.RefundAsync(id,
+            new RefundGiftCardRequest(dto.Amount, dto.PaymentMethod, dto.Reference), ct);
+        return result.Success
+            ? Ok(new { accountingPending = result.AccountingPending, warning = result.Error })
             : Conflict(new { error = result.Error });
     }
 

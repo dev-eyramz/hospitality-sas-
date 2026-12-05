@@ -29,6 +29,9 @@ public record RecordManualOrderPaymentDto(
     [param: Required, StringLength(20)] string PaymentMethod,
     [param: StringLength(120)] string? Reference,
     Guid? SplitId);
+public record RecordManualRefundDto(
+    [param: Required, StringLength(20)] string PaymentMethod,
+    [param: Required, StringLength(120, MinimumLength = 1)] string Reference);
 
 [ApiController]
 [Route("api/v1/payments")]
@@ -61,7 +64,8 @@ public class PaymentsController : ControllerBase
             {
                 p.Id, p.OrderId, p.OrderSplitId, p.Provider, p.ProviderPaymentIntentId,
                 p.Amount, p.Currency, p.PaymentMethod, p.VerificationReference, Status = p.Status.ToString(),
-                p.FailureReason, p.CreatedAt, p.SucceededAt, p.RefundedAt
+                p.FailureReason, p.CreatedAt, p.SucceededAt, p.RefundedAt,
+                p.RefundPaymentMethod, p.RefundReference, p.JournalEntryId, p.RefundJournalEntryId
             })
             .ToPagedResultAsync(page, ct);
 
@@ -80,7 +84,8 @@ public class PaymentsController : ControllerBase
         {
             p.Id, p.OrderId, p.OrderSplitId, p.Provider, p.ProviderPaymentIntentId,
             p.Amount, p.Currency, p.PaymentMethod, p.VerificationReference, Status = p.Status.ToString(),
-            p.FailureReason, p.CreatedAt, p.SucceededAt, p.RefundedAt
+            p.FailureReason, p.CreatedAt, p.SucceededAt, p.RefundedAt,
+            p.RefundPaymentMethod, p.RefundReference, p.JournalEntryId, p.RefundJournalEntryId
         });
     }
 
@@ -246,7 +251,11 @@ public class PaymentsController : ControllerBase
     public async Task<IActionResult> Refund(Guid orderId, CancellationToken ct)
     {
         var result = await _service.RefundAsync(orderId, ct);
-        return result.Success ? Ok() : Conflict(new { error = result.Error });
+        if (!result.Success)
+            return Conflict(new { error = result.Error });
+        return result.AccountingPending
+            ? Accepted(new { accountingPending = true, warning = result.Error })
+            : Ok(new { accountingPending = false });
     }
 
     /// <summary>
@@ -259,7 +268,25 @@ public class PaymentsController : ControllerBase
     public async Task<IActionResult> RefundSplit(Guid splitId, CancellationToken ct)
     {
         var result = await _service.RefundSplitAsync(splitId, ct);
-        return result.Success ? Ok() : Conflict(new { error = result.Error });
+        if (!result.Success)
+            return Conflict(new { error = result.Error });
+        return result.AccountingPending
+            ? Accepted(new { accountingPending = true, warning = result.Error })
+            : Ok(new { accountingPending = false });
+    }
+
+    [HttpPost("{paymentId:guid}/refund-manual")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> RecordManualRefund(
+        Guid paymentId, [FromBody] RecordManualRefundDto request, CancellationToken ct)
+    {
+        var result = await _service.RecordManualRefundAsync(
+            paymentId, request.PaymentMethod, request.Reference, ct);
+        if (!result.Success)
+            return Conflict(new { error = result.Error });
+        return result.AccountingPending
+            ? Accepted(new { accountingPending = true, warning = result.Error })
+            : Ok(new { accountingPending = false });
     }
 
     [HttpPut("{id:guid}")]

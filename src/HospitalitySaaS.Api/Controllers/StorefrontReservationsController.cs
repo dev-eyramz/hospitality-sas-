@@ -140,7 +140,9 @@ public sealed class StorefrontReservationsController : ControllerBase
     {
         var result = await _service.CancelForCustomerAsync(AccountId, reservationId, ct);
         if (result.Success)
-            return NoContent();
+            return string.IsNullOrWhiteSpace(result.Error)
+                ? NoContent()
+                : Ok(new { refundWarning = result.Error });
         return result.Error == "Reservation not found."
             ? NotFound(new { error = result.Error })
             : Conflict(new { error = result.Error });

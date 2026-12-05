@@ -1,4 +1,5 @@
 using HospitalitySaaS.Domain.Entities;
+using HospitalitySaaS.Application.Payments;
 using HospitalitySaaS.Infrastructure.Payments;
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
@@ -10,11 +11,12 @@ public sealed record EntityCreditTopUpRequest(
     decimal Amount, PaymentCollectionDetails? CollectionDetails);
 
 public sealed record EntityCreditTopUpResult(
-    Guid Id, string Status, string? ClientSecret, string? RedirectHtml, string? Error);
+    Guid Id, string Status, string? ClientSecret, string? RedirectHtml, string? Error,
+    bool AccountingPending = false, string? AccountingWarning = null);
 
 public sealed record EntityCreditTopUpDto(
     Guid Id, decimal Amount, string Currency, string Status, string? FailureReason,
-    DateTimeOffset CreatedAt, DateTimeOffset? SucceededAt);
+    DateTimeOffset CreatedAt, DateTimeOffset? SucceededAt, bool AccountingPending);
 
 public sealed class EntityCreditTopUpService
 {
@@ -23,19 +25,22 @@ public sealed class EntityCreditTopUpService
     private readonly EntityAdminPortalService _portal;
     private readonly IPaymentGatewayFactory _gatewayFactory;
     private readonly CreditLedgerService _ledger;
+    private readonly PaymentAccountingService? _paymentAccountingService;
 
     public EntityCreditTopUpService(
         AppDbContext db,
         ITenantContext tenantContext,
         EntityAdminPortalService portal,
         IPaymentGatewayFactory gatewayFactory,
-        CreditLedgerService ledger)
+        CreditLedgerService ledger,
+        PaymentAccountingService? paymentAccountingService = null)
     {
         _db = db;
         _tenantContext = tenantContext;
         _portal = portal;
         _gatewayFactory = gatewayFactory;
         _ledger = ledger;
+        _paymentAccountingService = paymentAccountingService;
     }
 
     public async Task<IReadOnlyList<PaymentPartner>?> GetCollectionPartnersAsync(
@@ -85,7 +90,12 @@ public sealed class EntityCreditTopUpService
             .OrderByDescending(payment => payment.CreatedAt)
             .Select(payment => new EntityCreditTopUpDto(
                 payment.Id, payment.Amount, payment.Currency, payment.Status,
-                payment.FailureReason, payment.CreatedAt, payment.SucceededAt))
+                payment.FailureReason, payment.CreatedAt, payment.SucceededAt,
+                payment.Status == "SUCCEEDED" && _db.CreditLedger.Any(entry =>
+                    entry.TenantId == payment.TenantId
+                    && entry.ReferenceType == "CREDIT_TOP_UP_PAYMENT"
+                    && entry.ReferenceId == payment.Id
+                    && entry.JournalEntryId == null)))
             .ToListAsync(ct);
     }
 
@@ -127,6 +137,12 @@ public sealed class EntityCreditTopUpService
             return new(Guid.Empty, "FAILED", null, null, "Only prepaid or pay-as-you-eat contracts can collect meal payments.");
         if (request.CollectionDetails is null)
             return new(Guid.Empty, "FAILED", null, null, "Choose a card or mobile-money payment method.");
+        if (_paymentAccountingService is not null)
+        {
+            var accountingError = await _paymentAccountingService.ValidateMealCreditTopUpSetupAsync(entity.Currency, ct);
+            if (accountingError is not null)
+                return new(Guid.Empty, "FAILED", null, null, accountingError);
+        }
 
         var gateway = await _gatewayFactory.GetGatewayAsync(entity.TenantId, ct);
         var topUp = new EntityCreditTopUpPayment
@@ -179,16 +195,29 @@ public sealed class EntityCreditTopUpService
 
         topUp.ProviderPaymentIntentId = intent.ProviderPaymentIntentId;
         var isSucceeded = string.Equals(intent.Status, "successful", StringComparison.OrdinalIgnoreCase);
+        string? accountingWarning = null;
         if (isSucceeded)
         {
-            await _ledger.DepositVerifiedTopUpAsync(
+            var ledgerEntry = await _ledger.DepositVerifiedTopUpAsync(
                 topUp.ContractEntityId, topUp.Id, topUp.Amount, topUp.Currency, ct);
             topUp.Status = "SUCCEEDED";
             topUp.SucceededAt = DateTimeOffset.UtcNow;
+            if (_paymentAccountingService is not null)
+            {
+                var journal = await _paymentAccountingService.CreateMealCreditLedgerJournalAsync(ledgerEntry.Id, ct);
+                if (!journal.Success)
+                    accountingWarning = journal.Error;
+            }
         }
         await _db.SaveChangesAsync(ct);
 
-        return new(topUp.Id, topUp.Status, intent.ClientSecret, intent.RedirectHtml, null);
+        var accountingPending = topUp.Status == "SUCCEEDED"
+            && await _db.CreditLedger.AnyAsync(entry => entry.TenantId == topUp.TenantId
+                && entry.ReferenceType == "CREDIT_TOP_UP_PAYMENT"
+                && entry.ReferenceId == topUp.Id
+                && entry.JournalEntryId == null, ct);
+        return new(topUp.Id, topUp.Status, intent.ClientSecret, intent.RedirectHtml,
+            topUp.FailureReason, accountingPending, accountingWarning);
     }
 
     public async Task<EntityCreditTopUpDto?> RefreshAsync(
@@ -229,7 +258,7 @@ public sealed class EntityCreditTopUpService
             topUp = await _db.EntityCreditTopUpPayments.AsNoTracking()
                 .FirstAsync(payment => payment.TenantId == tenantId && payment.Id == topUpId, ct);
         }
-        return ToDto(topUp);
+        return await ToDtoAsync(topUp, ct);
     }
 
     public async Task<bool> HandleWebhookAsync(PaymentWebhookEvent webhookEvent, CancellationToken ct)
@@ -290,11 +319,13 @@ public sealed class EntityCreditTopUpService
 
         if (status == PaymentCheckStatus.Succeeded)
         {
-            await _ledger.DepositVerifiedTopUpAsync(
+            var ledgerEntry = await _ledger.DepositVerifiedTopUpAsync(
                 topUp.ContractEntityId, topUp.Id, topUp.Amount, topUp.Currency, ct);
             topUp.Status = "SUCCEEDED";
             topUp.SucceededAt = DateTimeOffset.UtcNow;
             topUp.FailureReason = null;
+            if (_paymentAccountingService is not null)
+                await _paymentAccountingService.CreateMealCreditLedgerJournalAsync(ledgerEntry.Id, ct);
         }
         else if (status == PaymentCheckStatus.Failed)
         {
@@ -322,7 +353,12 @@ public sealed class EntityCreditTopUpService
         return new(topUp.Id, topUp.Status, null, null, error);
     }
 
-    private static EntityCreditTopUpDto ToDto(EntityCreditTopUpPayment payment) => new(
+    private async Task<EntityCreditTopUpDto> ToDtoAsync(EntityCreditTopUpPayment payment, CancellationToken ct) => new(
         payment.Id, payment.Amount, payment.Currency, payment.Status,
-        payment.FailureReason, payment.CreatedAt, payment.SucceededAt);
+        payment.FailureReason, payment.CreatedAt, payment.SucceededAt,
+        payment.Status == "SUCCEEDED" && await _db.CreditLedger.AnyAsync(entry =>
+            entry.TenantId == payment.TenantId
+            && entry.ReferenceType == "CREDIT_TOP_UP_PAYMENT"
+            && entry.ReferenceId == payment.Id
+            && entry.JournalEntryId == null, ct));
 }

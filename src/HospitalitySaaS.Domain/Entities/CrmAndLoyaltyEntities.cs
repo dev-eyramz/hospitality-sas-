@@ -128,6 +128,8 @@ public class GiftCardTransaction : IMustHaveTenant
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }
     public Guid GiftCardId { get; set; }
+    public Guid? JournalEntryId { get; set; }
+    public string? PaymentMethod { get; set; }
     public GiftCardTransactionType Type { get; set; }
     public decimal Amount { get; set; }             // positive = load/refund, negative = redemption
     public decimal BalanceAfter { get; set; }

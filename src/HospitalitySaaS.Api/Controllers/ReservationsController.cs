@@ -21,6 +21,9 @@ public record CreateReservationDto(
 public record UpdateReservationDto(string? CustomerName, string? CustomerPhone, int? PartySize, DateTimeOffset? ReservationTime, string? Notes);
 public record SeatReservationDto(Guid DiningTableId);
 public record UpdateReservationAvailabilitySettingsDto(int ReservationDurationMinutes, int AvailabilityIntervalMinutes);
+public record RecordManualBookingRefundDto(
+    [property: System.ComponentModel.DataAnnotations.Required] string PaymentMethod,
+    [property: System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(120, MinimumLength = 1)] string Reference);
 
 [ApiController]
 [Route("api/v1/reservations")]
@@ -126,6 +129,20 @@ public class ReservationsController : ControllerBase
         var result = await _bookingPayments.RefreshPaymentAttemptStatusAsync(attemptId, ct);
         return result.Success
             ? Ok(new { status = result.Status, bookingId = result.BookingId })
+            : Conflict(new { error = result.Error });
+    }
+
+    [HttpPost("payment-attempts/{attemptId:guid}/refund-manual")]
+    [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> RecordManualPaymentRefund(
+        Guid attemptId,
+        [FromBody] RecordManualBookingRefundDto dto,
+        CancellationToken ct)
+    {
+        var result = await _bookingPayments.RecordManualBookingRefundAsync(
+            attemptId, dto.PaymentMethod, dto.Reference, ct);
+        return result.Success
+            ? Ok()
             : Conflict(new { error = result.Error });
     }
 
@@ -299,7 +316,7 @@ public class ReservationsController : ControllerBase
     public async Task<IActionResult> Complete(Guid id, CancellationToken ct)
     {
         var result = await _service.CompleteAsync(id, ct);
-        return result.Success ? Ok() : Conflict(new { error = result.Error });
+        return result.Success ? Ok(new { financeWarning = result.Error }) : Conflict(new { error = result.Error });
     }
 
     [HttpPost("{id:guid}/no-show")]
@@ -316,6 +333,6 @@ public class ReservationsController : ControllerBase
     public async Task<IActionResult> Cancel(Guid id, CancellationToken ct)
     {
         var result = await _service.CancelAsync(id, ct);
-        return result.Success ? Ok() : Conflict(new { error = result.Error });
+        return result.Success ? Ok(new { refundWarning = result.Error }) : Conflict(new { error = result.Error });
     }
 }

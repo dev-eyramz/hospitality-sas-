@@ -56,11 +56,16 @@ public class ReservationService
 
     private readonly AppDbContext _db;
     private readonly ITenantContext _tenantContext;
+    private readonly BookingPaymentService _bookingPayments;
 
-    public ReservationService(AppDbContext db, ITenantContext tenantContext)
+    public ReservationService(
+        AppDbContext db,
+        ITenantContext tenantContext,
+        BookingPaymentService bookingPayments)
     {
         _db = db;
         _tenantContext = tenantContext;
+        _bookingPayments = bookingPayments;
     }
 
     public async Task<ReservationOperationResult> CreateAsync(CreateReservationRequest request, CancellationToken ct)
@@ -275,7 +280,8 @@ public class ReservationService
         reservation.Status = ReservationStatus.Cancelled;
         reservation.CancelledAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);
-        return new ReservationOperationResult(true, null, reservation.Id);
+        var refundWarning = await _bookingPayments.MarkTableReservationCancelledForManualRefundAsync(reservation.Id, ct);
+        return new ReservationOperationResult(true, refundWarning, reservation.Id);
     }
 
     public async Task<ReservationOperationResult> ConfirmAsync(Guid reservationId, CancellationToken ct) =>
@@ -284,8 +290,14 @@ public class ReservationService
     public async Task<ReservationOperationResult> MarkNoShowAsync(Guid reservationId, CancellationToken ct) =>
         await TransitionAsync(reservationId, ReservationStatus.NoShow, ct);
 
-    public async Task<ReservationOperationResult> CancelAsync(Guid reservationId, CancellationToken ct) =>
-        await TransitionAsync(reservationId, ReservationStatus.Cancelled, ct);
+    public async Task<ReservationOperationResult> CancelAsync(Guid reservationId, CancellationToken ct)
+    {
+        var result = await TransitionAsync(reservationId, ReservationStatus.Cancelled, ct);
+        if (!result.Success || result.ReservationId is not Guid id)
+            return result;
+        var refundWarning = await _bookingPayments.MarkTableReservationCancelledForManualRefundAsync(id, ct);
+        return result with { Error = refundWarning };
+    }
 
     /// <summary>
     /// The one transition that also touches dining_tables — assigns
@@ -364,7 +376,8 @@ public class ReservationService
         }
 
         await _db.SaveChangesAsync(ct);
-        return new ReservationOperationResult(true, null, reservation.Id);
+        var financeWarning = await _bookingPayments.SettleCompletedTableReservationAsync(reservation.Id, ct);
+        return new ReservationOperationResult(true, financeWarning, reservation.Id);
     }
 
     private async Task<ReservationOperationResult> TransitionAsync(Guid reservationId, ReservationStatus newStatus, CancellationToken ct)

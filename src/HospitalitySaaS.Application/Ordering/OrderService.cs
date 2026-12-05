@@ -364,11 +364,8 @@ public class OrderService
         if (order is null)
             return new OrderOperationResult(false, "Order not found.");
 
-        if (order.PaymentStatus == PaymentStatus.Paid)
-            return new OrderOperationResult(false, "Cannot change tip on an order that has already been paid.");
-        if (await _db.Set<Payment>().AsNoTracking()
-            .AnyAsync(p => p.OrderId == orderId && p.Status == PaymentRecordStatus.Pending, ct))
-            return new OrderOperationResult(false, "Cannot change tip while a payment is pending.");
+        if (await HasPaymentActivityAsync(orderId, ct))
+            return new OrderOperationResult(false, "Refund or reconcile the order's payment before changing its tip.");
 
         order.TipAmount = tipAmount;
         order.Total = order.Subtotal + order.Tax + order.TipAmount - order.DiscountAmount;
@@ -391,6 +388,13 @@ public class OrderService
             if (transaction is not null)
                 await transaction.RollbackAsync(ct);
             return new OrderOperationResult(false, "Order not found.");
+        }
+
+        if (await HasPaymentActivityAsync(orderId, ct))
+        {
+            if (transaction is not null)
+                await transaction.RollbackAsync(ct);
+            return new OrderOperationResult(false, "Refund or reconcile the order's payment before cancelling it.");
         }
 
         if (!ValidTransitions.TryGetValue(order.Status, out var allowed) || !allowed.Contains(newStatus))
@@ -487,6 +491,13 @@ public class OrderService
             return new OrderOperationResult(false, "Order not found.");
         }
 
+        if (await HasPaymentActivityAsync(orderId, ct))
+        {
+            if (transaction is not null)
+                await transaction.RollbackAsync(ct);
+            return new OrderOperationResult(false, "Refund or reconcile the order's payment before cancelling it.");
+        }
+
         if (!ValidTransitions.TryGetValue(order.Status, out var allowed) || !allowed.Contains(OrderStatus.Cancelled))
         {
             if (transaction is not null)
@@ -513,6 +524,15 @@ public class OrderService
         _db.Set<KitchenTicket>().AsNoTracking()
             .AnyAsync(ticket => ticket.OrderId == orderId
                 && (ticket.Status == KitchenTicketStatus.Ready || ticket.Status == KitchenTicketStatus.Bumped), ct);
+
+    private async Task<bool> HasPaymentActivityAsync(Guid orderId, CancellationToken ct) =>
+        await _db.Set<Payment>().AsNoTracking().AnyAsync(payment =>
+                payment.OrderId == orderId
+                && (payment.Status == PaymentRecordStatus.Pending
+                    || payment.Status == PaymentRecordStatus.Succeeded
+                    || payment.Status == PaymentRecordStatus.Refunded), ct)
+            || await _db.Set<OrderSplit>().AsNoTracking().AnyAsync(split =>
+                split.OrderId == orderId && split.PaymentStatus != SplitPaymentStatus.Unpaid, ct);
 
     // Statuses in which the order's line items are still safe to
     // mutate. Preparing is included — see KitchenTicketService's
@@ -633,6 +653,8 @@ public class OrderService
         var lineItem = order.LineItems.FirstOrDefault(l => l.Id == lineItemId);
         if (lineItem is null)
             return new OrderOperationResult(false, "Line item not found on this order.");
+        if (await HasPaymentActivityAsync(orderId, ct))
+            return new OrderOperationResult(false, "Refund or reconcile the order's payment before voiding a line.");
         if (lineItem.IsVoided)
             return new OrderOperationResult(false, "Line item is already voided.");
         if (order.LineItems.Count(l => !l.IsVoided) <= 1)
@@ -677,11 +699,8 @@ public class OrderService
         var order = await _db.Set<Order>().FirstOrDefaultAsync(o => o.Id == orderId, ct);
         if (order is null)
             return new OrderOperationResult(false, "Order not found.");
-        if (order.PaymentStatus == PaymentStatus.Paid)
-            return new OrderOperationResult(false, "Cannot discount an order that has already been paid.");
-        if (await _db.Set<Payment>().AsNoTracking()
-            .AnyAsync(p => p.OrderId == orderId && p.Status == PaymentRecordStatus.Pending, ct))
-            return new OrderOperationResult(false, "Cannot discount an order while a payment is pending.");
+        if (await HasPaymentActivityAsync(orderId, ct))
+            return new OrderOperationResult(false, "Refund or reconcile the order's payment before changing its discount.");
         if (amount > order.Subtotal + order.Tax)
             return new OrderOperationResult(false, "Discount cannot exceed the order's subtotal plus tax.");
 
@@ -706,11 +725,8 @@ public class OrderService
         var order = await _db.Set<Order>().FirstOrDefaultAsync(o => o.Id == orderId, ct);
         if (order is null)
             return new OrderOperationResult(false, "Order not found.");
-        if (order.PaymentStatus == PaymentStatus.Paid)
-            return new OrderOperationResult(false, "Cannot comp an order that has already been paid.");
-        if (await _db.Set<Payment>().AsNoTracking()
-            .AnyAsync(p => p.OrderId == orderId && p.Status == PaymentRecordStatus.Pending, ct))
-            return new OrderOperationResult(false, "Cannot comp an order while a payment is pending.");
+        if (await HasPaymentActivityAsync(orderId, ct))
+            return new OrderOperationResult(false, "Refund or reconcile the order's payment before comping it.");
 
         order.DiscountAmount = order.Subtotal + order.Tax;
         order.DiscountReason = reason;

@@ -19,8 +19,11 @@ export function GiftCardsPage() {
 
   const [showCreate, setShowCreate] = useState(false);
   const [showRedeem, setShowRedeem] = useState(false);
-  const [form, setForm] = useState({ amount: '50', purchaserName: '', purchaserEmail: '', recipientName: '', recipientEmail: '', message: '' });
+  const [showRefund, setShowRefund] = useState(false);
+  const [refundCardId, setRefundCardId] = useState<string | null>(null);
+  const [form, setForm] = useState({ amount: '50', paymentMethod: 'cash' as 'cash' | 'bank_transfer', purchaserName: '', purchaserEmail: '', recipientName: '', recipientEmail: '', message: '' });
   const [redeemForm, setRedeemForm] = useState({ code: '', amount: '25' });
+  const [refundForm, setRefundForm] = useState({ amount: '', paymentMethod: 'cash' as 'cash' | 'bank_transfer', reference: '' });
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -35,6 +38,7 @@ export function GiftCardsPage() {
       const result = await giftCardsApi.create({
         venueId,
         amount: parseFloat(form.amount),
+        paymentMethod: form.paymentMethod,
         purchaserName: form.purchaserName || undefined,
         purchaserEmail: form.purchaserEmail || undefined,
         recipientName: form.recipientName || undefined,
@@ -42,8 +46,10 @@ export function GiftCardsPage() {
         message: form.message || undefined,
       });
       setShowCreate(false);
-      setForm({ amount: '50', purchaserName: '', purchaserEmail: '', recipientName: '', recipientEmail: '', message: '' });
-      setSuccessMsg(`Gift card created! Code: ${result.code}`);
+      setForm({ amount: '50', paymentMethod: 'cash', purchaserName: '', purchaserEmail: '', recipientName: '', recipientEmail: '', message: '' });
+      setSuccessMsg(result.accountingPending
+        ? `Gift card created. Code: ${result.code}. Finance journal pending: ${result.warning || 'reconcile accounting.'}`
+        : `Gift card created! Code: ${result.code}`);
       setTimeout(() => setSuccessMsg(null), 5000);
       refresh();
     } catch (err) {
@@ -61,11 +67,35 @@ export function GiftCardsPage() {
       const result = await giftCardsApi.redeem(redeemForm.code, parseFloat(redeemForm.amount));
       setShowRedeem(false);
       setRedeemForm({ code: '', amount: '25' });
-      setSuccessMsg(`Charged $${result.amountCharged}. Remaining balance: $${result.remainingBalance}`);
+      setSuccessMsg(result.accountingPending
+        ? `Charged $${result.amountCharged}. Remaining balance: $${result.remainingBalance}. Finance journal pending: ${result.warning || 'reconcile accounting.'}`
+        : `Charged $${result.amountCharged}. Remaining balance: $${result.remainingBalance}`);
       setTimeout(() => setSuccessMsg(null), 5000);
       refresh();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to redeem gift card');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleRefund = async () => {
+    if (!refundCardId || !refundForm.amount || !refundForm.reference.trim()) return;
+    setCreating(true);
+    setFormError(null);
+    try {
+      const result = await giftCardsApi.refund(
+        refundCardId, parseFloat(refundForm.amount), refundForm.paymentMethod, refundForm.reference.trim());
+      setShowRefund(false);
+      setRefundCardId(null);
+      setRefundForm({ amount: '', paymentMethod: 'cash', reference: '' });
+      setSuccessMsg(result.accountingPending
+        ? `Gift-card refund recorded. Finance journal pending: ${result.warning || 'reconcile accounting.'}`
+        : 'Gift-card refund recorded and reconciled.');
+      setTimeout(() => setSuccessMsg(null), 5000);
+      refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to refund gift card');
     } finally {
       setCreating(false);
     }
@@ -145,7 +175,14 @@ export function GiftCardsPage() {
                   <td className="py-3">{c.recipientName || '—'}</td>
                   <td className="py-3 flex gap-2 items-center">
                     <button onClick={() => void openDetail(c.id)} className="text-xs text-gray-600 hover:text-gray-900 flex items-center gap-1"><Eye size={12} /> Details</button>
-                    {c.status === 'Active' && (
+                    {c.status === 'Active' && c.currentBalance > 0 && (
+                      <button onClick={() => {
+                        setRefundCardId(c.id);
+                        setRefundForm({ amount: c.currentBalance.toFixed(2), paymentMethod: 'cash', reference: '' });
+                        setShowRefund(true);
+                      }} className="text-xs text-amber-700 hover:text-amber-900">Refund balance</button>
+                    )}
+                    {c.status === 'Active' && c.currentBalance === 0 && (
                       <button onClick={() => handleVoid(c.id)} className="text-xs text-red-600 hover:text-red-800">Void</button>
                     )}
                   </td>
@@ -164,6 +201,12 @@ export function GiftCardsPage() {
               <label className="text-xs text-gray-500">Amount ($) *</label>
               <input type="number" min="1" step="5" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="input" />
             </div>
+            <label className="block text-xs text-gray-500">Payment received by *
+              <select value={form.paymentMethod} onChange={event => setForm({ ...form, paymentMethod: event.target.value as 'cash' | 'bank_transfer' })} className="input mt-1">
+                <option value="cash">Cash</option>
+                <option value="bank_transfer">Verified bank transfer</option>
+              </select>
+            </label>
             <div className="grid grid-cols-2 gap-3">
               <input placeholder="Purchaser name" value={form.purchaserName} onChange={(e) => setForm({ ...form, purchaserName: e.target.value })} className="input" />
               <input placeholder="Purchaser email" type="email" value={form.purchaserEmail} onChange={(e) => setForm({ ...form, purchaserEmail: e.target.value })} className="input" />
@@ -197,6 +240,29 @@ export function GiftCardsPage() {
         </Modal>
       )}
 
+      {showRefund && refundCardId && (
+        <Modal title="Refund Gift Card Balance" onClose={() => setShowRefund(false)}>
+          <div className="space-y-3">
+            <label className="block text-xs text-gray-500">Refund amount ($) *
+              <input type="number" min="0.01" step="0.01" value={refundForm.amount} onChange={event => setRefundForm({ ...refundForm, amount: event.target.value })} className="input mt-1" />
+            </label>
+            <label className="block text-xs text-gray-500">Refund method *
+              <select value={refundForm.paymentMethod} onChange={event => setRefundForm({ ...refundForm, paymentMethod: event.target.value as 'cash' | 'bank_transfer' })} className="input mt-1">
+                <option value="cash">Cash</option>
+                <option value="bank_transfer">Bank transfer</option>
+              </select>
+            </label>
+            <label className="block text-xs text-gray-500">Refund reference *
+              <input required maxLength={120} value={refundForm.reference} onChange={event => setRefundForm({ ...refundForm, reference: event.target.value })} className="input mt-1" />
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button onClick={() => setShowRefund(false)} className="btn-secondary">Cancel</button>
+              <button onClick={handleRefund} disabled={creating || !refundForm.amount || !refundForm.reference.trim()} className="btn-primary">{creating ? 'Recording…' : 'Record refund'}</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {(detail || detailLoading) && (
         <Modal title="Gift Card Details" onClose={() => { if (!detailLoading) setDetail(null); }}>
           {detailLoading ? <LoadingSpinner message="Loading gift card..." /> : detail && (
@@ -220,6 +286,8 @@ export function GiftCardsPage() {
                       <div key={tx.id} className="flex justify-between gap-3 text-xs border-b border-gray-100 pb-1 last:border-0 last:pb-0">
                         <div>
                           <span className="font-medium">{tx.type}</span> ${tx.amount.toFixed(2)} → ${tx.balanceAfter.toFixed(2)}
+                          {tx.paymentMethod && <span className="text-gray-500"> · {tx.paymentMethod.replace('_', ' ')}</span>}
+                          <span className="text-gray-500"> · {tx.journalEntryId ? 'Finance journal linked' : 'Finance journal pending'}</span>
                           {tx.notes && <span className="text-gray-500"> · {tx.notes}</span>}
                         </div>
                         <span className="text-gray-500 whitespace-nowrap">{new Date(tx.createdAt).toLocaleString()}</span>

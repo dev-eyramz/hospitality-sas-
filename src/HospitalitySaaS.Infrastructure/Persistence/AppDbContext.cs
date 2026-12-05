@@ -203,6 +203,7 @@ public class AppDbContext : DbContext
     public DbSet<MealTypeOption> MealTypeOptions => Set<MealTypeOption>();
     public DbSet<MealPlanSchedule> MealPlanSchedules => Set<MealPlanSchedule>();
     public DbSet<MealOrder> MealOrders => Set<MealOrder>();
+    public DbSet<MealBookingFinanceSettings> MealBookingFinanceSettings => Set<MealBookingFinanceSettings>();
     public DbSet<TeamMealOrderRequest> TeamMealOrderRequests => Set<TeamMealOrderRequest>();
     public DbSet<CreditLedgerEntry> CreditLedger => Set<CreditLedgerEntry>();
     public DbSet<EntityCreditTopUpPayment> EntityCreditTopUpPayments => Set<EntityCreditTopUpPayment>();
@@ -366,6 +367,12 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TenantPaymentAccountMapping>().ToTable("tenant_payment_account_mappings")
             .HasIndex(mapping => mapping.TenantId).IsUnique();
         modelBuilder.Entity<Payment>().ToTable("payments");
+        modelBuilder.Entity<Payment>()
+            .HasOne<JournalEntry>().WithMany().HasForeignKey(payment => payment.JournalEntryId)
+            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<Payment>()
+            .HasOne<JournalEntry>().WithMany().HasForeignKey(payment => payment.RefundJournalEntryId)
+            .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<TaxRate>().ToTable("tax_rates");
         modelBuilder.Entity<Reservation>().ToTable("reservations")
             .Property(r => r.CustomerAccountId).HasColumnName("customer_account_id");
@@ -1442,6 +1449,8 @@ public class AppDbContext : DbContext
 
         // MealOrder
         modelBuilder.Entity<MealOrder>().ToTable("meal_orders");
+        modelBuilder.Entity<MealBookingFinanceSettings>().ToTable("meal_booking_finance_settings")
+            .HasIndex(settings => settings.TenantId).IsUnique();
         modelBuilder.Entity<MealOrder>().Property(e => e.Id).HasColumnName("id");
         modelBuilder.Entity<MealOrder>().Property(e => e.TenantId).HasColumnName("tenant_id");
         modelBuilder.Entity<MealOrder>().Property(e => e.ContractEntityId).HasColumnName("contract_entity_id");

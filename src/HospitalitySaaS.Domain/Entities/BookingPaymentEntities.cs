@@ -66,5 +66,9 @@ public sealed class BookingPaymentAttempt : IMustHaveTenant
     public string? RefundReference { get; set; }
     public string? RefundFailureReason { get; set; }
     public DateTimeOffset? RefundedAt { get; set; }
+    public Guid? JournalEntryId { get; set; }
+    public Guid? RefundJournalEntryId { get; set; }
+    public Guid? NoShowFeeJournalEntryId { get; set; }
+    public Guid? SettlementJournalEntryId { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }

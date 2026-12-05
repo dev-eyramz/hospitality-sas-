@@ -287,6 +287,7 @@ public class MealOrder : IMustHaveTenant
     public Guid Id { get; set; }
     public Guid TenantId { get; set; }
     public Guid ContractEntityId { get; set; }
+    public Guid? JournalEntryId { get; set; }
     public Guid MemberId { get; set; }
     public Guid? TeamOrderRequestId { get; set; }
     // Order details
@@ -443,6 +444,7 @@ public class EntityInvoice
     public Guid Id { get; set; }
     public Guid ContractEntityId { get; set; }
     public Guid TenantId { get; set; }
+    public Guid? JournalEntryId { get; set; }
     public string InvoiceNumber { get; set; } = string.Empty;
     // Amount
     public decimal Amount { get; set; }
@@ -466,6 +468,18 @@ public class EntityInvoice
     // Navigation
     public ContractEntity? ContractEntity { get; set; }
     public List<EntityInvoiceMealOrder>? MealOrderLinks { get; set; }
+}
+
+public sealed class MealBookingFinanceSettings : IMustHaveTenant
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid? CollectionAccountId { get; set; }
+    public Guid? PrepaidLiabilityAccountId { get; set; }
+    public Guid? ReceivableAccountId { get; set; }
+    public Guid? MealRevenueAccountId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
 }
 
 /// <summary>

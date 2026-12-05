@@ -16,7 +16,7 @@ public record InitiatePaymentResult(
     bool Success, string? Error, string? ClientSecret, Guid? PaymentId = null,
     string? Status = null, string? RedirectHtml = null);
 public record WebhookProcessResult(bool Success, string? Error);
-public record RefundOperationResult(bool Success, string? Error);
+public record RefundOperationResult(bool Success, string? Error, bool AccountingPending = false);
 public record PaymentListFilter(Guid? OrderId, PaymentRecordStatus? Status, DateTimeOffset? From, DateTimeOffset? To);
 public record CustomerPaymentStatusDto(string Status, DateTimeOffset CreatedAt, DateTimeOffset? SucceededAt);
 public record PaymentCollectionOptions(
@@ -879,35 +879,50 @@ public class PaymentService
     /// </summary>
     public async Task<RefundOperationResult> RefundAsync(Guid orderId, CancellationToken ct)
     {
-        if (_tenantContext.TenantId is null)
+        if (_tenantContext.TenantId is not Guid tenantId)
             return new RefundOperationResult(false, "No tenant resolved for this request.");
 
-        var payment = await _db.Set<Payment>()
-            .Where(p => p.OrderId == orderId && p.Status == PaymentRecordStatus.Succeeded)
-            .FirstOrDefaultAsync(ct);
+        var order = await _db.Orders
+            .FirstOrDefaultAsync(item => item.Id == orderId && item.TenantId == tenantId, ct);
+        if (order is null)
+            return new RefundOperationResult(false, "Order not found.");
+        if (await _db.OrderSplits.AnyAsync(item => item.OrderId == orderId && item.TenantId == tenantId, ct))
+            return new RefundOperationResult(false, "This order has payment splits. Refund each paid split separately.");
+
+        var succeededPayments = await _db.Set<Payment>()
+            .Where(payment => payment.TenantId == tenantId
+                && payment.OrderId == orderId
+                && payment.OrderSplitId == null
+                && payment.Status == PaymentRecordStatus.Succeeded)
+            .ToListAsync(ct);
+        if (succeededPayments.Count > 1)
+            return new RefundOperationResult(false, "Multiple successful payments were found. Refund each payment separately.");
+        var payment = succeededPayments.SingleOrDefault();
 
         if (payment is null || payment.ProviderPaymentIntentId is null)
             return new RefundOperationResult(false, "No succeeded payment found for this order.");
+        if (string.Equals(payment.Provider, "manual", StringComparison.OrdinalIgnoreCase))
+            return new RefundOperationResult(false, "This is a manually recorded payment. Record its refund manually.");
 
         // Check payout balance before processing refund (Eganow requirement)
-        var balanceError = await _accountsService.ValidatePayoutBalanceAsync(_tenantContext.TenantId.Value, payment.Amount, ct);
+        var balanceError = await _accountsService.ValidatePayoutBalanceAsync(tenantId, payment.Amount, ct);
         if (balanceError is not null)
             return new RefundOperationResult(false, balanceError);
 
-        var gateway = await _gatewayFactory.GetGatewayAsync(_tenantContext.TenantId.Value, ct);
+        var gateway = await _gatewayFactory.GetGatewayAsync(tenantId, ct);
         var result = await gateway.RefundAsync(payment.ProviderPaymentIntentId, null, ct);
         if (!result.Success)
             return new RefundOperationResult(false, result.Error);
 
         payment.Status = PaymentRecordStatus.Refunded;
         payment.RefundedAt = DateTimeOffset.UtcNow;
+        payment.RefundPaymentMethod = "provider";
+        payment.RefundReference = payment.ProviderPaymentIntentId;
 
-        var order = await _db.Set<Order>().FirstOrDefaultAsync(o => o.Id == orderId, ct);
-        if (order is not null)
-            order.PaymentStatus = PaymentStatus.Refunded;
+        order.PaymentStatus = PaymentStatus.Refunded;
 
         // Deduct from payout balance after successful refund
-        var account = await _db.TenantPaymentAccounts.FirstOrDefaultAsync(a => a.TenantId == _tenantContext.TenantId.Value, ct);
+        var account = await _db.TenantPaymentAccounts.FirstOrDefaultAsync(a => a.TenantId == tenantId, ct);
         if (account is not null)
         {
             account.PayoutBalance -= payment.Amount;
@@ -917,13 +932,12 @@ public class PaymentService
         }
 
         await _db.SaveChangesAsync(ct);
-        if (_accountingService is not null)
-        {
-            var draft = await _accountingService.CreateRefundDraftAsync(payment, order?.VenueId, ct);
-            if (!draft.Success)
-                _logger?.LogError("Could not create refund draft journal for payment {PaymentId}: {Error}", payment.Id, draft.Error);
-        }
-        return new RefundOperationResult(true, null);
+        if (_accountingService is null)
+            return new RefundOperationResult(true, "Refund completed; Finance journal requires reconciliation.", true);
+        var draft = await _accountingService.CreateRefundDraftAsync(payment, order?.VenueId, ct);
+        if (!draft.Success)
+            _logger?.LogError("Could not create refund draft journal for payment {PaymentId}: {Error}", payment.Id, draft.Error);
+        return new RefundOperationResult(true, draft.Error, !draft.Success);
     }
 
     /// <summary>
@@ -934,46 +948,120 @@ public class PaymentService
     /// </summary>
     public async Task<RefundOperationResult> RefundSplitAsync(Guid orderSplitId, CancellationToken ct)
     {
-        if (_tenantContext.TenantId is null)
+        if (_tenantContext.TenantId is not Guid tenantId)
             return new RefundOperationResult(false, "No tenant resolved for this request.");
 
-        var payment = await _db.Set<Payment>()
-            .Where(p => p.OrderSplitId == orderSplitId && p.Status == PaymentRecordStatus.Succeeded)
-            .FirstOrDefaultAsync(ct);
+        var split = await _db.OrderSplits
+            .FirstOrDefaultAsync(item => item.Id == orderSplitId && item.TenantId == tenantId, ct);
+        if (split is null)
+            return new RefundOperationResult(false, "Payment split not found.");
+        var succeededPayments = await _db.Set<Payment>()
+            .Where(item => item.TenantId == tenantId
+                && item.OrderSplitId == orderSplitId
+                && item.Status == PaymentRecordStatus.Succeeded)
+            .ToListAsync(ct);
+        if (succeededPayments.Count > 1)
+            return new RefundOperationResult(false, "Multiple successful payments were found for this split. Refund each payment separately.");
+        var payment = succeededPayments.SingleOrDefault();
 
-        if (payment is null || payment.ProviderPaymentIntentId is null)
+        if (payment is null || payment.ProviderPaymentIntentId is null || payment.OrderId != split.OrderId)
             return new RefundOperationResult(false, "No succeeded payment found for this split.");
+        if (string.Equals(payment.Provider, "manual", StringComparison.OrdinalIgnoreCase))
+            return new RefundOperationResult(false, "This is a manually recorded payment. Record its refund manually.");
 
-        var gateway = await _gatewayFactory.GetGatewayAsync(_tenantContext.TenantId.Value, ct);
+        var gateway = await _gatewayFactory.GetGatewayAsync(tenantId, ct);
         var result = await gateway.RefundAsync(payment.ProviderPaymentIntentId, null, ct);
         if (!result.Success)
             return new RefundOperationResult(false, result.Error);
 
         payment.Status = PaymentRecordStatus.Refunded;
         payment.RefundedAt = DateTimeOffset.UtcNow;
+        payment.RefundPaymentMethod = "provider";
+        payment.RefundReference = payment.ProviderPaymentIntentId;
 
-        var split = await _db.Set<OrderSplit>().FirstOrDefaultAsync(s => s.Id == orderSplitId, ct);
         Order? refundOrder = null;
-        if (split is not null)
-        {
-            split.PaymentStatus = SplitPaymentStatus.Refunded;
+        split.PaymentStatus = SplitPaymentStatus.Refunded;
 
-            // If the order itself had been marked Paid (every split
-            // was Paid), one split refunding pulls it back to
-            // Unpaid — "fully paid" is no longer a true statement
-            // about the order once any part of that payment reverses.
-            refundOrder = await _db.Set<Order>().FirstOrDefaultAsync(o => o.Id == split.OrderId, ct);
-            if (refundOrder is not null && refundOrder.PaymentStatus == PaymentStatus.Paid)
-                refundOrder.PaymentStatus = PaymentStatus.Unpaid;
-        }
+        // If the order itself had been marked Paid (every split
+        // was Paid), one split refunding pulls it back to
+        // Unpaid — "fully paid" is no longer a true statement
+        // about the order once any part of that payment reverses.
+        refundOrder = await _db.Set<Order>()
+            .FirstOrDefaultAsync(item => item.Id == split.OrderId && item.TenantId == tenantId, ct);
+        if (refundOrder?.PaymentStatus == PaymentStatus.Paid)
+            refundOrder.PaymentStatus = PaymentStatus.Unpaid;
 
         await _db.SaveChangesAsync(ct);
-        if (_accountingService is not null)
+        if (_accountingService is null)
+            return new RefundOperationResult(true, "Refund completed; Finance journal requires reconciliation.", true);
+        var draft = await _accountingService.CreateRefundDraftAsync(payment, refundOrder?.VenueId, ct);
+        if (!draft.Success)
+            _logger?.LogError("Could not create split refund draft journal for payment {PaymentId}: {Error}", payment.Id, draft.Error);
+        return new RefundOperationResult(true, draft.Error, !draft.Success);
+    }
+
+    public async Task<RefundOperationResult> RecordManualRefundAsync(
+        Guid paymentId,
+        string refundMethod,
+        string reference,
+        CancellationToken ct)
+    {
+        if (_tenantContext.TenantId is not Guid tenantId)
+            return new RefundOperationResult(false, "No tenant resolved for this request.");
+        var method = refundMethod?.Trim().ToLowerInvariant() ?? string.Empty;
+        if (method is not ("cash" or "bank" or "bank_transfer"))
+            return new RefundOperationResult(false, "Refund method must be cash or bank transfer.");
+        var normalizedReference = reference?.Trim() ?? string.Empty;
+        if (normalizedReference.Length is < 1 or > 120)
+            return new RefundOperationResult(false, "Refund reference must contain 1 to 120 characters.");
+
+        var payment = await _db.Payments.FirstOrDefaultAsync(item =>
+            item.TenantId == tenantId && item.Id == paymentId, ct);
+        if (payment is null)
+            return new RefundOperationResult(false, "Payment not found.");
+        if (payment.Status == PaymentRecordStatus.Refunded)
         {
-            var draft = await _accountingService.CreateRefundDraftAsync(payment, refundOrder?.VenueId, ct);
-            if (!draft.Success)
-                _logger?.LogError("Could not create split refund draft journal for payment {PaymentId}: {Error}", payment.Id, draft.Error);
+            if (!string.Equals(payment.RefundPaymentMethod, method, StringComparison.Ordinal)
+                || !string.Equals(payment.RefundReference, normalizedReference, StringComparison.Ordinal))
+                return new RefundOperationResult(false, "This payment was already refunded with a different method or reference.");
         }
-        return new RefundOperationResult(true, null);
+        else
+        {
+            if (payment.Status != PaymentRecordStatus.Succeeded)
+                return new RefundOperationResult(false, $"Only succeeded payments can be refunded; this payment is {payment.Status}.");
+            payment.Status = PaymentRecordStatus.Refunded;
+            payment.RefundedAt = DateTimeOffset.UtcNow;
+            payment.RefundPaymentMethod = method;
+            payment.RefundReference = normalizedReference;
+
+            var order = await _db.Orders.FirstOrDefaultAsync(item =>
+                item.Id == payment.OrderId && item.TenantId == tenantId, ct);
+            if (payment.OrderSplitId is Guid splitId)
+            {
+                var split = await _db.OrderSplits.FirstOrDefaultAsync(item =>
+                    item.Id == splitId && item.TenantId == tenantId && item.OrderId == payment.OrderId, ct);
+                if (split is null)
+                    return new RefundOperationResult(false, "The paid order split was not found.");
+                split.PaymentStatus = SplitPaymentStatus.Refunded;
+                if (order?.PaymentStatus == PaymentStatus.Paid)
+                    order.PaymentStatus = PaymentStatus.Unpaid;
+            }
+            else if (order is not null)
+            {
+                order.PaymentStatus = PaymentStatus.Refunded;
+            }
+            await _db.SaveChangesAsync(ct);
+        }
+
+        if (_accountingService is null)
+            return new RefundOperationResult(true, "Manual refund recorded; Finance journal requires reconciliation.", true);
+        var refundVenueId = await _db.Orders.AsNoTracking()
+            .Where(item => item.Id == payment.OrderId && item.TenantId == tenantId)
+            .Select(item => (Guid?)item.VenueId)
+            .FirstOrDefaultAsync(ct);
+        var journal = await _accountingService.CreateRefundDraftAsync(payment, refundVenueId, ct);
+        if (!journal.Success)
+            _logger?.LogError("Manual refund for payment {PaymentId} was recorded, but its Finance journal failed: {Error}", payment.Id, journal.Error);
+        return new RefundOperationResult(true, journal.Error, !journal.Success);
     }
 }

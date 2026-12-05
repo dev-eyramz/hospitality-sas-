@@ -14,8 +14,7 @@ const statusBadge: Record<string, string> = {
 
 export function PaymentsPage() {
   const { user } = useAuth();
-  const canRefund = user?.role === 'Owner' || user?.role === 'Manager'
-    || user?.jobRoles.includes('RestaurantOperations') === true;
+  const canRefund = user?.role === 'Owner' || user?.role === 'Manager';
   const { data: payments, loading, error, refresh } = useApi(
     () => paymentsApi.list(),
     []
@@ -24,23 +23,53 @@ export function PaymentsPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [processing, setProcessing] = useState<string | null>(null);
   const [detailPayment, setDetailPayment] = useState<string | null>(null);
+  const [manualRefundPayment, setManualRefundPayment] = useState<string | null>(null);
+  const [manualRefundMethod, setManualRefundMethod] = useState<'cash' | 'bank_transfer'>('cash');
+  const [manualRefundReference, setManualRefundReference] = useState('');
   const { data: paymentDetail, loading: detailLoading } = useApi(
     () => detailPayment ? paymentsApi.get(detailPayment) : Promise.resolve(null),
     [detailPayment]
   );
   const [statusFilter, setStatusFilter] = useState('all');
 
-  const handleRefund = async (orderId: string) => {
+  const handleRefund = async (payment: { id: string; orderId: string; orderSplitId: string | null }) => {
     if (!await confirmAction('Are you sure you want to refund this payment?')) return;
-    setProcessing(orderId);
+    setProcessing(payment.id);
     setFormError(null);
     try {
-      await paymentsApi.refund(orderId);
-      setSuccessMsg('Payment refunded successfully');
+      const result = payment.orderSplitId
+        ? await paymentsApi.refundSplit(payment.orderSplitId)
+        : await paymentsApi.refund(payment.orderId);
+      setSuccessMsg(result.accountingPending
+        ? `Payment refunded. Finance journal pending: ${result.warning || 'reconcile accounting.'}`
+        : 'Payment refunded successfully');
       setTimeout(() => setSuccessMsg(null), 3000);
       refresh();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to process refund');
+    } finally {
+      setProcessing(null);
+    }
+  };
+
+  const handleManualRefund = async () => {
+    if (!manualRefundPayment || !manualRefundReference.trim()) return;
+    setProcessing(manualRefundPayment);
+    setFormError(null);
+    try {
+      const result = await paymentsApi.recordManualRefund(manualRefundPayment, {
+        paymentMethod: manualRefundMethod,
+        reference: manualRefundReference.trim(),
+      });
+      setManualRefundPayment(null);
+      setManualRefundReference('');
+      setSuccessMsg(result.accountingPending
+        ? `Refund recorded. Finance journal pending: ${result.warning || 'reconcile accounting.'}`
+        : 'Refund recorded and reconciled.');
+      setTimeout(() => setSuccessMsg(null), 5000);
+      refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to record manual refund');
     } finally {
       setProcessing(null);
     }
@@ -106,9 +135,18 @@ export function PaymentsPage() {
                   <td className="px-6 py-4 flex gap-1 justify-end">
                     <button onClick={() => setDetailPayment(p.id)} className="btn-ghost text-xs py-1.5 flex items-center gap-0.5"><Eye size={10} /> Detail</button>
                     {canRefund && p.status === 'Succeeded' && (
-                      <button onClick={() => handleRefund(p.orderId)} disabled={processing === p.orderId} className="btn-ghost text-xs py-1.5 text-red-600">
-                        {processing === p.orderId ? '...' : 'Refund'}
-                      </button>
+                      <>
+                        <button onClick={() => handleRefund(p)} disabled={processing === p.id} className="btn-ghost text-xs py-1.5 text-red-600">
+                          {processing === p.id ? '...' : 'Provider refund'}
+                        </button>
+                        <button
+                          onClick={() => { setManualRefundPayment(p.id); setManualRefundReference(''); }}
+                          disabled={processing === p.id}
+                          className="btn-ghost text-xs py-1.5 text-amber-700"
+                        >
+                          Cash/bank refund
+                        </button>
+                      </>
                     )}
                   </td>
                 </tr>
@@ -129,6 +167,15 @@ export function PaymentsPage() {
                 <div><p className="text-xs text-gray-500 mb-1">Intent ID</p><p className="text-sm font-mono">{paymentDetail.providerPaymentIntentId?.slice(0, 16) ?? '—'}</p></div>
                 <div><p className="text-xs text-gray-500 mb-1">Amount</p><p className="text-sm font-bold">{formatMoney(paymentDetail.amount, paymentDetail.currency)}</p></div>
                 <div><p className="text-xs text-gray-500 mb-1">Status</p><span className={`badge ${statusBadge[paymentDetail.status] ?? 'bg-gray-100 text-gray-700'}`}>{paymentDetail.status}</span></div>
+                <div><p className="text-xs text-gray-500 mb-1">Payment method</p><p className="text-sm">{paymentDetail.paymentMethod || '—'}</p></div>
+                <div><p className="text-xs text-gray-500 mb-1">Finance sale journal</p><p className="text-sm">{paymentDetail.journalEntryId ? 'Linked' : 'Pending reconciliation'}</p></div>
+                {paymentDetail.status === 'Refunded' && (
+                  <>
+                    <div><p className="text-xs text-gray-500 mb-1">Refund method</p><p className="text-sm">{paymentDetail.refundPaymentMethod || '—'}</p></div>
+                    <div><p className="text-xs text-gray-500 mb-1">Finance refund journal</p><p className="text-sm">{paymentDetail.refundJournalEntryId ? 'Linked' : 'Pending reconciliation'}</p></div>
+                    <div><p className="text-xs text-gray-500 mb-1">Refund reference</p><p className="text-sm">{paymentDetail.refundReference || '—'}</p></div>
+                  </>
+                )}
                 <div><p className="text-xs text-gray-500 mb-1">Created</p><p className="text-sm">{new Date(paymentDetail.createdAt).toLocaleString()}</p></div>
                 <div><p className="text-xs text-gray-500 mb-1">Succeeded</p><p className="text-sm">{paymentDetail.succeededAt ? new Date(paymentDetail.succeededAt).toLocaleString() : '—'}</p></div>
               </div>
@@ -148,6 +195,28 @@ export function PaymentsPage() {
           ) : (
             <EmptyState title="Not found" description="Payment details could not be loaded" />
           )}
+        </Modal>
+      )}
+      {manualRefundPayment && (
+        <Modal onClose={() => setManualRefundPayment(null)} title="Record Cash or Bank Refund">
+          <div className="space-y-4">
+            <p className="text-sm text-gray-600">Confirm only after the customer has actually received the refund. This updates the payment record and Finance journal.</p>
+            <label className="block text-sm font-medium text-gray-700">Refund method
+              <select value={manualRefundMethod} onChange={event => setManualRefundMethod(event.target.value as 'cash' | 'bank_transfer')} className="input-field mt-1">
+                <option value="cash">Cash</option>
+                <option value="bank_transfer">Bank transfer</option>
+              </select>
+            </label>
+            <label className="block text-sm font-medium text-gray-700">Refund reference *
+              <input required maxLength={120} value={manualRefundReference} onChange={event => setManualRefundReference(event.target.value)} className="input-field mt-1" />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setManualRefundPayment(null)} className="btn-secondary">Cancel</button>
+              <button onClick={handleManualRefund} disabled={processing !== null || !manualRefundReference.trim()} className="btn-primary">
+                {processing ? 'Recording…' : 'Record refund'}
+              </button>
+            </div>
+          </div>
         </Modal>
       )}
     </div>

@@ -127,6 +127,7 @@ interface CreditTopUp {
   failureReason: string | null;
   createdAt: string;
   succeededAt: string | null;
+  accountingPending: boolean;
 }
 
 interface TopUpResult {
@@ -135,6 +136,8 @@ interface TopUpResult {
   clientSecret: string | null;
   redirectHtml: string | null;
   error: string | null;
+  accountingPending: boolean;
+  accountingWarning: string | null;
 }
 
 type WorkspaceTab = 'contract' | 'members' | 'orders' | 'links' | 'credit';
@@ -501,6 +504,7 @@ export function EntityAdminWorkspace({
         failureReason: null,
         createdAt: new Date().toISOString(),
         succeededAt: payment.status === 'SUCCEEDED' ? new Date().toISOString() : null,
+        accountingPending: payment.accountingPending,
       }, ...current]);
       setTopUpForm(current => ({
         ...current,
@@ -789,7 +793,7 @@ export function EntityAdminWorkspace({
                           <td className="whitespace-nowrap px-3 py-3">{new Date(item.createdAt).toLocaleString()}</td>
                           <td className="whitespace-nowrap px-3 py-3 text-right">{item.currency} {item.amount.toFixed(2)}</td>
                           <td className="px-3 py-3">{item.status}</td>
-                          <td className="px-3 py-3">{item.failureReason || (item.status === 'PENDING' ? 'Awaiting provider confirmation' : item.status === 'SUCCEEDED' ? "Applied to this institution's meal account" : '—')}</td>
+                          <td className="px-3 py-3">{item.failureReason || (item.status === 'PENDING' ? 'Awaiting provider confirmation' : item.status === 'SUCCEEDED' && item.accountingPending ? 'Payment applied; Finance journal pending reconciliation' : item.status === 'SUCCEEDED' ? "Applied to this institution's meal account" : '—')}</td>
                         </tr>
                       ))}
                       {topUps.length === 0 && <tr><td colSpan={4} className="px-3 py-8 text-center text-gray-600">No top-ups yet.</td></tr>}

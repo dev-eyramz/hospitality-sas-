@@ -400,6 +400,8 @@ public class TenantPaymentAccountMapping : IMustHaveTenant
     public Guid? CostOfGoodsSoldAccountId { get; set; }
     public Guid? CashTenderAccountId { get; set; }
     public Guid? BankTenderAccountId { get; set; }
+    public Guid? ReservationDepositLiabilityAccountId { get; set; }
+    public Guid? GiftCardLiabilityAccountId { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }
 

@@ -57,7 +57,7 @@ public sealed class ContractInvoiceService
                 && order.ContractEntityId == entityId
                 && order.MealDate >= request.PeriodFrom
                 && order.MealDate <= request.PeriodTo
-                && order.Status != "CANCELLED"
+                && order.Status == "SERVED"
                 && !_db.EntityInvoiceMealOrders.Any(link =>
                     link.TenantId == tenantId && link.MealOrderId == order.Id))
             .OrderBy(order => order.MealDate)

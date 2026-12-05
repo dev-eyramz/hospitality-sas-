@@ -510,6 +510,8 @@ function DepositModal({ entityId, currency, onClose, onDeposited }: { entityId: 
   });
   const [topUpId, setTopUpId] = useState('');
   const [topUpStatus, setTopUpStatus] = useState('');
+  const [accountingPending, setAccountingPending] = useState(false);
+  const [accountingWarning, setAccountingWarning] = useState('');
   const [redirectHtml, setRedirectHtml] = useState('');
   const [redirectUrl, setRedirectUrl] = useState('');
   const [loadingPartners, setLoadingPartners] = useState(true);
@@ -529,10 +531,11 @@ function DepositModal({ entityId, currency, onClose, onDeposited }: { entityId: 
   useEffect(() => {
     if (!topUpId || topUpStatus !== 'PENDING') return;
     const timer = window.setInterval(() => {
-      api.post<{ status: string; failureReason: string | null }>(
+      api.post<{ status: string; failureReason: string | null; accountingPending: boolean }>(
         `/meal-booking/entities/${entityId}/top-ups/${topUpId}/refresh`,
       ).then(updated => {
         setTopUpStatus(updated.status);
+        setAccountingPending(updated.accountingPending);
         if (updated.status === 'SUCCEEDED') onDeposited();
         if (updated.status === 'FAILED') setError(updated.failureReason || 'The payment provider declined the payment.');
       }).catch(err => setError(err instanceof Error ? err.message : 'Could not refresh payment status.'));
@@ -552,6 +555,8 @@ function DepositModal({ entityId, currency, onClose, onDeposited }: { entityId: 
         status: string;
         clientSecret: string | null;
         redirectHtml: string | null;
+        accountingPending: boolean;
+        accountingWarning: string | null;
       }>(`/meal-booking/entities/${entityId}/top-ups`, {
         amount: Number(form.amount),
         collectionDetails: {
@@ -568,6 +573,8 @@ function DepositModal({ entityId, currency, onClose, onDeposited }: { entityId: 
       });
       setTopUpId(payment.id);
       setTopUpStatus(payment.status);
+      setAccountingPending(payment.accountingPending);
+      setAccountingWarning(payment.accountingWarning || '');
       setRedirectUrl(payment.clientSecret || '');
       setRedirectHtml(payment.redirectHtml || '');
       setForm(current => ({ ...current, cardNumber: '', cvv: '', expiryMonth: '', expiryYear: '' }));
@@ -584,7 +591,10 @@ function DepositModal({ entityId, currency, onClose, onDeposited }: { entityId: 
         <h2 id="deposit-funds-title" className="text-lg font-bold mb-2">Collect payment</h2>
         <p className="mb-4 text-sm text-gray-600">The payer is charged by the configured Eganow payment provider. The group balance updates only after payment is verified.</p>
         {error && <p role="alert" className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-        {topUpStatus && <p role="status" className="mb-3 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">Payment status: {topUpStatus === 'PENDING' ? 'Awaiting provider confirmation' : topUpStatus}</p>}
+        {topUpStatus && <p role="status" className={`mb-3 rounded-lg p-3 text-sm ${accountingPending ? 'bg-amber-50 text-amber-900' : 'bg-blue-50 text-blue-900'}`}>
+          Payment status: {topUpStatus === 'PENDING' ? 'Awaiting provider confirmation' : topUpStatus}
+          {accountingPending && ` · Finance journal pending: ${accountingWarning || 'run reconciliation in Integrations & operations.'}`}
+        </p>}
         {redirectUrl && <a className="mb-3 inline-flex text-sm font-medium text-blue-700 underline" href={redirectUrl} target="_blank" rel="noreferrer">Continue to secure payment</a>}
         {redirectHtml && <iframe title="Secure payment verification" sandbox="allow-forms allow-scripts allow-top-navigation-by-user-activation" srcDoc={redirectHtml} className="mb-3 h-72 w-full rounded-md border" />}
         <form onSubmit={handleSubmit} className="space-y-3">

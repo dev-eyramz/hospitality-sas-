@@ -661,6 +661,8 @@ function PaymentAccountsPanel() {
     useApi(() => venuesApi.list());
   const { data: accountingMapping, error: accountingMappingError, refresh: refreshAccountingMapping } =
     useApi(() => tenantPaymentAccountsApi.accountingMapping());
+  const { data: mealAccountingMapping, error: mealAccountingMappingError, refresh: refreshMealAccountingMapping } =
+    useApi(() => tenantPaymentAccountsApi.mealBookingAccountingMapping());
   const { data: financeAccounts, loading: financeAccountsLoading } =
     useApi(() => financeApi.accounts());
   const shownAccount: TenantPaymentAccountDto | null = account ?? null;
@@ -696,6 +698,14 @@ function PaymentAccountsPanel() {
     costOfGoodsSoldAccountId: '',
     cashTenderAccountId: '',
     bankTenderAccountId: '',
+    reservationDepositLiabilityAccountId: '',
+    giftCardLiabilityAccountId: '',
+  });
+  const [mealMappingForm, setMealMappingForm] = useState({
+    collectionAccountId: '',
+    prepaidLiabilityAccountId: '',
+    receivableAccountId: '',
+    mealRevenueAccountId: '',
   });
   const [mappingBusy, setMappingBusy] = useState(false);
   const nonSalaryBeneficiaries = beneficiaries?.filter(item => item.category.toLowerCase() !== 'salary') ?? [];
@@ -719,8 +729,20 @@ function PaymentAccountsPanel() {
       costOfGoodsSoldAccountId: accountingMapping.costOfGoodsSoldAccountId ?? '',
       cashTenderAccountId: accountingMapping.cashTenderAccountId ?? '',
       bankTenderAccountId: accountingMapping.bankTenderAccountId ?? '',
+      reservationDepositLiabilityAccountId: accountingMapping.reservationDepositLiabilityAccountId ?? '',
+      giftCardLiabilityAccountId: accountingMapping.giftCardLiabilityAccountId ?? '',
     });
   }, [accountingMapping]);
+
+  useEffect(() => {
+    if (!mealAccountingMapping) return;
+    setMealMappingForm({
+      collectionAccountId: mealAccountingMapping.collectionAccountId ?? '',
+      prepaidLiabilityAccountId: mealAccountingMapping.prepaidLiabilityAccountId ?? '',
+      receivableAccountId: mealAccountingMapping.receivableAccountId ?? '',
+      mealRevenueAccountId: mealAccountingMapping.mealRevenueAccountId ?? '',
+    });
+  }, [mealAccountingMapping]);
 
   useEffect(() => {
     const firstBeneficiary = activeBeneficiaries[0];
@@ -760,6 +782,14 @@ function PaymentAccountsPanel() {
     { key: 'costOfGoodsSoldAccountId', label: 'Cost of goods sold', accepts: (account: FinanceAccountDto) => account.accountType === 'Expense' && account.normalBalance === 'Debit' },
     { key: 'cashTenderAccountId', label: 'Cash tender asset', accepts: (account: FinanceAccountDto) => account.accountType === 'Asset' && account.normalBalance === 'Debit' },
     { key: 'bankTenderAccountId', label: 'Bank transfer tender asset', accepts: (account: FinanceAccountDto) => account.accountType === 'Asset' && account.normalBalance === 'Debit' },
+    { key: 'reservationDepositLiabilityAccountId', label: 'Table reservation deposit liability', accepts: (account: FinanceAccountDto) => account.accountType === 'Liability' && account.normalBalance === 'Credit' },
+    { key: 'giftCardLiabilityAccountId', label: 'Gift-card liability', accepts: (account: FinanceAccountDto) => account.accountType === 'Liability' && account.normalBalance === 'Credit' },
+  ] as const;
+  const mealMappingFields = [
+    { key: 'collectionAccountId', label: 'Meal payment collection asset', accepts: (account: FinanceAccountDto) => account.accountType === 'Asset' && account.normalBalance === 'Debit' },
+    { key: 'prepaidLiabilityAccountId', label: 'Prepaid meal-credit liability', accepts: (account: FinanceAccountDto) => account.accountType === 'Liability' && account.normalBalance === 'Credit' },
+    { key: 'receivableAccountId', label: 'Postpaid meal receivable', accepts: (account: FinanceAccountDto) => account.accountType === 'Asset' && account.normalBalance === 'Debit' },
+    { key: 'mealRevenueAccountId', label: 'Meal service revenue', accepts: (account: FinanceAccountDto) => account.accountType === 'Revenue' && account.normalBalance === 'Credit' },
   ] as const;
 
   const sync = async () => {
@@ -965,7 +995,8 @@ function PaymentAccountsPanel() {
     setMessage('');
     try {
       await tenantPaymentAccountsApi.updateAccountingMapping(mappingForm);
-      await refreshAccountingMapping();
+      await tenantPaymentAccountsApi.updateMealBookingAccountingMapping(mealMappingForm);
+      await Promise.all([refreshAccountingMapping(), refreshMealAccountingMapping()]);
       const result = await tenantPaymentAccountsApi.reconcileAccounting();
       setMessage(`${result.journalsCreated} journal${result.journalsCreated === 1 ? '' : 's'} created or posted.`);
       if (result.errors.length)
@@ -990,6 +1021,7 @@ function PaymentAccountsPanel() {
       {actionError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{actionError}</p>}
       {venuesError && <ErrorBanner error={venuesError} />}
       {accountingMappingError && <ErrorBanner error={accountingMappingError} onRetry={refreshAccountingMapping} />}
+      {mealAccountingMappingError && <ErrorBanner error={mealAccountingMappingError} onRetry={refreshMealAccountingMapping} />}
       {loading && !shownAccount ? <LoadingSpinner message="Loading payment account..." /> : error && !accountError ? <ErrorBanner error={error} onRetry={refresh} /> : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1040,10 +1072,10 @@ function PaymentAccountsPanel() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 className="font-semibold text-gray-900">Accounting mappings</h3>
-            <p className="mt-1 text-sm text-gray-600">Set provider clearing, sales, tax, tips, discounts, inventory, and tender accounts here. Verified payment journal posting follows the tenant policy in Finance settings.</p>
+            <p className="mt-1 text-sm text-gray-600">Set provider clearing, sales, tax, tips, discounts, inventory, tender, reservation-deposit, gift-card, and meal-service accounts here. Verified payment journal posting follows the tenant policy in Finance settings.</p>
             <p className="mt-1 text-xs text-gray-500">The provider fee account is reserved for fee amounts returned by Eganow; fees are not estimated.</p>
           </div>
-          <button type="submit" className={buttonClass} disabled={mappingBusy || financeAccountsLoading || mappingFields.some(field => !mappingForm[field.key])}>
+          <button type="submit" className={buttonClass} disabled={mappingBusy || financeAccountsLoading || mappingFields.some(field => !mappingForm[field.key]) || mealMappingFields.some(field => !mealMappingForm[field.key])}>
             {mappingBusy ? 'Saving…' : 'Save mappings'}
           </button>
         </div>
@@ -1060,6 +1092,34 @@ function PaymentAccountsPanel() {
                     required
                     value={mappingForm[field.key]}
                     onChange={event => setMappingForm(current => ({ ...current, [field.key]: event.target.value }))}
+                  >
+                    <option value="">Select a Finance account</option>
+                    {options.map(account => (
+                      <option key={account.id} value={account.id}>{account.code} · {account.name}</option>
+                    ))}
+                  </select>
+                </label>
+              );
+            })}
+          </div>
+        )}
+        <div className="border-t border-gray-200 pt-4">
+          <h4 className="font-medium text-gray-900">Group meal contract accounting</h4>
+          <p className="mt-1 text-sm text-gray-600">Top-ups debit the collection asset and credit prepaid liability. Served meals recognize revenue against prepaid liability or receivables; paid postpaid invoices clear receivables.</p>
+        </div>
+        {financeAccountsLoading ? <LoadingSpinner message="Loading chart of accounts..." /> : (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            {mealMappingFields.map(field => {
+              const options = (financeAccounts ?? []).filter(account =>
+                account.isActive && account.venueId === null && field.accepts(account));
+              return (
+                <label key={field.key} className="text-sm font-medium text-gray-700">
+                  {field.label}
+                  <select
+                    className={`${inputClass} mt-1`}
+                    required
+                    value={mealMappingForm[field.key]}
+                    onChange={event => setMealMappingForm(current => ({ ...current, [field.key]: event.target.value }))}
                   >
                     <option value="">Select a Finance account</option>
                     {options.map(account => (
@@ -1095,6 +1155,7 @@ function PaymentAccountsPanel() {
           </button>
         </div>
         {accountingMapping && <p className="text-xs text-gray-500">Mappings last saved {formatDate(accountingMapping.updatedAt)}. Review transaction journals and any reconciliation errors in Finance.</p>}
+        {mealAccountingMapping?.updatedAt && <p className="text-xs text-gray-500">Meal accounting mappings last saved {formatDate(mealAccountingMapping.updatedAt)}.</p>}
       </form>
       <section className="card space-y-4 p-5">
         <div>

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using HospitalitySaaS.Application.Finance;
 using HospitalitySaaS.Application.Hotel;
 using HospitalitySaaS.Domain.Entities;
 using HospitalitySaaS.Application.Payments;
@@ -85,6 +86,7 @@ public sealed class BookingPaymentService
     private readonly IPaymentGatewayFactory _gatewayFactory;
     private readonly HotelDepositAccountingService _hotelDepositAccounting;
     private readonly HotelFolioService _hotelFolioService;
+    private readonly PaymentAccountingService? _paymentAccountingService;
     private readonly IDataProtector _accountNumberProtector;
 
     public BookingPaymentService(
@@ -93,13 +95,15 @@ public sealed class BookingPaymentService
         IPaymentGatewayFactory gatewayFactory,
         HotelDepositAccountingService hotelDepositAccounting,
         HotelFolioService hotelFolioService,
-        IDataProtectionProvider dataProtectionProvider)
+        IDataProtectionProvider dataProtectionProvider,
+        PaymentAccountingService? paymentAccountingService = null)
     {
         _db = db;
         _tenantContext = tenantContext;
         _gatewayFactory = gatewayFactory;
         _hotelDepositAccounting = hotelDepositAccounting;
         _hotelFolioService = hotelFolioService;
+        _paymentAccountingService = paymentAccountingService;
         _accountNumberProtector = dataProtectionProvider.CreateProtector("HospitalitySaaS.BookingPayments.AccountNumber.v1");
     }
 
@@ -371,6 +375,12 @@ public sealed class BookingPaymentService
             depositAmount = serviceTotal;
         if (settings.TableDepositEnabled && depositAmount <= 0)
             return new(false, "The selected package and deposit settings produce no payable deposit.", reservationId);
+        if (settings.TableDepositEnabled && _paymentAccountingService is not null)
+        {
+            var accountingError = await _paymentAccountingService.ValidateTableReservationDepositSetupAsync(currency, ct);
+            if (accountingError is not null)
+                return new(false, accountingError, reservationId);
+        }
 
         reservation.ServicePackageId = package?.Id;
         reservation.ServicePackageSnapshotJson = snapshotJson;
@@ -415,7 +425,7 @@ public sealed class BookingPaymentService
             CurrencyCode = currency,
             Status = BookingPaymentAttemptStatus.Pending,
             HoldExpiresAt = holdExpiresAt,
-            NoShowFeeAmount = reservation.NoShowFeeAmount,
+            NoShowFeeAmount = CalculateAttemptNoShowFee(reservation, depositAmount),
             CreatedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow
         };
@@ -507,8 +517,15 @@ public sealed class BookingPaymentService
             return new(false, "No matching booking payment attempt.");
         if (attempt.Status is not (BookingPaymentAttemptStatus.Pending or BookingPaymentAttemptStatus.Expired
             or BookingPaymentAttemptStatus.Failed))
+        {
+            if (attempt.BookingType == BookingPaymentType.TableReservation
+                && attempt.Status is BookingPaymentAttemptStatus.Succeeded or BookingPaymentAttemptStatus.ManualRefundDue
+                && attempt.JournalEntryId is null
+                && _paymentAccountingService is not null)
+                await _paymentAccountingService.CreateTableReservationDepositJournalAsync(attempt.Id, ct);
             return new(true, null, attempt.ReservationId ?? attempt.HotelReservationId,
                 attempt.Id, attempt.Amount, attempt.CurrencyCode, Status: attempt.Status.ToString());
+        }
         if (paymentEvent.Type == WebhookEventType.Unknown)
             return new(true, null, attempt.ReservationId ?? attempt.HotelReservationId,
                 attempt.Id, attempt.Amount, attempt.CurrencyCode, Status: attempt.Status.ToString());
@@ -546,6 +563,9 @@ public sealed class BookingPaymentService
             attempt.RefundFailureReason = "Payment succeeded after the booking hold was released; refund the customer manually.";
             attempt.UpdatedAt = DateTimeOffset.UtcNow;
             await _db.SaveChangesAsync(ct);
+            if (attempt.BookingType == BookingPaymentType.TableReservation
+                && _paymentAccountingService is not null)
+                await _paymentAccountingService.CreateTableReservationDepositJournalAsync(attempt.Id, ct);
             return new(true, null, attempt.ReservationId ?? attempt.HotelReservationId,
                 attempt.Id, attempt.Amount, attempt.CurrencyCode, Status: attempt.Status.ToString());
         }
@@ -558,7 +578,7 @@ public sealed class BookingPaymentService
             if (reservation is null)
                 return new(false, "The paid table reservation no longer exists.", reservationId, attempt.Id);
             reservation.Status = ReservationStatus.Confirmed;
-            reservation.DepositCollectedAmount = attempt.Amount;
+            reservation.DepositCollectedAmount += attempt.Amount;
             reservation.PaymentHoldExpiresAt = null;
         }
         else if (attempt.HotelReservationId is Guid hotelReservationId)
@@ -574,8 +594,13 @@ public sealed class BookingPaymentService
         attempt.Status = BookingPaymentAttemptStatus.Succeeded;
         attempt.SucceededAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);
-        return new(true, null, attempt.ReservationId ?? attempt.HotelReservationId,
-            attempt.Id, attempt.Amount, attempt.CurrencyCode, Status: attempt.Status.ToString());
+        var accountingError = attempt.BookingType == BookingPaymentType.TableReservation
+            && _paymentAccountingService is not null
+                ? (await _paymentAccountingService.CreateTableReservationDepositJournalAsync(attempt.Id, ct)).Error
+                : null;
+        return new(true, accountingError, attempt.ReservationId ?? attempt.HotelReservationId,
+            attempt.Id, attempt.Amount, attempt.CurrencyCode,
+            Status: attempt.Status.ToString());
     }
 
     public async Task<(bool Success, string? Error)> ProcessTableNoShowAsync(
@@ -583,42 +608,188 @@ public sealed class BookingPaymentService
         CancellationToken ct)
     {
         var tenantId = RequireTenantId();
-        var attempt = await _db.BookingPaymentAttempts
+        var reservationExists = await _db.Reservations.AsNoTracking()
+            .AnyAsync(item => item.Id == reservationId && item.TenantId == tenantId, ct);
+        if (!reservationExists)
+            return (false, "Reservation not found.");
+        var attempts = await _db.BookingPaymentAttempts
             .Where(item => item.TenantId == tenantId && item.ReservationId == reservationId
                 && item.Status == BookingPaymentAttemptStatus.Succeeded)
-            .OrderByDescending(item => item.SucceededAt)
-            .FirstOrDefaultAsync(ct);
-        if (attempt is null)
+            .OrderBy(item => item.CreatedAt)
+            .ToListAsync(ct);
+        if (attempts.Count == 0)
             return (true, null);
 
-        var reservation = await _db.Reservations
-            .FirstOrDefaultAsync(item => item.Id == reservationId && item.TenantId == tenantId, ct);
-        if (reservation is null)
-            return (false, "Reservation not found.");
-        var refundAmount = decimal.Round(Math.Max(0, attempt.Amount - attempt.NoShowFeeAmount), 2);
-        if (refundAmount <= 0)
-            return (true, null);
-
-        var gateway = await GetGatewayAsync(tenantId, attempt.Provider, ct);
-        var refund = await gateway.RefundAsync(attempt.ProviderPaymentIntentId!, refundAmount, ct);
-        attempt.RefundAmount = refundAmount;
-        attempt.UpdatedAt = DateTimeOffset.UtcNow;
-        if (refund.Success)
+        var warnings = new List<string>();
+        if (_paymentAccountingService is null)
+            warnings.Add("Finance accounting is unavailable; reservation deposit and refund journals require reconciliation.");
+        foreach (var attempt in attempts)
         {
-            attempt.Status = BookingPaymentAttemptStatus.Refunded;
-            attempt.RefundReference = attempt.ProviderPaymentIntentId;
-            attempt.RefundedAt = DateTimeOffset.UtcNow;
-            attempt.RefundFailureReason = null;
+            var refundAmount = decimal.Round(Math.Max(0m, attempt.Amount - attempt.NoShowFeeAmount), 2);
+            if (refundAmount <= 0m)
+            {
+                attempt.RefundAmount = 0m;
+                attempt.Status = BookingPaymentAttemptStatus.Refunded;
+                attempt.RefundedAt = DateTimeOffset.UtcNow;
+                attempt.UpdatedAt = DateTimeOffset.UtcNow;
+                await _db.SaveChangesAsync(ct);
+                var deposit = _paymentAccountingService is null
+                    ? null
+                    : await _paymentAccountingService.CreateTableReservationDepositJournalAsync(attempt.Id, ct);
+                var retainedFeeJournal = _paymentAccountingService is null
+                    ? null
+                    : await _paymentAccountingService.CreateTableReservationRefundJournalAsync(
+                        attempt.Id, "provider", 0m, "table_reservation_refund", ct);
+                if (deposit is { Success: false })
+                    warnings.Add($"Deposit {attempt.Id}: Finance journal pending: {deposit.Error}");
+                if (retainedFeeJournal is { Success: false })
+                    warnings.Add($"No-show fee {attempt.Id}: Finance journal pending: {retainedFeeJournal.Error}");
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(attempt.ProviderPaymentIntentId))
+            {
+                attempt.Status = BookingPaymentAttemptStatus.ManualRefundDue;
+                attempt.RefundAmount = refundAmount;
+                attempt.RefundFailureReason = "Provider payment reference is missing; record the refund manually.";
+                attempt.UpdatedAt = DateTimeOffset.UtcNow;
+                await _db.SaveChangesAsync(ct);
+                var deposit = _paymentAccountingService is null
+                    ? null
+                    : await _paymentAccountingService.CreateTableReservationDepositJournalAsync(attempt.Id, ct);
+                var feeJournal = _paymentAccountingService is null
+                    ? null
+                    : await _paymentAccountingService.CreateTableReservationNoShowFeeJournalAsync(attempt.Id, ct);
+                if (deposit is { Success: false })
+                    warnings.Add($"Deposit {attempt.Id}: Finance journal pending: {deposit.Error}");
+                if (feeJournal is { Success: false })
+                    warnings.Add($"No-show fee {attempt.Id}: Finance journal pending: {feeJournal.Error}");
+                warnings.Add($"Automatic refund of {refundAmount:0.00} {attempt.CurrencyCode} could not be attempted; record it manually because the provider payment reference is missing.");
+                continue;
+            }
+
+            var gateway = await GetGatewayAsync(tenantId, attempt.Provider, ct);
+            var refund = await gateway.RefundAsync(attempt.ProviderPaymentIntentId, refundAmount, ct);
+            attempt.RefundAmount = refundAmount;
+            attempt.UpdatedAt = DateTimeOffset.UtcNow;
+            if (refund.Success)
+            {
+                attempt.Status = BookingPaymentAttemptStatus.Refunded;
+                attempt.RefundReference = attempt.ProviderPaymentIntentId;
+                attempt.RefundedAt = DateTimeOffset.UtcNow;
+                attempt.RefundFailureReason = null;
+            }
+            else
+            {
+                attempt.Status = BookingPaymentAttemptStatus.ManualRefundDue;
+                attempt.RefundFailureReason = refund.Error ?? "Provider did not confirm the refund.";
+            }
+            await _db.SaveChangesAsync(ct);
+
+            var depositJournal = _paymentAccountingService is null
+                ? null
+                : await _paymentAccountingService.CreateTableReservationDepositJournalAsync(attempt.Id, ct);
+            var accounting = _paymentAccountingService is null
+                ? null
+                : refund.Success
+                    ? await _paymentAccountingService.CreateTableReservationRefundJournalAsync(
+                        attempt.Id, "provider", refundAmount, "table_reservation_refund", ct)
+                    : await _paymentAccountingService.CreateTableReservationNoShowFeeJournalAsync(attempt.Id, ct);
+            if (depositJournal is { Success: false })
+                warnings.Add($"Deposit {attempt.Id}: Finance journal pending: {depositJournal.Error}");
+            if (accounting is { Success: false })
+                warnings.Add($"Refund or no-show fee {attempt.Id}: Finance journal pending: {accounting.Error}");
+            if (!refund.Success)
+                warnings.Add($"Automatic refund of {refundAmount:0.00} {attempt.CurrencyCode} failed; record a manual refund: {attempt.RefundFailureReason}");
         }
-        else
+        return (true, warnings.Count == 0 ? null : string.Join(" ", warnings));
+    }
+
+    public async Task<string?> MarkTableReservationCancelledForManualRefundAsync(
+        Guid reservationId,
+        CancellationToken ct)
+    {
+        var tenantId = RequireTenantId();
+        var attempts = await _db.BookingPaymentAttempts
+            .Where(item => item.TenantId == tenantId && item.ReservationId == reservationId
+                && item.Status == BookingPaymentAttemptStatus.Succeeded)
+            .ToListAsync(ct);
+        if (attempts.Count == 0)
+            return null;
+
+        foreach (var attempt in attempts)
         {
             attempt.Status = BookingPaymentAttemptStatus.ManualRefundDue;
-            attempt.RefundFailureReason = refund.Error ?? "Provider did not confirm the refund.";
+            attempt.RefundAmount = attempt.Amount;
+            attempt.RefundFailureReason = "Reservation cancelled; record the customer refund manually.";
+            attempt.UpdatedAt = DateTimeOffset.UtcNow;
         }
         await _db.SaveChangesAsync(ct);
-        return refund.Success
-            ? (true, null)
-            : (true, $"Automatic refund could not be completed. Manual refund of {refundAmount:0.00} {attempt.CurrencyCode} is required: {attempt.RefundFailureReason}");
+        return "Reservation cancelled. Record the full deposit refund for each successful payment attempt.";
+    }
+
+    public async Task<string?> SettleCompletedTableReservationAsync(
+        Guid reservationId,
+        CancellationToken ct)
+    {
+        var tenantId = RequireTenantId();
+        var attempts = await _db.BookingPaymentAttempts.AsNoTracking()
+            .Where(item => item.TenantId == tenantId && item.ReservationId == reservationId
+                && item.Status == BookingPaymentAttemptStatus.Succeeded)
+            .OrderBy(item => item.CreatedAt)
+            .Select(item => item.Id)
+            .ToListAsync(ct);
+        var errors = new List<string>();
+        foreach (var attemptId in attempts)
+        {
+            if (_paymentAccountingService is null)
+                return "Reservation completed, but the deposit Finance settlement is pending reconciliation.";
+            var result = await _paymentAccountingService.CreateTableReservationCompletionJournalAsync(attemptId, ct);
+            if (!result.Success)
+                errors.Add(result.Error ?? $"Could not settle deposit {attemptId}.");
+        }
+        return errors.Count == 0
+            ? null
+            : $"Reservation completed, but deposit Finance settlement is pending: {string.Join(" ", errors)}";
+    }
+
+    public async Task<(bool Success, string? Error)> RecordManualBookingRefundAsync(
+        Guid attemptId,
+        string refundMethod,
+        string reference,
+        CancellationToken ct)
+    {
+        var tenantId = RequireTenantId();
+        var attempt = await _db.BookingPaymentAttempts.FirstOrDefaultAsync(item =>
+            item.Id == attemptId && item.TenantId == tenantId, ct);
+        if (attempt is null)
+            return (false, "Booking payment attempt not found.");
+        if (attempt.Status != BookingPaymentAttemptStatus.ManualRefundDue)
+            return (false, $"A manual refund cannot be recorded for an attempt in status {attempt.Status}.");
+        if (refundMethod is not ("cash" or "bank" or "bank_transfer"))
+            return (false, "Refund method must be cash or bank transfer.");
+        if (string.IsNullOrWhiteSpace(reference) || reference.Trim().Length > 120)
+            return (false, "Enter a refund reference of 1 to 120 characters.");
+        if (attempt.RefundAmount <= 0)
+            return (false, "This booking has no outstanding refund amount.");
+        if (_paymentAccountingService is null)
+            return (false, "Finance accounting is unavailable; the manual refund was not recorded.");
+
+        var deposit = await _paymentAccountingService.CreateTableReservationDepositJournalAsync(attempt.Id, ct);
+        if (!deposit.Success)
+            return (false, $"Reservation deposit Finance journal is pending: {deposit.Error}");
+        var journal = await _paymentAccountingService.CreateTableReservationRefundJournalAsync(
+            attempt.Id, refundMethod.Trim().ToLowerInvariant(), attempt.RefundAmount, "table_reservation_manual_refund", ct);
+        if (!journal.Success)
+            return (false, journal.Error);
+
+        attempt.Status = BookingPaymentAttemptStatus.Refunded;
+        attempt.RefundReference = reference.Trim();
+        attempt.RefundedAt = DateTimeOffset.UtcNow;
+        attempt.RefundFailureReason = null;
+        attempt.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(ct);
+        return (true, null);
     }
 
     public async Task<BookingPaymentStartResult> RefreshPaymentAttemptStatusAsync(
@@ -793,6 +964,15 @@ public sealed class BookingPaymentService
 
     private static decimal CalculateAmount(string calculationType, decimal value, decimal basis) =>
         decimal.Round(calculationType == "Percentage" ? basis * value / 100m : value, 2);
+
+    private static decimal CalculateAttemptNoShowFee(Reservation reservation, decimal attemptAmount)
+    {
+        if (reservation.DepositRequiredAmount <= 0 || attemptAmount >= reservation.DepositRequiredAmount)
+            return Math.Min(reservation.NoShowFeeAmount, attemptAmount);
+        return Math.Min(
+            reservation.NoShowFeeAmount,
+            decimal.Round(reservation.NoShowFeeAmount * attemptAmount / reservation.DepositRequiredAmount, 2));
+    }
 
     private static string? NormalizeCalculationType(string value) =>
         value.Equals("Fixed", StringComparison.OrdinalIgnoreCase) ? "Fixed"

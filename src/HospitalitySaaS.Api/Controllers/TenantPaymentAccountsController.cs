@@ -53,6 +53,21 @@ public class TenantPaymentAccountsController : ControllerBase
         return result.Success ? Ok(result.Mapping) : BadRequest(new { error = result.Error });
     }
 
+    [HttpGet("meal-booking-accounting-mapping")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> GetMealBookingAccountingMapping(CancellationToken ct)
+        => Ok(await _accountingService.GetMealBookingMappingAsync(ct));
+
+    [HttpPut("meal-booking-accounting-mapping")]
+    [Authorize(Roles = "Owner,Manager")]
+    public async Task<IActionResult> UpdateMealBookingAccountingMapping(
+        [FromBody] UpdateMealBookingAccountingMappingRequest request,
+        CancellationToken ct)
+    {
+        var result = await _accountingService.UpdateMealBookingMappingAsync(request, ct);
+        return result.Success ? Ok(result.Mapping) : BadRequest(new { error = result.Error });
+    }
+
     [HttpPost("accounting/reconcile")]
     [Authorize(Roles = "Owner,Manager")]
     public async Task<IActionResult> ReconcileAccounting(CancellationToken ct)

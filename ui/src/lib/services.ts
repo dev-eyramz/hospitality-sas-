@@ -786,10 +786,10 @@ export const paymentsApi = {
     api.get<PaymentCollectionOptionsDto>('/payments/collection-options'),
 
   list: (params?: { orderId?: string; status?: string }) =>
-    api.get<{ id: string; orderId: string; provider: string; providerPaymentIntentId: string | null; amount: number; currency: string; status: string; failureReason: string | null; createdAt: string; succeededAt: string | null; refundedAt: string | null }[]>('/payments', stripUndefined(params)),
+    api.get<{ id: string; orderId: string; orderSplitId: string | null; provider: string; providerPaymentIntentId: string | null; paymentMethod: string | null; amount: number; currency: string; status: string; failureReason: string | null; createdAt: string; succeededAt: string | null; refundedAt: string | null; journalEntryId: string | null; refundJournalEntryId: string | null; refundPaymentMethod: string | null; refundReference: string | null }[]>('/payments', stripUndefined(params)),
 
   get: (id: string) =>
-    api.get<{ id: string; orderId: string; provider: string; providerPaymentIntentId: string | null; amount: number; currency: string; status: string; failureReason: string | null; createdAt: string; succeededAt: string | null; refundedAt: string | null }>(`/payments/${id}`),
+    api.get<{ id: string; orderId: string; orderSplitId: string | null; provider: string; providerPaymentIntentId: string | null; paymentMethod: string | null; amount: number; currency: string; status: string; failureReason: string | null; createdAt: string; succeededAt: string | null; refundedAt: string | null; journalEntryId: string | null; refundJournalEntryId: string | null; refundPaymentMethod: string | null; refundReference: string | null }>(`/payments/${id}`),
   refresh: (id: string) =>
     api.post<{ status: string; createdAt: string; succeededAt: string | null }>(`/payments/${id}/refresh`),
 
@@ -803,7 +803,11 @@ export const paymentsApi = {
     `/payments/orders/${orderId}/manual`, data),
 
   refund: (orderId: string) =>
-    api.post<void>(`/payments/orders/${orderId}/refund`),
+    api.post<{ accountingPending: boolean; warning?: string | null }>(`/payments/orders/${orderId}/refund`),
+  refundSplit: (splitId: string) =>
+    api.post<{ accountingPending: boolean; warning?: string | null }>(`/payments/splits/${splitId}/refund`),
+  recordManualRefund: (paymentId: string, data: { paymentMethod: 'cash' | 'bank_transfer'; reference: string }) =>
+    api.post<{ accountingPending: boolean; warning?: string | null }>(`/payments/${paymentId}/refund-manual`, data),
 
   update: (id: string, data: { amount?: number; currency?: string }) =>
     api.put<void>(`/payments/${id}`, data),
@@ -1452,7 +1456,7 @@ export interface GiftCardDto {
 export interface GiftCardDetailDto extends GiftCardDto {
   purchaserEmail: string | null; recipientEmail: string | null;
   message: string | null;
-  transactions: { id: string; type: string; amount: number; balanceAfter: number; referenceOrderId: string | null; notes: string | null; createdAt: string }[];
+  transactions: { id: string; type: string; amount: number; balanceAfter: number; referenceOrderId: string | null; paymentMethod: string | null; journalEntryId: string | null; notes: string | null; createdAt: string }[];
 }
 
 export const giftCardsApi = {
@@ -1462,11 +1466,14 @@ export const giftCardsApi = {
   get: (id: string) =>
     api.get<GiftCardDetailDto>(`/gift-cards/${id}`),
 
-  create: (data: { venueId: string; amount: number; purchaserName?: string; purchaserEmail?: string; recipientName?: string; recipientEmail?: string; message?: string; expiresAt?: string }) =>
-    api.post<{ id: string; code: string }>('/gift-cards', data),
+  create: (data: { venueId: string; amount: number; paymentMethod: 'cash' | 'bank_transfer'; purchaserName?: string; purchaserEmail?: string; recipientName?: string; recipientEmail?: string; message?: string; expiresAt?: string }) =>
+    api.post<{ id: string; code: string; accountingPending: boolean; warning: string | null }>('/gift-cards', data),
 
   redeem: (code: string, amount: number, orderId?: string) =>
-    api.post<{ amountCharged: number; remainingBalance: number }>('/gift-cards/redeem', { code, amount, orderId }),
+    api.post<{ amountCharged: number; remainingBalance: number; accountingPending: boolean; warning: string | null }>('/gift-cards/redeem', { code, amount, orderId }),
+
+  refund: (id: string, amount: number, paymentMethod: 'cash' | 'bank_transfer', reference: string) =>
+    api.post<{ accountingPending: boolean; warning: string | null }>(`/gift-cards/${id}/refund`, { amount, paymentMethod, reference }),
 
   void: (id: string) =>
     api.post<void>(`/gift-cards/${id}/void`),
@@ -1905,7 +1912,17 @@ export interface TenantPaymentAccountMappingDto {
   costOfGoodsSoldAccountId: string | null;
   cashTenderAccountId: string | null;
   bankTenderAccountId: string | null;
+  reservationDepositLiabilityAccountId: string | null;
+  giftCardLiabilityAccountId: string | null;
   updatedAt: string;
+}
+
+export interface MealBookingAccountingMappingDto {
+  collectionAccountId: string | null;
+  prepaidLiabilityAccountId: string | null;
+  receivableAccountId: string | null;
+  mealRevenueAccountId: string | null;
+  updatedAt: string | null;
 }
 
 export const tenantPaymentAccountsApi = {
@@ -1952,6 +1969,10 @@ export const tenantPaymentAccountsApi = {
   accountingMapping: () => api.get<TenantPaymentAccountMappingDto | null>('/payment-accounts/accounting-mapping'),
   updateAccountingMapping: (data: Omit<TenantPaymentAccountMappingDto, 'id' | 'updatedAt'>) =>
     api.put<TenantPaymentAccountMappingDto>('/payment-accounts/accounting-mapping', data),
+  mealBookingAccountingMapping: () =>
+    api.get<MealBookingAccountingMappingDto>('/payment-accounts/meal-booking-accounting-mapping'),
+  updateMealBookingAccountingMapping: (data: Omit<MealBookingAccountingMappingDto, 'updatedAt'>) =>
+    api.put<MealBookingAccountingMappingDto>('/payment-accounts/meal-booking-accounting-mapping', data),
   reconcileAccounting: () =>
     api.post<{ journalsCreated: number; errors: string[] }>('/payment-accounts/accounting/reconcile'),
 };

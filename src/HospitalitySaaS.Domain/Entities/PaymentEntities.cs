@@ -14,6 +14,10 @@ public class Payment : IMustHaveTenant
     public string Currency { get; set; } = string.Empty;
     public string? PaymentMethod { get; set; }
     public string? VerificationReference { get; set; }
+    public Guid? JournalEntryId { get; set; }
+    public Guid? RefundJournalEntryId { get; set; }
+    public string? RefundPaymentMethod { get; set; }
+    public string? RefundReference { get; set; }
     public PaymentRecordStatus Status { get; set; } = PaymentRecordStatus.Pending;
     public string? FailureReason { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
