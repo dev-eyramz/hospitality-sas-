@@ -13,41 +13,41 @@ using HospitalitySaaS.Api.Security;
 namespace HospitalitySaaS.Api.Controllers;
 
 public record StorefrontOrderLineDto(
-    [property: Required] Guid MenuItemId,
-    [property: Range(1, 100)] int Quantity,
-    [property: StringLength(500)] string? Notes);
+    [param: Required] Guid MenuItemId,
+    [param: Range(1, 100)] int Quantity,
+    [param: StringLength(500)] string? Notes);
 
 public record StorefrontDeliveryAddressDto(
-    [property: Required, StringLength(200)] string Street,
-    [property: StringLength(100)] string? City,
-    [property: StringLength(100)] string? Region,
-    [property: StringLength(20)] string? PostalCode,
-    [property: StringLength(100)] string? Country,
-    [property: StringLength(500)] string? Notes,
-    [property: Range(-90, 90)] decimal? Latitude = null,
-    [property: Range(-180, 180)] decimal? Longitude = null);
+    [param: Required, StringLength(200)] string Street,
+    [param: StringLength(100)] string? City,
+    [param: StringLength(100)] string? Region,
+    [param: StringLength(20)] string? PostalCode,
+    [param: StringLength(100)] string? Country,
+    [param: StringLength(500)] string? Notes,
+    [param: Range(-90, 90)] decimal? Latitude = null,
+    [param: Range(-180, 180)] decimal? Longitude = null);
 
 public record StorefrontPlaceOrderDto(
-    [property: Required] Guid VenueId,
+    [param: Required] Guid VenueId,
     [property: JsonConverter(typeof(JsonStringEnumConverter))] FulfillmentType FulfillmentType,
-    [property: Required, MinLength(1), MaxLength(50)] List<StorefrontOrderLineDto> Lines,
+    [param: Required, MinLength(1), MaxLength(50)] List<StorefrontOrderLineDto> Lines,
     StorefrontDeliveryAddressDto? DeliveryAddress);
 
 public record StorefrontCollectionPaymentDto(
-    [property: Required, StringLength(100)] string PartnerCode,
-    [property: Required, StringLength(100)] string AccountNoOrCardNoOrMSISDN,
-    [property: StringLength(120)] string? AccountName,
-    [property: Range(0, 12)] int ExpiryDateMonth,
-    [property: Range(0, 99)] int ExpiryDateYear,
-    [property: StringLength(4)] string? Cvv,
-    [property: StringLength(160)] string? Narration);
+    [param: Required, StringLength(100)] string PartnerCode,
+    [param: Required, StringLength(100)] string AccountNoOrCardNoOrMSISDN,
+    [param: StringLength(120)] string? AccountName,
+    [param: Range(0, 12)] int ExpiryDateMonth,
+    [param: Range(0, 99)] int ExpiryDateYear,
+    [param: StringLength(4)] string? Cvv,
+    [param: StringLength(160)] string? Narration);
 
 public record StorefrontRecurringTemplateDto(
-    [property: Required] Guid VenueId,
-    [property: Required, StringLength(100, MinimumLength = 1)] string Name,
+    [param: Required] Guid VenueId,
+    [param: Required, StringLength(100, MinimumLength = 1)] string Name,
     [property: JsonConverter(typeof(JsonStringEnumConverter))] FulfillmentType FulfillmentType,
-    [property: Required, MinLength(1), MaxLength(50)] List<StorefrontOrderLineDto> Lines,
-    [property: Required, StringLength(100)] string ActiveDays,
+    [param: Required, MinLength(1), MaxLength(50)] List<StorefrontOrderLineDto> Lines,
+    [param: Required, StringLength(100)] string ActiveDays,
     StorefrontDeliveryAddressDto? DeliveryAddress);
 
 [ApiController]

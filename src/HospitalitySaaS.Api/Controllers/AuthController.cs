@@ -12,20 +12,20 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record InviteUserDto([property: Required, EmailAddress, StringLength(254)] string Email, Guid? StaffMemberId);
+public record InviteUserDto([param: Required, EmailAddress, StringLength(254)] string Email, Guid? StaffMemberId);
 public record CreateManualUserDto(
-    [property: Required, EmailAddress, StringLength(254)] string Email,
-    [property: Required, StringLength(128, MinimumLength = 12)] string Password,
+    [param: Required, EmailAddress, StringLength(254)] string Email,
+    [param: Required, StringLength(128, MinimumLength = 12)] string Password,
     Guid StaffMemberId,
-    [property: Required, StringLength(100)] string OperationalRoleKey);
+    [param: Required, StringLength(100)] string OperationalRoleKey);
 public record LoginDto(string Email, string Password, string? Subdomain);
 public record RefreshDto(string RefreshToken);
 public record LogoutDto(string RefreshToken);
 public record ChangePasswordDto(string CurrentPassword, string NewPassword);
 public record ForgotPasswordDto(string Email, string? Subdomain);
 public record ResetPasswordDto(
-    [property: Required, StringLength(200, MinimumLength = 32)] string Token,
-    [property: Required, StringLength(128, MinimumLength = 12)] string NewPassword,
+    [param: Required, StringLength(200, MinimumLength = 32)] string Token,
+    [param: Required, StringLength(128, MinimumLength = 12)] string NewPassword,
     string? Subdomain);
 public record VerifyEmailDto(string Token, string? Subdomain);
 public record ChangeRoleDto(string NewRole);

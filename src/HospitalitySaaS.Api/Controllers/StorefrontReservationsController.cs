@@ -8,16 +8,16 @@ using Microsoft.AspNetCore.Mvc;
 namespace HospitalitySaaS.Api.Controllers;
 
 public record StorefrontCreateReservationDto(
-    [property: Required] Guid VenueId,
-    [property: Range(1, 20)] int PartySize,
-    [property: Required] DateTimeOffset ReservationTime,
-    [property: StringLength(500)] string? Notes,
+    [param: Required] Guid VenueId,
+    [param: Range(1, 20)] int PartySize,
+    [param: Required] DateTimeOffset ReservationTime,
+    [param: StringLength(500)] string? Notes,
     Guid? DiningTableId = null);
 
 public record StorefrontTableAvailabilityQuery(
-    [property: Required] Guid VenueId,
-    [property: Range(1, 20)] int PartySize,
-    [property: Required] DateTimeOffset ReservationTime);
+    [param: Required] Guid VenueId,
+    [param: Range(1, 20)] int PartySize,
+    [param: Required] DateTimeOffset ReservationTime);
 
 [ApiController]
 [Authorize(Roles = "Customer")]

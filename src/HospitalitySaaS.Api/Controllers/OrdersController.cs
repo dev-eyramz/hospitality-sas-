@@ -22,8 +22,8 @@ public record DeliveryAddressDto(
     string? PostalCode,
     string? Country,
     string? Notes,
-    [property: Range(-90, 90)] decimal? Latitude = null,
-    [property: Range(-180, 180)] decimal? Longitude = null);
+    [param: Range(-90, 90)] decimal? Latitude = null,
+    [param: Range(-180, 180)] decimal? Longitude = null);
 public record PlaceOrderDto(
     Guid VenueId,
     [property: JsonConverter(typeof(JsonStringEnumConverter))] FulfillmentType FulfillmentType,

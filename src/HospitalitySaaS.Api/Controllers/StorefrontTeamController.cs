@@ -9,16 +9,16 @@ using HospitalitySaaS.Api.Security;
 namespace HospitalitySaaS.Api.Controllers;
 
 public record CreateTeamInviteDto(
-    [property: StringLength(100)] string? Label,
-    [property: Required, EmailAddress, StringLength(254)] string InvitedEmail,
-    [property: Range(1, 30)] int ExpiresInDays = 7);
+    [param: StringLength(100)] string? Label,
+    [param: Required, EmailAddress, StringLength(254)] string InvitedEmail,
+    [param: Range(1, 30)] int ExpiresInDays = 7);
 
 public record RedeemTeamInviteDto(
-    [property: Required, StringLength(200, MinimumLength = 16)] string Token,
-    [property: Required, EmailAddress, StringLength(254)] string Email,
-    [property: Phone, StringLength(32)] string? Phone,
-    [property: Required, StringLength(100, MinimumLength = 1)] string FirstName,
-    [property: Required, StringLength(100, MinimumLength = 1)] string LastName,
+    [param: Required, StringLength(200, MinimumLength = 16)] string Token,
+    [param: Required, EmailAddress, StringLength(254)] string Email,
+    [param: Phone, StringLength(32)] string? Phone,
+    [param: Required, StringLength(100, MinimumLength = 1)] string FirstName,
+    [param: Required, StringLength(100, MinimumLength = 1)] string LastName,
     bool AcceptedTerms,
     bool AcceptedPrivacy,
     bool EmailMarketingOptIn = false,

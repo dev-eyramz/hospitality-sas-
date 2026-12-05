@@ -30,13 +30,13 @@ public sealed class RegisterDeliveryRiderDto
     public IReadOnlyCollection<Guid> TenantIds { get; init; } = [];
 }
 
-public record LoginDeliveryRiderDto([property: Required, EmailAddress] string Email, [property: Required] string Password);
+public record LoginDeliveryRiderDto([param: Required, EmailAddress] string Email, [param: Required] string Password);
 public record RiderClaimDeliveryDto(Guid TenantId);
 public record RiderUpdateDeliveryStatusDto(Guid TenantId, string Status, string? DriverNotes);
 public record RiderLocationUpdateDto(
     Guid TenantId,
-    [property: Range(-90, 90)] decimal? Latitude,
-    [property: Range(-180, 180)] decimal? Longitude);
+    [param: Range(-90, 90)] decimal? Latitude,
+    [param: Range(-180, 180)] decimal? Longitude);
 public record TenantAssignRiderDto(Guid RiderId);
 public record ReviewRiderLinkDto(bool Approve);
 

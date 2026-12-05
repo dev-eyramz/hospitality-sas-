@@ -9,11 +9,11 @@ namespace HospitalitySaaS.Api.Controllers;
 
 public record TeamMealOrderDto(
     DateOnly MealDate,
-    [property: Required, StringLength(40)] string MealType,
-    [property: Required, StringLength(200)] string MenuItemName,
+    [param: Required, StringLength(40)] string MealType,
+    [param: Required, StringLength(200)] string MenuItemName,
     Guid? MenuItemId,
-    [property: Range(1, 20)] int Quantity = 1);
-public record DeclineTeamOrderRequestDto([property: StringLength(500)] string? Reason);
+    [param: Range(1, 20)] int Quantity = 1);
+public record DeclineTeamOrderRequestDto([param: StringLength(500)] string? Reason);
 
 /// <summary>
 /// Team (Institution/Group) ordering and administration on the storefront.

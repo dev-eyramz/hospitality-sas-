@@ -12,22 +12,22 @@ using Microsoft.EntityFrameworkCore;
 namespace HospitalitySaaS.Api.Controllers;
 
 public sealed record StorefrontHotelAvailabilityQuery(
-    [property: Required] Guid VenueId,
-    [property: Required] DateOnly CheckIn,
-    [property: Required] DateOnly CheckOut,
-    [property: Range(1, 20)] int Adults = 1,
-    [property: Range(0, 20)] int Children = 0,
+    [param: Required] Guid VenueId,
+    [param: Required] DateOnly CheckIn,
+    [param: Required] DateOnly CheckOut,
+    [param: Range(1, 20)] int Adults = 1,
+    [param: Range(0, 20)] int Children = 0,
     Guid? RoomTypeId = null,
     Guid? RatePlanId = null);
 
 public sealed record StorefrontCreateHotelReservationDto(
-    [property: Required] Guid IdempotencyKey,
-    [property: Required] Guid VenueId,
-    [property: Required] Guid RoomId,
-    [property: Required] DateOnly CheckIn,
-    [property: Required] DateOnly CheckOut,
-    [property: Range(1, 20)] int Adults = 1,
-    [property: Range(0, 20)] int Children = 0,
+    [param: Required] Guid IdempotencyKey,
+    [param: Required] Guid VenueId,
+    [param: Required] Guid RoomId,
+    [param: Required] DateOnly CheckIn,
+    [param: Required] DateOnly CheckOut,
+    [param: Range(1, 20)] int Adults = 1,
+    [param: Range(0, 20)] int Children = 0,
     Guid? RatePlanId = null);
 
 [ApiController]

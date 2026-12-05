@@ -23,10 +23,10 @@ namespace HospitalitySaaS.Api.Controllers;
 // malformed or abusive payloads before they reach the DB/jsonb
 // columns").
 public record RegisterIndividualDto(
-    [property: Required, EmailAddress, StringLength(254)] string Email,
-    [property: Phone, StringLength(32)] string? Phone,
-    [property: Required, StringLength(100, MinimumLength = 1)] string FirstName,
-    [property: Required, StringLength(100, MinimumLength = 1)] string LastName,
+    [param: Required, EmailAddress, StringLength(254)] string Email,
+    [param: Phone, StringLength(32)] string? Phone,
+    [param: Required, StringLength(100, MinimumLength = 1)] string FirstName,
+    [param: Required, StringLength(100, MinimumLength = 1)] string LastName,
     Dictionary<string, object>? KycData,
     bool AcceptedTerms,
     bool AcceptedPrivacy,
@@ -34,10 +34,10 @@ public record RegisterIndividualDto(
     bool SmsMarketingOptIn = false);
 
 public record RegisterTeamDto(
-    [property: Required, EmailAddress, StringLength(254)] string Email,
-    [property: Phone, StringLength(32)] string? Phone,
-    [property: Required, StringLength(200, MinimumLength = 1)] string TeamName,
-    [property: Required, StringLength(100, MinimumLength = 1)] string AdminName,
+    [param: Required, EmailAddress, StringLength(254)] string Email,
+    [param: Phone, StringLength(32)] string? Phone,
+    [param: Required, StringLength(200, MinimumLength = 1)] string TeamName,
+    [param: Required, StringLength(100, MinimumLength = 1)] string AdminName,
     CustomerTeamKind TeamKind,
     Dictionary<string, object>? KybData,
     bool AcceptedTerms,
@@ -46,30 +46,30 @@ public record RegisterTeamDto(
     bool SmsMarketingOptIn = false);
 
 public record AttachDocumentDto(
-    [property: Required] Guid CustomerAccountId,
-    [property: Required] Guid FileUploadId,
-    [property: Required, StringLength(50)] string DocumentType);
+    [param: Required] Guid CustomerAccountId,
+    [param: Required] Guid FileUploadId,
+    [param: Required, StringLength(50)] string DocumentType);
 
 public record CustomerLoginDto(
-    [property: Required, EmailAddress, StringLength(254)] string Email,
-    [property: Required, StringLength(200, MinimumLength = 1)] string Password);
-public record CustomerTeamLoginCodeRequestDto([property: Required, EmailAddress, StringLength(254)] string Email);
+    [param: Required, EmailAddress, StringLength(254)] string Email,
+    [param: Required, StringLength(200, MinimumLength = 1)] string Password);
+public record CustomerTeamLoginCodeRequestDto([param: Required, EmailAddress, StringLength(254)] string Email);
 public record CustomerTeamLoginCodeVerifyDto(
-    [property: Required, EmailAddress, StringLength(254)] string Email,
-    [property: Required, RegularExpression(@"^\d{6}$")] string Code);
+    [param: Required, EmailAddress, StringLength(254)] string Email,
+    [param: Required, RegularExpression(@"^\d{6}$")] string Code);
 
-public record CustomerRefreshDto([property: Required] string RefreshToken);
+public record CustomerRefreshDto([param: Required] string RefreshToken);
 
 public record CustomerChangePasswordDto(
-    [property: Required] string CurrentPassword,
+    [param: Required] string CurrentPassword,
     // Mirrors the complexity floor used for staff passwords elsewhere
     // in AuthService — a 12-char temp password should not be replaced
     // with something weaker.
-    [property: Required, StringLength(200, MinimumLength = 8)] string NewPassword);
+    [param: Required, StringLength(200, MinimumLength = 8)] string NewPassword);
 
 public record UpdateCustomerMarketingPreferencesDto(bool EmailMarketingOptIn, bool SmsMarketingOptIn);
 
-public record RejectRegistrationDto([property: Required, StringLength(1000, MinimumLength = 1)] string Reason);
+public record RejectRegistrationDto([param: Required, StringLength(1000, MinimumLength = 1)] string Reason);
 
 public record StorefrontTenantDto(Guid Id, string Name, string Subdomain, string? VenueTypeDefault);
 public record StorefrontVenueDto(Guid Id, string Name, string VenueType, string? OperatingHours);
@@ -191,8 +191,8 @@ public class StorefrontBrowseController : ControllerBase
             .ToPagedResultAsync(page, ct);
 
         var ratings = new Dictionary<Guid, (double AverageRating, int RatingCount)>();
-        var menuItemIds = rows.Items.Select(item => item.Id).ToArray();
-        if (menuItemIds.Length > 0)
+        var menuItemIds = rows.Items.Select(item => item.Id).ToList();
+        if (menuItemIds.Count > 0)
         {
             var ratingRows = await (
                 from review in _db.StorefrontProductReviews.AsNoTracking()
@@ -247,8 +247,8 @@ public class StorefrontBrowseController : ControllerBase
 }
 
 public record SubmitStorefrontProductReviewDto(
-    [property: Range(1, 5)] int Rating,
-    [property: StringLength(2000)] string? Comment);
+    [param: Range(1, 5)] int Rating,
+    [param: StringLength(2000)] string? Comment);
 
 [ApiController]
 [Route("api/v1/storefront")]

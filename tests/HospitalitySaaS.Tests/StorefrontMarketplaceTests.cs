@@ -1,3 +1,6 @@
+using System.ComponentModel.DataAnnotations;
+using System.Reflection;
+using HospitalitySaaS.Api.Controllers;
 using HospitalitySaaS.Infrastructure.Persistence;
 using HospitalitySaaS.Infrastructure.Tenancy;
 using HospitalitySaaS.Application.Storefront;
@@ -70,6 +73,34 @@ public sealed class StorefrontMarketplaceTests
         context.Request.Headers["X-Tenant-ID"] = Guid.NewGuid().ToString();
 
         Assert.Equal("cbm", TenantResolutionMiddleware.ResolveLookupKey(context));
+    }
+
+    [Fact]
+    public void StorefrontMenuRatingFilterTranslatesWithListParameter()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql("Host=localhost;Database=not_used;Username=not_used;Password=not_used")
+            .Options;
+        using var db = new AppDbContext(options, new TenantContext());
+        var menuItemIds = new List<Guid> { Guid.NewGuid() };
+
+        var sql = db.MenuItems.AsNoTracking()
+            .Where(item => menuItemIds.Contains(item.Id))
+            .ToQueryString();
+
+        Assert.Contains("WHERE", sql.ToUpperInvariant());
+    }
+
+    [Fact]
+    public void ApiRecordValidationAttributesAreOnConstructorParameters()
+    {
+        var roleParameter = typeof(CreateManualUserDto).GetConstructors().Single()
+            .GetParameters().Single(parameter => parameter.Name == "OperationalRoleKey");
+        var longitudeParameter = typeof(DeliveryAddressDto).GetConstructors().Single()
+            .GetParameters().Single(parameter => parameter.Name == "Longitude");
+
+        Assert.NotNull(roleParameter.GetCustomAttribute<RequiredAttribute>());
+        Assert.NotNull(longitudeParameter.GetCustomAttribute<RangeAttribute>());
     }
 
     [Fact]

@@ -6,11 +6,11 @@ using Microsoft.AspNetCore.RateLimiting;
 
 namespace HospitalitySaaS.Api.Controllers;
 
-public record StorefrontForgotPasswordDto([property: Required, EmailAddress, StringLength(254)] string Email);
+public record StorefrontForgotPasswordDto([param: Required, EmailAddress, StringLength(254)] string Email);
 public record StorefrontResetPasswordDto(
-    [property: Required, StringLength(200, MinimumLength = 16)] string Token,
-    [property: Required, StringLength(200, MinimumLength = 8)] string NewPassword);
-public record StorefrontVerifyEmailDto([property: Required, StringLength(200, MinimumLength = 16)] string Token);
+    [param: Required, StringLength(200, MinimumLength = 16)] string Token,
+    [param: Required, StringLength(200, MinimumLength = 8)] string NewPassword);
+public record StorefrontVerifyEmailDto([param: Required, StringLength(200, MinimumLength = 16)] string Token);
 
 /// <summary>
 /// Anonymous account-recovery endpoints for the tenant storefront. Tenant

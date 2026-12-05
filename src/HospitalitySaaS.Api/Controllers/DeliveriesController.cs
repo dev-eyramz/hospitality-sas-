@@ -15,8 +15,8 @@ public record CreateDeliveryDto(
     Guid OrderId,
     Guid VenueId,
     string? DeliveryAddress,
-    [property: Range(-90, 90)] decimal? Latitude,
-    [property: Range(-180, 180)] decimal? Longitude,
+    [param: Range(-90, 90)] decimal? Latitude,
+    [param: Range(-180, 180)] decimal? Longitude,
     Guid? RiderId = null);
 public record AssignDriverDto(Guid DriverId);
 public record UpdateDeliveryStatusDto(string Status, string? DriverNotes);
